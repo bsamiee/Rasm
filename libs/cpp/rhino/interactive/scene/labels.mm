@@ -264,11 +264,19 @@ auto lettering_of(const Reader& reader, const Candidate& candidate, Clock::time_
 // --- [BOUNDS]
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox {
-    const ON_Xform flat = ON_Xform::DiagonalTransformation(1.0, 1.0, 0.0) * device * reader.placement().sized;
-    return std::ranges::fold_left(indices_of(reader.row().primitives), ON_BoundingBox::EmptyBoundingBox, [&reader, &flat](ON_BoundingBox box, std::uint32_t primitive) {
-        ON_BoundingBox drawn = bounds_of(reader, primitive);
-        box.Union(drawn.Transform(flat) ? drawn : ON_BoundingBox::EmptyBoundingBox);
-        return box;
+    const Placement& placement = reader.placement();
+    const ON_Xform flat = ON_Xform::DiagonalTransformation(1.0, 1.0, 0.0) * device * placement.sized;
+    return std::ranges::fold_left(indices_of(reader.row().primitives), ON_BoundingBox::EmptyBoundingBox, [&](ON_BoundingBox box, std::uint32_t primitive) {
+        const Primitive& row = reader.rows().primitives[primitive];
+        const auto image = as<rasm_rhino_image>(row);
+        const ON_BoundingBox local = image ? ON_BoundingBox::EmptyBoundingBox : bounds_of(reader, primitive);
+        const std::uint32_t copies = as<rasm_rhino_label>(row) || as<rasm_rhino_ruler>(row) ? std::min(placement.copies, 1U) : placement.copies;
+        return std::ranges::fold_left(std::views::indices(copies), box, [&](ON_BoundingBox joined, std::uint32_t copy) {
+            const ON_Xform transform = flat * copy_of(placement, copy);
+            ON_BoundingBox drawn = local;
+            joined.Union(image ? image_box_of(reader, *image, transform) : drawn.IsValid() && drawn.Transform(transform) ? drawn : ON_BoundingBox::EmptyBoundingBox);
+            return joined;
+        });
     });
 }
 
@@ -313,14 +321,11 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> v
 
 auto declutter(const State& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void {
     const auto* const viewport = pipeline.GetRhinoVP();
-    if (!evaluation.frame || viewport == nullptr) {
+    if (!evaluation.frame || viewport == nullptr || (evaluation.labeled_frame == evaluation.frame->serial && evaluation.labeled_revision == evaluation.revision)) {
         return;
     }
     const unsigned int serial = evaluation.frame->serial;
     const auto settled = [serial](const Evaluation& held) { return held.labeled_frame == serial && held.labeled_revision == held.revision; };
-    if (settled(evaluation)) {
-        return;
-    }
     const auto at = evaluation.frame->at;
     const auto shown = [&](const List& list) {
         return &list != &drawing && !magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden) && hosted(state, list.handle, *viewport, &Host::shows);
@@ -343,11 +348,7 @@ auto declutter(const State& state, List& drawing, Evaluation& evaluation, CRhino
     };
     auto neighbors = state.lists.entries() | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }) | std::views::filter(shown);
     insert(drawing, evaluation);
-    std::ranges::for_each(neighbors, [&](List& list) {
-        if (const auto prepared = prepare_frame(list, pipeline, {}, at)) {
-            insert(list, *prepared);
-        }
-    });
+    std::ranges::for_each(neighbors, [&](List& list) { std::ranges::for_each(prepare_frame(list, pipeline, {}, at), std::bind_front(insert, std::cref(list))); });
     resolve_candidates(board);
 }
 

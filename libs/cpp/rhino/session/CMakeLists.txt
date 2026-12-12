@@ -4,38 +4,34 @@ endif()
 
 project(rasm-rhino VERSION 0.1.0 DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, through a C interface" LANGUAGES C CXX OBJCXX)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(rhino_sdk_cpp REQUIRED)
-find_package(magic_enum CONFIG REQUIRED)
-find_package(boost_scope CONFIG REQUIRED)
-find_package(unordered_dense CONFIG REQUIRED)
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
-file(GLOB headers CONFIGURE_DEPENDS "../*/*.h")
-add_library(
-    rasm-rhino
-    SHARED
-    library.mm
-    entries.mm
-    $<TARGET_OBJECTS:rasm-rhino-core>
-    $<TARGET_OBJECTS:rasm-rhino-modeling>
-    $<TARGET_OBJECTS:rasm-rhino-document>
-    $<TARGET_OBJECTS:rasm-rhino-events>
-    $<TARGET_OBJECTS:rasm-rhino-render>
-    $<TARGET_OBJECTS:rasm-rhino-viewport>
-    $<TARGET_OBJECTS:rasm-rhino-interactive>
+set(subsystems
+    rasm-rhino-core
+    rasm-rhino-modeling
+    rasm-rhino-document
+    rasm-rhino-events
+    rasm-rhino-render
+    rasm-rhino-viewport
+    rasm-rhino-interactive
 )
-target_sources(rasm-rhino PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES session.hpp PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${headers})
+add_library(rasm-rhino-objects OBJECT library.mm entries.mm)
+set_target_properties(rasm-rhino-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_sources(rasm-rhino-objects PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES session.hpp)
+foreach(subsystem IN LISTS subsystems)
+    target_sources(rasm-rhino-objects INTERFACE $<TARGET_OBJECTS:${subsystem}>)
+endforeach()
+target_compile_definitions(rasm-rhino-objects PRIVATE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 target_link_libraries(
-    rasm-rhino
-    PRIVATE
-        $<BUILD_INTERFACE:rasm-rhino-abi>
-        $<BUILD_INTERFACE:rhino_sdk_cpp::RhCommon>
-        $<BUILD_INTERFACE:rhino_sdk_cpp::RhMaterialEditor>
-        $<BUILD_INTERFACE:magic_enum::magic_enum>
-        $<BUILD_INTERFACE:Boost::scope>
-        $<BUILD_INTERFACE:unordered_dense::unordered_dense>
+    rasm-rhino-objects
+    PRIVATE ${subsystems} rasm-rhino-abi rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
-target_link_options(rasm-rhino PRIVATE "SHELL:-framework AppKit")
+target_link_options(rasm-rhino-objects INTERFACE "SHELL:-framework AppKit")
+
+# --- [PUBLIC_C_ABI] ---------------------------------------------------------------------
+
+file(GLOB public_headers CONFIGURE_DEPENDS "../*/*.h")
+add_library(rasm-rhino SHARED)
+set_target_properties(rasm-rhino PROPERTIES LINKER_LANGUAGE OBJCXX)
+target_sources(rasm-rhino PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers})
+target_link_libraries(rasm-rhino PRIVATE "$<BUILD_LOCAL_INTERFACE:rasm-rhino-objects>")

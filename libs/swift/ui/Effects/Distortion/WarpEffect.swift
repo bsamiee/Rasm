@@ -98,11 +98,12 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         case .meshDeform(let offset, let bulge, let twist):
             EffectShaderID.meshDeformWarp.pass(
                 SIMD4(offset.width, offset.height, bulge * scale, twist.radians * scale),
-                reach: { mesh in
-                    let rotation = 2.0.squareRoot() * sin(min(abs(mesh.w), .pi) * 0.5)
-                    let bulge = abs(mesh.z)
-                    let expansion = 0.5 * bulge + rotation * (1 + bulge)
-                    return extent * (SIMD2(abs(mesh.x), abs(mesh.y)) + expansion)
+                reach: { (mesh: SIMD4<Double>) -> SIMD2<Double> in
+                    let offset = simd_abs(mesh)
+                    let rotation: Double = 2.0.squareRoot() * sin(min(offset.w, .pi) * 0.5)
+                    let expansion = offset.z * 0.5 + rotation * (1 + offset.z)
+                    let reach: SIMD2<Double> = offset.lowHalf + expansion
+                    return extent * reach
                 })
         }
     }

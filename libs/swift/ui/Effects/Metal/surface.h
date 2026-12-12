@@ -18,9 +18,7 @@ static inline auto swiftui_normalized_uv(const float2 position, const float4 bou
 
 static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::fast::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
 
-static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> uint {
-    return gray.r > 0.4H ? (red.g > 0.01H ? 2U : 3U) : uint(red.g > 0.01H);
-}
+static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> uint { return gray.r > 0.4H ? (red.g > 0.01H ? 2U : 3U) : uint(red.g > 0.01H); }
 
 static inline auto coverage_value(const float value, const float inverted) -> float { return inverted > 0.5F ? 1.0F - metal::saturate(value) : metal::saturate(value); }
 

@@ -389,9 +389,10 @@ private:
     }
 
     auto align(ON_Plane plane) -> void {
-        CRhinoGumballFrame frame = BaseGumball().m_frame;
-        plane.origin = frame.Center();
-        if (plane.UpdateEquation() && plane.IsValid()) {
+        const auto& base = BaseGumball().m_frame;
+        plane.SetOrigin(base.Center());
+        if (plane.IsValid()) {
+            CRhinoGumballFrame frame = base;
             frame.m_plane = plane;
             RelocateBaseGumball(frame);
         }

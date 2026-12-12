@@ -77,7 +77,10 @@
           blender = blenderMembers;
           default = [ "." ];
         };
-        routeWatches = [ (relative blenderLock) ];
+        routeWatches = [
+          (relative blenderLock)
+          "package.json"
+        ];
       };
 
       perSystem =
@@ -764,6 +767,16 @@
 
           packages.editor-tools =
             let
+              clangd =
+                let
+                  executable = lib.getExe' llvm.clang-tools "clangd";
+                in
+                if isDarwin then
+                  pkgs.writeShellScript "clangd" ''
+                    exec /usr/bin/xcrun --sdk macosx ${executable} "$@"
+                  ''
+                else
+                  executable;
               editorMetal = pkgs.rustPlatform.buildRustPackage (finalAttrs: {
                 pname = "metal-analyzer";
                 version = "0.1.26";
@@ -781,7 +794,7 @@
             in
             pkgs.runCommandLocal "editor-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
               mkdir -p "$out/bin"
-              ln -s ${lib.getExe' llvm.clang-tools "clangd"} "$out/bin/clangd"
+              ln -s ${clangd} "$out/bin/clangd"
               ln -s ${lib.getExe pkgs.local.ruff} "$out/bin/ruff"
               makeWrapper ${lib.getExe pkgs.local.ty} "$out/bin/ty" \
                 --prefix PATH : ${lib.makeBinPath ([ pkgs.local.uv ] ++ interpreters)} \

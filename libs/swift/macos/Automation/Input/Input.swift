@@ -5,7 +5,6 @@ internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import Keyboard
-internal import Synchronization
 internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -80,22 +79,10 @@ struct Input: Hashable, Sendable {
         let transition: Transition?
     }
 
-    final class Source: Sendable {
-        private let native: Mutex<CGEventSource>
-        let stateID: Int64
-        let keyboardType: CGEventSourceKeyboardType
-
-        init?() {
-            switch CGEventSource(stateID: .privateState) {
-            case let source?:
-                stateID = Int64(source.sourceStateID.rawValue)
-                keyboardType = source.keyboardType
-                native = Mutex(source)
-            case nil: return nil
-            }
-        }
-
-        func withSource<Value, Failure: Error>(_ use: (CGEventSource) throws(Failure) -> Value) throws(Failure) -> Value { try native.withLock { source throws(Failure) in try use(source) } }
+    struct Timeline: ~Copyable {
+        let source: CGEventSource
+        let events: [TimedEvent]
+        let partials: [(index: Int, edge: ActionStep.Edge, clickState: Int64)]
     }
 
     let contact: Contact

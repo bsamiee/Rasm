@@ -6,6 +6,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Interface
+internal import Keyboard
 internal import Observation
 internal import OrderedCollections
 internal import SwiftUI
@@ -523,7 +524,7 @@ struct SwitcherPanelView: View {
                         actions(on: candidate)
                     } label: {
                         Label("Window actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
-                    }.menuStyle(.borderlessButton)
+                    }.menuStyle(.button).buttonStyle(.borderless)
                 }
             }
             Spacer(minLength: 0)

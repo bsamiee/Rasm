@@ -3,6 +3,7 @@
 # --- [TARGET_PLATFORM]
 
 include("${CMAKE_CURRENT_LIST_DIR}/llvm.cmake")
+set(VCPKG_OSX_ARCHITECTURES "${processor}")
 
 # --- [TOOLCHAIN]
 

@@ -1,8 +1,8 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color.h"
-#include "graphics/shading/primitives.h"
+#include "color.h"
+#include "primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -56,15 +56,19 @@ public struct RPCServer: Service {
 
     public init<Request: Decodable & Sendable>(
         on transport: RPCTransport, allowedUID: uid_t = Darwin.geteuid(), maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max,
-        onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void = { _ in }, _ perform: @escaping @Sendable (Request) async throws -> Response
+        onReady: @escaping @Sendable () -> Void = {}, onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void = { _ in }, _ perform: @escaping @Sendable (Request) async throws -> Response
     ) {
         serve = { () async throws(DomainError<RPCReason>) in
             let respond: @Sendable (RPCPeer) async throws(DomainError<RPCReason>) -> Void = { peer async throws(DomainError<RPCReason>) in
                 try await Self.serve(reading: peer.lines, writing: peer.write, maxConcurrentCalls: maxConcurrentCalls, onDrop: onDrop, perform)
             }
             switch transport {
-            case .socket(let url): try await RPCSocket.serve(at: url, allowedUID: allowedUID, maxLineBytes: maxLineBytes, onDrop: onDrop, respond)
-            case .standardStreams, .process: _ = try await transport.withPeer(allowedUID: allowedUID, maxLineBytes: maxLineBytes, respond)
+            case .socket(let url): try await RPCSocket.serve(at: url, allowedUID: allowedUID, maxLineBytes: maxLineBytes, onReady: onReady, onDrop: onDrop, respond)
+            case .standardStreams, .process:
+                _ = try await transport.withPeer(allowedUID: allowedUID, maxLineBytes: maxLineBytes) { peer async throws(DomainError<RPCReason>) in
+                    onReady()
+                    try await respond(peer)
+                }
             }
         }
     }

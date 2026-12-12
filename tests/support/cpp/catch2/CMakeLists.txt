@@ -7,7 +7,7 @@ project(rasm-test-catch2 LANGUAGES CXX)
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(Catch2 3 CONFIG REQUIRED)
-find_package(magic_enum CONFIG REQUIRED)
+find_package(magic_enum CONFIG REQUIRED GLOBAL)
 include(Catch)
 
 # --- [TARGETS] --------------------------------------------------------------------------

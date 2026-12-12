@@ -6,30 +6,54 @@ internal import Color
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
+internal import os
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-final class ActiveGlassPanel: SurfacePanelWindow {
+class GlassVariantPanel: SurfacePanelWindow {
     private let glassVariant: @MainActor () -> Int?
+    private let originalVariants = NSMapTable<NSGlassEffectView, NSNumber>.weakToStrongObjects()
 
-    override var contentView: NSView? {
-        didSet {
-            let glass: NSGlassEffectView? = contentView.flatMap { view in Self.glass(in: view) }
-            _ = glassVariant().map { variant in glass?.applyVariant(variant) }
-        }
-    }
-
-    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { true }
+    override var contentView: NSView? { didSet { refreshGlass() } }
 
     init(glassVariant: @escaping @MainActor () -> Int?) {
         self.glassVariant = glassVariant
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     }
 
+    func refreshGlass() {
+        contentView?.needsDisplay = true
+        _ = contentView.flatMap(Self.glass(in:)).map { glass in
+            switch (glassVariant(), originalVariants.object(forKey: glass), glass.overlayVariant) {
+            case let (variant?, stored, original?):
+                originalVariants.setObject(stored ?? NSNumber(value: original), forKey: glass)
+                _ = glass.applyVariant(variant)
+            case (nil, let original?, _):
+                _ = glass.applyVariant(original.intValue)
+                originalVariants.removeObject(forKey: glass)
+            default: break
+            }
+            glass.needsDisplay = true
+        }
+    }
+
     private static func glass(in root: NSView) -> NSGlassEffectView? { root as? NSGlassEffectView ?? root.subviews.firstNonNil(glass(in:)) }
+}
+
+final class ActiveGlassPanel: GlassVariantPanel {
+    static var isSupported: Bool { NSPanel.instancesRespond(to: #selector(getter: Self.activeAppearanceIgnoringKeyFocus)) }
+
+    private let forcesActiveAppearance: @MainActor () -> Bool
+
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { forcesActiveAppearance() }
+
+    init(glassVariant: @escaping @MainActor () -> Int?, forcesActiveAppearance: @escaping @MainActor () -> Bool = { false }) {
+        self.forcesActiveAppearance = forcesActiveAppearance
+        super.init(glassVariant: glassVariant)
+    }
 }
 
 @MainActor final class HUDPresenter {
@@ -37,8 +61,10 @@ final class ActiveGlassPanel: SurfacePanelWindow {
 
     private let clock: any Clock<Duration>
     private let send: @Sendable (DesktopEvent) -> Void
+    private let logger = Logger(subsystem: "WindowControl", category: "HUD")
     private var settings: WindowSettings.Overlays
     private var lockScreen: LockScreenSpace?
+    private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
     private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.radialCycleAdvance) })
     private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, makePanel: makePanel, spaceBinder: bindSpace)
     private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, makePanel: makePanel, spaceBinder: bindSpace)
@@ -49,7 +75,9 @@ final class ActiveGlassPanel: SurfacePanelWindow {
     private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(.launcher, cancelling: .workspaceCaptureCancel)
     private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
     private var menuSample: MenuBarClearance?
-    private lazy var notchBehavior = NotchBehavior { [weak self] screen in self?.menuSample.flatMap { $0.displayID == screen.cgDirectDisplayID ? $0 : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen) }
+    private lazy var notchBehavior = NotchBehavior { [weak self] screen in
+        self?.menuSample.flatMap { $0.displayID == screen.cgDirectDisplayID ? $0 : nil } ?? NotchBehavior.defaultMenuBarClearance(on: screen)
+    }
     private lazy var notchToast: SurfacePanel<FlashToast?> = {
         var profile = PanelProfile.notch
         profile.allowsKeyWindow = false
@@ -61,10 +89,19 @@ final class ActiveGlassPanel: SurfacePanelWindow {
     private var toastDismissal: Task<Void, any Error>?
 
     private var makePanel: @MainActor () -> SurfacePanelWindow {
-        { [weak self] in self?.settings.glassVariant == nil ? SurfacePanelWindow() : ActiveGlassPanel(glassVariant: { [weak self] in self?.settings.glassVariant }) }
+        { [weak self] in
+            let variant: @MainActor () -> Int? = { [weak self] in self?.settings.glassVariant }
+            let panel =
+                ActiveGlassPanel.isSupported
+                ? ActiveGlassPanel(glassVariant: variant, forcesActiveAppearance: { [weak self] in self?.settings.forcesActiveAppearance ?? false }) : GlassVariantPanel(glassVariant: variant)
+            self?.managedPanels.add(panel)
+            return panel
+        }
     }
 
-    private var bindSpace: @MainActor @Sendable (NSWindow) -> Void { { [weak self] window in _ = self?.lockScreen?.bind(window) } }
+    private var bindSpace: @MainActor @Sendable (NSWindow) -> Void {
+        { [weak self] window in _ = self?.bindingFailure(for: window).map { error in self?.logger.error("\(String(describing: error), privacy: .public)") } }
+    }
 
     nonisolated init(clock: any Clock<Duration>, settings: WindowSettings.Overlays, send: @escaping @Sendable (DesktopEvent) -> Void) {
         self.clock = clock
@@ -75,23 +112,24 @@ final class ActiveGlassPanel: SurfacePanelWindow {
     // --- [PRESENTATION]
 
     func animateProxy(
-        _ items: [ProxyAnimationItem], policy: FrameMotionPolicy, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
-        apply: @Sendable () async -> [CGWindowID: FrameWriteOutcome]
+        _ items: [ProxyAnimationItem], policy: FrameMotionPolicy, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection, apply: @Sendable () async -> [CGWindowID: FrameWriteOutcome]
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [DomainError<WindowServerReason>]) {
-        let canvas = items.reduce(CGRect.null) { bounds, item in bounds.union(item.proxy.bounds).union(item.proxy.targetBounds) }
+        let captures = rendering == .native ? [:] : await ProxyAnimatorController.capture(items, on: connection, pixelBudget: settings.proxyPixelBudget)
         let strategy: ProxyAnimatorStrategy =
-            switch rendering {
-            case .native: .windowServerTransform(connection)
-            case .shader: .metalProxyShader
-            case .combined: .hybrid(connection)
+            switch (rendering, captures.isEmpty) {
+            case (.native, _), (_, true): .windowServerTransform(connection)
+            case (.shader, false): .sampledProxy(connection)
+            case (.combined, false): .hybrid(connection)
             }
-        let animation = ProxyAnimatorController(strategy: strategy, makePanel: makePanel, spaceBinder: bindSpace)
+        let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
+        let canvas = items.reduce(CGRect.null) { bounds, item in bounds.union(item.proxy.bounds).union(item.proxy.targetBounds) }
+        let animation = ProxyAnimatorController(strategy: strategy, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
         let results = await Result { () async throws(DomainError<WindowServerReason>) in
             try await DomainError<WindowServerReason>.catching {
-                try await policy.progress(clock: clock).prefix(items.isEmpty ? 0 : .max).forEach { fraction in
+                try await policy.timings(clock: self.clock).prefix(while: { !items.isEmpty && !$0.isFinal }).forEach { timing in
                     let presented = items.map { item in
                         var next = item
-                        next.proxy.progress = Float(fraction)
+                        next.proxy.progress = Float(timing.easedProgress)
                         return next
                     }
                     try animation.update(presented, on: canvas)
@@ -101,24 +139,58 @@ final class ActiveGlassPanel: SurfacePanelWindow {
         defer { animation.dismiss() }
         let written = await apply()
         let restoration = Result { () throws(DomainError<WindowServerReason>) in try animation.restore(items) }
-        return (written, [results, restoration].compactMap { result in
-            switch result {
-            case .success: nil
-            case .failure(let error): error
+        return (
+            written,
+            [results, restoration].compactMap { result in
+                switch result {
+                case .success: nil
+                case .failure(let error): error
+                }
             }
-        })
+        )
     }
 
     func configure(_ next: WindowSettings.Overlays) throws(DomainError<WindowServerReason>) {
-        switch next.lockScreenLevel {
-        case let level? where settings.lockScreenLevel != level || lockScreen == nil: lockScreen = try LockScreenSpace(level: level)
+        let supportedLevel = next.lockScreenLevel.flatMap { LockScreenSpace.isAvailable() ? $0 : nil }
+        switch supportedLevel {
+        case let level? where settings.lockScreenLevel != level || lockScreen == nil:
+            let replacement = try LockScreenSpace(level: level)
+            let windows = managedPanels.allObjects.filter(\.isVisible)
+            let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
+            let rejected: DomainError<WindowServerReason>? = ids.isEmpty || replacement.bind(ids) ? nil : .init(subject: "Lock-screen space \(replacement.spaceID), panels \(ids)", reason: .refused)
+            _ = try rejected.map { error throws(DomainError<WindowServerReason>) in
+                let rollback: DomainError<WindowServerReason>? = lockScreen?.bind(ids) == false ? .init(subject: "Restore previous panel membership", reason: .refused) : nil
+                throw rollback.map { failure in .init(subject: "Lock-screen panel binding", reason: .attempts([error, failure])) } ?? error
+            }
+            lockScreen = consume replacement
         case _?: break
         case nil: lockScreen = nil
         }
         let previous = exchange(&settings, with: next)
+        switch (previous.glassVariant != next.glassVariant, previous.forcesActiveAppearance != next.forcesActiveAppearance) {
+        case (false, false): break
+        default: managedPanels.allObjects.forEach { $0.refreshGlass() }
+        }
         _ = (previous.radial == next.radial ? nil : next.radial).map(radial.configure)
         _ = (previous.zones == next.zones ? nil : next.zones).map { configuration in zonePreview.configuration = configuration }
-        _ = (previous.focusBorder == next.focusBorder ? nil : next.focusBorder).map(focusBorder.configure)
+        switch Result(catching: { () throws(DomainError<WindowServerReason>) in _ = try (previous.focusBorder == next.focusBorder ? nil : next.focusBorder).map(focusBorder.configure) }) {
+        case .success: break
+        case .failure(let error): logger.error("\(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private func proxyPaintOrder(_ items: [ProxyAnimationItem], on connection: ServerConnection) -> [ProxyAnimationItem] {
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = connection.windows(reading: [.onscreen]).reversed().compactMap { byID[$0.id] }
+        let orderedIDs = Set(ordered.map(\.id))
+        return items.filter { !orderedIDs.contains($0.id) } + ordered
+    }
+
+    private func bindingFailure(for window: NSWindow) -> DomainError<WindowServerReason>? {
+        switch (lockScreen?.spaceID, window.windowNumber) {
+        case (let space?, 1...) where lockScreen?.bind(window) == false: .init(subject: "Lock-screen space \(space), panel \(window.windowNumber)", reason: .refused)
+        default: nil
+        }
     }
 
     func refreshNavigation(_ projection: WorkspaceNavigation?, on display: UUID, accent: PerceptualColor?) {
@@ -174,8 +246,9 @@ final class ActiveGlassPanel: SurfacePanelWindow {
         case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .center())
         case .hideWorkspaceCapture: hide(workspaceCapture)
         case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration, clearance: clearance)
-        case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand, .parkWindow, .unparkWindow, .switchNativeSpace,
-            .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .reconcileHotKeys, .scheduleStashReveal, .cancelStashReveal:
+        case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand,
+            .parkWindow, .unparkWindow, .switchNativeSpace, .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .reconcileHotKeys, .scheduleStashReveal,
+            .cancelStashReveal:
             ()
         }
     }
@@ -221,7 +294,7 @@ final class ActiveGlassPanel: SurfacePanelWindow {
 
     private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content?> {
         let panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: bindSpace) { Content?.none }
-        panel.onInteractiveDismissRequest = cancel.map { [send] event in { (_: PanelDismissReason) in send(event) } }
+        panel.onInteractiveDismissRequest = cancel.map { [send] event in { @MainActor _ in send(event) } }
         return panel
     }
 }

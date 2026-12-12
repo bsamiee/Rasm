@@ -482,7 +482,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
     public init(
-        profile: PanelProfile = .popover, theme: Theme = .default, transitionConfiguration: SurfaceTransitionConfiguration? = nil, notchBehavior: NotchBehavior? = nil,
+        profile: PanelProfile = .popover, theme: Theme = .system, transitionConfiguration: SurfaceTransitionConfiguration? = nil, notchBehavior: NotchBehavior? = nil,
         makePanel: (@MainActor () -> SurfacePanelWindow)? = nil, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live,
         @ContentBuilder content: () -> Content
     ) {

@@ -15,6 +15,34 @@ If:
 CompileFlags:
     CompilationDatabase: .artifacts/darwin
 ---
+If:
+    PathMatch: 'libs/swift/.*/(include/.*\.h|[^/]+\.(c|m|mm))'
+CompileFlags:
+    CompilationDatabase: None
+    Compiler: /usr/bin/clang
+    BuiltinHeaders: QueryDriver
+    Add: [-Iinclude]
+---
+If:
+    PathMatch: 'libs/swift/.*/include/.*\.h'
+CompileFlags:
+    Add: [-x, c-header, -std=c23]
+---
+If:
+    PathMatch: 'libs/swift/.*\.c'
+CompileFlags:
+    Add: [-std=c23]
+---
+If:
+    PathMatch: 'libs/swift/.*\.mm?'
+CompileFlags:
+    Add: [-fobjc-arc, -fmodules, -fno-cxx-modules]
+---
+If:
+    PathMatch: 'libs/swift/.*\.mm'
+CompileFlags:
+    Add: [-std=c++26]
+---
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
 Diagnostics:
@@ -22,12 +50,12 @@ Diagnostics:
     MissingIncludes: Strict
     Includes:
         AnalyzeAngledIncludes: true
-        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h'
+        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
     ClangTidy:
         FastCheckFilter: None
 ---
 If:
-    PathExclude: [libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*, tests/benchmarks/cpp/.*, libs/typescript/macos/darwin/sdk\.cpp]
+    PathExclude: ['libs/swift/.*/(include/.*\.h|[^/]+\.(c|m|mm))', libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*, tests/benchmarks/cpp/.*, libs/typescript/macos/darwin/sdk\.cpp]
 Diagnostics:
     Suppress: '*'
 ---

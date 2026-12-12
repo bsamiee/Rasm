@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import DarwinC.IOMessage
 internal import Desktop
 internal import Encoding
 public import Foundation

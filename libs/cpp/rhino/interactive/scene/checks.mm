@@ -47,13 +47,6 @@ static_assert(std::extent_v<decltype(rasm_rhino_style::states)> == magic_enum::e
 
 // --- [CHECKS]
 
-template <std::ranges::input_range Elements, std::invocable<std::ranges::range_reference_t<const Elements>> Check>
-auto each(const Elements& elements, Check check) -> std::expected<void, Refusal> {
-    return std::ranges::fold_left(elements, std::expected<void, Refusal>{}, [&check](std::expected<void, Refusal> checked, const auto& element) {
-        return checked.and_then([&check, &element] { return std::invoke(check, element); });
-    });
-}
-
 auto within(std::size_t size, std::uint32_t index) -> std::expected<void, Refusal> { return require(index < size, Refusal::out_of_range); }
 
 auto within(std::size_t size, rasm_rhino_range range) -> std::expected<void, Refusal> { return require(holds(size, range), Refusal::out_of_range); }
@@ -120,7 +113,7 @@ auto check(const Rows& rows, const rasm_rhino_style& style) -> std::expected<voi
         within(rows.fonts.size(), style.font),
         point_styles.decode(style.point_style),
         flag_set_of(style.flags),
-        each(style.states, [&rows](const rasm_rhino_state_style& surface) { return check(rows, surface); }));
+        try_for_each(style.states, [&rows](const rasm_rhino_state_style& surface) { return check(rows, surface); }));
 }
 
 auto check(const Rows& rows, const rasm_rhino_gradient& gradient) -> std::expected<void, Refusal> {
@@ -306,22 +299,22 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
 auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
     const auto valid = [&rows](const auto& row) { return check(rows, row); };
     return all(check(rows),
-        each(rows.components, valid),
-        each(rows.pieces, valid),
-        each(rows.formats, valid),
-        each(rows.graduations, valid),
-        each(rows.stops, valid),
-        each(rows.gradients, valid),
-        each(rows.styles, valid),
-        each(rows.readout_runs, valid),
-        each(rows.rails, valid),
-        each(rows.motions, valid),
-        each(rows.joins, valid),
-        each(rows.drags, valid),
-        each(rows.primitives, valid),
-        each(rows.parts, valid),
-        each(rows.cells, valid),
-        each(rows.panels, valid))
+        try_for_each(rows.components, valid),
+        try_for_each(rows.pieces, valid),
+        try_for_each(rows.formats, valid),
+        try_for_each(rows.graduations, valid),
+        try_for_each(rows.stops, valid),
+        try_for_each(rows.gradients, valid),
+        try_for_each(rows.styles, valid),
+        try_for_each(rows.readout_runs, valid),
+        try_for_each(rows.rails, valid),
+        try_for_each(rows.motions, valid),
+        try_for_each(rows.joins, valid),
+        try_for_each(rows.drags, valid),
+        try_for_each(rows.primitives, valid),
+        try_for_each(rows.parts, valid),
+        try_for_each(rows.cells, valid),
+        try_for_each(rows.panels, valid))
         .transform([&rows] { return std::move(rows); });
 }
 
@@ -343,7 +336,7 @@ auto check_image(const decltype(viewport::State::images)& images, const Primitiv
 
 auto check_images(const decltype(viewport::State::images)& images, Rows rows) -> std::expected<Rows, Refusal> {
     const auto found = [&images](const auto& row) { return check_image(images, row); };
-    return all(each(rows.styles, found), each(rows.primitives, found)).transform([&rows] { return std::move(rows); });
+    return all(try_for_each(rows.styles, found), try_for_each(rows.primitives, found)).transform([&rows] { return std::move(rows); });
 }
 
 // --- [POOLS]

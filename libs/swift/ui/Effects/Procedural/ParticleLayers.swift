@@ -132,7 +132,8 @@ public enum ParticleLayers: Sendable {
         try requireProcedural(
             length > 1 && length <= capacity / 2 && 1...(capacity / length) ~= count && [halfWidth, scale, travel].allSatisfy(\.isFinite) && halfWidth > 0 && scale > 0 && travel >= 0
                 && destination.device === device && destination.usage.contains(.renderTarget), subject: "Curl ribbons")
-        let cache = try session.resources(of: RibbonHistory.self, for: (width, height, count, length, seed), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+        let shape = (width, height, count, length, seed)
+        let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
             RibbonHistory(
                 positions: try session.makeBuffer(length: count * length * MemoryLayout<SIMD2<Float>>.stride, options: .storageModePrivate, label: "Ribbons.Positions"),
                 head: try session.initializationMarker(label: "Ribbons.Head"))

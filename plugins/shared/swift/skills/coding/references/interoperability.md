@@ -9,7 +9,7 @@ Clients of a target with `.interoperabilityMode(.Cxx)` need that mode too, even 
 ```swift
 func sumCxxBytes<S: CxxSpan>(_ cxxSpan: borrowing S, label: std.string) -> (sum: Int, label: String) where S.Element == UInt8 {
     let view = unsafe Span<UInt8>(_unsafeCxxSpan: cxxSpan)
-    let total = (0..<view.count).reduce(0) { $0 + Int(view[$1]) }
+    let total = (0..<view.count).reduce(0) { sum, index in sum + Int(view[index]) }
     return (total, String(label))
 }
 ```
@@ -93,12 +93,12 @@ enum DecodedAttribute: Equatable, Sendable {
 
 - Conditional `as? CFString` or `as? CFNumber` always succeeds at runtime against `CFTypeRef` and triggers compiler errors; check `CFGetTypeID` first
 - `AXUIElementCopyMultipleAttributeValues` reads attributes in one round trip, an unreadable one as an `AXValue` of type `.axError` in its slot
-- Unannotated `Create`/`Copy` C APIs import as `Unmanaged<T>?` (`.takeRetainedValue()`); `Get` APIs borrow via `.takeUnretainedValue()`
-- Annotate custom C headers with `CF_RETURNS_RETAINED` / `CF_RETURNS_NOT_RETAINED` and `#pragma clang assume_nonnull` to avoid manual `Unmanaged`
+- For an imported `Unmanaged<T>` result, use `takeRetainedValue()` when the function transfers ownership and `takeUnretainedValue()` when it lends the value
+- Declare CF ownership and nullability in the header. Put `CF_SWIFT_SENDABLE` on the CF typedef when the imported reference can safely cross isolation
 
 ## [05]-[WEAK_IMPORT_AND_DLOPEN_CAPABILITIES]
 
-Volatile private symbols use weak-linked C shims (`__attribute__((weak_import))` checked against `NULL`) or runtime `dlopen`/`dlsym` capability records so OS updates degrade cleanly without `dyld` launch aborts:
+Use a typed weak import for a known symbol that may be absent. Use runtime `dlopen`/`dlsym` when the library or symbol is selected at runtime.
 
 ```swift
 struct DynamicSymbolLookup: Sendable {
@@ -113,7 +113,7 @@ struct DynamicSymbolLookup: Sendable {
 ```
 
 - Keep `dlopen` handles open for the process lifetime when caching function pointers, as a loaded library answers with the same handle
-- Prefer Objective-C++26 `.mm` wrappers (`objc_runtime_visible` or `weak_import`) behind C23 headers over Swift `unsafeBitCast`
+- A C shim can expose a weak function as a nullable function pointer that Swift calls with `function?()`. Handle the imported result's ownership at that call
 - Use `swift:debugging` to read symbol bindings and exports of a built binary
 
 ## [06]-[AUDIT_TOKENS_AND_LIBQUARANTINE]

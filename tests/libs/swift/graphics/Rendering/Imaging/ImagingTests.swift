@@ -235,7 +235,7 @@ internal import UniformTypeIdentifiers
         let bottomOffset = ((decodedPNG.height - 10) * decodedPNG.width + 10) * 4
         #expect(pixels[topOffset] > pixels[topOffset + 2])
         #expect(pixels[bottomOffset + 2] > pixels[bottomOffset])
-        #expect(previewPixels.count == pixels.count)
+        expectNoDifference(previewPixels.count, pixels.count)
         #expect(zip(previewPixels, pixels).allSatisfy { preview, exported in abs(Int(preview) - Int(exported)) <= 2 })
 
         let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))

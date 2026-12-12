@@ -38,11 +38,11 @@ auto weight(const device uchar* const steps, const float4 backdrop, const uint2 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void composited(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                           metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],
-                           metal::texture2d<float, metal::access::read> layer [[texture(2)]],
-                           const device uchar* steps [[buffer(0)]],
-                           constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                           const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],
+    metal::texture2d<float, metal::access::read> layer [[texture(2)]],
+    const device uchar* steps [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const Composited_parameters parameters = *reinterpret_cast<const device Composited_parameters*>(steps);
     const uint2 position = grid_position(within, origin);
     const float4 under = backdrop.read(position);

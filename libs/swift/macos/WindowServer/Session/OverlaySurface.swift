@@ -44,6 +44,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
     package private(set) var frame: CGRect
     private let connectionID: Int32
     private let context: CAContext
+    private let releaseWindow: (Int32, CGWindowID) -> Void
 
     // --- [INITIALIZATION]
 
@@ -51,6 +52,11 @@ package enum OverlayCapability: CaseIterable, Sendable {
         frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(DomainError<WindowServerReason>) {
         let connection = try SkyLightRegistry.connectionID(connectionID)
+        let (create, release) =
+            switch (unsafe SLSNewWindow, SLSReleaseWindow) {
+            case let (create?, release?): unsafe (create, release)
+            default: throw DomainError<WindowServerReason>(CGError.notImplemented, subject: "SLSNewWindow and SLSReleaseWindow")
+            }
         let context: CAContext =
             switch Self.capabilities.contains(.layerContext) ? CAContext(cgsConnection: UInt32(bitPattern: connection), options: nil) : nil {
             case let context?: context
@@ -61,24 +67,27 @@ package enum OverlayCapability: CaseIterable, Sendable {
         let region = try SkyLightRegistry.region(frame)
         var created = kCGNullWindowID
         let window =
-            switch (unsafe SLSNewWindow?(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &created) ?? .notImplemented, created) {
+            switch (unsafe create(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &created), created) {
             case (.success, kCGNullWindowID): throw DomainError<WindowServerReason>(CGError.failure, subject: "SLSNewWindow")
             case (.success, let created): created
-            case (let status, _): throw DomainError<WindowServerReason>(status, subject: "SLSNewWindow")
+            case (let status, let created):
+                created == kCGNullWindowID ? () : release(connection, created)
+                throw DomainError<WindowServerReason>(status, subject: "SLSNewWindow")
             }
-        defer { _ = pending ? SLSReleaseWindow?(connection, window) : nil }
+        defer { pending ? release(connection, window) : () }
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
         try DomainError<WindowServerReason>.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented, subject: "SLSSetWindowLayerContext")
         _ = SkyLightRegistry.ignoreCapture(ignoreForScreenCapture, of: window, on: connection)
         (self.windowID, self.connectionID, self.frame, self.layer, self.context) = (window, connection, frame, layer, context)
+        releaseWindow = release
         pending = false
     }
 
     isolated deinit {
         context.layer = nil
         context.invalidate()
-        _ = SLSReleaseWindow?(connectionID, windowID)
+        releaseWindow(connectionID, windowID)
     }
 
     // --- [OPERATIONS]
@@ -119,6 +128,8 @@ extension CALayer {
 }
 
 extension NSGlassEffectView {
+    package var overlayVariant: Int? { OverlaySurface.capabilities.contains(.glassVariant) ? _variant : nil }
+
     @discardableResult package func applyVariant(_ variant: Int) -> Bool {
         let (varied, clamped) = (OverlaySurface.capabilities.contains(.glassVariant) ? self : nil, min(max(variant, 0), 21))
         varied?._variant = clamped

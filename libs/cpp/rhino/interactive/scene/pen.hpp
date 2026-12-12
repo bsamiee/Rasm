@@ -16,6 +16,8 @@ struct Pen_key {
     float thickness;
     float halo_thickness;
 
+    auto dashed() const noexcept -> bool { return pattern[0] > 0.0F && pattern[1] > 0.0F; }
+
     auto operator==(const Pen_key& other) const noexcept -> bool {
         return color == other.color && halo == other.halo && std::bit_cast<std::array<std::uint32_t, 2>>(pattern) == std::bit_cast<std::array<std::uint32_t, 2>>(other.pattern)
                && std::bit_cast<std::uint32_t>(thickness) == std::bit_cast<std::uint32_t>(other.thickness)
@@ -28,7 +30,7 @@ struct Release_pen {
 };
 
 struct Pen {
-    Pen_key key;
+    Pen_key key{};
     std::unique_ptr<CRhinoDisplayPen, Release_pen> native;
 };
 

@@ -1,35 +1,31 @@
 # [OPTIMIZATION]
 
-Covers defects that show in an optimized build alone, and reading values where the optimizer moved or dropped them.
-
 ## [01]-[CLASSIFICATION]
 
-Rebuild at `-O2` with one diagnostic flag change at a time. Changed results narrow the search but do not prove a cause:
+Keep the failing optimization level, defines, link flags, and input. Change one diagnostic flag at a time, then check the suspect cause with the original flags.
 
 | [INDEX] | [TEST]                                                         | [SUSPECT]                        | [CHECK]                |
 | :-----: | :------------------------------------------------------------- | :------------------------------- | :--------------------- |
-|  [01]   | `-fno-strict-aliasing` restores `-O0` output                   | Access through an unrelated type | `-fsanitize=type`      |
-|  [02]   | `-fwrapv` restores `-O0` output                                | Signed overflow                  | `-fsanitize=undefined` |
+|  [01]   | `-fno-strict-aliasing` changes the result                      | Access through an unrelated type | `-fsanitize=type`      |
+|  [02]   | `-fwrapv` changes the result                                   | Signed overflow                  | `-fsanitize=undefined` |
 |  [03]   | `-ftrivial-auto-var-init=zero` and `=pattern` differ in output | Uninitialized local              | `clang++ --analyze`    |
-|  [04]   | No test changes output                                         | Unresolved                       | Pass bisection below   |
 
 - For floating results that `-ffp-contract=off` changes, compare rounding and fused multiply-add behavior against the numerical contract
 
-Pass bisection restricts optional compiler transformations to find where behavior changes:
-1. `-mllvm -opt-bisect-limit=-1` on the unit's compile prints `BISECT: running pass (<n>) <pass> on <target>` for bisectable passes
-2. Rebuild with `-mllvm -opt-bisect-limit=<n>`, halving the range of `<n>` by whether the failure shows
-3. Compare the adjacent passing and failing limits to name the pass and affected function or module, `c++filt` demangles a function name
-4. Check source and generated code to distinguish source defects from compiler defects
+Bisect optimization passes after narrowing the failure to one translation unit or a link-time optimization step:
+1. Compile with `-mllvm -opt-bisect-limit=-1` to list numbered passes. For LTO with lld or ld64, pass `-Wl,-mllvm,-opt-bisect-limit=-1` at link time
+2. Try a limit of `0` to confirm opposite behavior, then bisect for adjacent passing and failing limits
+3. Compare IR or assembly at those limits and check whether the transformation depends on a source invariant the program violates
 
 ## [02]-[VALUES]
 
 Optimized frames read `[opt]`, inlined ones `[inlined]`. A local without a location can be outside its live range or removed by optimization. Flags that improve debug information:
 
-| [INDEX] | [FLAGS]                             | [EFFECT]                              |
-| :-----: | :---------------------------------- | :------------------------------------ |
-|  [01]   | `-Og -g`                            | Debug-oriented optimization           |
-|  [02]   | `-O2 -g -fextend-variable-liveness` | Extends live ranges of user variables |
+| [INDEX] | [FLAGS]                         | [EFFECT]                              |
+| :-----: | :------------------------------ | :------------------------------------ |
+|  [01]   | `-Og -g`                        | Debug-oriented optimization           |
+|  [02]   | `-g -fextend-variable-liveness` | Extends live ranges of user variables |
 
-- Stop at lines where the required local is live
-- Function breakpoints bind each inlined copy, and `up` reads the caller's values
-- Registers of unused parameters of a `static` function hold no argument, as the optimizer drops them from its calls
+- Inspect location ranges with `image lookup -v --show-variable-ranges -a $pc` and move the stop to an address that holds the local
+- When a function breakpoint binds inline instances, select the call site whose input reproduces the failure
+- Inspect the call instructions before reading argument registers of an internal function with an optimized calling convention

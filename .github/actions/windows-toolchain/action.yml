@@ -30,11 +30,11 @@ runs:
           if: ${{ inputs.env == 'ci-rust' }}
           shell: pwsh
           run: cargo clippy --version
-        - name: Install Rust workspace tools
+        - name: Install the Rust test runner
           if: ${{ inputs.env == 'ci-rust' }}
           uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
           with:
-              tool: cargo-deny@0.22.3,cargo-nextest@0.9.152,cargo-shear@1.14.1
+              tool: cargo-nextest@0.9.152
               fallback: none
         - name: Set up .NET SDKs
           if: ${{ inputs.env == 'ci-dotnet' }}

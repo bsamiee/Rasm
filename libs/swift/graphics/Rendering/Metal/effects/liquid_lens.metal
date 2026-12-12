@@ -9,16 +9,16 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void liquid_lens_effect(metal::texture2d<half, metal::access::write> output [[texture(0)]],
-                                   metal::texture2d<half, metal::access::sample> backdrop [[texture(1)]],
-                                   constant rasm_liquid_lens_uniforms& uniforms [[buffer(0)]],
-                                   const uint2 gid [[thread_position_in_grid]]) {
+    metal::texture2d<half, metal::access::sample> backdrop [[texture(1)]],
+    constant shader_liquid_lens_uniforms& uniforms [[buffer(0)]],
+    const uint2 gid [[thread_position_in_grid]]) {
     const float2 position = float2(gid) + 0.5F;
     const bool placed = metal::all(uniforms.extent > 0.0F);
     const float2 half_size = placed ? uniforms.extent : 0.5F * uniforms.bounds.zw;
     const float2 center = placed ? uniforms.center : uniforms.bounds.xy + half_size;
     const float2 local = position - center;
     const auto field = [&](const float2 at)
-                           __attribute__((always_inline)) { return sdf_shape_distance(at, half_size, float4(uniforms.corner_radius), (uniforms.flags & rasm_clear_glass_flags_continuous) != 0U); };
+                           __attribute__((always_inline)) { return sdf_shape_distance(at, half_size, float4(uniforms.corner_radius), (uniforms.flags & shader_clear_glass_flags_continuous) != 0U); };
     const float distance = field(local);
     const float coverage = sdf_aa_fill(distance, 1.0F);
     const half4 base = backdrop.read(gid);

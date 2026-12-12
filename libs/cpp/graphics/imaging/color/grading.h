@@ -1,10 +1,10 @@
 #pragma once
 
-#include "graphics/imaging/color/transfers.h"
-#include "graphics/shading/primitives.h"
+#include "../../shading/primitives.h"
+#include "transfers.h"
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/tone.h"
-#include "graphics/shading/sampling.h"
+#include "../../shading/sampling.h"
+#include "tone.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

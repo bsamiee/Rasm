@@ -125,16 +125,16 @@ public struct EdgeSnapState: Hashable, Sendable {
                 }
             return policy.edges.contains(edge) && depth(edge) <= max(policy.snapThreshold, usable.facing(edge).width * fraction, menuBar)
         }
-        let seam = max(policy.snapThreshold, usable.width * policy.seamStripFraction)
-        let crossing = otherDisplays.contains { other in
+        let crossing = otherDisplays.lazy.filter { other in other.id != display.id && other.isUsable }.contains { other in
             DisplayDirection.allCases.contains { edge in
                 let (origin, neighbor, point) = (bounds.facing(edge), other.bounds.facing(edge), cursor.applying(edge.outward))
                 let speed = CGPoint(x: velocity.dx, y: velocity.dy).applying(edge.outward).x
+                let seam = max(policy.snapThreshold, usable.facing(edge).width * policy.seamStripFraction)
                 return depth(edge) <= seam && abs(neighbor.minX - origin.maxX) <= seam && speed >= policy.seamCrossingVelocityThreshold && max(origin.minY, neighbor.minY) <= point.y
                     && point.y <= min(origin.maxY, neighbor.maxY)
             }
         }
-        let eligible = bounds.isFiniteNonEmpty && usable.isFiniteNonEmpty && DisplayDirection.allCases.allSatisfy { edge in depth(edge) >= 0 } && !crossing
+        let eligible = display.isUsable && usable.isFiniteNonEmpty && DisplayDirection.allCases.allSatisfy { edge in depth(edge) >= 0 } && !crossing
         let corner = { (edge: DisplayDirection) -> (region: CGRect, edge: DisplayDirection)? in
             switch normalized.applying(edge.outward).y {
             case let position where position < policy.cornerFraction: (edge.snapRegions.low, edge)

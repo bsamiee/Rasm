@@ -65,7 +65,7 @@ private final class TestSpaceState: Sendable {
     struct State: Sendable {
         var createStatus = CGError.success
         var moveStatus = CGError.success
-        var createdSpaces: [UInt64] = []
+        var createdSpaces: [ParkedWindowEntry.Space] = []
         var destroyedSpaces: [UInt64] = []
         var movedCalls: [(windowID: CGWindowID, spaceID: UInt64)] = []
         var frames: [CGWindowID: CGRect] = [:]
@@ -81,23 +81,34 @@ private final class TestSpaceState: Sendable {
             session: { 1 },
             window: { [self] windowID in
                 state.withLock { current in current.frames[windowID].map { frame in .init(identity: .init(session: 1, pid: 23, processStart: 456, connection: 42), frame: frame) } }
-            }, membership: { [self] windowID in state.withLock { $0.memberships[windowID] } },
+            }, membership: { [self] windowID, _ in state.withLock { $0.memberships[windowID] } },
+            spaceExists: { [self] spaceID, _ in
+                state.withLock { $0.memberships.values.contains { $0.contains(spaceID) } || ($0.createdSpaces.contains { $0.id == spaceID } && !$0.destroyedSpaces.contains(spaceID)) } || spaceID == 5
+            }, owns: { [self] space in state.withLock { $0.createdSpaces.contains(space) && !$0.destroyedSpaces.contains(space.id) } },
             create: { [self] _ throws(DomainError<WindowServerReason>) in
-                let id = try state.withLock { current throws(DomainError<WindowServerReason>) in
+                try state.withLock { current throws(DomainError<WindowServerReason>) in
                     try DomainError<WindowServerReason>.check(current.createStatus, subject: "SLSSpaceCreate")
-                    let id = UInt64(900 + current.createdSpaces.count)
-                    current.createdSpaces.append(id)
-                    return id
+                    let space = ParkedWindowEntry.Space(id: UInt64(900 + current.createdSpaces.count), token: UUID(), bridged: false)
+                    current.createdSpaces.append(space)
+                    return space
                 }
-                return .init(id: id, destroy: { [self] in state.withLock { $0.destroyedSpaces.append(id) } })
             },
-            move: { [self] windowID, spaceID throws(DomainError<WindowServerReason>) in
+            destroy: { [self] space throws(DomainError<WindowServerReason>) in
+                try state.withLock { current throws(DomainError<WindowServerReason>) in
+                    switch (current.destroyedSpaces.contains(space.id), current.createdSpaces.contains(space), current.memberships.values.contains { $0.contains(space.id) }) {
+                    case (true, _, _): ()
+                    case (false, true, false): current.destroyedSpaces.append(space.id)
+                    default: throw .init(subject: "destroy parking Space", reason: .refused)
+                    }
+                }
+            },
+            move: { [self] windowID, spaceID, _ throws(DomainError<WindowServerReason>) in
                 try state.withLock { current throws(DomainError<WindowServerReason>) in
                     try DomainError<WindowServerReason>.check(current.moveStatus, subject: "SLSSpaceAddWindowsAndRemoveFromSpaces")
                     current.movedCalls.append((windowID, spaceID))
                     current.memberships[windowID] = [spaceID]
                 }
-            }, remove: { [self] windowID, spaceID in state.withLock { $0.memberships[windowID]?.removeAll { $0 == spaceID } } },
+            }, remove: { [self] windowID, spaceID, _ in state.withLock { $0.memberships[windowID]?.removeAll { $0 == spaceID } } },
             frame: { [self] windowID, _ in state.withLock { $0.frames[windowID] } },
             write: { [self] windowID, _, frame in
                 state.withLock { $0.frames[windowID] = frame }
@@ -237,9 +248,10 @@ private final class TestSpaceState: Sendable {
         spaceDouble.state.withLock { $0.createStatus = .success }
         _ = try registry.park(windowID: 77, displayBounds: display)
         let relaunched = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
-        #expect(throws: DomainError<WindowServerReason>.self) { try relaunched.recoverPendingJournal() }
+        let restoredAfterRelaunch = try relaunched.recoverPendingJournal()
+        expectNoDifference(restoredAfterRelaunch.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.memberships)[77], [5])
-        expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
+        expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900, 901])
 
         let displayUUID = UUID()
         let other = UUID()

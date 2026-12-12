@@ -1,14 +1,15 @@
 #pragma once
 
-#include <CoreGraphics/CGError.h>
-#include <CoreGraphics/CGGeometry.h>
-#include <stdint.h>
-
-#include "weak_symbol.h"
+#include <CoreFoundation/CFCGTypes.h>
 
 #ifdef __OBJC__
 #import <AppKit/NSGlassEffectView.h>
+#include <CoreGraphics/CGError.h>
+#include <CoreGraphics/CGWindow.h>
+#include <MacTypes.h>
 #import <QuartzCore/CALayer.h>
+
+#include "weak_symbol.h"
 #endif
 
 #ifdef __cplusplus
@@ -19,7 +20,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct CACornerRadii {
+struct __attribute__((swift_name("CACornerRadii"))) ca_corner_radii {
     CGSize top_left;
     CGSize top_right;
     CGSize bottom_right;
@@ -29,7 +30,7 @@ struct CACornerRadii {
 #ifdef __OBJC__
 
 @interface CALayer (PrivateSPI)
-@property struct CACornerRadii cornerRadii;
+@property struct ca_corner_radii cornerRadii;
 @property (nullable) CGColorRef rimColor;
 @property double rimWidth;
 @property float rimOpacity;
@@ -37,12 +38,12 @@ struct CACornerRadii {
 @end
 
 @interface NSGlassEffectView (PrivateSPI)
-@property (setter=set_variant:) NSInteger _variant;
+@property (getter=_variant, setter=set_variant:) NSInteger spi_glassVariant __attribute__((swift_name("_variant")));
 @end
 
 __attribute__((objc_runtime_visible))
 @interface CAContext : NSObject
-+ (nullable instancetype)contextWithCGSConnection:(uint32_t)connection options:(nullable NSDictionary*)options;
++ (nullable instancetype)contextWithCGSConnection:(UInt32)connection options:(nullable NSDictionary*)options;
 @property (nullable, strong) CALayer* layer;
 @property (nullable) CGColorSpaceRef colorSpace;
 - (void)invalidate;
@@ -50,7 +51,7 @@ __attribute__((objc_runtime_visible))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-SPI_WEAK_FUNCTION(CGError, SLSSetWindowLayerContext, int32_t connection, uint32_t window, CAContext* context);
+SPI_WEAK_FUNCTION(CGError, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 
 #endif
 

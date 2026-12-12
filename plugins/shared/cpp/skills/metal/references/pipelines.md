@@ -1,7 +1,5 @@
 # [PIPELINES]
 
-Covers pipeline states from function constants to archives.
-
 ## [01]-[FUNCTION_CONSTANTS]
 
 Kernels declare `constant <type> <name> [[function_constant(<index>)]]` at program scope, and specialization errors appear at pipeline build time:
@@ -14,12 +12,13 @@ Kernels declare `constant <type> <name> [[function_constant(<index>)]]` at progr
 |  [04]   | Function of a namespace looked up by its short name | Nil function, as its name is `<scope>::<name>` |
 
 - `functionConstantsDictionary` on an unspecialized `MTLFunction` lists each `index`, `type`, and `required` flag for validation before specialization
-- Specialization enables dead-code elimination. Use `?:` when an unselected expression reads an absent resource or has a side effect
+- Use function constants for finite algorithm variants and ordinary arguments for frequently changing values
+- For optional resources, condition the binding with `[[function_constant(flag)]]` and the access with scalar `?:`
 - `is_function_constant_defined(<name>)` tests optional constants inside functions, avoiding `-Wglobal-constructors` warnings at program scope
 
 ## [02]-[COMPILATION_AND_SPECIALIZATION]
 
-`MTL4Compiler` builds pipeline states from descriptors, reading `lookupArchives` first and compiling what they lack:
+`MTL4Compiler` can accelerate pipeline builds using compatible archives in `lookupArchives`. Compile off the frame path and keep a pipeline variant for each distinct descriptor and constant set.
 
 ```objcpp
 auto build_compute_async(id<MTL4Compiler> compiler,
@@ -37,13 +36,13 @@ auto build_compute_async(id<MTL4Compiler> compiler,
     MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
     descriptor.label = name;
     descriptor.computeFunctionDescriptor = specialized;
-    descriptor.options = [MTL4PipelineOptions new];
-    descriptor.options.shaderReflection = MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo;
     MTL4CompilerTaskOptions* const task_options = [MTL4CompilerTaskOptions new];
     task_options.lookupArchives = archives;
     return [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:task_options completionHandler:on_complete];
 }
 ```
+
+Build the base from an `MTL4RenderPipelineDescriptor` with `MTLPixelFormatUnspecialized` and `MTL4BlendStateUnspecialized` on the attachment. Specialize variants from that base.
 
 ```objcpp
 auto specialize_blend_state(id<MTL4Compiler> compiler,
@@ -58,41 +57,39 @@ auto specialize_blend_state(id<MTL4Compiler> compiler,
 }
 ```
 
-- Base render pipelines compile once with `MTL4BlendStateUnspecialized` and formats left unspecialized, and variants specialize on demand
-- Specialization changes properties the base pipeline left unspecialized alone
-- `MTL4PipelineStageDynamicLinkingDescriptor` and `MTL4RenderPipelineDynamicLinkingDescriptor` link `[[visible]]` functions
+- Specialization updates only fields the base left unspecialized. Any such fields omitted from the specialization take their defaults
+- Use `MTL4PipelineStageDynamicLinkingDescriptor` for compute and `MTL4RenderPipelineDynamicLinkingDescriptor` for render to link callable functions
 - Functions without constants pass `MTL4LibraryFunctionDescriptor` as `computeFunctionDescriptor`
 - Match archive lookups to the same function and pipeline descriptors, including specialized constant values
 
 ## [03]-[ARCHIVES]
 
-Archives come from a recording run and rebuild offline in CI without a GPU:
-1. Attach an `MTL4PipelineDataSetSerializer` to `MTL4CompilerDescriptor` using `CaptureDescriptors` for scripts or `CaptureBinaries` for GPU binaries
-2. Build each pipeline state through that compiler
-3. Call `serializeAsArchiveAndFlushToURL:error:` for the active GPU or `serializeAsPipelinesScriptWithError:` for build scripts
-4. Relocate libraries rooted at `$old_root`: `jq --arg root "$old_root/" '.libraries[].path |= ltrimstr($root)' input.mtl4-json > moved.mtl4-json`
-5. Compile: `xcrun metal-tt -gpu-family metal4 -macos-version-min=27.0 -L <dir> moved.mtl4-json -o <archive>.metallib`
-6. Load via `newArchiveWithURL:error:` using an absolute file URL
+Configure `MTL4PipelineDataSetSerializer` with `MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors` for scripts or `MTL4PipelineDataSetSerializerConfigurationCaptureBinaries` for GPU binaries. Combine both flags for both outputs.
 
-- Capture flags can be combined; check the serialization result and its error for either output
-- `metal-tt` resolves relative library paths from its working directory or `-L` directories and ignores libraries passed as positional arguments
+1. Attach the serializer to the `MTL4CompilerDescriptor`
+2. Build each pipeline state through that compiler
+3. Call `serializeAsArchiveAndFlushToURL:error:` for the active GPU or write `serializeAsPipelinesScriptWithError:` output to a `.mtl4-json` file
+4. Rewrite recorded library paths for the build machine and compile the script
+5. Load the archive with `newArchiveWithURL:error:`. For direct lookup through `MTL4Archive`, handle a miss by compiling the descriptor
+
+```bash
+xcrun metal-tt -gpu-family metal4 "-macos-version-min=$deployment_target" -L "$library_dir" "$pipeline_script" -o "$archive"
+```
+
+`metal-tt` resolves relative library paths against its working directory and directories supplied with `-L`.
 
 ## [04]-[REFLECTION]
 
-Shader reflection verifies host struct layouts across Swift, C#, and `metal-cpp` binaries:
-- Request `MTL4ShaderReflectionBindingInfo` and `MTL4ShaderReflectionBufferTypeInfo` for binding and layout information
+Use shader reflection to check the bindings and ABI of the specialized pipeline.
+
+- Set `MTL4PipelineOptions.shaderReflection` to `MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo` for layout inspection
 - Compare a bound struct's size and alignment with `bufferDataSize` and `bufferAlignment`, and offsets with `bufferStructType.members`
 - `packed_float3` and `float3` both reflect as `MTLDataTypeFloat3`; compare layout offsets and alignment, not the reflected element type alone
 
 ## [05]-[FORWARD_PROGRESS]
 
-macOS 27 adds attributes and pipeline properties for spinning or persistent kernels:
-- `[[persistent]]` marks long-lived kernels, and `[[forward_progress_usage(<mode>)]]` selects `automatic`, `weak`, or `simdgroup_parallel`
-- `#pragma METAL contention_relief` accepts `default`, `automatic`, or `none` without parentheses, matching descriptor `contentionRelief`
-- `forwardProgressUsage` reports the descriptor's mode when non-`Automatic`, falling back to the kernel attribute
+For blocking kernels, `[[forward_progress_usage(<mode>)]]` accepts `automatic`, `weak`, or `simdgroup_parallel`. An explicit descriptor mode takes precedence over an explicit kernel mode. Read the resolved pipeline state's `forwardProgressUsage` and handle creation failure for unsupported device and stage combinations.
 
-Observed on an Apple9 GPU (M4 Max), not guaranteed by the API:
-- `critical_section` pipelines fail with `SIMDGroupParallelForwardProgress feature is used in an unsupported shader stage and/or device`
-- `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` returns `0` on unsupported devices; launch persistent grids only when nonzero
-- Pipeline states default to Weak forward progress unless an attribute or descriptor specifies SIMD-group parallel
-- `contentionRelief` `none` and `automatic` execute contended atomics and spin locks in identical wall time
+Mark long-lived kernels with `[[persistent]]` or request `optimizeForPersistentKernel` on the descriptor. Avoid the `Weak` mode for persistent scheduling. Query `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` for the chosen group size and dispatch only with a nonzero recommendation.
+
+`#pragma METAL contention_relief` accepts `default`, `automatic`, or `none`. The descriptor's `contentionRelief` applies to functions using `default`. Separately compiled functions retain their configuration.

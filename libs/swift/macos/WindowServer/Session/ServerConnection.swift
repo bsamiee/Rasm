@@ -164,11 +164,7 @@ package struct ProcessSerial: Hashable, Sendable {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
         var connection: Int32 = 0
         let status = unsafe call { psn in unsafe SLSGetConnectionIDForPSN?(resolved, psn, &connection) }
-        return try Self.present(status, connection, subject: "connection of serial \(number)").flatMap { owner throws(DomainError<WindowServerReason>) in
-            var (process, version): (pid_t, UInt32) = (0, 0)
-            let read = unsafe SLSConnectionGetPIDAndVersion?(owner, &process, &version) ?? .notImplemented
-            return try Self.present(read, (process: process, version: version), subject: "owner of connection \(owner)")
-        }
+        return try Self.present(status, connection, subject: "connection of serial \(number)").flatMap(SkyLightRegistry.connectionIdentity(of:))
     }
 
     package func pendingEventAge(connectionID: Int32? = nil) throws(DomainError<WindowServerReason>) -> Duration? {
@@ -219,7 +215,14 @@ package struct ProcessSerial: Hashable, Sendable {
         try DomainError<WindowServerReason>.check(postEventRecord(record.event), subject: "window focus \(number)")
     }
 
-    package func postEventRecord(_ event: CGEvent) -> CGError { withExtendedLifetime(event) { unsafe (SLEventRecordPointer?(event)).map { record in unsafe post(record) } ?? .notImplemented } }
+    package func postEventRecord(_ event: CGEvent) -> CGError {
+        withExtendedLifetime(event) {
+            switch unsafe SLEventRecordPointer {
+            case nil: .notImplemented
+            case let record?: unsafe record(event).map { pointer in unsafe post(pointer) } ?? .illegalArgument
+            }
+        }
+    }
 
     private func post(_ record: UnsafeRawPointer) -> CGError { unsafe call { psn in unsafe SLPSPostEventRecordTo?(psn, record) } }
 
@@ -253,6 +256,7 @@ package struct ServerTransport: Sendable {
     package var mainConnectionID: @Sendable () throws(DomainError<WindowServerReason>) -> Int32 = { 1 }
     package var openConnection: @Sendable () throws(DomainError<WindowServerReason>) -> Int32 = { 1 }
     package var releaseConnection: @Sendable (Int32) -> Void = { _ in }
+    package var connectionIdentity: @Sendable (Int32) throws(DomainError<WindowServerReason>) -> (process: pid_t, version: UInt32)? = { _ in nil }
     package var applyTransaction: @Sendable ([WindowTransactionOperation], Int32, Bool) throws(DomainError<WindowServerReason>) -> Void = { _, _, _ in }
     package var requestWindowNotifications: @Sendable ([CGWindowID], Int32) throws(DomainError<WindowServerReason>) -> Void = { _, _ in }
     package var subscribeNotifications:
@@ -285,6 +289,15 @@ enum SkyLightRegistry {
 
     static func ignoreCapture(_ ignored: Bool, of window: CGWindowID, on connection: Int32) -> CGError {
         SLSSetWindowProperty?(connection, window, "IgnoreForScreencaptureWindowSelection" as CFString, ignored ? kCFBooleanTrue : kCFBooleanFalse) ?? .notImplemented
+    }
+
+    static func connectionIdentity(of connection: Int32) throws(DomainError<WindowServerReason>) -> (process: pid_t, version: UInt32)? {
+        var (process, version): (pid_t, UInt32) = (0, 0)
+        return switch unsafe SLSConnectionGetPIDAndVersion?(connection, &process, &version) ?? .notImplemented {
+        case .success: (process, version)
+        case .invalidContext: nil
+        case let status: throw DomainError<WindowServerReason>(status, subject: "owner of connection \(connection)")
+        }
     }
 
     // --- [TRANSACTIONS]
@@ -387,7 +400,7 @@ extension ServerTransport {
             case (.success, _): created
             case (let failed, _): throw DomainError<WindowServerReason>(failed, subject: "SLSNewConnection")
             }
-        }, releaseConnection: { connection in _ = SLSReleaseConnection?(connection) },
+        }, releaseConnection: { connection in _ = SLSReleaseConnection?(connection) }, connectionIdentity: SkyLightRegistry.connectionIdentity(of:),
         applyTransaction: { operations, connection, synchronous throws(DomainError<WindowServerReason>) in try SkyLightRegistry.commit(operations, on: connection, synchronous: synchronous) },
         requestWindowNotifications: { windows, connection throws(DomainError<WindowServerReason>) in
             try DomainError<WindowServerReason>.check(
@@ -416,6 +429,20 @@ private struct OwnedConnection: ~Copyable {
     let release: @Sendable (Int32) -> Void
 
     deinit { release(id) }
+}
+
+private final class ServerTransaction {
+    static let key = "Rasm.WindowServer.Transaction"
+
+    var operations: [WindowTransactionOperation] = []
+    var synchronous: Bool
+
+    init(synchronous: Bool) { self.synchronous = synchronous }
+
+    func stage(_ operations: [WindowTransactionOperation], synchronous: Bool) {
+        self.operations.append(contentsOf: operations)
+        self.synchronous = self.synchronous || synchronous
+    }
 }
 
 package final class ServerConnection: Sendable {
@@ -468,10 +495,37 @@ package final class ServerConnection: Sendable {
         try queryConnection.withLock { connection throws(Failure) in try body(connection.id) }
     }
 
+    package func connectionIdentity(of connectionID: Int32? = nil) throws(DomainError<WindowServerReason>) -> (process: pid_t, version: UInt32)? {
+        try transport.connectionIdentity(connectionID ?? sharedConnectionID)
+    }
+
     // --- [TRANSACTIONS]
 
+    package func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(DomainError<WindowServerReason>) -> Value) throws(DomainError<WindowServerReason>) -> Value {
+        let thread = Thread.current.threadDictionary
+        let held = thread[ServerTransaction.key] as? [ObjectIdentifier: ServerTransaction] ?? [:]
+        let id = ObjectIdentifier(self)
+        let scope = ServerTransaction(synchronous: synchronous)
+        let result = try { () throws(DomainError<WindowServerReason>) in
+            thread[ServerTransaction.key] = held.merging([id: scope]) { _, current in current }
+            defer { thread[ServerTransaction.key] = held.isEmpty ? nil : held }
+            return try body()
+        }()
+        switch (held[id], scope.operations.isEmpty) {
+        case let (parent?, _): parent.stage(scope.operations, synchronous: scope.synchronous)
+        case (nil, false): try transport.applyTransaction(scope.operations, sharedConnectionID, scope.synchronous)
+        case (nil, true): ()
+        }
+        return result
+    }
+
     package func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
-        try transport.applyTransaction(operations, sharedConnectionID, synchronous)
+        let scopes = Thread.current.threadDictionary[ServerTransaction.key] as? [ObjectIdentifier: ServerTransaction]
+        switch (operations.isEmpty, scopes?[ObjectIdentifier(self)]) {
+        case (true, _): ()
+        case (false, let scope?): scope.stage(operations, synchronous: synchronous)
+        case (false, nil): try transport.applyTransaction(operations, sharedConnectionID, synchronous)
+        }
     }
 
     package func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(DomainError<WindowServerReason>) {
@@ -479,6 +533,8 @@ package final class ServerConnection: Sendable {
     }
 
     // --- [NOTIFICATIONS]
+
+    package var observedWindowIDs: Set<CGWindowID> { state.withLock(\.observed) }
 
     package func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
 

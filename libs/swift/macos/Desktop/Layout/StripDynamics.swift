@@ -75,7 +75,7 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
         return (curve.displacement(velocity, at: time), curve.velocity(velocity, at: time))
     }
 
-    public func coastDuration(velocity: Double) -> Double { deceleration.duration(initialVelocity: velocity, stopThreshold: deceleration.decayConstant * settlingThreshold) }
+    public func coastDuration(velocity: Double, stopThreshold: Double = 0.5) -> Double { deceleration.duration(initialVelocity: velocity, stopThreshold: stopThreshold) }
 
     // --- [OVERSCROLL]
 

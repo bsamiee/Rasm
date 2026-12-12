@@ -141,30 +141,9 @@ public enum EffectLibrary: Sendable {
         label: String, uniforms: some BitwiseCopyable, steps: [(kernel: String, source: (any MTLTexture)?, destination: any MTLTexture)], into graph: inout PassGraph,
         constants: FunctionConstants = [:]
     ) throws(DomainError<MetalPipelineReason>) {
-        let arguments = try graph.scratch.allocate(uniforms)
-        let dispatches = try steps.map { step throws(DomainError<MetalPipelineReason>) in
-            (
-                pipeline: try computePipeline(step.kernel, device: step.destination.device, constants: constants),
-                table: try graph.argumentTable(buffers: [.buffer(arguments.buffer, offset: arguments.offset)], textures: [step.destination] + [step.source].compactMap(\.self)),
-                threads: MTLSize(width: step.destination.width, height: step.destination.height, depth: 1)
-            )
-        }
-        let usages =
-            steps.map { step in PassResourceUsage(resource: step.destination, access: .write(stages: .dispatch)) }
-            + steps.compactMap(\.source).map { source in PassResourceUsage(resource: source, access: .read(stages: .dispatch)) }
-        try graph.computePass(label: label, usages: usages) { scope in
-            dispatches.enumerated().forEach { index, dispatch in
-                let (pipeline, table, threads) = dispatch
-                switch index {
-                case 0: break
-                default: scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-                }
-                let width = pipeline.threadExecutionWidth
-                scope.setComputePipelineState(pipeline)
-                scope.setArgumentTable(table)
-                scope.dispatchThreads(threads, threadsPerThreadgroup: MTLSize(width: width, height: pipeline.maxTotalThreadsPerThreadgroup / width, depth: 1))
-            }
-        }
+        let buffer = try BufferBinding.address(graph.scratch.allocate(uniforms).gpuAddress)
+        let dispatches = steps.map { step in ProceduralDispatch(step.kernel, output: step.destination, inputs: [step.source].compactMap(\.self), buffers: [buffer]) }
+        try ProceduralDispatch.encode(dispatches, into: &graph, label: label, constants: constants)
     }
 }
 

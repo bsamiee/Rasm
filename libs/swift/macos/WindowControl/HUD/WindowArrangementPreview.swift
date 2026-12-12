@@ -35,34 +35,55 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
     }
 }
 
-private struct NormalizedFrameLayoutKey: LayoutValueKey { static let defaultValue: CGRect = .zero }
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct WindowArrangementCanvasLayout: Layout {
-    private static let defaultCanvasSize = CGSize(width: 280, height: 175)
-    private static let minimumTileDimension: CGFloat = 12
+struct HUDTileFrame: LayoutValueKey { static let defaultValue = CGRect(x: 0, y: 0, width: 1, height: 1) }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
-        CGSize(width: proposal.width ?? Self.defaultCanvasSize.width, height: proposal.height ?? Self.defaultCanvasSize.height)
+struct HUDCanvasLayout: Layout {
+    let referenceSize: CGSize
+    let minimumTileEdge: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let size = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let height = proposal.height.flatMap { $0.isFinite ? $0 : nil }
+        let scale =
+            switch (width, height) {
+            case let (width?, height?): min(width / size.width, height / size.height)
+            case let (width?, nil): width / size.width
+            case let (nil, height?): height / size.height
+            case (nil, nil): idealScale(for: subviews, within: CGRect(origin: .zero, size: size))
+            }
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    private func idealScale(for subviews: Subviews, within reference: CGRect) -> CGFloat {
+        let minimum = minimumTileEdge / min(reference.width, reference.height)
+        return min(
+            max(1, minimum),
+            subviews.reduce(minimum) { scale, subview in
+                let ideal = subview.sizeThatFits(.unspecified)
+                let visible = reference.intersection(DisplayFrame.denormalizedRect(subview[HUDTileFrame.self], within: reference))
+                let size = visible.isFiniteNonEmpty ? visible.size : reference.size
+                return max(scale, ideal.width / size.width, ideal.height / size.height)
+            })
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        for subview in subviews {
-            let norm = subview[NormalizedFrameLayoutKey.self]
-            let candidate = DisplayFrame.denormalizedRect(norm, within: bounds)
+        let minimum = CGSize(width: minimumTileEdge, height: minimumTileEdge)
+        subviews.forEach { subview in
+            let candidate = DisplayFrame.denormalizedRect(subview[HUDTileFrame.self], within: bounds)
             let intersection = bounds.intersection(candidate)
-            let visible = intersection.isNull ? CGRect(origin: CGPoint(x: candidate.midX, y: candidate.midY), size: .zero) : intersection
-            let targetRect = DisplayFrame.clampedRect(visible, to: bounds, minSize: CGSize(width: Self.minimumTileDimension, height: Self.minimumTileDimension))
-            subview.place(at: targetRect.origin, anchor: .topLeading, proposal: ProposedViewSize(targetRect.size))
+            let visible = intersection.isNull ? CGRect(x: candidate.midX, y: candidate.midY, width: 0, height: 0) : intersection
+            let target = DisplayFrame.clampedRect(visible, to: bounds, minSize: minimum)
+            subview.place(at: CGPoint(x: target.midX, y: target.midY), anchor: .center, proposal: ProposedViewSize(target.size))
         }
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
-    private static var minimumAspectRatio: CGFloat { 0.5 }
-
     @Environment(\.theme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
 
     public let displayFrame: CGRect
     public let windows: IdentifiedArrayOf<WindowArrangementItem<WindowID>>
@@ -83,21 +104,15 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
         self.emptyTitle = emptyTitle
     }
 
-    private var aspectRatio: CGFloat {
-        let height = displayFrame.height > 0 ? displayFrame.height : 1
-        return max(Self.minimumAspectRatio, displayFrame.width / height)
-    }
-
     public var body: some View {
-        Group {
-            switch windows.isEmpty {
-            case true:
+        HUDCanvasLayout(referenceSize: displayFrame.size, minimumTileEdge: theme.spacing.md) {
+            if windows.isEmpty {
                 Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas])).frame(
-                    maxWidth: .infinity, maxHeight: .infinity)
-            case false:
-                WindowArrangementCanvasLayout { ForEach(windows) { item in windowTile(for: item).layoutValue(key: NormalizedFrameLayoutKey.self, value: item.normalizedRect(within: displayFrame)) } }
+                    maxWidth: .infinity, maxHeight: .infinity
+                ).environment(\.layoutDirection, layoutDirection)
             }
-        }.aspectRatio(aspectRatio, contentMode: .fit).padding(theme.spacing.sm).surface(.panel)
+            ForEach(windows) { item in windowTile(for: item).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: item.normalizedRect(within: displayFrame)) }
+        }.environment(\.layoutDirection, .leftToRight).padding(theme.spacing.sm).surface(.panel)
     }
 
     private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
@@ -115,7 +130,8 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
             onActivate?(item.id)
         } label: {
             let outline = theme.radii.concentricShape(tier: .control)
-            let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(maxWidth: .infinity, maxHeight: .infinity)
+            let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
+                minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             switch item.isMinimized {
             case true:
                 tile.foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.disabledSurface])).background(theme.colors[.disabledSurface], in: outline).hairlineBorder(
@@ -124,6 +140,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
             case false: tile.surface(surfaceTier, in: outline)
             }
         }.buttonStyle(.plain).onHover { hovering in hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID) }.accessibilityLabel(Text(item.title)).accessibilityValue(
-            Text(item.accessibilityDimensionsLabel(within: displayFrame)))
+            Text(item.accessibilityDimensionsLabel(within: displayFrame))
+        ).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

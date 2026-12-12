@@ -138,20 +138,19 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     }
 
     public static func keyViews(inside root: NSView) -> [NSView] {
-        root.subviews.flatMap { view in
-            let descendantTargets = keyViews(inside: view)
-            return isEligibleKeyView(view) ? [view] + descendantTargets : descendantTargets
-        }
+        sequence(state: Array(root.subviews.reversed())) { views -> NSView? in
+            switch views.popLast() {
+            case let view?:
+                views.append(contentsOf: view.subviews.reversed())
+                return view
+            case nil: return nil
+            }
+        }.filter(isEligibleKeyView)
     }
 
     public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty }
 
-    public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool {
-        switch FocusRestoreStack.unwrapResponder(window.firstResponder) {
-        case let focused? where focused !== root && focused.isDescendant(of: root): false
-        default: step(inside: root, in: window, backward: false)
-        }
-    }
+    public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool { !hasFocusedTarget(inside: root, in: window) && step(inside: root, in: window, backward: false) }
 
     @discardableResult public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
         let current = FocusRestoreStack.unwrapResponder(window.firstResponder)
@@ -165,6 +164,10 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
             }
         }.lazy.filter { view in view !== current && view !== root && view.isDescendant(of: root) && isEligibleKeyView(view) }
         return native.contains(where: window.makeFirstResponder) || (nextTarget(in: keyViews(inside: root), current: current, backward: backward).map(window.makeFirstResponder) ?? false)
+    }
+
+    fileprivate static func hasFocusedTarget(inside root: NSView, in window: NSWindow) -> Bool {
+        FocusRestoreStack.unwrapResponder(window.firstResponder).map { view in view !== root && view.isDescendant(of: root) } ?? false
     }
 }
 
@@ -211,19 +214,29 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
     static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
 
     @MainActor final class Host: NSHostingView<HostedContent> {
+        // --- [STATE]
+
+        private struct Activation {
+            enum InitialFocus { case pending, attempting, settled }
+
+            let input: FocusModalityTracker
+            let observation: WindowObservation
+            let restoreID: UUID?
+            var initialFocus: InitialFocus = .pending
+        }
+
         private var requestedActive = false
         private weak var stack: FocusRestoreStack?
-        private var capturedID: UUID?
-        private weak var input: FocusModalityTracker?
-        private var pendingInitialFocus = false
-        private var observation: WindowObservation?
+        private var activation: Activation?
 
         isolated deinit { deactivate() }
 
+        // --- [LIFECYCLE]
+
         override func viewWillMove(toWindow newWindow: NSWindow?) {
-            switch newWindow === (unsafe window) {
-            case true: break
-            case false: deactivate()
+            switch activation {
+            case .some where newWindow !== (unsafe window): deactivate()
+            default: break
             }
             super.viewWillMove(toWindow: newWindow)
         }
@@ -239,19 +252,22 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         }
 
         private func focusWhenReady() {
-            switch (pendingInitialFocus, unsafe window) {
-            case (true, let window?) where window.isKeyWindow && input?.activeTrap(in: window) === self:
-                pendingInitialFocus = false
-                let focused = FocusRestoreStack.unwrapResponder(window.firstResponder)
-                pendingInitialFocus = !(focused.map { view in view !== self && view.isDescendant(of: self) } ?? false) && !FocusTrap.step(inside: self, in: window, backward: false)
+            switch (activation, unsafe window) {
+            case (let current?, let window?) where current.initialFocus == .pending && window.isKeyWindow && current.input.activeTrap(in: window) === self:
+                activation?.initialFocus = .attempting
+                let focused = FocusTrap.hasFocusedTarget(inside: self, in: window) || FocusTrap.step(inside: self, in: window, backward: false)
+                switch activation?.observation {
+                case let observation? where observation === current.observation: activation?.initialFocus = focused ? .settled : .pending
+                default: break
+                }
             default: break
             }
         }
 
         func configure(isActive: Bool, restoreStack: FocusRestoreStack?) {
-            switch stack === restoreStack {
-            case true: break
-            case false: deactivate()
+            switch activation {
+            case .some where stack !== restoreStack: deactivate()
+            default: break
             }
             stack = restoreStack
             requestedActive = isActive
@@ -259,36 +275,35 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         }
 
         private func reconcile() {
-            switch (requestedActive, unsafe window, input) {
-            case (true, let window?, nil):
-                capturedID = stack?.push(view: FocusRestoreStack.unwrapResponder(window.firstResponder), in: window, root: self)
+            let target = requestedActive ? (unsafe window) : nil
+            switch (target, activation) {
+            case (let window?, nil):
+                let restoreID = stack?.push(view: FocusRestoreStack.unwrapResponder(window.firstResponder), in: window, root: self)
                 let tracker = FocusModalityTracker.for(window)
                 tracker.addTrap(self)
-                input = tracker
-                observation = WindowObservation(for: window) { [weak self, weak window] event, _ in
-                    switch event {
-                    case .becameKey: self?.focusWhenReady()
-                    case .willClose:
-                        switch window {
-                        case let closing?: self?.stack?.removeEntries(in: closing)
-                        case nil: break
-                        }
+                let observation = WindowObservation(for: window) { [weak self, weak window] event, _ in
+                    switch (event, window) {
+                    case (.becameKey, _): self?.focusWhenReady()
+                    case (.willClose, let closing?):
+                        self?.stack?.removeEntries(in: closing)
                         self?.deactivate()
                     default: break
                     }
                 }
-                pendingInitialFocus = true
+                activation = Activation(input: tracker, observation: observation, restoreID: restoreID)
                 focusWhenReady()
-            case (false, _, _), (true, nil, _): deactivate()
-            case (true, _, .some): break
+            case (nil, _): deactivate()
+            case (.some, .some): break
             }
         }
 
         func deactivate() {
-            input.take()?.removeTrap(self)
-            observation = nil
-            pendingInitialFocus = false
-            _ = capturedID.take().map { id in stack?.popAndRestore(id: id, requireKeyWindow: false) }
+            let ending = activation.take()
+            ending?.input.removeTrap(self)
+            switch ending?.restoreID {
+            case let id?: stack?.popAndRestore(id: id, requireKeyWindow: false)
+            case nil: break
+            }
         }
     }
 }

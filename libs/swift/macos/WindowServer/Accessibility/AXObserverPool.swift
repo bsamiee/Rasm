@@ -50,43 +50,49 @@ package final class AXObserverSession: Sendable {
     private struct Pooled: Sendable { weak var observer: Shared? }
 
     private final class Shared: Sendable {
-        let delivery: Delivery
-        let queue: DispatchQueue
-
-        private static let callback: AXObserverCallbackWithInfo = { _, element, notification, info, context in
-            unsafe AXObserverSession.handlers[context]?(element, NSAccessibility.Notification(rawValue: notification as String), info as? [NSAccessibility.NotificationUserInfoKey: Any] ?? [:])
-        }
-
+        let registrations: Registrations
         private let source: RunLoopSource
-        private let observer: AXObserver
-        private let detachTimeout: Duration
         private let thread: DedicatedRunLoopThread?
 
-        init(pid: pid_t, runLoop: CFRunLoop?, detachTimeout: Duration) throws(DomainError<WindowServerReason>) {
-            let thread = runLoop == nil ? DedicatedRunLoopThread(name: "Accessibility.observer.\(pid)") : nil
+        private static let callback: AXObserverCallbackWithInfo = { _, element, notification, info, context in
+            unsafe AXObserverSession.handlers[context]?(
+                element, NSAccessibility.Notification(rawValue: notification as String),
+                Dictionary(uniqueKeysWithValues: (info as? [String: Any] ?? [:]).map { key, value in (NSAccessibility.NotificationUserInfoKey(rawValue: key), value) }))
+        }
+
+        init(pid: pid_t, runLoop: CFRunLoop?) throws(DomainError<WindowServerReason>) {
             let created: (AXError, AXObserver?) = written(nil) { observer in unsafe AXObserverCreateWithInfoCallback(pid, Self.callback, &observer) }
-            let (loop, observer): (CFRunLoop, AXObserver) =
-                switch (runLoop ?? thread?.runLoop, created) {
-                case let (loop?, (.success, observer?)): (loop, observer)
-                case (nil, _): throw DomainError<WindowServerReason>(subject: "AXObserverRunLoop(\(pid))", reason: .notOpen)
-                case let (_, (status, _)): throw DomainError<WindowServerReason>(status, subject: "AXObserverCreateWithInfoCallback(\(pid))")
+            let observer =
+                switch created {
+                case (.success, let observer?): observer
+                case (let status, _): throw DomainError<WindowServerReason>(status, subject: "AXObserverCreateWithInfoCallback(\(pid))")
                 }
-            (self.observer, self.detachTimeout, self.thread) = (observer, detachTimeout, thread)
-            queue = DispatchQueue(label: "Accessibility.registration.\(pid)")
-            delivery = Delivery(pid: pid)
+            let (loop, thread): (CFRunLoop, DedicatedRunLoopThread?) =
+                switch runLoop {
+                case let loop?: (loop, nil)
+                case nil:
+                    {
+                        let started = DedicatedRunLoopThread(name: "Accessibility.observer.\(pid)")
+                        return (started.runLoop, started)
+                    }()
+                }
+            self.thread = thread
+            registrations = Registrations(observer: observer, pid: pid)
             source = RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: loop)
         }
 
-        deinit {
-            thread?.stop()
-            let (observer, deadline) = (observer, ContinuousClock.now + detachTimeout)
-            let targets = delivery.state.withLock { current in exchange(&current.targets, with: [:]) }
-            queue.async {
-                targets.prefix { _ in ContinuousClock.now < deadline }.forEach { target, held in
-                    held.context.cancel()
-                    _ = AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
-                }
-            }
+        deinit { thread?.stop() }
+    }
+
+    private final class Registrations: Sendable {
+        let delivery: Delivery
+        private let queue: DispatchQueue
+        private let observer: AXObserver
+
+        init(observer: AXObserver, pid: pid_t) {
+            self.observer = observer
+            queue = DispatchQueue(label: "Accessibility.registration.\(pid)")
+            delivery = Delivery(pid: pid)
         }
 
         func add(_ target: Target, for id: UUID) -> AXError {
@@ -124,30 +130,31 @@ package final class AXObserverSession: Sendable {
             }
         }
 
-        func remove(_ target: Target, for id: UUID) -> AXError { queue.sync { removeSubscriber(id, from: target) } }
+        func remove(_ target: Target, for id: UUID, by deadline: ContinuousClock.Instant) -> AXError { queue.sync { removeSubscriber(id, from: target, by: deadline) } }
 
-        func retire(_ target: Target, for id: UUID) {
+        func retire(_ target: Target, for id: UUID, by deadline: ContinuousClock.Instant) {
             let context = delivery.state.withLock { $0.targets[target]?.context }
             queue.async { [self] in
                 switch delivery.state.withLock({ $0.targets[target]?.context }) {
-                case let held? where held === context: _ = removeSubscriber(id, from: target)
+                case let held? where held === context: _ = removeSubscriber(id, from: target, by: deadline)
                 case .some, nil: break
                 }
             }
         }
 
-        private func removeSubscriber(_ id: UUID, from target: Target) -> AXError {
+        private func removeSubscriber(_ id: UUID, from target: Target, by deadline: ContinuousClock.Instant) -> AXError {
             let ownership = delivery.state.withLock { current in
                 let removed = current.targets[target]?.subscribers.remove(id)
                 return (removed, current.targets[target]?.subscribers.isEmpty)
             }
-            let answer: AXError =
-                switch ownership {
-                case (.some, false?): .success
-                case (.some, true?): AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
-                case (nil, true?): AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
-                case (.some, nil), (nil, false?), (nil, nil): .notificationNotRegistered
-                }
+            let answer: AXError
+            switch ownership {
+            case (.some, false?): answer = .success
+            case (_, true?):
+                let remaining = Float(ContinuousClock.now.duration(to: deadline) / .seconds(1))
+                answer = remaining > 0 ? detach(target, timeout: remaining) : .cannotComplete
+            case (.some, nil), (nil, false?), (nil, nil): answer = .notificationNotRegistered
+            }
             switch answer {
             case .success where ownership.1 == true, .notificationNotRegistered, .invalidUIElement, .invalidUIElementObserver:
                 delivery.state.withLock { current in current.targets[target] = current.targets[target]?.subscribers.isEmpty == true ? nil : current.targets[target] }
@@ -156,17 +163,24 @@ package final class AXObserverSession: Sendable {
             return answer
         }
 
-        func release(_ id: UUID) {
-            let targets = delivery.state.withLock { current in
-                _ = current.subscribers.removeValue(forKey: id)
-                return current.targets.filter { _, held in held.subscribers.contains(id) }.map(\.key)
+        private func detach(_ target: Target, timeout: Float) -> AXError {
+            switch AXUIElementSetMessagingTimeout(target.element, timeout) {
+            case .success: AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
+            case let refused: refused
             }
-            queue.async { [self] in targets.forEach { target in _ = removeSubscriber(id, from: target) } }
+        }
+
+        func release(_ id: UUID, by deadline: ContinuousClock.Instant) {
+            let targets = delivery.state.withLock { current in
+                current.subscribers.removeValue(forKey: id).map { _ in current.targets.filter { _, held in held.subscribers.contains(id) }.map(\.key) } ?? []
+            }
+            queue.async { [self] in targets.forEach { target in _ = removeSubscriber(id, from: target, by: deadline) } }
         }
     }
 
     private static let pool = Mutex<[ProcessInstance: Pooled]>([:])
-    private let shared: Shared
+    private let shared: Mutex<Shared?>
+    private let detachTimeout: Duration
     private let id = UUID()
 
     // --- [INITIALIZATION]
@@ -175,45 +189,57 @@ package final class AXObserverSession: Sendable {
         pid: pid_t, runLoop: CFRunLoop? = nil, detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
         handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(DomainError<WindowServerReason>) {
-        shared =
+        let observer =
             switch runLoop {
-            case let runLoop?: try Shared(pid: pid, runLoop: runLoop, detachTimeout: detachTimeout)
-            case nil:
-                try Self.pool.withLock { observers throws(DomainError<WindowServerReason>) -> Shared in
-                    let process = try DomainError<WindowServerReason>.catching(subject: "pid \(pid)", as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
-                    observers = observers.filter { _, pooled in pooled.observer != nil }
-                    switch observers[process]?.observer {
-                    case let held? where !process.hasExited: return held
-                    case .some, nil:
-                        let started = try Shared(pid: pid, runLoop: nil, detachTimeout: detachTimeout)
-                        switch process.hasExited {
-                        case true: throw .init(subject: "AX observer for \(process)", reason: .noSuchProcess)
-                        case false:
-                            observers[process] = Pooled(observer: started)
-                            return started
-                        }
-                    }
-                }
+            case let runLoop?: try Shared(pid: pid, runLoop: runLoop)
+            case nil: try Self.pooledObserver(pid: pid)
             }
-        shared.delivery.state.withLock { current in current.subscribers[id] = handler }
+        shared = Mutex(observer)
+        self.detachTimeout = detachTimeout
+        observer.registrations.delivery.state.withLock { current in current.subscribers[id] = handler }
     }
 
     deinit { invalidate() }
 
+    private static func pooledObserver(pid: pid_t) throws(DomainError<WindowServerReason>) -> Shared {
+        let process = try DomainError<WindowServerReason>.catching(subject: "pid \(pid)", as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
+        let observer: Shared
+        switch pool.withLock({ observers in observers[process]?.observer }) {
+        case let held?: observer = held
+        case nil:
+            let started = try Shared(pid: pid, runLoop: nil)
+            observer = pool.withLock { observers in
+                observers = observers.filter { _, pooled in pooled.observer != nil }
+                let selected = observers[process]?.observer ?? started
+                observers[process] = Pooled(observer: selected)
+                return selected
+            }
+        }
+        return switch process.hasExited {
+        case false: observer
+        case true: throw .init(subject: "AX observer for \(process)", reason: .noSuchProcess)
+        }
+    }
+
     // --- [OPERATIONS]
 
     @discardableResult package func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        shared.add(Target(element: element, name: notification), for: id)
+        shared.withLock { $0?.registrations }?.add(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
     }
 
     @discardableResult package func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        shared.remove(Target(element: element, name: notification), for: id)
+        shared.withLock { $0?.registrations }?.remove(Target(element: element, name: notification), for: id, by: ContinuousClock.now + detachTimeout) ?? .invalidUIElementObserver
     }
 
-    func retireNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) { shared.retire(Target(element: element, name: notification), for: id) }
+    func retireNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) {
+        shared.withLock { $0?.registrations }?.retire(Target(element: element, name: notification), for: id, by: ContinuousClock.now + detachTimeout)
+    }
 
     func register(_ notifications: [NSAccessibility.Notification]) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
-        let answers = notifications.lazy.map { notification in (notification, self.addNotification(notification, for: self.shared.delivery.application)) }
+        let registrations = shared.withLock { $0?.registrations }
+        let answers = notifications.lazy.map { [id] notification in
+            (notification, registrations.map { $0.add(Target(element: $0.delivery.application, name: notification), for: id) } ?? .invalidUIElementObserver)
+        }
         switch answers.first(where: { _, answer in answer != .success && answer != .notificationAlreadyRegistered }) {
         case nil: return invalidate
         case let (notification, answer)?:
@@ -222,7 +248,7 @@ package final class AXObserverSession: Sendable {
         }
     }
 
-    package func invalidate() { shared.release(id) }
+    package func invalidate() { shared.withLock { $0.take() }?.registrations.release(id, by: ContinuousClock.now + detachTimeout) }
 }
 
 final class AXWindowIdentityCache: Sendable {
@@ -309,14 +335,14 @@ final class AXWindowIdentityCache: Sendable {
                         try AXObserverSession(pid: pid, detachTimeout: policy.observerDetachTimeout) { [weak self] element, _, _ in self?.remove(element) }
                     })
             } ?? (nil, [])
-        evicted.forEach { evicted in session?.removeNotification(.uiElementDestroyed, for: evicted) }
+        evicted.forEach { evicted in session?.retireNotification(.uiElementDestroyed, for: evicted) }
         let tracked = session?.addNotification(.uiElementDestroyed, for: element)
         _ = (tracked == .success || tracked == .notificationAlreadyRegistered ? nil : id).map { id in state.withLock { current in _ = current?.ids[element] == id ? current?.remove(id) : nil } }
     }
 
     func remove(_ id: CGWindowID) {
         let (element, session) = state.withLock { current in (current?.remove(id), current?.observer?.session) }
-        _ = element.map { element in session?.removeNotification(.uiElementDestroyed, for: element) }
+        _ = element.map { element in session?.retireNotification(.uiElementDestroyed, for: element) }
     }
 
     @discardableResult func remove(_ element: AXUIElement) -> CGWindowID? {

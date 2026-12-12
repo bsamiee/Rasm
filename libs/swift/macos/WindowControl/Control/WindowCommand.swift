@@ -44,6 +44,16 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
 
     // --- [QUERIES]
 
+    func destination(from index: Int, count: Int) -> Int {
+        let size = max(1, count)
+        return switch self {
+        case .next, .right, .down: (index + 1) % size
+        case .previous, .left, .up: (index + size - 1) % size
+        case .first: 0
+        case .last: size - 1
+        }
+    }
+
     fileprivate var opposite: Self {
         switch self {
         case .next: .previous
@@ -435,13 +445,25 @@ extension CustomPlacement {
 }
 
 public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
+    // --- [PROPERTIES]
+
     public let id: UUID
     public let trigger: Trigger
     public let command: WindowCommand
     public let sequenceOriginID: UUID?
+    public let allowsReservedShortcut: Bool
 
-    public init(trigger: Trigger, command: WindowCommand, id: UUID = UUID(), sequenceOriginID: UUID? = nil) {
-        (self.id, self.trigger, self.command, self.sequenceOriginID) = (id, trigger, command, sequenceOriginID)
+    // --- [INITIALIZATION]
+
+    public init(trigger: Trigger, command: WindowCommand, id: UUID = UUID(), sequenceOriginID: UUID? = nil, allowsReservedShortcut: Bool = false) {
+        (self.id, self.trigger, self.command, self.sequenceOriginID, self.allowsReservedShortcut) = (id, trigger, command, sequenceOriginID, allowsReservedShortcut)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            trigger: fields.decode(Trigger.self, forKey: .trigger), command: fields.decode(WindowCommand.self, forKey: .command), id: fields.decode(UUID.self, forKey: .id),
+            sequenceOriginID: fields.decodeIfPresent(UUID.self, forKey: .sequenceOriginID), allowsReservedShortcut: fields.decodeIfPresent(Bool.self, forKey: .allowsReservedShortcut) ?? false)
     }
 }
 

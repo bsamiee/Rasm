@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
@@ -26,6 +28,13 @@ enum class Refusal : std::uint8_t {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::ranges::input_range Range, std::invocable<std::ranges::range_reference_t<Range>> Action>
+constexpr auto try_for_each(Range&& elements, Action action) -> std::expected<void, Refusal> {
+    return std::ranges::fold_left(std::forward<Range>(elements), std::expected<void, Refusal>{}, [&action](std::expected<void, Refusal> prior, auto&& element) {
+        return prior.and_then([&] { return std::invoke(action, std::forward<decltype(element)>(element)); });
+    });
+}
 
 constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> rasm_rhino_status { return result ? rasm_rhino_status_done : static_cast<rasm_rhino_status>(result.error()); }
 

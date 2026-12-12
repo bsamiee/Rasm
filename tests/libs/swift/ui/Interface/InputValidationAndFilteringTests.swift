@@ -46,7 +46,7 @@ private struct SampleRecord: Sendable {
         expectNoDifference(warn.merging(with: fail), fail)
         expectNoDifference(fail.merging(with: warn), fail)
         #expect(fail.isInvalid)
-        #expect(warn.traits.status == .warning)
+        expectNoDifference(warn.traits.status, .warning)
 
         let combined = FieldRule<String>.nonEmpty() && FieldRule<String>.length(in: 3...8)
         let either = FieldRule<String>.length(in: 2...2) || FieldRule<String>.length(in: 5...6)
@@ -98,7 +98,7 @@ private struct SampleRecord: Sendable {
         draft.age = 20
         _ = controller.validate(.age)
         let rejectedCommit = editable.commit(10, replacing: 20)
-        expectNoDifference(rejectedCommit, 20)
+        expectNoDifference(rejectedCommit, nil)
         expectNoDifference(draft.age, 20)
         #expect(controller.isDirty)
         #expect(controller.state(for: .age).validation.isInvalid)

@@ -94,6 +94,21 @@ auto coordinates(const ON_3dPoint& point) { return std::array{point.x, point.y, 
 
 auto coordinates(const rasm_rhino_point& point) { return std::array{point.x, point.y, point.z}; }
 
+constexpr auto cage_control(const rasm_rhino_cage& dimensions) -> rasm_rhino_control_definition {
+    return {
+        .kind = rasm_rhino_control_kind_cage,
+        .reserved = 0U,
+        .geometry = {.cage = {.dimensions = dimensions, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}},
+    };
+}
+
+auto homogeneous_points(const ON_SimpleArray<double>& values [[clang::lifetimebound]]) {
+    return std::views::indices(values.Count() / 4) | std::views::transform([&values](int index) {
+        const int offset = index * 4;
+        return ON_4dPoint{values[offset], values[offset + 1], values[offset + 2], values[offset + 3]};
+    });
+}
+
 auto plane_surface() -> ON_NurbsSurface {
     ON_NurbsSurface surface{3, false, 2, 2, 2, 2};
     REQUIRE(surface.MakeClampedUniformKnotVector(0, 1.0));
@@ -529,8 +544,8 @@ TEST_CASE("topology combine welds marked coincident vertices and edges and requi
         }));
         CAPTURE(vertex_count, edge_count, missing_vertices, missing_edges);
         void* result{};
-        const auto status =
-            rasm_rhino_modeling_topology_combine(brep.get(), missing_vertices ? nullptr : vertices.data(), vertex_count, missing_edges ? nullptr : edges.data(), edge_count, tolerance, &result, nullptr);
+        const auto status = rasm_rhino_modeling_topology_combine(
+            brep.get(), missing_vertices ? nullptr : vertices.data(), vertex_count, missing_edges ? nullptr : edges.data(), edge_count, tolerance, &result, nullptr);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == expected);
         CHECK(owned == nullptr);
@@ -657,8 +672,7 @@ TEST_CASE("cage creation refuses dimensions whose control grid cannot be represe
     std::span{definition.cv_count}[axis] = count;
     std::span{definition.order}[axis] = order;
     void* result{};
-    const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
-        .geometry = {.cage = {.dimensions = definition, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+    const auto description = cage_control(definition);
     const auto status = rasm_rhino_cages_morph_control_create(&description, nullptr, 0U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     CHECK(status == expected);
@@ -669,8 +683,7 @@ TEST_CASE("a coplanar cage preserves the degenerate axis through construction an
     auto definition = box;
     std::ranges::for_each(definition.box_corners, [](rasm_rhino_point& corner) { corner.z = 3.0; });
     void* result{};
-    const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
-        .geometry = {.cage = {.dimensions = definition, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+    const auto description = cage_control(definition);
     const auto status = rasm_rhino_cages_morph_control_create(&description, nullptr, 0U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     REQUIRE(status == rasm_rhino_status_done);
@@ -681,7 +694,8 @@ TEST_CASE("a coplanar cage preserves the degenerate axis through construction an
     REQUIRE(rasm_rhino_cages_cage_read(owned.get(), &readback, &values, &knots, nullptr) == rasm_rhino_status_done);
     REQUIRE(values.Count() == 24 * 4);
     REQUIRE(knots.Count() == 10);
-    const auto points = std::views::indices(24) | std::views::transform([&](int i) { return ON_3dPoint{ON_4dPoint{values[4 * i], values[4 * i + 1], values[4 * i + 2], values[4 * i + 3]}}; });
+    const auto controls = homogeneous_points(values);
+    const auto points = controls | std::views::transform([](const ON_4dPoint& point) { return ON_3dPoint{point}; });
     for (const auto [actual, expected] : std::views::zip(readback.box_corners, definition.box_corners)) {
         CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
     }
@@ -718,8 +732,9 @@ TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice 
     CHECK(std::ranges::equal(received.cv_count, box.cv_count));
     REQUIRE(values.Count() == 24 * 4);
     REQUIRE(knots.Count() == 10);
-    const auto points = std::views::indices(24) | std::views::transform([&](int i) { return ON_3dPoint{ON_4dPoint{values[4 * i], values[4 * i + 1], values[4 * i + 2], values[4 * i + 3]}}; });
-    const auto weights = std::views::indices(24) | std::views::transform([&](int i) { return values[4 * i + 3]; });
+    const auto controls = homogeneous_points(values);
+    const auto points = controls | std::views::transform([](const ON_4dPoint& point) { return ON_3dPoint{point}; });
+    const auto weights = controls | std::views::transform([](const ON_4dPoint& point) { return point.w; });
     const auto expected_points = lattice | std::views::transform([&](const auto& at) { return std::apply(point_at, at); });
     const auto expected_weights = lattice | std::views::transform([&](const auto& at) { return std::apply(weight_at, at); });
     CHECK_THAT(weights, approx_vec(expected_weights, tolerance, 0.0));
@@ -766,8 +781,7 @@ TEST_CASE("cage reader refuses wrong morph variants and morph control refuses in
         };
         const bool missing = GENERATE(false, true);
         void* result{};
-        const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
-            .geometry = {.cage = {.dimensions = box, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+        const auto description = cage_control(box);
         const auto status = rasm_rhino_cages_morph_control_create(&description, missing ? nullptr : &invalid, 1U, &result);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == rasm_rhino_status_invalid);
@@ -797,8 +811,7 @@ TEST_CASE("morph localizers restrict deformation using their specified geometry"
     };
     const rasm_rhino_localizer localizer{.kind = kind, .reserved = 0U, .support_distance = 1.0, .falloff_distance = 2.0, .shape = shapes[std::to_underlying(kind)]};
     void* result{};
-    const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
-        .geometry = {.cage = {.dimensions = box, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+    const auto description = cage_control(box);
     const auto status = rasm_rhino_cages_morph_control_create(&description, &localizer, 1U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     REQUIRE(status == rasm_rhino_status_done);

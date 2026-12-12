@@ -1,3 +1,4 @@
+internal import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
@@ -87,8 +88,9 @@ internal import TestSupport
         double.trigger(binding.shortcut, kind: .pressed)
         double.trigger(binding.shortcut, kind: .released)
 
+        let delivered = await Array(stream.prefix(2))
         expectNoDifference(
-            await Array(stream.prefix(2)), [.hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .released)])
+            delivered, [.hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .released)])
     }
 
     @Test func remapsHyperKeyAndRemovesOnlyItsSourceUsageOnUnregister() throws {

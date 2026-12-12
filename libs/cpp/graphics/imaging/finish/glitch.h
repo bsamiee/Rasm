@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
+#include "../../shading/hash.h"
+#include "../../shading/primitives.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

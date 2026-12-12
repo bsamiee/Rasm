@@ -452,6 +452,13 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     func hover(_ isHovered: Bool, over entry: OverlayEntry, mountID: UUID) { dispatch(.hoverChanged(id: entry.id, isHovered: isHovered, mountID: mountID, now: clock.now)) }
 
+    func panelHover(_ isHovered: Bool, over entry: OverlayEntry, generation: UUID) {
+        switch (panels[entry.id], mountID) {
+        case (.native(_, _, let current), let mount?) where current == generation: hover(isHovered, over: entry, mountID: mount)
+        default: break
+        }
+    }
+
     func panelExposure(_ exposure: OverlayPanelExposure, for id: UUID, generation: UUID) {
         switch panels[id] {
         case .native(_, _, let current) where current == generation: dispatch(.panelExposure(id: id, exposure, now: clock.now))

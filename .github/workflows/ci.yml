@@ -48,6 +48,7 @@ jobs:
             checks: read # reads the gate conclusion from prior runs
         outputs:
             base: ${{ steps.base.outputs.base }}
+            full: ${{ steps.select.outputs.full }}
             matrix: ${{ steps.select.outputs.matrix }}
             engines: ${{ steps.select.outputs.engines }}
         steps:
@@ -55,7 +56,7 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
-                  filter: tree:0
+                  filter: blob:none
                   persist-credentials: false
             - id: history
               name: Read prior CI gates
@@ -96,7 +97,7 @@ jobs:
                           include "ci"; plan($base; split("\u0000") - [""]; $descriptors)' > "${RUNNER_TEMP}/plan.json"
                   jq -r -L .github 'include "ci"; plan_outputs' "${RUNNER_TEMP}/plan.json" >> "${GITHUB_OUTPUT}"
                   jq -r --arg base "${BASE}" --arg sha "${GITHUB_SHA}" --arg reason "${REASON}" '
-                      "### CI plan", "", "Comparison: `\($base | if length > 0 then . else "full workspace" end)` → `\($sha)` (\($reason)).",
+                      "### CI plan", "", "Comparison: `\($base | select(length > 0) // "full workspace")` → `\($sha)` (\($reason)).",
                       "", (.matrix[] | "- \(.name) on `\(.runner)`"), (.engines[] | "- Unreal Engine \(.)")' \
                       "${RUNNER_TEMP}/plan.json" >> "${GITHUB_STEP_SUMMARY}"
 
@@ -217,10 +218,12 @@ jobs:
               run: pnpm exec nx run-many --targets=configure --configuration="${FAMILY}"
             - &projects
               id: projects
-              name: Select affected projects from Nx
+              name: Select lane projects from Nx
               if: ${{ env.NX_GROUP != '' }}
+              env:
+                  FULL: ${{ needs.plan.outputs.full }}
               run: |-
-                  pnpm exec nx show projects ${NX_BASE:+--affected} --withTarget="${NX_TARGETS}" --json > "${RUNNER_TEMP}/affected.json"
+                  { [[ "${FULL}" == true ]] || pnpm exec nx show projects --affected --withTarget="${NX_TARGETS}" --json; } > "${RUNNER_TEMP}/affected.json"
                   pnpm exec nx graph --file="${RUNNER_TEMP}/graph.json"
                   jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" \
                       'include "ci"; members(env.NX_GROUP; env.ENGINE // ""; env.NX_TARGETS / ","; $affected[0])' "${RUNNER_TEMP}/graph.json" >> "${GITHUB_OUTPUT}"
@@ -231,6 +234,11 @@ jobs:
                   TARGETS: ${{ case(matrix.presets, 'check', matrix.targets) }}
                   CONFIGURATION: ${{ matrix.config }}
               run: pnpm exec nx run-many --projects="${PROJECTS}" --targets="${TARGETS}" ${CONFIGURATION:+--configuration="${CONFIGURATION}"}
+            - name: Exercise the native Windows Rust runtime
+              if: ${{ steps.projects.outputs.runtime != '' }}
+              env:
+                  PROJECTS: ${{ steps.projects.outputs.runtime }}
+              run: pnpm exec nx run-many --projects="${PROJECTS}" --targets=test
             - name: Build and test the selected native configurations
               if: ${{ matrix.presets == true && steps.projects.outputs.list != '' }}
               env:
@@ -378,9 +386,10 @@ jobs:
                           "${RUNNER_TEMP}/jobs.json" >> "${GITHUB_STEP_SUMMARY}"
                   fi
                   jq -e '
+                      def expected($scheduled): {"true": "success", "false": "skipped"}[$scheduled];
                       .plan.result == "success"
-                      and .check.result == (if env.CHECK_EXPECTED == "true" then "success" else "skipped" end)
-                      and .unreal.result == (if env.UNREAL_EXPECTED == "true" then "success" else "skipped" end)
+                      and .check.result == expected(env.CHECK_EXPECTED)
+                      and .unreal.result == expected(env.UNREAL_EXPECTED)
                   ' <<< "${NEEDS}"
 
     # --- [DEPLOY]

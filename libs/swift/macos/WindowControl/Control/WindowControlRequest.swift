@@ -6,8 +6,8 @@ public import Foundation
 internal import Files
 internal import RPC
 public import System
-internal import Tagged
-internal import Desktop
+public import Tagged
+public import Desktop
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,49 +16,85 @@ private enum Verb: String { case query, execute, command }
 private enum Parameter: String {
     case action, anchor, axis, column, columnSpan = "columnspan", columns, command, delta, direction, display, dx, dy, edge, end, factor, height, id, index, minHeight = "minheight", minWidth =
         "minwidth", mode
-    case name, offset, pin, points, ratio, row, rowSpan = "rowspan", rows, selector, slot, start, style, target, width
+    case kind, name, offset, pin, points, ratio, row, rowSpan = "rowspan", rows, selector, slot, start, style, target, width
+}
+
+public enum WindowQuery: String, Codable, Hashable, Sendable, CaseIterable {
+    case state
+    case windows
+    case displays
+    case focusedWindow
+    case zones
+    case stashed
+    case workspaces
+    case interactionMode
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum WindowControlRequest: Codable, Hashable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget = .focused)
-    case query
+    case query(kind: WindowQuery = .state)
 }
 
-public enum WindowControlReply: Sendable {
-    case executed(CommandExecutionSummary)
-    case desktop(DesktopSnapshot)
+@TaggedCodable public enum WindowControlReply: Equatable, Sendable {
+    case executed(summary: CommandExecutionSummary)
+    case desktop(snapshot: DesktopSnapshot)
+    case windows(items: [WindowSnapshot])
+    case displays(items: [DisplayFrame])
+    case focusedWindow(window: WindowSnapshot?)
+    case zones(store: ZoneStore)
+    case stashed(entries: [StashEntry<WindowSnapshot.ID>])
+    case workspaces(layouts: [WorkspaceLayoutSnapshot], activeVirtualWorkspace: Tagged<VirtualWorkspace, Int>)
+    case interactionMode(mode: DesktopSnapshot.Mode)
 }
 
-extension KeyedDecodingContainer { fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused } }
+extension KeyedDecodingContainer {
+    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused }
+
+    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws -> WindowQuery { try decodeIfPresent(WindowQuery.self, forKey: key) ?? .state }
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 extension WindowController {
-    public nonisolated func serve(
-        at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUID: uid_t = geteuid(),
-        onDrop: @escaping @Sendable (DomainError<ControlReason>) -> Void = { _ in }
-    ) async throws(DomainError<ControlReason>) {
-        let answer: @Sendable (WindowControlRequest) async throws(DomainError<ControlReason>) -> RPCServer.Response = { request async throws(DomainError<ControlReason>) in
+    public nonisolated func handle(
+        _ request: WindowControlRequest, timeout: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()
+    ) async throws(DomainError<ControlReason>) -> WindowControlReply {
+        let dispatch: @Sendable () async throws(DomainError<ControlReason>) -> WindowControlReply = { () async throws(DomainError<ControlReason>) in
             switch request {
-            case .execute(let command, let target): .value(try await self.execute(command, target: target))
-            case .query: .value(await self.snapshot)
+            case .execute(let command, let target): .executed(summary: try await self.execute(command, target: target))
+            case .query(let kind): await self.query(kind)
             }
         }
-        try await DomainError<ControlReason>.catching(as: ControlReason.rpc) { () async throws(DomainError<RPCReason>) in
-            try await RPCServer(
-                on: .socket(socketPath.url), allowedUID: allowedUID, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: maxLineBytes,
-                onDrop: { error in onDrop(DomainError<ControlReason>(subject: error.subject, reason: .rpc(error))) }
-            ) { (request: WindowControlRequest) async throws(DomainError<ControlReason>) -> RPCServer.Response in
-                switch requestTimeout {
-                case let limit?:
-                    try await Task.withTimeout(limit, expired: DomainError<ControlReason>(subject: "control request", reason: .requestTimedOut)) {
-                        () async throws(DomainError<ControlReason>) -> RPCServer.Response in try await answer(request)
-                    }
-                case nil: try await answer(request)
-                }
-            }.run()
+        return switch timeout {
+        case let limit? where limit > .zero: try await Task.withTimeout(limit, expired: DomainError(subject: "control request", reason: .requestTimedOut), clock: clock, dispatch)
+        case .some, .none: try await dispatch()
+        }
+    }
+
+    public nonisolated func serve(
+        at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUID: uid_t = geteuid(),
+        onReady: @escaping @Sendable () -> Void = {}, onDrop: @escaping @Sendable (DomainError<ControlReason>) -> Void = { _ in }
+    ) async throws(DomainError<ControlReason>) {
+        let server = RPCServer(
+            on: .socket(socketPath.url), allowedUID: allowedUID, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes),
+            onReady: onReady, onDrop: { error in onDrop(DomainError(subject: error.subject, reason: .rpc(error))) }
+        ) { (request: WindowControlRequest) async throws -> RPCServer.Response in .value(try await self.handle(request, timeout: requestTimeout)) }
+        try await DomainError<ControlReason>.catching(as: ControlReason.rpc, server.run)
+    }
+
+    private func query(_ kind: WindowQuery) -> WindowControlReply {
+        let snapshot = self.snapshot
+        return switch kind {
+        case .state: .desktop(snapshot: snapshot)
+        case .windows: .windows(items: snapshot.windows)
+        case .displays: .displays(items: snapshot.displays)
+        case .focusedWindow: .focusedWindow(window: snapshot.focusedWindowID.flatMap { id in state.windows[id] })
+        case .zones: .zones(store: snapshot.zones)
+        case .stashed: .stashed(entries: snapshot.stashed)
+        case .workspaces: .workspaces(layouts: snapshot.workspaceLayouts, activeVirtualWorkspace: snapshot.activeVirtualWorkspace)
+        case .interactionMode: .interactionMode(mode: snapshot.mode)
         }
     }
 }
@@ -71,25 +107,39 @@ extension WindowControlRequest {
         let steps = ([url.host(percentEncoded: false) ?? ""] + url.pathComponents).filter { step in !["", "/"].contains(step) }
         let verb = steps.first.flatMap { step in Verb(rawValue: step.lowercased()) }
         let path = steps.dropFirst(verb == nil ? 0 : 1)
-        let parameters = Dictionary(
-            (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).compactMap { item in
-                Parameter(rawValue: item.name.lowercased()).flatMap { parameter in item.value.flatMap { value in value.isEmpty ? nil : (parameter, value) } }
-            }, uniquingKeysWith: { _, latest in latest })
+        let parameters = [Parameter: String](
+            parameters: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).compactMap { item in item.value.map { value in (item.name, value) } })
+        let kind = path.first ?? parameters[.kind]
         self =
             switch (url.scheme?.lowercased(), verb, path.first) {
-            case (scheme, .query, _): .query
-            case (scheme, _, let name?): try .execute(command: parameters.command(named: name), target: (parameters[.target] ?? path.dropFirst().first).map(WindowTarget.init(text:)) ?? .focused)
+            case (scheme, .query, _):
+                switch (kind, kind.flatMap(WindowQuery.init(rawValue:))) {
+                case (_, let query?): .query(kind: query)
+                case (nil, nil): .query()
+                case (let text?, nil): throw DomainError(subject: Parameter.kind.rawValue, reason: .invalidQueryParameter(name: Parameter.kind.rawValue, value: text))
+                }
+            case (scheme, _, let name?): try .execute(command: parameters.command(named: name), target: WindowTarget(text: parameters[.target] ?? path.dropFirst().first))
             case (scheme, .execute, nil), (scheme, .command, nil):
-                try .execute(
-                    command: parameters.value(.command) { text in try? JSONDecoder().decode(WindowCommand.self, from: Data(text.utf8)) },
-                    target: parameters[.target].map(WindowTarget.init(text:)) ?? .focused)
+                try .execute(command: parameters.value(.command) { text in try? JSONDecoder().decode(WindowCommand.self, from: Data(text.utf8)) }, target: WindowTarget(text: parameters[.target]))
             case (scheme, nil, nil): throw DomainError<ControlReason>(subject: text, reason: .invalidURL(text))
             case (_, _, _): throw DomainError<ControlReason>(subject: text, reason: .unsupportedScheme(expected: scheme, actual: url.scheme))
             }
     }
 }
 
+extension WindowCommand {
+    public init(named name: String, parameters: [String: String] = [:]) throws(DomainError<ControlReason>) {
+        self = try [Parameter: String](parameters: parameters.map { field in (field.key, field.value) }).command(named: name)
+    }
+}
+
 extension [Parameter: String] {
+    // --- [INITIALIZATION]
+
+    fileprivate init(parameters: some Sequence<(String, String)>) {
+        self.init(parameters.compactMap { name, value in Parameter(rawValue: name.lowercased()).map { parameter in (parameter, value) } }, uniquingKeysWith: { _, latest in latest })
+    }
+
     // --- [COMMANDS]
 
     fileprivate func command(named name: String) throws(DomainError<ControlReason>) -> WindowCommand {
@@ -106,17 +156,17 @@ extension [Parameter: String] {
         case "strip-move": try .stripMove(offset: value(.offset))
         case "strip-consume": try .stripConsume(direction: value(.direction))
         case "strip-resize":
-            switch (self[.ratio], self[.points], self[.mode]?.lowercased()) {
-            case (nil, _?, _): try .stripResize(size: .points(value: value(.points)))
+            switch try (optionalValue(.ratio, decode: finite), optionalValue(.points, decode: finite), self[.mode]?.lowercased()) {
+            case (let ratio?, _, _): .stripResize(size: .fraction(ratio: ratio))
+            case (nil, let points?, _): .stripResize(size: .points(value: points))
             case (nil, nil, "fill"): .stripResize(size: .fillRemaining)
-            case (_?, _, _), (nil, nil, _): try .stripResize(size: .fraction(ratio: value(.ratio)))
+            case (nil, nil, _): throw DomainError(subject: Parameter.ratio.rawValue, reason: .missingQueryParameter(Parameter.ratio.rawValue))
             }
         case "switcher-move": try .switcherMove(direction: value(.direction))
         case "switcher-action": try .switcherAction(action: value(.action))
         case "switcher-open": try .switcherOpen(slot: value(.slot, default: 1))
         case "edit-zones": .editZones
-        case "zone-quick-switch":
-            try .zones(action: .quickSwitch(hotkey: value(.index), displayID: self[.display].map { _ throws(DomainError<ControlReason>) in try value(.display, decode: DisplayFrame.ID.init) }))
+        case "zone-quick-switch": try .zones(action: .quickSwitch(hotkey: value(.index), displayID: optionalValue(.display, decode: DisplayFrame.ID.init)))
         case "workspace-capture": try .workspace(action: .capture(named: value(.name) { text in text }, reviewing: true))
         case "workspace-apply": try .workspace(action: .applyNamed(name: value(.name) { text in text }))
         case "workspace-delete": try .workspace(action: .delete(id: value(.id) { text in UUID(uuidString: text).map(WorkspaceLayoutSnapshot.ID.init(rawValue:)) }))
@@ -171,12 +221,21 @@ extension [Parameter: String] {
 
     // --- [VALUES]
 
+    private func optionalValue<Decoded>(_ parameter: Parameter, decode: (String) -> Decoded?) throws(DomainError<ControlReason>) -> Decoded? {
+        switch self[parameter] {
+        case let text? where !text.isEmpty:
+            switch decode(text) {
+            case let value?: value
+            case nil: throw DomainError(subject: parameter.rawValue, reason: .invalidQueryParameter(name: parameter.rawValue, value: text))
+            }
+        case .some, .none: nil
+        }
+    }
+
     fileprivate func value<Decoded>(_ parameter: Parameter, default fallback: Decoded? = nil, decode: (String) -> Decoded?) throws(DomainError<ControlReason>) -> Decoded {
-        let text = self[parameter]
-        return switch (text, text.flatMap(decode), fallback) {
-        case (_, let value?, _), (nil, nil, let value?): value
-        case (let text?, nil, _): throw DomainError<ControlReason>(subject: parameter.rawValue, reason: .invalidQueryParameter(name: parameter.rawValue, value: text))
-        case (nil, nil, nil): throw DomainError<ControlReason>(subject: parameter.rawValue, reason: .missingQueryParameter(parameter.rawValue))
+        switch try optionalValue(parameter, decode: decode) ?? fallback {
+        case let value?: value
+        case nil: throw DomainError(subject: parameter.rawValue, reason: .missingQueryParameter(parameter.rawValue))
         }
     }
 
@@ -202,11 +261,12 @@ extension DisplayDirection {
 }
 
 extension WindowTarget {
-    fileprivate init(text: String) throws(DomainError<ControlReason>) {
+    public init(text: String?) throws(DomainError<ControlReason>) {
+        let text = text ?? ""
         let parts = text.wholeMatch(of: /([^:]*)(?::([^,]*)(?:,(.*))?)?/)?.output
         let target: Self? =
             switch (parts?.1.lowercased(), parts?.2, parts?.3) {
-            case ("focused", nil, nil): .focused
+            case ("focused", nil, nil), ("", nil, nil): .focused
             case ("frontmost", nil, nil): .frontmost
             case ("window", let id?, nil): WindowSnapshot.ID(String(id)).map { id in .window(id: id) }
             case ("app", let bundleID?, nil) where !bundleID.isEmpty: .application(bundleID: String(bundleID))

@@ -7,10 +7,13 @@ public import SwiftUI
 struct PageWindow {
     let page: Int
     let pageCount: Int
+    let pageSize: Int
     let itemIndices: Range<Int>
 
-    init(page: Int, itemCount: Int, pageSize: Int) {
-        let (count, size) = (max(0, itemCount), max(1, pageSize))
+    init(page: Int, itemCount: Int, pageSize: Int, pageSizes: Set<Int> = []) {
+        let count = max(0, itemCount)
+        let size = pageSize > 0 ? pageSize : pageSizes.lazy.filter { $0 > 0 }.min() ?? 1
+        self.pageSize = size
         pageCount = count / size + (count % size).signum()
         self.page = min(max(page, 1), max(1, pageCount))
         let start = (self.page - 1) * size
@@ -24,7 +27,12 @@ extension AnyLayout { init(along axis: Axis, spacing: CGFloat) { self = axis == 
 
 extension View {
     func correcting<Value: Equatable>(_ value: Binding<Value>, to valid: Value) -> some View {
-        onChange(of: value.wrappedValue == valid ? nil : valid, initial: true) { _, correction in correction.map { value.wrappedValue = $0 } }
+        onChange(of: value.wrappedValue == valid ? nil : valid, initial: true) { _, correction in
+            switch correction {
+            case let corrected?: value.wrappedValue = corrected
+            case nil: break
+            }
+        }
     }
 }
 
@@ -52,10 +60,11 @@ public struct Pagination: View {
         self.pageSizes = pageSizes.filter { $0 > 0 }
     }
 
+    var window: PageWindow { PageWindow(page: page, itemCount: itemCount, pageSize: pageSize, pageSizes: pageSizes ?? []) }
+
     public var body: some View {
-        let capacity = pageSize > 0 ? pageSize : pageSizes?.min() ?? 1
-        let window = PageWindow(page: page, itemCount: itemCount, pageSize: capacity)
-        let (current, last, range) = (window.page, window.pageCount, window.itemIndices)
+        let visible = window
+        let (current, last, range, capacity) = (visible.page, visible.pageCount, visible.itemIndices, visible.pageSize)
 
         FlowLayout(spacing: theme.spacing.sm, lineSpacing: theme.spacing.xs) {
             pageSizes.map { _ in range.isEmpty ? Text("0 of \(itemCount)", bundle: .module) : Text("\(range.lowerBound + 1)–\(range.upperBound) of \(itemCount)", bundle: .module) }
@@ -63,11 +72,13 @@ public struct Pagination: View {
             switch last {
             case ...1: EmptyView()
             default:
-                let nearby = Set([1, max(1, current - 1), current, current < last ? current + 1 : current, last]).sorted()
+                let previous = max(1, current - 1)
+                let next = current < last ? current + 1 : current
+                let nearby = [1, previous, current, next, last].uniqued()
                 let pages = nearby.adjacentPairs().flatMap { before, after in after - before == 2 ? [before + 1, after] : [after] }
 
                 FlowLayout(spacing: theme.spacing.xs) {
-                    Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: "chevron.backward") { page = current - 1 }.disabled(current == 1)
+                    Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: "chevron.backward") { page = previous }.disabled(current == previous)
                     ForEach([1] + pages, id: \.self) { number in
                         number <= 2 || pages.contains(number - 1) ? nil : Text(verbatim: "…").accessibilityHidden(true)
                         Button {
@@ -76,7 +87,7 @@ public struct Pagination: View {
                             Text(number, format: .number).fontWeight(number == current ? .bold : .regular).accessibilityLabel(Text("Page \(number)", bundle: .module))
                         }.accessibilityAddTraits(number == current ? .isSelected : [])
                     }
-                    Button(LocalizedStringResource("Next page", bundle: .module), systemImage: "chevron.forward") { page = current + 1 }.disabled(current == last)
+                    Button(LocalizedStringResource("Next page", bundle: .module), systemImage: "chevron.forward") { page = next }.disabled(current == next)
                 }.labelStyle(.iconOnly).accessibilityElement(children: .contain)
             }
 
@@ -85,9 +96,10 @@ public struct Pagination: View {
                 Picker(
                     selection: Binding(
                         get: { capacity },
-                        set: { updated in
-                            page = range.lowerBound / max(1, updated) + 1
-                            pageSize = updated
+                        set: { updated, transaction in
+                            let anchor = window.itemIndices.lowerBound
+                            $pageSize.transaction(transaction).wrappedValue = updated
+                            $page.transaction(transaction).wrappedValue = anchor / window.pageSize + 1
                         })
                 ) {
                     ForEach(sizes.union([capacity]).sorted(), id: \.self) { size in Text(size, format: .number).tag(size) }

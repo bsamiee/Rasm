@@ -15,7 +15,7 @@ struct Overlay_vertex_out {
     float inv_pixel_scale [[flat]];
 };
 
-static_assert(sizeof(Overlay_vertex_out) == 32U);
+static_assert(sizeof(Overlay_vertex_out) == 32U, "Overlay_vertex_out layout");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

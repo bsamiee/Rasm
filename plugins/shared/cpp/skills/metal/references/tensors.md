@@ -1,16 +1,18 @@
 # [TENSORS]
 
-Covers tensor kernels and machine learning passes.
-
 ## [01]-[TENSOR_OPERATIONS]
 
-`MetalPerformancePrimitives` operations run inside compute kernels, on neural accelerators where a GPU has them. Extents, strides, and slice origins list the innermost dimension first, columns before rows for a row-major matrix:
+Metal Performance Primitives run cooperatively in compute kernels and can use GPU neural acceleration on supported devices. Extents, element strides, and slice origins list the innermost dimension first. For row-major matrices the first dimension is columns.
 
 ```metal
-using Matrix = tensor<device float, dextents<int, 2>>;
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
 
-[[kernel]] void
-multiply(Matrix left [[buffer(0)]], Matrix right [[buffer(1)]], Matrix product [[buffer(2)]], uint2 tile [[threadgroup_position_in_grid]]) {
+using namespace metal;
+
+[[kernel]] void multiply(tensor<device float, dextents<int, 2>> left [[buffer(0)]],
+                         tensor<device float, dextents<int, 2>> right [[buffer(1)]],
+                         tensor<device float, dextents<int, 2>> product [[buffer(2)]],
+                         uint2 tile [[threadgroup_position_in_grid]]) {
     constexpr auto shape = mpp::tensor_ops::matmul2d_descriptor(16, 32);
     const int2 origin = int2(tile) * int2(shape.n, shape.m);
     auto band = left.slice(0, origin.y);
@@ -37,34 +39,27 @@ auto make_row_major_tensor(id<MTLBuffer> buffer, NSInteger rows, NSInteger colum
 - Reversing dimensions swaps rows and columns; confirm with asymmetric rectangular matrices against a reference
 - Use dynamic slices for edge tiles; static slice extents eliminate bounds checks when every tile fits
 - `matmul2d_descriptor::mode::multiply_accumulate` adds into the destination, which the default mode overwrites
-- `run` takes slices by reference, so each slice is a local
-- Derive the grid from the output extents and descriptor dimensions, rounding up each axis for one full threadgroup per tile
-- `execution_simdgroups<N>` requires `N * threadExecutionWidth` participating threads; cooperative tensors need `requiredThreadsPerThreadgroup`
-- This buffer view uses the default compute and render usage. ML buffer views require a second stride aligned to 64 bytes and offset 0
+- Pass slice locals to `run`, which takes operands by reference
+- Dispatch full threadgroups over `ceil(columns / shape.n)` by `ceil(rows / shape.m)` output tiles
+- `execution_simdgroups<N>` needs `N * threadExecutionWidth` threads. Honor `requiredThreadsPerThreadgroup` when nonzero
 - Kernels address elements as `t[column, row]` and query column count via `t.get_extent(0)`
-- Argument tables bind `tensor.gpuResourceID` through `setResource:atBufferIndex:`
+- Bind the tensor's `gpuResourceID` with `setResource:atBufferIndex:`
+- Make the tensor and its backing buffers resident, including auxiliary-plane buffers
+
+For buffer-backed block scaling, supply an `MTLTensorBufferAttachments` entry for each data and auxiliary plane to `newTensorWithDescriptor:attachments:error:`. Match the shader's `tensor_blockwise` tags to the host plane indices, types, and block dimensions.
 
 ## [02]-[MACHINE_LEARNING_PASSES]
 
-Core ML models execute directly inside `MTL4MachineLearningCommandEncoder` passes between compute and render work:
-1. Convert: `xcrun metal-package-builder <name>.mlpackage -ml --mtargetos macos27.0 -o <name>.mtlpackage`
-2. Load the compiled package URL via `newLibraryWithURL:error:`, selecting its `main` function
-3. Read input bindings from `reflectionForFunctionWithName:`; use `setInputDimensions:atBufferIndex:` on the descriptor for dynamic shapes
-4. Compile the pipeline with `MTL4ShaderReflectionBindingInfo`. Each combination of dynamic input shapes needs its own pipeline
-5. Read each `MTLTensorBinding` name, index, dimensions, and data type from pipeline reflection; bind by the reflected index, not enumeration order
-6. Allocate tensors with `MTLTensorUsageMachineLearning` and a placement heap of at least `intermediatesHeapSize`; commit their residency set
-7. Set pipeline and argument table on the encoder, then encode `dispatchNetworkWithIntermediatesHeap:` with `MTLStageMachineLearning` barriers
+Encode a Core ML model with `MTL4MachineLearningCommandEncoder` between compute and render passes.
 
-- Reflection binding dimensions list innermost axes first: a `(2, 3)` model tensor reports `[3, 2]`
-- ML passes reject missing bindings or default compute-and-render usage; check each reflected binding before encoding
+1. Convert the model with `xcrun metal-package-builder "$model" -ml --mtargetos "$target_os" -o "$package"`
+2. Load the `.mtlpackage` with `newLibraryWithURL:error:` and describe its exported function (typically `main`) with `MTL4LibraryFunctionDescriptor`
+3. Read inputs from `reflectionForFunctionWithName:` and apply dynamic shapes to their indices with `setInputDimensions:atBufferIndex:`
+4. Request `MTL4ShaderReflectionBindingInfo` and create a pipeline with `newMachineLearningPipelineStateWithDescriptor:error:`
+5. Allocate `MTLTensorUsageMachineLearning` tensors using reflected `MTLTensorBinding` dimensions and types. Bind by reflected index
+6. Allocate an `MTLHeapTypePlacement` heap of at least `intermediatesHeapSize` and make it resident with the tensors
+7. Bind the pipeline and argument table, then call `dispatchNetworkWithIntermediatesHeap:`
 
-When downloaded Metal toolchains lack a co-located `XcodeDefault.xctoolchain` and `metal-package-builder` fails with `could not find coremlcompiler`, pair both toolchains under a temporary link folder:
+Cache pipelines by concrete input shape and synchronize dependent passes against `MTLStageMachineLearning`.
 
-```bash
-builder="$(xcrun -f metal-package-builder)"
-mkdir -p <dir>/Metal.xctoolchain/usr/bin
-cp "$builder" <dir>/Metal.xctoolchain/usr/bin/
-ln -s "${builder%/usr/bin/*}/System" <dir>/Metal.xctoolchain/System
-ln -s "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" <dir>/XcodeDefault.xctoolchain
-<dir>/Metal.xctoolchain/usr/bin/metal-package-builder <name>.mlpackage -ml --mtargetos macos27.0 -o <name>.mtlpackage
-```
+ML buffer views start at byte offset zero and align the second stride to 64 bytes. For higher ranks, each subsequent stride equals the previous stride multiplied by its extent.

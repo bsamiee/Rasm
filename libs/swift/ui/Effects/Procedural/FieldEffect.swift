@@ -113,11 +113,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
                 intensity: Float(min(max(intensity, 0), 1)))
             try EffectLibrary.dispatchCompute(label: "Effects.PlasmaEnergyField", uniforms: uniforms, steps: [("field_procedural_plasma", nil, destination)], into: &graph)
         case .reactionDiffusion:
-            let _: Void =
-                switch source.width == destination.width && source.height == destination.height && source !== destination && source.device === destination.device {
-                case true: ()
-                case false: throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Reaction diffusion requires distinct, equal-sized textures on one Metal device"))
-                }
+            try destination.validateField(inputs: [source], device: graph.commandQueue.device)
             let uniforms = try reactionUniforms(budget: budget)
             try EffectLibrary.dispatchCompute(label: "Effects.ReactionDiffusionSim", uniforms: uniforms, steps: [("field_reaction_diffusion", source, destination)], into: &graph)
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
@@ -136,40 +132,19 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             return output
         case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             let fieldScale = Float(max(1, scale))
-            let field = try session.resources(of: Self.self, for: (width, height, pixelFormat, fieldScale, seed), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
-                let initialized = try session.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared, label: label)
-                unsafe initialized.contents().storeBytes(of: UInt32(0), as: UInt32.self)
-                return (
-                    current: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label),
-                    next: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label), initialized: initialized
-                )
+            let shape = (width, height, pixelFormat, fieldScale, seed)
+            let field = try session.resources(of: Self.self, for: shape, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+                let current = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
+                let next = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
+                return (current: current, next: next, initialized: try session.initializationMarker(label: label))
             }
-            let seedArguments = try graph.scratch.allocate(seed)
-            let scaleArguments = try graph.scratch.allocate(fieldScale)
-            let uniforms = try graph.scratch.allocate(reactionUniforms(budget: budget))
-            let steps: [(function: String, buffers: [BufferBinding], textures: [any MTLTexture])] = [
-                (
-                    "field_reaction_diffusion_seed",
-                    [.buffer(seedArguments.buffer, offset: seedArguments.offset), .buffer(scaleArguments.buffer, offset: scaleArguments.offset), .buffer(field.initialized)], [field.current]
-                ), ("field_reaction_diffusion", [.buffer(uniforms.buffer, offset: uniforms.offset)], [field.next, field.current])
-            ]
-            let dispatches = try steps.map { dispatch throws(DomainError<MetalPipelineReason>) in
-                (pipeline: try EffectLibrary.computePipeline(dispatch.function, device: session.device), table: try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures))
-            }
-            let usages = [
-                PassResourceUsage(resource: field.current, access: .readWrite(stages: [.dispatch, .blit])),
-                PassResourceUsage(resource: field.initialized, access: .readWrite(stages: [.dispatch, .blit])), PassResourceUsage(resource: field.next, access: .readWrite(stages: [.dispatch, .blit]))
-            ]
-            try graph.computePass(label: label, usages: usages) { scope in
-                dispatches.forEach { dispatch in
-                    scope.setComputePipelineState(dispatch.pipeline)
-                    scope.setArgumentTable(dispatch.table)
-                    scope.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-                    scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit])
-                }
-                scope.fill(buffer: field.initialized, range: 0..<MemoryLayout<UInt32>.stride, value: 1)
-                scope.copy(from: field.next, to: field.current)
-            }
+            let seedValue = try BufferBinding.address(graph.scratch.allocate(seed).gpuAddress)
+            let scaleValue = try BufferBinding.address(graph.scratch.allocate(fieldScale).gpuAddress)
+            let uniforms = try BufferBinding.address(graph.scratch.allocate(reactionUniforms(budget: budget)).gpuAddress)
+            let initialize = ProceduralDispatch(
+                "field_reaction_diffusion_seed", output: field.current, buffers: [seedValue, scaleValue, .buffer(field.initialized)], reads: [field.initialized])
+            let simulate = ProceduralDispatch("field_reaction_diffusion", output: field.next, inputs: [field.current], buffers: [uniforms])
+            try ProceduralDispatch.encode([initialize, simulate], into: &graph, label: label, marking: field.initialized, preserving: [(field.next, field.current)])
             return field.next
         case .reactionDiffusion: throw .init(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:

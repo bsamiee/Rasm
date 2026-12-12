@@ -74,17 +74,20 @@ public struct TrackpadTouchReducer: Equatable, Sendable {
     }
 
     public func evaluating(_ touches: [TrackpadTouchInput]) -> TrackpadFrame? {
-        let eligible = touches.filter { touch in !touch.isEndedOrCancelled && !touch.isResting && touch.isTouching && touch.deviceSize.isPositiveFinite && touch.normalizedPosition.isFinite }
-        switch (current, eligible.first) {
-        case (let current?, _):
+        let eligible = touches.lazy.filter { touch in !touch.isEndedOrCancelled && !touch.isResting && touch.isTouching && touch.deviceSize.isPositiveFinite && touch.normalizedPosition.isFinite }
+        switch current {
+        case let current?:
             let selected = eligible.filter { touch in touch.deviceID == current.deviceID }
             return frame(for: selected) ?? (touches.contains { touch in touch.deviceID == current.deviceID } ? nil : current)
-        case (nil, let first?) where eligible.allSatisfy({ $0.deviceID == first.deviceID }) && eligible.contains(where: \.isBegan): return frame(for: eligible)
-        case (nil, _): return nil
+        case nil:
+            switch eligible.first {
+            case let first? where eligible.allSatisfy({ $0.deviceID == first.deviceID }) && eligible.contains(where: \.isBegan): return frame(for: eligible)
+            default: return nil
+            }
         }
     }
 
-    private func frame(for touches: [TrackpadTouchInput]) -> TrackpadFrame? {
+    private func frame(for touches: some Collection<TrackpadTouchInput>) -> TrackpadFrame? {
         touches.first.map { first in
             let size = first.deviceSize
             let contacts = touches.sorted { first, second in first.id < second.id }.map { touch in
@@ -126,14 +129,7 @@ private struct TrackpadIdentity: Hashable {
     var onFrame: (@MainActor (TrackpadFrame?) -> Void)?
     var onTermination: (@MainActor (TrackpadTermination) -> Void)?
     var currentFrame: TrackpadFrame? { reducer.current }
-    var isEnabled = true {
-        didSet {
-            switch isEnabled {
-            case false: cancel()
-            case true: break
-            }
-        }
-    }
+    var isEnabled = true { didSet { observe(window) } }
 
     private var reducer = TrackpadTouchReducer()
     private weak var lastEvent: NSEvent?
@@ -142,16 +138,29 @@ private struct TrackpadIdentity: Hashable {
     private var nextIdentifier = 1
     private let frames = Broadcast<TrackpadFrame?>()
     private let terminations = Broadcast<TrackpadTermination>()
+    private weak var window: NSWindow?
     private var observation: WindowObservation?
 
     // --- [LIFECYCLE]
 
-    func observe(_ window: NSWindow?) { observation = window.map { window in WindowObservation(for: window, onInterruption: { [weak self] _ in self?.cancel() }) } }
+    func observe(_ window: NSWindow?) {
+        self.window = window
+        switch (isEnabled ? window : nil, observation) {
+        case (let window?, nil): observation = WindowObservation(for: window, onInterruption: { [weak self] _ in self?.cancel() })
+        case (nil, .some):
+            observation = nil
+            cancel()
+        case (.some, .some), (nil, nil): break
+        }
+    }
 
-    func detach() {
-        observation = nil
-        deviceIDs.removeAll()
-        cancel()
+    func detach(unless destination: NSWindow? = nil) {
+        switch window {
+        case let current? where current === destination: break
+        default:
+            deviceIDs.removeAll()
+            observe(nil)
+        }
     }
 
     func snapshots() -> AsyncStream<TrackpadFrame?> { frames.stream(initial: [reducer.current], bufferingPolicy: .bufferingNewest(1)) }
@@ -169,8 +178,8 @@ private struct TrackpadIdentity: Hashable {
     // --- [EVENTS]
 
     func receive(_ event: NSEvent, in view: NSView) {
-        switch (isEnabled, event.type, unsafe view.window) {
-        case (true, .gesture, let window?) where event.window === window && !view.isHiddenOrHasHiddenAncestor && event !== lastEvent:
+        switch (observation, event.type, window) {
+        case (.some, .gesture, let window?) where event.window === window && (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && event !== lastEvent:
             lastEvent = event
             let previous = reducer.current
             let indirect = event.touches(matching: .any, in: view).filter { $0.type == .indirect }
@@ -258,10 +267,7 @@ private struct TrackpadIdentity: Hashable {
     }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch newWindow === (unsafe window) {
-        case false: contacts.detach()
-        case true: break
-        }
+        contacts.detach(unless: newWindow)
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -297,10 +303,7 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
     @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch newWindow === (unsafe window) {
-        case false: contacts.detach()
-        case true: break
-        }
+        contacts.detach(unless: newWindow)
         super.viewWillMove(toWindow: newWindow)
     }
 

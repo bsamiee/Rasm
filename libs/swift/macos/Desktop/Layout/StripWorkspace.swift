@@ -155,15 +155,18 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     package func retaining(_ includes: (WindowID) -> Bool, viewportWidth: Double, gap: Double) -> Self {
-        let inhabited = columns.compactMap { column in column.retaining(includes) }
-        let active =
-            activeColumn.flatMap { selection in inhabited.firstIndex { column in column.id == selection.id } }
-            ?? inhabited.clampedIndex(columns.prefix(viewport.activeColumnIndex).count { column in column.members.contains(where: includes) })
-        let projected = Self(columns: inhabited, viewport: viewport.activating(active), policy: policy, axis: axis)
-        let oldTracks = columnTracks(viewportWidth: viewportWidth, gap: gap)
-        let newTracks = projected.columnTracks(viewportWidth: viewportWidth, gap: gap)
-        let delta = newTracks.element(at: active).map { track in track.start - (oldTracks.element(at: viewport.activeColumnIndex)?.start ?? 0) } ?? 0
-        return projected.scrolling(to: projected.viewport.rebased(by: delta))
+        let firstFiltered = columns.firstIndex { column in column.heights.isEmpty || !column.heights.keys.allSatisfy(includes) }
+        return firstFiltered.map { index in
+            let inhabited = Array(columns.prefix(index)) + columns[index...].compactMap { column in column.retaining(includes) }
+            let active =
+                activeColumn.flatMap { selection in inhabited.firstIndex { column in column.id == selection.id } }
+                ?? inhabited.clampedIndex(columns.prefix(viewport.activeColumnIndex).count { column in column.members.contains(where: includes) })
+            let projected = Self(columns: inhabited, viewport: viewport.activating(active), policy: policy, axis: axis)
+            let oldTracks = columnTracks(viewportWidth: viewportWidth, gap: gap)
+            let newTracks = projected.columnTracks(viewportWidth: viewportWidth, gap: gap)
+            let delta = newTracks.element(at: active).map { track in track.start - (oldTracks.element(at: viewport.activeColumnIndex)?.start ?? 0) } ?? 0
+            return projected.scrolling(to: projected.viewport.rebased(by: delta))
+        } ?? self
     }
 
     private var activeIndex: Int? { columns.indices.element(at: viewport.activeColumnIndex) }
@@ -171,6 +174,28 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     private var activeColumn: StripColumn<WindowID>? { activeIndex.map { index in columns[index] } }
 
     // --- [LAYOUT]
+
+    public struct Geometry: Equatable, Sendable {
+        fileprivate let axis: LayoutAxis
+        fileprivate let size: CGSize
+        fileprivate let policy: StripLayoutPolicy
+        fileprivate let gap: Double
+        fileprivate let columnGap: Double
+        fileprivate let columns: [StripColumn<WindowID>]
+        fileprivate let frames: [WindowID: CGRect]
+
+        fileprivate func matches(_ workspace: StripWorkspace, size: CGSize, gap: Double, columnGap: Double) -> Bool {
+            axis == workspace.axis && self.size == size && policy == workspace.policy && self.gap == gap && self.columnGap == columnGap && columns.count == workspace.columns.count
+                && zip(columns, workspace.columns).allSatisfy { previous, current in
+                    previous.widthPolicy == current.widthPolicy && previous.style == current.style && previous.heights == current.heights
+                }
+        }
+
+        public func frames(in bounds: CGRect, at offset: Double) -> [WindowID: CGRect] {
+            let translation = CGVector(dx: axis == .horizontal ? bounds.minX - offset : bounds.minX, dy: axis == .vertical ? bounds.minY - offset : bounds.minY)
+            return bounds.size == size && bounds.isFiniteNonEmpty ? frames.mapValues { frame in frame.offsetBy(dx: translation.dx, dy: translation.dy) } : [:]
+        }
+    }
 
     public func columnTracks(viewportWidth: Double, gap: Double, from origin: Double = 0) -> [(start: Double, length: Double)] {
         let spacing = max(0, gap)
@@ -180,22 +205,31 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         }.stacked(from: origin, gap: spacing)
     }
 
-    public func resolveLayout(in bounds: CGRect, gap: Double = 8, columnGap: Double = 8) -> [WindowID: CGRect] {
+    public func geometry(in bounds: CGRect, gap: Double = 8, columnGap: Double = 8, reusing solved: Geometry? = nil) -> Geometry {
         let far = axis.lanes.edges.far
-        let canvas = bounds.facing(far)
-        let (gap, columnGap, top, height) = (max(0, gap), max(0, columnGap), Double(canvas.minY), Double(canvas.height))
-        let tracks = columnTracks(viewportWidth: canvas.width, gap: columnGap, from: Double(canvas.minX) - viewport.viewOffset)
-        let placed = zip(bounds.isFiniteNonEmpty ? columns : [], tracks).flatMap { (column: StripColumn<WindowID>, track: (start: Double, length: Double)) -> [(WindowID, CGRect)] in
-            let rows: [(start: Double, length: Double)] =
-                switch column.style {
-                case .tabbed: column.members.map { _ in (start: top, length: max(1, height)) }
-                case .normal:
-                    column.heights.values.map { size in AxisSolveRequest(preferred: size.resolved(in: height, ratios: 0.05...2).map { max(1, $0) }, min: policy.minimumMemberHeight, max: height) }
-                        .spans(in: height, gap: gap).stacked(from: top, gap: gap)
-                }
-            return zip(column.members, rows).map { member, row in (member, CGRect(x: track.start, y: row.start, width: track.length, height: row.length).facing(far)) }
+        let (gap, columnGap) = (max(0, gap), max(0, columnGap))
+        let size = bounds.isFiniteNonEmpty ? bounds.size : .zero
+        switch solved {
+        case let solved? where solved.matches(self, size: size, gap: gap, columnGap: columnGap): return solved
+        default:
+            let (width, height) = (size[keyPath: axis.lanes.length], size[keyPath: axis.opposite.lanes.length])
+            let tracks = size == .zero ? [] : columnTracks(viewportWidth: width, gap: columnGap)
+            let placed = zip(columns, tracks).flatMap { (column: StripColumn<WindowID>, track: (start: Double, length: Double)) -> [(WindowID, CGRect)] in
+                let rows: [(start: Double, length: Double)] =
+                    switch column.style {
+                    case .tabbed: column.members.map { _ in (start: 0, length: max(1, height)) }
+                    case .normal:
+                        column.heights.values.map { size in AxisSolveRequest(preferred: size.resolved(in: height, ratios: 0.05...2).map { max(1, $0) }, min: policy.minimumMemberHeight, max: height) }
+                            .spans(in: height, gap: gap).stacked(gap: gap)
+                    }
+                return zip(column.members, rows).map { member, row in (member, CGRect(x: track.start, y: row.start, width: track.length, height: row.length).facing(far)) }
+            }
+            return Geometry(axis: axis, size: size, policy: policy, gap: gap, columnGap: columnGap, columns: columns, frames: Dictionary(placed) { _, last in last })
         }
-        return Dictionary(placed) { _, last in last }
+    }
+
+    public func resolveLayout(in bounds: CGRect, gap: Double = 8, columnGap: Double = 8) -> [WindowID: CGRect] {
+        geometry(in: bounds, gap: gap, columnGap: columnGap).frames(in: bounds, at: viewport.viewOffset)
     }
 
     // --- [VIEWPORT]
@@ -216,10 +250,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     package func adjacent(to member: WindowID, direction: DisplayDirection) -> WindowID? {
         location(of: member).flatMap { location in
             let step = direction.step
-            return switch direction.axis == axis {
-            case true: columns.element(at: location.column + step.dx + step.dy)?.activeEntry?.key
-            case false: columns[location.column].members.element(at: location.member + step.dx + step.dy)
-            }
+            let delta = step.dx + step.dy
+            return direction.axis == axis ? columns.element(at: location.column + delta)?.activeEntry?.key : columns[location.column].members.element(at: location.member + delta)
         }
     }
 
@@ -347,11 +379,15 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func consumingNeighbor(direction: DisplayDirection) -> Self {
-        let step = direction.step
-        return switch (direction.axis == axis, activeColumn, columns.element(at: viewport.activeColumnIndex + step.dx + step.dy)?.activeEntry) {
-        case let (true, receiver?, moved?) where !receiver.members.contains(moved.key):
-            removingWindow(moved.key).editingActiveColumn { column in column.activeMemberIndex = column.heights.updateValue(moved.value, forKey: moved.key, insertingAt: column.heights.count).index }
-        case (_, _, _): self
+        direction.axis == axis ? activeMember.flatMap { member in adjacent(to: member, direction: direction) }.map(consuming(_:)) ?? self : self
+    }
+
+    package func consuming(_ member: WindowID) -> Self {
+        switch (activeColumn, location(of: member)) {
+        case let (receiver?, source?) where source.column != viewport.activeColumnIndex && !receiver.members.contains(member):
+            let height = columns[source.column].heights.elements[source.member].value
+            return removingWindow(member).editingActiveColumn { column in column.activeMemberIndex = column.heights.updateValue(height, forKey: member, insertingAt: column.heights.count).index }
+        case (_, _): return self
         }
     }
 

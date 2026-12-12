@@ -2,13 +2,12 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#include <time.h>
+#import <Foundation/NSProcessInfo.h>
 
 #include <bit>
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <ratio>
 #include <span>
 
 #include "rhino/core/callbacks.hpp"
@@ -139,12 +138,11 @@ extern "C" rasm_rhino_status rasm_rhino_input_list_drag(rasm_rhino_session* sess
 
 extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* spec, rasm_rhino_handle* host) noexcept {
     const auto now = scene::Clock::now();
-    const auto uptime = std::chrono::duration<std::uint64_t, std::nano>{clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
+    const auto boot = now - std::chrono::duration_cast<scene::Clock::duration>(std::chrono::duration<double>{NSProcessInfo.processInfo.systemUptime});
     return entry(
         session_key_of(session),
         borrowed(host),
-        [list, now, seconds = std::chrono::duration<double>{uptime}.count()](
-            rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, seconds); },
+        [list, now, boot](rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, boot); },
         borrowed(spec));
 }
 

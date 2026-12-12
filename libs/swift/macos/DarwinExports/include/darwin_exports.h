@@ -1,8 +1,10 @@
 #pragma once
 
-#include <CoreFoundation/CoreFoundation.h>
+#include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFNumber.h>
 #include <CoreGraphics/CGImage.h>
 #include <os/log.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus

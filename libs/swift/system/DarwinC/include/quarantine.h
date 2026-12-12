@@ -1,7 +1,6 @@
 #pragma once
 
 #include <spawn.h>
-#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {

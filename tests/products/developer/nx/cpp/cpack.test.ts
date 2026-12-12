@@ -62,7 +62,7 @@ describe('release of a packaged project', () => {
         expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, 'pack' in (graph.nodes['fixture_tool']?.data.targets ?? {})]).toStrictEqual([[], undefined, true]);
     });
 
-    it('packs no project where the package preset names a configure preset no configuration takes', async ({ workspace }) => {
+    it('packs a standalone configure preset outside the declared workflows', async ({ workspace }) => {
         const elsewhere = {
             version: 10,
             configurePresets: [
@@ -74,7 +74,7 @@ describe('release of a packaged project', () => {
         };
         const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': Formatter.formatJson(elsewhere) }));
 
-        expect(['pack' in (graph.nodes['fixture_tool']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.tags]).toStrictEqual([false, []]);
+        expect([graph.nodes['fixture_tool']?.data.targets?.['pack']?.defaultConfiguration, graph.nodes['fixture_tool']?.data.tags]).toStrictEqual(['elsewhere', ['release']]);
     });
 });
 

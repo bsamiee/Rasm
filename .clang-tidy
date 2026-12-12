@@ -107,8 +107,8 @@ CheckOptions:
     cppcoreguidelines-avoid-capturing-lambda-coroutines.AllowExplicitObjectParameters: true
     cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-const-correctness.WarnPointersAsValues: true
-    # A name LLVM's symbol table lacks resolves to the private libc++ header defining it, which no unit includes
-    misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h'
+    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella
+    misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true
@@ -125,8 +125,7 @@ CheckOptions:
     readability-identifier-naming.TypeAliasCase: Leading_upper_snake_case
     readability-identifier-naming.TemplateParameterCase: CamelCase
     readability-identifier-naming.NamespaceCase: lower_case
-    readability-identifier-naming.FunctionCase: lower_case
-    readability-identifier-naming.FunctionIgnoredRegexp: '^LLVMFuzzerTestOneInput$'
+    readability-identifier-naming.MethodCase: lower_case
     readability-identifier-naming.VariableCase: lower_case
     # Clang names each binding a `template for` over a tuple declares `__u<N>`
     readability-identifier-naming.VariableIgnoredRegexp: '^__u[0-9]+$'
@@ -201,6 +200,13 @@ CustomChecks:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
     # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit and a type-only `extern "C"` block also declare project types, as a Metal header's C view does, and each interface header declaring C functions meets the `snake_case` rule in the C++ unit including it
+    - Name: function-name
+      Query: |-
+          let imported functionDecl(hasAttr("attr::WeakImport"), unless(isDefinition()))
+          match functionDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(cxxMethodDecl()), unless(cxxDeductionGuideDecl()), unless(isTemplateInstantiation()), unless(imported), unless(hasName("::LLVMFuzzerTestOneInput")), unless(matchesName("::operator([^[:alnum:]_]|$)")), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("function")
+      Diagnostic:
+          - BindName: function
+            Message: 'Function name off `snake_case`, rename it in `snake_case`'
     - Name: type-name
       Query: |-
           let linked allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))
@@ -437,11 +443,9 @@ CustomChecks:
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull"))).bind("nonnull")
-          match decl(unless(isImplicit()), hasAttr("attr::EnumExtensibility")).bind("extensibility")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Visibility"), hasAttr("attr::TypeVisibility"))).bind("visibility")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
           match decl(unless(isImplicit()), hasAttr("attr::Uninitialized")).bind("uninitialized")
-          match decl(unless(isImplicit()), hasAttr("attr::NoEscape"), unless(parmVarDecl(hasType(hasCanonicalType(blockPointerType()))))).bind("noescape")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::AcquiredBefore"), hasAttr("attr::AcquiredAfter"))).bind("order")
           match decl(unless(isImplicit()), hasAttr("attr::CarriesDependency")).bind("dependency")
           match decl(unless(isImplicit()), hasAttr("attr::Packed")).bind("packed")
@@ -465,16 +469,12 @@ CustomChecks:
             Message: '`gnu::pure` or `gnu::const`, delete it and define the function in the unit its callers compile'
           - BindName: nonnull
             Message: '`gnu::nonnull` or `gnu::returns_nonnull`, take a reference, `std::optional<T&>`, or a `_Nonnull` pointer'
-          - BindName: extensibility
-            Message: '`enum_extensibility`, declare a plain enumeration'
           - BindName: visibility
             Message: '`visibility` or `type_visibility`, delete it, as the link step states exports'
           - BindName: suppression
             Message: 'Suppression attribute, fix the cause it hides'
           - BindName: uninitialized
             Message: '`clang::uninitialized`, write into storage the caller passes'
-          - BindName: noescape
-            Message: "`clang::noescape`, state the parameter's use through its type"
           - BindName: order
             Message: '`acquired_before` or `acquired_after`, hold one mutex per locked call'
           - BindName: dependency

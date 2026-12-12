@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/optics/maps.h"
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/primitives.h"
+#include "../../shading/aperture.h"
+#include "../../shading/primitives.h"
+#include "maps.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

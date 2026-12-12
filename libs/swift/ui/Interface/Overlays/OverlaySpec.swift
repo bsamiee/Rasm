@@ -301,14 +301,28 @@ public enum OverlayGesture: Equatable, Sendable {
     }
 
     public struct WheelDismiss: Equatable, Sendable {
+        enum Step {
+            case tracking(WheelSequence<CGFloat>, position: CGFloat, consumed: Bool)
+            case dismiss
+        }
+
         public let axis: Axis
         public let threshold: CGFloat
 
         public func evaluating(
             sample: WheelSample, sequence: WheelSequence<CGFloat>, accumulated: CGFloat
         ) -> (sequence: WheelSequence<CGFloat>, accumulated: CGFloat, consumed: Bool, shouldDismiss: Bool)? {
+            step(for: sample, sequence: sequence, accumulated: accumulated).map { step in
+                switch step {
+                case .tracking(let next, let position, let consumed): (next, position, consumed, false)
+                case .dismiss: (.idle, 0, true, true)
+                }
+            }
+        }
+
+        func step(for sample: WheelSample, sequence: WheelSequence<CGFloat>, accumulated: CGFloat) -> Step? {
             sequence.receiving(sample, position: accumulated, advance: { current in (sample.startsSequence ? 0 : current) + sample.delta }, finalize: { _ in 0 }).map { step in
-                abs(step.position) >= threshold ? (.idle, 0, true, true) : (step.sequence, step.position, step.consumed, false)
+                abs(step.position) >= threshold ? .dismiss : .tracking(step.sequence, position: step.position, consumed: step.consumed)
             }
         }
     }

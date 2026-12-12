@@ -66,13 +66,14 @@ public struct GroundCover: Sendable {
         terrain: any MTLTexture, density: any MTLTexture, destination: any MTLTexture, depth: any MTLTexture, species: [Species], patches: SIMD2<UInt32>, worldBoundsXZ: SIMD4<Float>,
         clipFromWorld: simd_float4x4, camera: SIMD3<Float>, lodDistance: Float, wind: SIMD3<Float>, time: Float, into graph: inout PassGraph, bladesPerPatch: Int = 32, seed: UInt32 = 0
     ) throws(DomainError<MetalPipelineReason>) {
-        let validTargets =
-            [terrain, density, destination, depth].allSatisfy { texture in texture.device === device } && graph.commandQueue.device === device && destination.sampleCount == sampleCount
-            && depth.sampleCount == sampleCount && destination.pixelFormat == pixelFormat && destination.width == depth.width && destination.height == depth.height
-            && destination.proceduralStorage != depth.proceduralStorage && destination.usage.contains(.renderTarget) && depth.usage.contains(.renderTarget)
-            && [terrain, density].allSatisfy { texture in
-                texture.textureType == .type2D && texture.proceduralStorage != destination.proceduralStorage && texture.proceduralStorage != depth.proceduralStorage
-            }
+        let validTargets = [destination, depth].allSatisfy { texture in
+            texture.device === device && texture.sampleCount == sampleCount && texture.usage.contains(.renderTarget)
+        } && destination.pixelFormat == pixelFormat && destination.width == depth.width && destination.height == depth.height && !StorageIdentity.overlaps(destination, depth)
+        let inputs: [any MTLTexture] = [terrain, density]
+        let validInputs = inputs.allSatisfy { texture in
+            let aliasesAttachment = StorageIdentity.overlaps(texture, destination) || StorageIdentity.overlaps(texture, depth)
+            return texture.device === device && texture.textureType == .type2D && !aliasesAttachment
+        }
         let validSpecies =
             !species.isEmpty && UInt32(exactly: species.count) != nil
             && species.allSatisfy { item in
@@ -80,7 +81,7 @@ public struct GroundCover: Sendable {
             }
         let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time]
         try requireProcedural(
-            validTargets && validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32) && 1...32 ~= bladesPerPatch
+            graph.commandQueue.device === device && validTargets && validInputs && validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32) && 1...32 ~= bladesPerPatch
                 && scalar.allSatisfy(\.isFinite) && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0, subject: "Ground cover")
         let traits = species.map { item in SIMD4(item.height.lowerBound, item.height.upperBound, item.halfWidth, item.flexibility) }
         let colors = species.map { item in SIMD4(item.color.x, item.color.y, item.color.z, 1) }

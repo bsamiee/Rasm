@@ -73,7 +73,10 @@
     "oidn": {
       "description": "Ray tracing denoise on a Metal device, as Apple ships no single-frame denoiser of that operation",
       "dependencies": [
-        "oidn"
+        {
+          "name": "oidn",
+          "platform": "osx & arm64"
+        }
       ]
     },
     "unordered-dense": {

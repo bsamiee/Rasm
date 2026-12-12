@@ -152,6 +152,13 @@ package struct AXAttributeBatch: Sendable {
         case unanswered
         case malformed
 
+        var isUnanswered: Bool {
+            switch self {
+            case .refused(.cannotComplete), .unanswered: true
+            case .value, .refused, .malformed: false
+            }
+        }
+
         var projected: AttributeValue? {
             switch self {
             case .value(let value): value

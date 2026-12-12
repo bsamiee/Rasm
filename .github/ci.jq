@@ -8,13 +8,13 @@ def triggers: {
         "^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml|flake\\.(nix|lock))$",
         "^\\.config/(hk\\.pkl|c-family\\.json)",
         "^\\.github/(actions/|ci\\.jq$|workflows/ci\\.yml$)",
-        "^(libs/typescript/developer/nx|products/developer/nx/workspace|tools/(conformance|ast-grep))/"
+        "^(libs/typescript/(developer/nx|data/errors|system/process)|products/developer/nx/workspace|tools/(conformance|ast-grep))/"
     ],
     ts_test: ["^(vitest\\.config\\.|tests/support/typescript/)"],
     node_workspace: ["^(pnpm-(lock|workspace)\\.yaml|tsconfig\\.base\\.json)$"],
     java: ["\\.java$", "^\\.config/pmd\\.xml$"],
     cpp: [
-        "\\.(\($family::family[0] | join("|"))|cmake)$",
+        "\\.(\($family::family[0] | join("|"))|cmake|modulemap|apinotes)$",
         "(^|/)(CMakeLists\\.txt|CMakePresets\\.json|vcpkg(-configuration)?\\.json|\\.clang-(tidy|format)|\\.clangd)$",
         "^\\.config/cmake/",
         "^products/developer/nx/cpp/"
@@ -53,8 +53,9 @@ def triggers: {
         "^(tests/(e2e|products/apps/chrome|libs/typescript/web|products/web)|products/(web|apps/chrome|developer/nx/(playwright|chrome|vite|vitest))|libs/typescript/(data/errors|web|graphics|typography|developer/vite))/"
     ],
     apple: [
-        "\\.swift$",
-        "(^|/)(Package\\.resolved|Info\\.plist)$",
+        "\\.(swift|modulemap|apinotes)$",
+        "^libs/cpp/graphics/.*\\.(h|metal)$",
+        "(^|/)(Package\\.resolved|Info\\.plist|\\.clang-tidy)$",
         "\\.(xcodeproj|xcworkspace|xcconfig|xctestplan|xcscheme|entitlements|icon|xcassets)(/|$)",
         "^\\.config/(xcode/|swift(lint\\.yml|-format\\.json)$)",
         "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/(errors|search)|typography)|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
@@ -68,7 +69,7 @@ def selectors:
         dotnet: ["cpp", "dotnet"], cpp: ["cpp", "cpp_test"], apple: ["cpp", "apple"],
         rust_darwin: ["cpp", "dotnet", "rust"]
     } | map_values(. + ["ts_test", "node_workspace"]))
-    + {java: ["java"], unreal: ["cpp", "unreal"]};
+    + {java: ["java"], unreal: ["cpp", "unreal", "node_workspace"]};
 
 def rows: [
     {name: "Lint", slug: "lint", when: "lint", runner: "ubuntu-26.04", env: "ci-lint", timeout: 10, deps: ["ast-grep"], hk: ["ast-grep", "check-symlinks", "editorconfig-checker", "file-names", "lib-folders", "typescript-paths", "hk", "jactionlint", "jactionlint-config", "oxfmt", "pkl-format", "ryl", "shellcheck", "shfmt", "tombi", "tombi-format"]},
@@ -86,7 +87,7 @@ def rows: [
     {name: ".NET · macOS", slug: "dotnet-macos", when: "dotnet", runner: "xcode-27", env: "ci-dotnet-macos", timeout: 30, deps: ["pnpm", "msbuild-analyzer", "vcpkg"], group: "dotnet-darwin", targets: "check,test,build,pack", dotnet: true, cmake: "xcode", metal: true, checks: true},
     {name: "C++ LLVM · macOS", slug: "cpp-llvm", when: "cpp", runner: "xcode-27", env: "ci-cpp", timeout: 30, deps: ["pnpm", "vcpkg"], group: "cpp-darwin", targets: "check,test,build", cmake: "llvm", presets: true},
     {name: "C++ Xcode · macOS", slug: "cpp-xcode", when: "cpp", runner: "xcode-27", env: "ci-cpp", timeout: 45, deps: ["pnpm", "vcpkg"], group: "cpp-darwin", targets: "check,test,build", cmake: "xcode", metal: true, presets: true},
-    {name: ".NET · Windows", slug: "dotnet-windows", when: "dotnet", runner: "windows-2025", env: "ci-dotnet", timeout: 30, group: "dotnet-win32", targets: "check,test,build", dotnet: true}
+    {name: ".NET SDK · Windows", slug: "dotnet-windows", when: "dotnet", runner: "windows-2025", env: "ci-dotnet", timeout: 30, group: "dotnet-win32", targets: "check,build", dotnet: true}
 ];
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -102,10 +103,11 @@ def plan($base; $files; $descriptors):
     | ($workspace or any($files[]; test($covered) | not)) as $full
     | (selectors | map_values(any(.[]; $matched[.] != null)) + {lint: ($files != [])}) as $selected
     | {
+        $full,
         matrix: [rows[] | select($full or $selected[.when]) | del(.when)],
         engines: ([select($full or $selected.unreal) | $descriptors[] | select(.Installed != true)
-            | (.EngineAssociation, .EngineVersion) | strings
-            | capture("^(?<version>[0-9]+[.][0-9]+)(?:[.]|$)").version] | unique)
+            | (.EngineAssociation, .EngineVersion) | strings | sub("^\\s+"; "")
+            | capture("^(?:UE_)?(?<version>[0-9]+[.][0-9]+)").version] | unique)
     };
 
 def plan_outputs:
@@ -142,15 +144,28 @@ def qualified($lane):
 
 def members($group; $engine; $targets; $affected):
     lane($group; $engine) as $lane
-    | INDEX($affected[]; .) as $changed
+    | INDEX(($affected // (.graph.nodes | keys_unsorted))[]; .) as $changed
     | ([.graph.nodes[].data
-        | select(.root != "." and (.targets as $declared | any($targets[]; $declared[.] != null)) and qualified($lane))
-        | .name] | select(length > 0) // error("No \($group) projects declare a selected target: \($targets | join(", "))")) as $eligible
+        | select(.root != "." and (.targets as $declared | any($targets[]; $declared[.] != null)) and qualified($lane))]
+        | select(length > 0) // error("No \($group) projects declare a selected target: \($targets | join(", "))")
+        | map(select($changed[.name]))) as $projects
     | {
-        list: ($eligible | map(select($changed[.])) | join(",")),
+        list: $projects | map(.name) | join(","),
+        runtime: [select($group == "rust-win32") | $projects[] | select(.targets.test and (.root | startswith("tests/libs/rust/runtime/"))) | .name] | join(","),
         root: [.graph.nodes[].data | select(.root == "." and $changed[.name]) | .name] | join(",")
     }
     | to_entries[] | "\(.key)=\(.value)";
+
+def host_projects:
+    {macOS: "darwin", Windows: "win32", Linux: "linux"}[env.RUNNER_OS] as $platform
+    | [.graph.nodes[].data
+        | select(.metadata.host == env.TEST_HOST and .targets["test-host"])
+        | select((.metadata.platforms // [$platform]) | index($platform))
+        | select((env.SUITE_ROOT // "") == "" or .root == env.SUITE_ROOT)
+        | (select(env.CONFIGURATION == "" or .targets["test-host"].configurations[env.CONFIGURATION]) | .name)
+            // error("\(.name) has no \(env.CONFIGURATION) configuration")]
+    | select(length > 0) // error("No \(env.TEST_HOST) host tests on \($platform)")
+    | "PROJECTS=\(sort | join(","))";
 
 def native_tasks($projects; $family):
     "\($cpp::cpp[0].name):cmake" as $cmake

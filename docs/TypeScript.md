@@ -19,13 +19,13 @@ Workspace rules and root configuration:
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
 - Manifests specify versions only through `catalog:` and `workspace:` and hold no `scripts` or `project.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
-- Root `package.json` omits `packageManager`, `workspaces`, and `pnpm` fields because mise pins pnpm and `pnpm-workspace.yaml` owns settings
+- Nix and the Windows SDK action pins pnpm. `pnpm-workspace.yaml` owns the workspace globs, catalog, and package manager settings
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Root targets `check--typescript` (oxlint, `tsc`, knip), `check--jscpd`, and `check--conformance` (`nx conformance:check`) check workspace invariants
 - Non-publishable emitting projects run oxlint under `check`; `noEmit` ones run `tsc` and oxlint; publishable ones split `check--{typescript,publint}`
 - Hybrid emitting TS and Vite projects split `build` into `build--typescript` and `build--vite`; hybrid suites split `test--{vitest,playwright}`
 - Upstream artifact aggregates (`build`, `codegen`, `typegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
-- `nx.json` sets `useDaemonProcess: false` to avoid unrotated `daemon.log` growth, and mise sets `NX_ISOLATE_PLUGINS=false` for faster graphs
+- `nx.json` sets `useDaemonProcess: false` to avoid unrotated `daemon.log` growth, and the flake sets `NX_ISOLATE_PLUGINS=false` for faster graphs
 - `storeDir` and `cacheDir` keep pnpm caches in `.cache/pnpm` on checkout volume for fast cloning and hard-linking
 - `minimumReleaseAge: 0` installs releases immediately, `saveExact: true` writes exact versions, and `allowBuilds` approves install scripts
 
@@ -140,6 +140,7 @@ Written compiler options and project references:
 - Defaults stay omitted (`strict`, `moduleResolution`, `isolatedModules`, `esModuleInterop`, `moduleDetection`, `declarationMap`)
 - `"composite": false` and `compilerOptions.paths` stay banned; UXP apps declare `./with-protocol` `types`
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
+- Worker configs import constructors from `@cloudflare/config/public`. Run `nx typegen <project>` to write `.cloudflare/types/index.d.ts`
 - Claude Code hook programs list generated `.artifacts/claude-code` declarations from `@rasm/claude-harness:typegen` in `files`
 - Packages with `>= 1` concrete tsconfig include `@types/node` in `devDependencies` iff `'node'` is in `types` or `codegen` runs `node`/`tsdown`
 - `@nx/js:typescript-sync` updates `references` on `nx sync` (`nx.json` `sync.applyChanges: true`); non-standard configs maintain own `references`

@@ -13,6 +13,7 @@
 #include <expected>
 #include <flat_map>
 #include <functional>
+#include <mdspan>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -22,9 +23,9 @@
 #include <variant>
 #include <vector>
 
+#include "data/handles/pool.hpp"
 #include "rhino/core/callbacks.hpp"
 #include "rhino/core/decoding.hpp"
-#include "data/handles/pool.hpp"
 #include "rhino/core/main_thread.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
@@ -256,6 +257,8 @@ struct State : std::enable_shared_from_this<State> {
 struct List_access {
     std::shared_ptr<State> state;
     std::shared_ptr<List> list;
+
+    auto draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void;
 };
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
@@ -300,6 +303,13 @@ constexpr auto indices_of(const std::ranges::sized_range auto& rows) noexcept { 
 template <std::ranges::contiguous_range Pool>
 constexpr auto slice(Pool& pool [[clang::lifetimebound]], rasm_rhino_range range) noexcept [[clang::nonallocating]] {
     return std::span{pool}.subspan(range.first, range.count);
+}
+
+inline auto places_of(Reader reader, rasm_rhino_range places) {
+    const auto scalars = slice(reader.rows().scalars, places);
+    const std::mdspan<const rasm_rhino_scalar, std::extents<std::size_t, std::dynamic_extent, coordinates>> points{scalars.data(), scalars.size() / coordinates};
+    return std::views::indices(points.extent(0))
+           | std::views::transform([reader, points](std::size_t at) { return place_of(reader, rasm_rhino_place{.x = points[at, 0], .y = points[at, 1], .z = points[at, 2]}); });
 }
 
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rasm_rhino_drag&> {

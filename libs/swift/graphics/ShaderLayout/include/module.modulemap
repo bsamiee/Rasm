@@ -5,8 +5,6 @@ module ShaderLayout {
     header "transitions.h"
     header "ripple.h"
     header "luma.h"
-    header "pair_layout.h"
     header "interface_effects.h"
-    header "../../../../cpp/graphics/vector/vector.h"
     export *
 }

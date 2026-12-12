@@ -109,11 +109,18 @@ internal import Testing
         let hitTestIgnored = view.hitTest(NSPoint(x: 10, y: 10)) == nil
         #expect(hitTestIgnored)
 
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+
+        let enter = unsafe NSEvent.enterExitEvent(
+            with: .mouseEntered, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0, userData: nil)
+        let enterEvent = try #require(enter)
         let move = NSEvent.mouseEvent(
-            with: .mouseMoved, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1.0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0)
+            with: .mouseMoved, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1.0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 0, pressure: 0)
         let moveEvent = try #require(move)
-        view.mouseEntered(with: moveEvent)
-        view.mouseEntered(with: moveEvent)
+        view.mouseEntered(with: enterEvent)
+        view.mouseEntered(with: enterEvent)
         view.mouseMoved(with: moveEvent)
         view.isTrackingEnabled = false
         view.resetTracking()

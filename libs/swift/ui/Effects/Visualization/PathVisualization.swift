@@ -1,7 +1,9 @@
 internal import Algorithms
+internal import CoreGraphics
 public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import SwiftUI
 internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,54 +26,49 @@ public struct PlotStroke: Sendable {
     public var length: Float { vertices.last?.w ?? 0 }
 
     public init(_ points: [Point]) {
-        let vertices = points.reduce(into: [SIMD4<Float>]()) { output, point in
-            let distance = output.last.map { last in simd_distance(last.lowHalf, point.location) } ?? 0
-            let arc = (output.last?.w ?? 0) + distance
-            let vertex = SIMD4(point.location.x, point.location.y, point.radius, arc)
-            switch output.last {
-            case let last? where last.w == arc: output[output.count - 1] = vertex
-            default: output.append(vertex)
+        self.init(points, location: \.location) { point, _ in point.radius }
+    }
+
+    public init(bezier: VectorSegment, startRadius: Float, endRadius: Float, tolerance: Float = 0.25) {
+        let point = { (position: SIMD2<Float>) in CGPoint(x: CGFloat(position.x), y: CGFloat(position.y)) }
+        let path = Path { path in
+            switch bezier {
+            case .line(let a, let b):
+                path.move(to: point(a))
+                path.addLine(to: point(b))
+            case .quadratic(let a, let b, let c):
+                path.move(to: point(a))
+                path.addQuadCurve(to: point(c), control: point(b))
+            case .cubic(let a, let b, let c, let d):
+                path.move(to: point(a))
+                path.addCurve(to: point(d), control1: point(b), control2: point(c))
             }
+        }
+        let threshold = tolerance.isFinite && tolerance > 0 ? CGFloat(tolerance) : 0.25
+        var nodes: [SIMD2<Float>] = []
+        Path(path.cgPath.flattened(threshold: threshold)).forEach { element in
+            switch element {
+            case .move(let position), .line(let position): nodes.append(SIMD2(Float(position.x), Float(position.y)))
+            default: ()
+            }
+        }
+        self.init(nodes, location: \.self) { _, fraction in max(0, startRadius + (endRadius - startRadius) * fraction) }
+    }
+
+    private init<Sample>(_ samples: [Sample], location: KeyPath<Sample, SIMD2<Float>>, radius: (Sample, Float) -> Float) {
+        let distances = samples.adjacentPairs().lazy.map { first, second in simd_distance(first[keyPath: location], second[keyPath: location]) }
+        let arc: [Float] = distances.reductions(Float.zero, +)
+        let total = max(arc.last ?? 0, Float.leastNormalMagnitude)
+        let vertices = samples.indices.compactMap { index -> SIMD4<Float>? in
+            let sample = samples[index]
+            let position = sample[keyPath: location]
+            let distance = arc[index]
+            return index + 1 < samples.count && arc[index + 1] == distance ? nil : SIMD4(position.x, position.y, radius(sample, distance / total), distance)
         }
         self.vertices = vertices
         let low = vertices.reduce(SIMD2<Float>(repeating: .infinity)) { held, p in simd_min(held, p.lowHalf - p.z) }
         let high = vertices.reduce(SIMD2<Float>(repeating: -.infinity)) { held, p in simd_max(held, p.lowHalf + p.z) }
         bounds = vertices.isEmpty ? .zero : SIMD4(low.x, low.y, high.x - low.x, high.y - low.y)
-    }
-
-    public init(bezier: VectorSegment, startRadius: Float, endRadius: Float, tolerance: Float = 0.25) {
-        let threshold = tolerance.isFinite ? max(tolerance, 0.01) : 0.25
-        let nodes: [SIMD2<Float>] =
-            switch bezier {
-            case .line(let a, let b): [a, b]
-            case .quadratic(let a, let b, let c): Self.flatten(a, (a + 2 * b) / 3, (c + 2 * b) / 3, c, tolerance: threshold, depth: 12) + [c]
-            case .cubic(let a, let b, let c, let d): Self.flatten(a, b, c, d, tolerance: threshold, depth: 12) + [d]
-            }
-        let arc = Array(nodes.adjacentPairs().lazy.map { simd_distance($0.0, $0.1) }.reductions(0, +))
-        let total = max(arc.last ?? 0, Float.leastNormalMagnitude)
-        self.init(zip(nodes, arc).map { location, distance in Point(location, radius: max(0, startRadius + (endRadius - startRadius) * (distance / total))) })
-    }
-
-    // --- [CURVES]
-
-    private static func flatten(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, tolerance: Float, depth: Int) -> [SIMD2<Float>] {
-        let chord = simd_distance(a, d)
-        let control = simd_distance(a, b) + simd_distance(b, c) + simd_distance(c, d)
-        let deviation = max(simd_distance(b, (2 * a + d) / 3), simd_distance(c, (a + 2 * d) / 3))
-        return switch max(deviation, control - chord) {
-        case let error where error > tolerance && depth > 0: subdivided(a, b, c, d, tolerance: tolerance, depth: depth - 1)
-        default: [a]
-        }
-    }
-
-    private static func subdivided(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, tolerance: Float, depth: Int) -> [SIMD2<Float>] {
-        let ab = (a + b) * 0.5
-        let bc = (b + c) * 0.5
-        let cd = (c + d) * 0.5
-        let p = (ab + bc) * 0.5
-        let q = (bc + cd) * 0.5
-        let mid = (p + q) * 0.5
-        return flatten(a, ab, p, mid, tolerance: tolerance, depth: depth) + flatten(mid, q, cd, d, tolerance: tolerance, depth: depth)
     }
 }
 

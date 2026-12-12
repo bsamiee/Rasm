@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
+#include "primitives.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -10,10 +10,10 @@ typedef struct rasm_metal_seed_parameters {
     uint32_t stream;
 } rasm_metal_seed_parameters;
 
-static_assert(sizeof(rasm_metal_seed_parameters) == 12U);
-static_assert(alignof(rasm_metal_seed_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_seed_parameters, period) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_seed_parameters, stream) == 8U);
+static_assert(sizeof(rasm_metal_seed_parameters) == 12U, "rasm_metal_seed_parameters size");
+static_assert(alignof(rasm_metal_seed_parameters) == 4U, "rasm_metal_seed_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_seed_parameters, period) == 4U, "rasm_metal_seed_parameters.period offset");
+static_assert(__builtin_offsetof(rasm_metal_seed_parameters, stream) == 8U, "rasm_metal_seed_parameters.stream offset");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,9 +55,10 @@ static inline auto horner(const float x, const float sum, const float next, cons
 
 [[gnu::always_inline]] static inline auto erfinv(const float x, const float w) -> float {
     return x
-         * (w < 5.0F ? horner(w - 2.5F, 2.81022636e-08F, 3.43273939e-07F, -3.5233877e-06F, -4.39150654e-06F, 0.00021858087F, -0.00125372503F, -0.00417768164F, 0.246640727F, 1.50140941F)
-            : w == INFINITY ? w
-            : horner(metal::fast::sqrt(w) - 3.0F, -0.000200214257F, 0.000100950558F, 0.00134934322F, -0.00367342844F, 0.00573950773F, -0.0076224613F, 0.00943887047F, 1.00167406F, 2.83297682F));
+           * (w < 5.0F ? horner(w - 2.5F, 2.81022636e-08F, 3.43273939e-07F, -3.5233877e-06F, -4.39150654e-06F, 0.00021858087F, -0.00125372503F, -0.00417768164F, 0.246640727F, 1.50140941F)
+               : w == INFINITY
+                   ? w
+                   : horner(metal::fast::sqrt(w) - 3.0F, -0.000200214257F, 0.000100950558F, 0.00134934322F, -0.00367342844F, 0.00573950773F, -0.0076224613F, 0.00943887047F, 1.00167406F, 2.83297682F));
 }
 
 [[gnu::always_inline]] static inline auto erfinv(const float x) -> float { return erfinv(x, -metal::precise::log(metal::fma(-x, x, 1.0F))); }

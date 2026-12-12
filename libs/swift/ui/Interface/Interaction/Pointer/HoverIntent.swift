@@ -116,7 +116,9 @@ public struct RestFilter: Equatable, Sendable {
         }
     }
 
-    public mutating func suppress(at point: CGPoint) { origin = point.isFinite ? point : origin }
+    public mutating func suppress(at point: CGPoint) { self = suppressing(at: point) }
+
+    fileprivate func suppressing(at point: CGPoint) -> Self { Self(threshold: threshold, origin: point.isFinite ? point : origin) }
 
     public mutating func accepts(_ point: CGPoint) -> Bool {
         let (accepted, next) = evaluating(point)
@@ -212,11 +214,11 @@ public struct TrackingHoverSample: Equatable, Sendable {
     // --- [LIFECYCLE]
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch newWindow === (unsafe window) {
-        case true: break
-        case false:
+        switch (observation, activeArea) {
+        case (.some, _) where newWindow !== (unsafe window), (_, .some) where newWindow !== (unsafe window):
             observation = nil
             suspendTracking()
+        default: break
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -269,8 +271,8 @@ public struct TrackingHoverSample: Equatable, Sendable {
         case (true, let window?) where !window.isMiniaturized:
             mouseMoves = mouseMoves ?? MouseMoveDelivery.acquire(for: window)
             let rect = options.contains(.inVisibleRect) ? .zero : bounds
-            switch (activeArea?.options, activeArea?.rect) {
-            case (let currentOptions?, let currentRect?) where currentOptions == options && currentRect == rect: break
+            switch activeArea {
+            case let current? where current.options == options && (options.contains(.inVisibleRect) || current.rect == rect): break
             default:
                 clearTrackingArea()
                 let area = NSTrackingArea(rect: rect, options: options, owner: self, userInfo: nil)
@@ -284,11 +286,17 @@ public struct TrackingHoverSample: Equatable, Sendable {
 
     // --- [EVENTS]
 
-    public override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    public override func mouseEntered(with event: NSEvent) {
+        switch (activeArea, event.type == .mouseEntered ? event.trackingArea : nil) {
+        case (let current?, let area?) where current === area: mouseMoved(with: event)
+        case (.some, nil): mouseMoved(with: event)
+        default: break
+        }
+    }
 
     public override func mouseMoved(with event: NSEvent) {
-        switch (isTrackingEnabled, unsafe window) {
-        case (true, let attached) where event.window === attached && !isHiddenOrHasHiddenAncestor:
+        switch (activeArea, unsafe window) {
+        case (.some, let attached?) where event.window === attached && !isHiddenOrHasHiddenAncestor:
             let point = convert(event.locationInWindow, from: nil)
             emitMovement(at: point, modifiers: EventModifiers(appKitFlags: event.modifierFlags))
         default: break
@@ -296,7 +304,7 @@ public struct TrackingHoverSample: Equatable, Sendable {
     }
 
     public override func mouseExited(with event: NSEvent) {
-        switch (event.window === (unsafe window), event.trackingArea) {
+        switch (event.window === (unsafe window), event.type == .mouseExited ? event.trackingArea : nil) {
         case (true, let area) where area == nil || area === activeArea: emitExitIfNeeded(modifiers: EventModifiers(appKitFlags: event.modifierFlags))
         default: break
         }
@@ -455,12 +463,14 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
 
         func filter(_ location: CGPoint, suppress: Bool, perform: @MainActor (HoverPhase) -> Void) {
             let pointer = NSEvent.mouseLocation
-            if suppress {
-                restFilter.suppress(at: pointer)
-                endRest(perform: perform)
-            } else if restFilter.accepts(pointer) {
-                restLocation = location
-                perform(.active(location))
+            let evaluation = suppress ? (accepted: false, next: restFilter.suppressing(at: pointer)) : restFilter.evaluating(pointer)
+            restFilter = evaluation.next
+            let previous = restLocation
+            restLocation = suppress ? nil : evaluation.accepted ? location : previous
+            switch (previous, restLocation) {
+            case (.some, nil): perform(.ended)
+            case (_, let current?) where evaluation.accepted: perform(.active(current))
+            default: break
             }
         }
 

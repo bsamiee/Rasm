@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
@@ -317,7 +317,7 @@ describe('the graph as a whole', () => {
 });
 
 describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check inference', () => {
-    it('splits ClangTarget cFlags/cxxFlags, runs direct -x c-header clang-tidy, passes macos min version and sdk, and resolves -isysroot in run executor', async ({ workspace }) => {
+    it('routes native modules to their owning projects and checks C, Objective-C, C++, Objective-C++, and standalone headers with the Apple compiler context', async ({ workspace }) => {
         workspace.install(...Fixture.INSTALLED).write({
             'Package.swift': `${Fixture.TOOLS}let package = Package(
     name: "Bridge",
@@ -326,21 +326,51 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
         .target(
             name: "Native",
             path: "Sources/Native",
-            cSettings: [.unsafeFlags(["-std=c23"])],
-            cxxSettings: [.unsafeFlags(["-std=c++26", "-fobjc-arc"])]
+            cSettings: [.define("NATIVE"), .unsafeFlags(["-std=c23"])],
+            cxxSettings: [.unsafeFlags(["-std=c++26"])]
         ),
-    ]
+        .target(name: "StandardCpp"),
+        .target(name: "Projection", dependencies: ["AliasABI", "NativeHeaders"], path: "Sources/Projection", exclude: ["include"]),
+        .systemLibrary(name: "StandaloneABI", path: "Sources/Projection/include"),
+        .systemLibrary(name: "AliasABI", path: "Adapters/StandaloneABI"),
+        .systemLibrary(name: "NativeHeaders", path: "Adapters/NativeHeaders"),
+    ],
+    cLanguageStandard: .c2x,
+    cxxLanguageStandard: .cxx20
 )\n`,
             'Sources/Native/include/native.h': 'int native_value(void);\n',
             'Sources/Native/src/anchor.c': 'typedef int native_anchor;\n',
+            'Sources/Native/src/bridge.m': 'int objc_value(void) { return 1; }\n',
             'Sources/Native/src/bridge.mm': 'int bridge_value() { return 1; }\n',
+            'Sources/StandardCpp/include/standard.h': 'int standard_value(void);\n',
+            'Sources/StandardCpp/standard.cpp': 'int standard_value() { return 1; }\n',
+            'Sources/Projection/Projection.swift': 'public let projection = 1\n',
+            'Sources/Projection/include/module.modulemap': 'module StandaloneABI { header "standalone.h" export * }\n',
+            'Sources/Projection/include/standalone.h': 'int standalone_value(void);\n',
+            'native/layout/CMakeLists.txt': 'project(actual-native LANGUAGES C)\n',
+            'native/layout/module.modulemap': 'module NativeHeaders { header "native.h" export * }\n',
+            'native/layout/native.h': 'int layout_value(void);\n',
+            'native/layout/project.json': '{"name": "actual-native"}\n',
+            'native/alternate/CMakeLists.txt': 'project(alternate-native LANGUAGES C)\n',
+            'native/alternate/module.modulemap': 'module NativeHeaders { header "native.h" export * }\n',
+            'native/alternate/native.h': 'int layout_value(void);\n',
+            'native/alternate/project.json': '{"name": "alternate-native"}\n',
         });
+        mkdirSync(join(workspace.root, 'Adapters'));
+        symlinkSync('../Sources/Projection/include', join(workspace.root, 'Adapters/StandaloneABI'));
+        symlinkSync('../native/layout', join(workspace.root, 'Adapters/NativeHeaders'));
 
         const graph = await workspace.graph(swiftPlugin);
         const checkTarget = graph.nodes['Native']?.data.targets?.['check'];
-        const [checkOptions, fixOptions] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }), Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' })]);
+        const [checkOptions, fixOptions, headerOptions, cppOptions] = await Promise.all([
+            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }),
+            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' }),
+            Workspace.targetOptions(run.options, { graph, project: 'StandaloneABI', target: 'check' }),
+            Workspace.targetOptions(run.options, { graph, project: 'StandardCpp', target: 'check' }),
+        ]);
 
         const sdkPath = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim();
+        const resourceDir = execFileSync('xcrun', ['--sdk', 'macosx', 'clang', '-print-resource-dir'], { encoding: 'utf-8' }).trim();
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check' }, { dryRun: true });
         const logged = log.mock.calls.map((call) => String(call.at(-1)));
@@ -352,21 +382,47 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             hasSdkInput: checkTarget?.inputs?.some((entry) => typeof entry === 'object' && 'runtime' in entry && entry.runtime === 'xcrun --sdk macosx --show-sdk-build-version'),
             checkSdk: checkOptions.sdk,
             fixSdk: fixOptions.sdk,
+            projectionDependencies: new Set(graph.dependencies['Projection']?.map(({ target }) => target)),
+            projectionCheck: graph.nodes['Projection']?.data.targets?.['check'],
+            swiftAdapter: graph.nodes['AliasABI'],
+            cmakeAdapter: graph.nodes['NativeHeaders'],
+            cmakeCheck: graph.nodes['actual-native']?.data.targets?.['check'],
+            bridgeBuildInputs: graph.nodes['Bridge']?.data.targets?.['build']?.inputs?.filter((entry) => entry === '{workspaceRoot}/native/layout/**/*'),
+            headers: headerOptions.runs,
+            cppStandards: cppOptions.runs.map((argv) => argv.filter((word) => word.startsWith('-std='))),
             runs: checkOptions.runs.map((argv) => argv.filter((word) => !word.startsWith('--header-filter='))),
-            dryRunHasSysroot: logged.length === 3 && logged.every((line) => line.includes(`-isysroot ${sdkPath}`)),
+            dryRunHasSysroot: logged.length === 4 && logged.every((line) => line.includes(`-isysroot ${sdkPath}`)),
+            dryRunHasResourceDir: logged.length === 4 && logged.every((line) => line.includes(`-resource-dir ${resourceDir}`)),
         }).toStrictEqual({
             success: true,
             bridgeChecked: ['build'],
             hasSdkInput: true,
             checkSdk: 'macosx',
             fixSdk: 'macosx',
+            projectionDependencies: new Set(['StandaloneABI', 'actual-native']),
+            projectionCheck: undefined,
+            swiftAdapter: undefined,
+            cmakeAdapter: undefined,
+            cmakeCheck: undefined,
+            bridgeBuildInputs: ['{workspaceRoot}/native/layout/**/*'],
+            headers: [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0']],
+            cppStandards: [['-std=c++20'], ['-std=c2x']],
             runs: [
-                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-std=c23', '-mmacosx-version-min=27.0'],
-                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/bridge.mm', '--', '-ISources/Native/include', '-std=c++26', '-fobjc-arc', '-mmacosx-version-min=27.0'],
-                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-std=c23', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-fno-cxx-modules', '-ISources/Native/include', '-DNATIVE', '-std=c++26', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
             ],
             dryRunHasSysroot: true,
+            dryRunHasResourceDir: true,
         });
+
+        const cmakeLink = join(workspace.root, 'Adapters/NativeHeaders');
+        unlinkSync(cmakeLink);
+        symlinkSync('../native/alternate', cmakeLink);
+        const relinked = await workspace.graph(swiftPlugin);
+
+        expect(new Set(relinked.dependencies['Projection']?.map(({ target }) => target))).toStrictEqual(new Set(['StandaloneABI', 'alternate-native']));
     });
 
     it('gates shaderAnalyses on workspace containers owning plugins or metal resources and propagates metal inputs to plugin-using targets', async ({ workspace }) => {

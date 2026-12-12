@@ -4,7 +4,6 @@ internal import Dispatch
 internal import Encoding
 internal import Files
 internal import Foundation
-internal import ServiceLifecycle
 internal import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -93,7 +92,7 @@ enum RPCSocket {
     }
 
     static func serve(
-        at url: URL, allowedUID: uid_t, maxLineBytes: Int, onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void,
+        at url: URL, allowedUID: uid_t, maxLineBytes: Int, onReady: @Sendable () -> Void, onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void,
         _ serve: @escaping @Sendable (RPCPeer) async throws(DomainError<RPCReason>) -> Void
     ) async throws(DomainError<RPCReason>) {
         let address = try Address(url)
@@ -116,10 +115,11 @@ enum RPCSocket {
         try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) }, subject: subject)
         try require(Darwin.listen(fd, SOMAXCONN), subject: subject)
         let (clients, source, closed) = accepting(on: listener, allowedUID: allowedUID, subject: subject, onDrop: onDrop)
+        onReady()
         let ended = await Result { () async throws in
             try await withThrowingDiscardingTaskGroup { group in
                 defer { group.cancelAll() }
-                try await clients.cancelOnGracefulShutdown().forEach { client in
+                try await clients.forEach { client in
                     group.addTask { do throws(DomainError<RPCReason>) { try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) } catch { onDrop(error) } }
                 }
             }

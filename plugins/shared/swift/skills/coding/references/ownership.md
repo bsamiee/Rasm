@@ -107,6 +107,7 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
 
 - `discard self` requires all stored properties to be trivially destroyed (`BitwiseCopyable` scalars or non-managed handles)
 - `take()` and `exchange(_:with:)` move a `~Copyable` value out of a stored property, which a plain read refuses, and neither is atomic
+- Keep an owner alive through suspension with `defer { extendLifetime(owner) }` in the async scope
 - SIL ownership verification (`swiftc -O -emit-sil`) catches move-after-consume and partial-move violations missed by `-typecheck`
 
 ## [05]-[DARWIN_MACH_PORTS_AND_LINEAR_RIGHTS]

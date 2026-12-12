@@ -118,7 +118,7 @@ private func makeTouches(positions: [(Double, Double)], state: TouchContactState
         expectNoDifference(transition?.kind, .swipe(direction: .right, fingerCount: 3))
 
         let lockedOut = recognizer.process(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.55, 0.5), (0.65, 0.5)]), timestamp: .seconds(1.15), cursorDistanceFromWindowTop: 24))
-        #expect(lockedOut == nil)
+        expectNoDifference(lockedOut, nil)
 
         _ = recognizer.process(MultitouchFrame(deviceID: 1, contacts: [], timestamp: .seconds(1.2)))
         _ = recognizer.process(

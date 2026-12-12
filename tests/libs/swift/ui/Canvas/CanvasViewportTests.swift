@@ -102,8 +102,8 @@ import Testing
         let began = WheelTiming(direct: .began, timestamp: 1)
         let update = WheelTiming(direct: .changed, timestamp: 2)
         let release = WheelTiming(direct: .ended, timestamp: 3)
-        let momentum = WheelTiming(direct: [], momentum: .changed, timestamp: 3.01)
-        let ended = WheelTiming(direct: [], momentum: .ended, timestamp: 4)
+        let momentum = WheelTiming(direct: [], timestamp: 3.01, momentum: .changed)
+        let ended = WheelTiming(direct: [], timestamp: 4, momentum: .ended)
         let idle = WheelOwnership<CanvasWheelMode>.idle
         let policy = CanvasWheelPolicy()
         let anchor = CGPoint(x: 12, y: 22)

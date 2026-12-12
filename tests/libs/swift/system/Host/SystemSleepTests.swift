@@ -1,5 +1,6 @@
 import CustomDump
 import Darwin
+import DarwinC.IOMessage
 import Encoding
 import Foundation
 import IOKit

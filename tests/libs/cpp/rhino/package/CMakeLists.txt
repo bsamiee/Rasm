@@ -4,19 +4,6 @@ endif()
 
 project(rasm-rhino-package-tests LANGUAGES NONE)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(rhino_sdk_cpp REQUIRED)
-string(REGEX MATCH "^[0-9]+" rhino_major "${rhino_sdk_cpp_VERSION}")
-find_path(
-    rhino_frameworks
-    NAMES RhCore.framework
-    PATHS "$ENV{HOME}/Applications/Rhino ${rhino_major}.app/Contents/Frameworks" "/Applications/Rhino ${rhino_major}.app/Contents/Frameworks"
-    NO_DEFAULT_PATH
-    NO_CACHE
-    REQUIRED
-)
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 get_target_property(headers rasm-rhino HEADER_SET)
@@ -54,6 +41,12 @@ add_test(
     NAME rasm-rhino-consumer-relocate
     COMMAND "${CMAKE_COMMAND}" -E rename "${stage}" "${prefix}"
 )
+set(runtime_option "-Drhino_runtime_link_options=")
+if(TARGET rhino_sdk_cpp::OpenImageIO)
+    get_target_property(rpaths rhino_sdk_cpp::Runtime INTERFACE_LINK_OPTIONS)
+    get_target_property(image_io rhino_sdk_cpp::OpenImageIO INTERFACE_LINK_OPTIONS)
+    set(runtime_option "-Drhino_runtime_link_options=${rpaths};${image_io}")
+endif()
 add_test(
     NAME rasm-rhino-consumer
     COMMAND
@@ -61,8 +54,7 @@ add_test(
         "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}" "-DRASM_SANITIZERS=${RASM_SANITIZERS}" "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
         "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}" "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" "-DCMAKE_PREFIX_PATH=${prefix}" "-Dexpected_headers=${expected_headers}"
-        "-Dexpected_exports=${rasm-rhino_BINARY_DIR}/rasm-rhino.exports" "-Drhino_frameworks=${rhino_frameworks}" --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure
-        --no-tests=error
+        "-Dexpected_exports=${rasm-rhino_BINARY_DIR}/rasm-rhino.exports" "${runtime_option}" --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure --no-tests=error
 )
 set_tests_properties(rasm-rhino-consumer-empty PROPERTIES FIXTURES_SETUP rasm-rhino-consumer-empty)
 set_tests_properties(rasm-rhino-consumer-install PROPERTIES FIXTURES_REQUIRED rasm-rhino-consumer-empty FIXTURES_SETUP rasm-rhino-consumer-installed)

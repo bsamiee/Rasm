@@ -497,15 +497,14 @@ private final class DedicatedDisplayLinkRunner: Thread {
     deinit { update(.stopped) }
 
     func update(_ playback: Playback) {
-        let wakeup = state.withLock { current in
+        state.withLock { current in
             current.playback = playback
-            return current.wakeup
-        }
-        switch wakeup {
-        case let (loop, source)?:
-            CFRunLoopSourceSignal(source)
-            CFRunLoopWakeUp(loop)
-        case nil: break
+            switch current.wakeup {
+            case let (loop, source)?:
+                CFRunLoopSourceSignal(source)
+                CFRunLoopWakeUp(loop)
+            case nil: break
+            }
         }
     }
 

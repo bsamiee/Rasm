@@ -38,35 +38,47 @@ enable_testing()
 
 # --- [MEMBERS] --------------------------------------------------------------------------
 
-set(discovered "")
-foreach(
-    layer
-    IN
-    ITEMS
-        "libs/cpp/data/*"
-        "libs/cpp/graphics/shading"
-        "libs/cpp/graphics/*"
-        "libs/cpp/rhino/core"
-        "libs/cpp/rhino/modeling"
-        "libs/cpp/rhino/document"
-        "libs/cpp/rhino/events"
-        "libs/cpp/rhino/viewport"
-        "libs/cpp/rhino/interactive"
-        "libs/cpp/rhino/render"
-        "libs/cpp/rhino/session"
-        "libs/cpp/*"
-        "libs/cpp/*/*"
-        "tests/support/cpp/catch2"
-        "tests/support/cpp/*"
-        "tests/libs/cpp/*/*"
-        "tests/benchmarks/cpp/*/*"
-)
-    file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${layer}/CMakeLists.txt")
-    list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
-    foreach(member IN LISTS members)
-        if(NOT member IN_LIST discovered)
-            add_subdirectory("${member}")
-            list(APPEND discovered "${member}")
-        endif()
-    endforeach()
-endforeach()
+add_subdirectory(libs/cpp/data/handles)
+
+add_subdirectory(libs/cpp/graphics/shading)
+add_subdirectory(libs/cpp/graphics/imaging)
+add_subdirectory(libs/cpp/graphics/vector)
+add_subdirectory(libs/cpp/graphics/denoising)
+
+add_subdirectory(libs/cpp/rhino/core)
+add_subdirectory(libs/cpp/rhino/modeling)
+add_subdirectory(libs/cpp/rhino/document)
+add_subdirectory(libs/cpp/rhino/events)
+add_subdirectory(libs/cpp/rhino/viewport)
+add_subdirectory(libs/cpp/rhino/interactive)
+add_subdirectory(libs/cpp/rhino/render)
+add_subdirectory(libs/cpp/rhino/session)
+
+# --- [TEST_SUPPORT] ---------------------------------------------------------------------
+
+add_subdirectory(tests/support/cpp/catch2)
+add_subdirectory(tests/support/cpp/bench)
+add_subdirectory(tests/support/cpp/metal)
+add_subdirectory(tests/support/cpp/background)
+add_subdirectory(tests/support/cpp/rhino)
+
+# --- [SUITES] ---------------------------------------------------------------------------
+
+add_subdirectory(tests/libs/cpp/data/handles)
+add_subdirectory(tests/libs/cpp/graphics/denoising)
+add_subdirectory(tests/libs/cpp/graphics/imaging)
+add_subdirectory(tests/libs/cpp/graphics/shading)
+add_subdirectory(tests/libs/cpp/graphics/vector)
+add_subdirectory(tests/libs/cpp/rhino/core)
+add_subdirectory(tests/libs/cpp/rhino/display)
+add_subdirectory(tests/libs/cpp/rhino/events)
+add_subdirectory(tests/libs/cpp/rhino/modeling)
+add_subdirectory(tests/libs/cpp/rhino/package)
+
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
+add_subdirectory(tests/benchmarks/cpp/graphics/denoising)
+add_subdirectory(tests/benchmarks/cpp/rhino/boundary)
+add_subdirectory(tests/benchmarks/cpp/rhino/display-eval)
+add_subdirectory(tests/benchmarks/cpp/rhino/opennurbs)
+add_subdirectory(tests/benchmarks/cpp/rhino/sdk-pipeline)

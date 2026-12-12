@@ -165,8 +165,7 @@ private:
             0.0F);
         const bool follows_pointer = magic_enum::enum_flags_test(panel.flags, rasm_rhino_panel_flags_at_pointer) && overlay.pointer && overlay.pointer->viewport == viewport.RuntimeSerialNumber();
         const auto set_anchor = [&] {
-            std::ranges::for_each(
-                !panel.tracked.count ? std::nullopt : std::optional{places_of(scene::Reader{list, evaluation, 0U}, panel.tracked)[0]}, [&](const ON_3dPoint& point) { SetTrackingPoint(point); });
+            std::ranges::for_each(places_of(scene::Reader{list, evaluation, 0U}, panel.tracked) | std::views::take(1), [&](const ON_3dPoint& point) { SetTrackingPoint(point); });
             const auto horizontal = static_cast<ControlHorizontalAlignment>(panel.horizontal);
             const auto vertical = static_cast<ControlVerticalAlignment>(panel.vertical);
             const CRhinoAppSettings& settings = RhinoApp().AppSettings();

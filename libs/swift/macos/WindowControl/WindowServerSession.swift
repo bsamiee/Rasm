@@ -31,10 +31,10 @@ struct WindowServerSession: Sendable {
 
     let connection: ServerConnection
     let parkRegistry: UnmanagedSpaceRegistry
-    private let workers: ProcessAXWorkerPool
+    let workers: ProcessAXWorkerPool
     private let accessor: AXWindowAccess
-    private let frames: FrameWriter
-    private let wallpaper: WallpaperPaletteService<ContinuousClock>
+    let frames: FrameWriter
+    let wallpaper: WallpaperPaletteService<ContinuousClock>
     private let menuBar: MenuBarClearanceMonitor
     private let hud: HUDPresenter
     private let clock: any Clock<Duration>
@@ -71,7 +71,7 @@ struct WindowServerSession: Sendable {
             case .performSystemCommand(let windowID, let pid, .close): try await perform(.close, on: windowID, pid: pid)
             case .parkWindow(let windowID, let displayBounds): _ = try parkRegistry.park(windowID: windowID.rawValue, displayBounds: displayBounds)
             case .unparkWindow(let windowID, let spaceID): _ = try parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
-            case .switchNativeSpace(let target): try await connection.switchSpace(to: target, settlingWithin: settings.policy.spaceSwitchTimeout, on: display?.uuid, clock: clock)
+            case .switchNativeSpace(let target): try await connection.switchSpace(to: target, settlingWithin: settings.policy.spaceSwitchTimeout, on: display?.uuid, clock: self.clock)
             case .presentRadialMenu, .presentZonePreview, .presentFocusBorder:
                 try await hud.perform(effect, policy: settings.policy, connection: connection, accent: accent(settings.overlays.accent, on: display))
             case .flashToast(_, _, let displayID):
@@ -172,9 +172,10 @@ struct WindowServerSession: Sendable {
             }
             let animatedIDs = Set(transitions.map { request, _ in request.windowID })
             let immediate = await write(requests.filter { request in !animatedIDs.contains(request.windowID) })
-            await timing.progress(clock: clock).prefix(while: { fraction in !transitions.isEmpty && fraction < 1 }).forEach { fraction in
+            let schedule: FrameMotionPolicy = transitions.isEmpty ? .instant : timing
+            await schedule.timings(clock: self.clock).prefix(while: { !$0.isFinal }).forEach { timing in
                 _ = await write(transitions.map { request, path in
-                    FrameWriteRequest(windowID: request.windowID, pid: request.pid, targetFrame: path.interpolated(at: fraction), lane: request.lane, mode: request.mode)
+                    FrameWriteRequest(windowID: request.windowID, pid: request.pid, targetFrame: path.interpolated(at: timing.easedProgress), lane: request.lane, mode: request.mode)
                 })
             }
             let settled = await write(transitions.map { request, _ in request })
@@ -186,7 +187,7 @@ struct WindowServerSession: Sendable {
                     let proxy = WindowProxyInstanceInput(
                         bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0, cornerRadii: window.resolvedCornerRadii,
                         opacity: window.alpha)
-                    return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode)
+                    return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
                 }
             }
             return await hud.animateProxy(items, policy: timing, rendering: rendering, on: connection) { await write(requests) }

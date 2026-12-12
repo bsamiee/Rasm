@@ -5,6 +5,7 @@ public import Foundation
 internal import ShaderLayout
 public import SwiftUI
 public import Desktop
+public import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -116,6 +117,12 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
     }
 }
 
+struct ZonePreviewEntrance {
+    let id = UUID()
+    let displayID: DisplayFrame.ID
+    let frame: CGRect
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor public final class ZonePreviewOverlayController {
@@ -127,7 +134,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
     private let presenter: SurfacePanelPresenter
     private var panels: [DisplayFrame.ID: SurfacePanel<ZonePreviewOverlayView?>] = [:]
     private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
-    private var entrance: (id: UUID, frame: CGRect)?
+    private var entrance: ZonePreviewEntrance?
 
     public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
 
@@ -171,10 +178,9 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
     public func dismiss(animated: Bool = false) {
         preview = nil
         entrance = nil
-        panels.values.forEach { $0.dismiss(animated: animated) }
-        switch animated {
-        case true: break
-        case false: panels.values.forEach { $0.updateContent(nil) }
+        panels.values.forEach { panel in
+            panel.dismiss(animated: animated)
+            (animated ? nil : panel)?.updateContent(nil)
         }
     }
 
@@ -189,9 +195,14 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
         }
         switch admitted {
         case let (snapshot, cursor, accent)?:
-            let current = entrance ?? (UUID(), style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame))
+            let current: ZonePreviewEntrance =
+                switch entrance {
+                case let previous? where previous.displayID == snapshot.displayID: previous
+                case .some: ZonePreviewEntrance(displayID: snapshot.displayID, frame: snapshot.target)
+                case nil: ZonePreviewEntrance(displayID: snapshot.displayID, frame: style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame))
+                }
             entrance = current
-            let coverage = snapshot.zoneRects.reduce(current.frame) { $0.union($1) }.union(snapshot.target).union(snapshot.guide?.bounds ?? .null)
+            let coverage = snapshot.zoneRects.reduce(current.frame) { bounds, zone in bounds.union(zone) }.union(snapshot.target).union(snapshot.guide?.bounds ?? .null)
             let footprint = coverage.insetBy(dx: -style.padding, dy: -style.padding)
             let surfaces =
                 snapshot.displays.isEmpty
@@ -200,7 +211,7 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
                     let bounds = footprint.intersection(display.bounds)
                     return bounds.isFiniteNonEmpty ? (display.id, bounds) : nil
                 }
-            let visible = Set(surfaces.map { $0.0 })
+            let visible = Set(surfaces.map(\.0))
             panels.filter { !visible.contains($0.key) }.values.forEach { panel in
                 panel.dismiss(animated: false)
                 panel.updateContent(nil)
@@ -229,22 +240,24 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct ZonePreviewOverlayView: View {
+    @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
     @State private var entered: UUID?
 
     let snapshot: ZonePreviewSnapshot
     let canvas: CGRect
     let configuration: ZonePreviewConfiguration
-    let entrance: (id: UUID, frame: CGRect)
+    let entrance: ZonePreviewEntrance
     let cursor: CGPoint?
     let accent: AdaptiveColor?
 
     var body: some View {
         let hasEntered = entered == entrance.id
         let zone = hasEntered ? snapshot.target : entrance.frame
-        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent).motionAnimation(
-            hasEntered ? configuration.curve.animation(in: theme.motion) : nil, value: zone, fallback: .cut
-        ).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
+        let motion: ZoneFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
+        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent, motion: motion).motionAnimation(
+            hasEntered ? configuration.curve.animation(in: theme.motion) : nil, value: zone, fallback: .fade
+        ).id(entrance.id).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
     }
 }
 
@@ -255,11 +268,12 @@ struct ZonePreviewOverlayView: View {
     let configuration: ZonePreviewConfiguration
     let cursor: CGPoint?
     let accent: AdaptiveColor?
+    let motion: ZoneFlags
 
     var body: some View {
         HUDMetalCanvas(accent: accent) { _, context, _ in
             let theme = context.theme
-            let flags: ZoneFlags = [configuration.continuousCorners ? .continuousCorners : [], context.reduceTransparency ? .reduceTransparency : []]
+            let flags: ZoneFlags = [configuration.continuousCorners ? .continuousCorners : [], motion, context.reduceTransparency ? .reduceTransparency : []]
             let target = snapshot.target
             let width = target.width > 0 ? zone.width / target.width : 1
             let height = target.height > 0 ? zone.height / target.height : 1
@@ -283,7 +297,7 @@ struct ZonePreviewOverlayView: View {
                     glowColor: theme.accent, shadowColor: context.reduceTransparency ? .zero : theme.shadow, instances: zones, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather,
                     hdrBoost: configuration.hdrBoost, glassRimIntensity: configuration.glassRimIntensity, appearance: configuration.appearance, flags: flags)
             }
-            let guides =
+            let guides: [TilingGuideInstanceInput] =
                 snapshot.guide.map { guide in
                     let bounds = guide.bounds.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
                     let point = cursor.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) } ?? CGPoint(x: bounds.midX, y: bounds.midY)

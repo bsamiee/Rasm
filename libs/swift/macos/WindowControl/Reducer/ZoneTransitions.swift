@@ -41,8 +41,8 @@ extension DesktopState {
             }
             return zoned
                 ?? relocation.flatMap { display in
-                    let centered = frame(of: PlacementPreset.center.action, for: window, on: display)
-                    return centered.map { frame in commitFrames([window.id: frame], on: display) }
+                    WindowPlacement.resolve(PlacementPreset.center.action, in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)
+                        .map { centered in place(window.id, at: centered, on: display) }
                 }
         } ?? []
     }

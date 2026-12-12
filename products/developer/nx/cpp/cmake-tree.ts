@@ -88,6 +88,11 @@ class BacktraceGraph extends Schema.Opaque<BacktraceGraph>()(
     }),
 ) {}
 
+class SourceFile extends Schema.Opaque<SourceFile>()(Schema.Struct({ path: Schema.String, isGenerated: Schema.optionalKey(Schema.Boolean), fileSetIndexes: Schema.Int.pipe(Schema.Array, Schema.optionalKey) })) {}
+
+const SourceFiles = SourceFile.pipe(Schema.Array, Schema.optionalKey);
+const Includes = Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
+
 const Target = Schema.fromJsonString(
     Schema.Struct({
         id: Schema.String,
@@ -98,13 +103,15 @@ const Target = Schema.fromJsonString(
         backtraceGraph: BacktraceGraph,
         paths: Schema.optionalKey(Schema.Struct({ build: Schema.String, source: Schema.String })),
         artifacts: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-        compileGroups: Schema.Struct({ language: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+        compileGroups: Schema.Struct({ language: Schema.String, includes: Includes }).pipe(Schema.Array, Schema.optionalKey),
+        interfaceIncludes: Includes,
+        fileSets: Schema.Struct({ visibility: Schema.Literals(['PRIVATE', 'PUBLIC', 'INTERFACE']), sources: SourceFiles }).pipe(Schema.Array, Schema.optionalKey),
         link: Schema.optionalKey(Schema.Struct({ commandFragments: Schema.Struct({ fragment: Schema.String }).pipe(Schema.Array, Schema.optionalKey) })),
         ...Struct.Record(
             ['linkLibraries', 'interfaceLinkLibraries', 'compileDependencies', 'interfaceCompileDependencies', 'objectDependencies', 'orderDependencies', 'dependencies'],
             Schema.Struct({ id: Schema.optionalKey(Schema.String), backtrace: Schema.optionalKey(Schema.Int) }).pipe(Schema.Array, Schema.optionalKey),
         ),
-        ...Struct.Record(['sources', 'interfaceSources'], Schema.Struct({ path: Schema.String, isGenerated: Schema.optionalKey(Schema.Boolean) }).pipe(Schema.Array, Schema.optionalKey)),
+        ...Struct.Record(['sources', 'interfaceSources'], SourceFiles),
     }),
 );
 
@@ -143,6 +150,8 @@ const listFile = ({ nodes, files }: BacktraceGraph, at: number | undefined) =>
     Array.unfold(at, (index) => Option.map(Option.fromUndefinedOr(nodes[index ?? -1]), ({ file, parent }) => [file, parent] as const))
         .slice(-1)
         .flatMap((file) => Array.fromNullishOr(files[file]));
+
+const sourceFiles = (files: readonly SourceFile[], source: (path: string) => string) => Array.dedupe(files.filter(({ isGenerated }) => isGenerated !== true).map(({ path }) => source(path)));
 
 const collectStrings = (value: unknown): readonly string[] =>
     Match.value(value).pipe(
@@ -314,7 +323,23 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                         });
                         const targets = yield* Effect.forEach(
                             configurations.flatMap((configuration) => [...configuration.targets, ...(configuration.abstractTargets ?? [])]),
-                            (listed) => Effect.zipWith(read(Target, listed), Effect.fromNullishOr(projects[listed.projectIndex]), (target, { root }) => ({ ...target, root, calledFrom: (at: number | undefined) => listFile(target.backtraceGraph, at).map(source) })),
+                            (listed) =>
+                                Effect.zipWith(read(Target, listed), Effect.fromNullishOr(projects[listed.projectIndex]), (target, { root }) => {
+                                    const { sources = [], interfaceSources = [], fileSets = [], interfaceIncludes = [], compileGroups = [] } = target;
+                                    const declared = fileSets.flatMap((set) => set.sources ?? []);
+                                    const exposed = fileSets.map(({ visibility }) => visibility !== 'PRIVATE');
+                                    const exported = fileSets.flatMap((set, index) => (exposed[index] === true ? (set.sources ?? []) : []));
+                                    const publicSources = sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((index) => exposed[index] === true));
+                                    return {
+                                        ...target,
+                                        root,
+                                        files: sourceFiles([...sources, ...interfaceSources, ...declared], source),
+                                        interfaceFiles: sourceFiles([...interfaceSources, ...publicSources, ...exported], source),
+                                        includePaths: compileGroups.flatMap(({ includes = [] }) => includes.map(({ path }) => source(path))),
+                                        interfacePaths: interfaceIncludes.map(({ path }) => source(path)),
+                                        calledFrom: (at: number | undefined) => listFile(target.backtraceGraph, at).map(source),
+                                    };
+                                }),
                             { concurrency: 'unbounded' },
                         );
                         const variable = (name: string) => Option.fromUndefinedOr(entries.find((entry) => entry.name === name && entry.value.length > 0)?.value);
@@ -325,7 +350,6 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             source,
                             built,
                             projects,
-                            files,
                             recorded,
                             globbed,
                             drift: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>) {

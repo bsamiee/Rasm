@@ -1,6 +1,7 @@
 internal import Encoding
 internal import Foundation
 internal import Observation
+internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

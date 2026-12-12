@@ -7,7 +7,7 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Darwin
 public import Desktop
-public import Keyboard
+internal import Keyboard
 public import Encoding
 internal import Files
 internal import Interface
@@ -78,6 +78,7 @@ public actor WindowController: Service {
     private(set) var state: DesktopState {
         didSet {
             latest.withLock { [state] current in current = state }
+            if oldValue.interactionMode.isModal != state.interactionMode.isModal { tap?.refreshAdmission() }
             let previous = exchange(&published, with: DesktopSnapshot(state))
             _ = (previous == published ? nil : published).map(changes.yield)
         }
@@ -152,8 +153,7 @@ public actor WindowController: Service {
         await Permission.request([.accessibility, .listenEvent, .screenCapture]).forEach { missing in logger.warning("\(missing)") }
         try loadSettings()
         try await DomainError<ControlReason>.catching { try await hud.configure(state.settings.overlays) }
-        let saved = try await layoutPersistence?.loadAll()
-        state.workspaceLayouts.merge((saved ?? []).keyed(by: \.id)) { _, loaded in loaded }
+        try await reloadWorkspaceLayouts()
         let session = try liveSession()
         let hotkeys = await claimed.value
         let host = merge(await Self.applicationEvents(), await Self.frontmostEvents(), await KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
@@ -163,7 +163,8 @@ public actor WindowController: Service {
                 displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID.map(DisplayFrame.ID.init(rawValue:)),
                 spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)))
         }
-        tap = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection)
+        let router = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection, hotkeys: hotkeys)
+        tap = router
         multitouch = MultitouchRecognizer(connection: session.connection, policy: state.settings.input.multitouch, broadcast: inputs) { [latest] kind in
             latest.withLock { $0.claims(kind) }
         }
@@ -174,7 +175,16 @@ public actor WindowController: Service {
                 await Result { () async throws(DomainError<ControlReason>) in
                     let notifications = try DomainError<ControlReason>.catching { try server.get() }
                     try await self.installInputs(hotkeys)
-                    let events = merge(notifications.map(DesktopEvent.windowServer), displays, local).cancelOnGracefulShutdown()
+                    let native = notifications.compactMap { change -> DesktopEvent? in
+                        session.wallpaper.invalidateCache(for: change, on: session.connection)
+                        switch change {
+                        case .secureInputChanged:
+                            router.refreshAdmission()
+                            return nil
+                        default: return .windowServer(change)
+                        }
+                    }
+                    let events = merge(native, displays, local).cancelOnGracefulShutdown()
                     try await DomainError<ControlReason>.catching(subject: "desktop event stream") { try await events.forEach { event in await self.receive(event, from: session) } }
                 }
             }
@@ -206,9 +216,23 @@ public actor WindowController: Service {
                 Result { () throws(DomainError<ControlReason>) in try DomainError<ControlReason>.catching { try session.parkRegistry.shutdown() } }
             ]
         }
+        session.workers.shutdown()
         self.session = nil
         state.layoutParkedWindows.removeAll()
         try ([outcome] + outcomes).reduce(Result<Void, DomainError<ControlReason>>.success(())) { outcome, next in outcome.flatMap { next } }.get()
+    }
+
+    public func setShortcutsSuspended(_ suspended: Bool) async {
+        await registrar?.value.setSuspended(suspended)
+        if suspended { tap?.cancelSwitcher() }
+    }
+
+    @discardableResult public func reloadWorkspaceLayouts() async throws(DomainError<ControlReason>) -> [WorkspaceLayoutSnapshot] {
+        try await turns.perform(for: 0, cancelled: DomainError<ControlReason>(subject: "workspace layouts", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
+            let loaded = try await layoutPersistence?.loadAll()
+            state.workspaceLayouts = loaded?.keyed(by: \.id) ?? state.workspaceLayouts
+            return published.workspaceLayouts
+        }
     }
 
     private func monitorDevices() async {
@@ -234,7 +258,7 @@ public actor WindowController: Service {
         } catch { logger.warning("\(error)") }
     }
 
-    private func eventTap(for policy: EventTapPolicy, broadcast: Broadcast<InputEvent>, connection: ServerConnection) -> EventTapRouter {
+    private func eventTap(for policy: EventTapPolicy, broadcast: Broadcast<InputEvent>, connection: ServerConnection, hotkeys: HotkeyRegistrar) -> EventTapRouter {
         EventTapRouter(
             broadcast: broadcast, policy: policy,
             environment: { [latest] (cursor: CGPoint) -> DragEnvironmentSnapshot in
@@ -252,13 +276,13 @@ public actor WindowController: Service {
                         && (activeSpaces.isEmpty || window.spaceIDs.isEmpty || !window.tags.isDisjoint(with: [.sticky, .superSticky]) || !activeSpaces.isDisjoint(with: window.spaceIDs))
                 }
                 return DragEnvironmentSnapshot(
-                    displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, dropZones: dropZones, missionControlActive: connection.isMissionControlActive
+                    displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, focusedWindow: current.resolveWindow(for: .focused).flatMap { window in window.isFullscreen ? nil : window }, dropZones: dropZones, missionControlActive: connection.isMissionControlActive
                 )
             },
             isModalLayerActive: { [latest] in latest.withLock { $0.interactionMode.isModal } },
             switcherBinding: { [latest] shortcut in latest.withLock { $0.bindings.link(for: shortcut) } },
             switcherInput: { [latest] in latest.withLock { $0.interactionMode[case: \.switcher]?.input } },
-            switcherInputEnabled: { GlobalHotKey.acceptsInput }, clock: clock)
+            switcherInputEnabled: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput }, secureInputChanged: { [feedback] enabled in feedback.yield(.windowServer(.secureInputChanged(enabled: enabled))) }, clock: clock)
     }
 
     private func installInputs(_ hotkeys: HotkeyRegistrar) async throws(DomainError<ControlReason>) {
@@ -279,6 +303,7 @@ public actor WindowController: Service {
     private func receive(_ event: DesktopEvent, from session: WindowServerSession) async {
         switch event {
         case .displaysChanged:
+            session.wallpaper.invalidateCache()
             _ = await dispatch(event)
             await dispatch(contentsOf: observations(in: session, frontmost: state.frontmostPID))
             tap?.drag(.refresh)
@@ -287,6 +312,9 @@ public actor WindowController: Service {
             await dispatch(contentsOf: observations(in: session, frontmost: pid))
         case .windowServer(.missionControlChanged(active: true)):
             tap?.drag(.cancel)
+            _ = await dispatch(event)
+        case .windowServer(.windowDestroyed(let id)):
+            session.frames.invalidate(windowID: id)
             _ = await dispatch(event)
         case .windowServer(let change):
             let observed: [DesktopEvent] =
@@ -386,7 +414,7 @@ public actor WindowController: Service {
                     isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen), isSticky: record.tags.contains(.sticky),
                     opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank,
                     stackingOrder: rank ?? prior?.stackingOrder ?? .max, creationRank: prior?.creationRank ?? state.nextCreationRank,
-                    tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID))
+                    tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID), nativeMembershipConfirmed: !record.spaceIDs.isEmpty)
         }
     }
 
@@ -464,10 +492,7 @@ public actor WindowController: Service {
             case let scheme?: try WindowControlRequest(url, scheme: scheme)
             case nil: throw DomainError(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
             }
-        return switch request {
-        case .execute(let command, let target): .executed(try await execute(command, target: target))
-        case .query: .desktop(snapshot)
-        }
+        return try await handle(request)
     }
 
     public func execute(_ command: WindowCommand, target: WindowTarget = .focused, shiftHeld: Bool = false) async throws(DomainError<ControlReason>) -> CommandExecutionSummary {

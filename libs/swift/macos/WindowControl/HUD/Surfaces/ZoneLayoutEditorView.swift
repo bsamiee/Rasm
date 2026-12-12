@@ -1,9 +1,11 @@
+internal import Algorithms
 internal import Interface
 internal import CoreGraphics
 internal import Foundation
 internal import SwiftUI
 internal import Tagged
 internal import Desktop
+internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -65,7 +67,7 @@ struct ZoneEditorModel: Equatable, Sendable {
     var selection: Set<Int>
 
     init(layout: ZoneLayout, referenceSize: CGSize, selection: Set<Int> = []) {
-        let reference = CGSize(width: max(referenceSize.width, 320), height: max(referenceSize.height, 240))
+        let reference = referenceSize.isPositiveFinite ? referenceSize : CGSize(width: 1, height: 1)
         let resolved: (mode: ZoneEditorMode, referenceSize: CGSize) =
             switch layout.kind {
             case .blank: (.grid(.uniform(rows: 1, columns: 1)), reference)
@@ -74,7 +76,8 @@ struct ZoneEditorModel: Equatable, Sendable {
             case .rows(let count): (.grid(.uniform(rows: count, columns: 1)), reference)
             case .grid(let grid): (.grid(grid), reference)
             case .priorityGrid(let count): (.grid(.priorityGrid(count: count)), reference)
-            case .canvas(let canvas): (.canvas(canvas), canvas.referenceSize)
+            case .canvas(let canvas) where canvas.referenceSize.isPositiveFinite: (.canvas(canvas), canvas.referenceSize)
+            case .canvas(let canvas): (.canvas(CanvasZoneModel(referenceSize: reference, zones: canvas.zones)), reference)
             }
         (id, self.referenceSize, name, mode, showSpacing, spacing, sensitivityRadius) = (
             layout.id, resolved.referenceSize, layout.name, resolved.mode, layout.showSpacing, layout.spacing, layout.sensitivityRadius
@@ -112,12 +115,13 @@ struct ZoneEditorModel: Equatable, Sendable {
                 (.convert(to: .canvas), .canvas):
                 mode
             }
-        next.selection =
-            switch edit {
-            case .toggle(let zone): selection.symmetricDifference([zone])
-            case .split, .merge, .remove, .convert: next.mode == mode ? selection : []
-            case .moveDivider, .add, .reshape, .duplicate: selection
-            }
+        next.selection = switch (edit, mode) {
+        case (.toggle(let zone), _): selection.symmetricDifference([zone])
+        case (.merge(let zones), .grid(let grid)) where mode != next.mode: grid.selection(selection, merging: zones)
+        case (.remove(let zone), .canvas) where mode != next.mode: Set(selection.subtracting([zone]).map { $0 > zone ? $0 - 1 : $0 })
+        case (.convert(to: .grid), .canvas): []
+        default: selection
+        }
         return next
     }
 
@@ -166,9 +170,41 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CanvasZoneModel {
+    fileprivate static let editorMinimum = CGSize(width: 48, height: 48)
+
     fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
 
-    fileprivate func fitting(_ rect: CGRect) -> CGRect { DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: CGSize(width: 48, height: 48)) }
+    fileprivate func fitting(_ rect: CGRect) -> CGRect { DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: Self.editorMinimum) }
+}
+
+extension GridZoneModel {
+    fileprivate func selection(_ selected: Set<Int>, merging zones: Set<Int>) -> Set<Int> {
+        let ids = Set(cellChildMap.joined().filter { $0 >= 0 })
+        let merged = zones.intersection(ids)
+        return merged.min().map { survivor in
+            let order = ids.subtracting(merged.subtracting([survivor])).sorted()
+            return Set(selected.compactMap { zone in order.firstIndex(of: merged.contains(zone) ? survivor : zone) })
+        } ?? selected
+    }
+
+    fileprivate func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
+        let (primary, cross) = axis == .horizontal ? (columnsPercents, rowsPercents) : (rowsPercents, columnsPercents)
+        let edges = primary.reductions(0, +)
+        let crossEdges = cross.reductions(0, +)
+        let extent = edges.last ?? 0
+        let crossExtent = crossEdges.last ?? 0
+        return edges.indices.dropFirst().dropLast().compactMap { edge in
+            let index = edge - 1
+            return cross.indices.filter { lane in
+                switch axis {
+                case .horizontal: cellChildMap[lane][index] != cellChildMap[lane][edge]
+                case .vertical: cellChildMap[index][lane] != cellChildMap[edge][lane]
+                }
+            }.max { cross[$0] < cross[$1] }.map { lane in
+                (index, edges[edge] / extent, (crossEdges[lane] + cross[lane] / 2) / crossExtent)
+            }
+        }
+    }
 }
 
 extension OverlappingZonesAlgorithm {
@@ -184,21 +220,10 @@ extension OverlappingZonesAlgorithm {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct ZoneCanvasLayout: Layout {
-    let zones: [CGRect]
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions(by: CGSize(width: 480, height: 260)) }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        zip(subviews, zones).forEach { subview, zone in
-            let frame = DisplayFrame.denormalizedRect(zone, within: bounds)
-            subview.place(at: frame.origin, anchor: .topLeading, proposal: ProposedViewSize(width: max(frame.width, 24), height: max(frame.height, 24)))
-        }
-    }
-}
-
 struct ZoneLayoutEditorView: View {
     @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.layoutDirection) private var layoutDirection
     @Binding var model: ZoneEditorModel
     @State private var axis = LayoutAxis.horizontal
 
@@ -206,66 +231,93 @@ struct ZoneLayoutEditorView: View {
 
     var body: some View {
         let reference = CGRect(origin: .zero, size: model.referenceSize)
-        let zones: [CGRect] = model.layout.resolvedZoneRects(in: reference).map { zone in DisplayFrame.normalizedRect(zone, within: reference) }
-        let outline = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                TextField("Layout Name", text: $model.name).textFieldStyle(.bordered)
-                Picker("Mode", selection: Binding(get: { model.mode.kind }, set: { kind in model = model.applying(.convert(to: kind)) })) {
+        let zones = model.layout.resolvedZoneRects(in: reference)
+        let outline = theme.radii.concentricShape(tier: .panel)
+        VStack(alignment: .leading, spacing: theme.spacing.section) {
+            TextField("Layout Name", text: $model.name).textFieldStyle(.bordered)
+            HStack(spacing: theme.spacing.item) {
+                Picker("Mode", selection: Binding(get: { model.mode.kind }, set: { apply(.convert(to: $0)) })) {
                     ForEach(ZoneEditorMode.Kind.allCases, id: \.self) { kind in Text(ZoneEdit.convert(to: kind).traits.title).tag(kind) }
-                }.pickerStyle(.segmented).frame(width: 150)
+                }.pickerStyle(.segmented)
                 actions([ZoneEdit.merge(model.selection), .add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))].filter(model.offers)).buttonStyle(.borderedProminent)
             }
-            ZoneCanvasLayout(zones: zones) {
-                ForEach(zones.indices, id: \.self) { (zone: Int) in
-                    let edits = [ZoneEdit.split(zone, along: axis), .split(zone, along: axis.opposite), .merge(model.selection), .duplicate(zone), .remove(zone), .toggle(zone)].filter(model.offers)
-                    let primary = edits.first ?? .toggle(zone)
-                    let style: (halo: AdaptiveColor, fill: AdaptiveColor, stroke: AdaptiveColor, width: CGFloat) =
-                        model.selection.contains(zone)
-                        ? (theme.colors.accent, theme.colors[.selected], theme.colors.accent, 2) : (theme.colors.borderSubtle, theme.colors.surface, theme.colors.border, 1)
-                    let tile = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    ZStack {
-                        tile.strokeBorder(style.halo, style: StrokeStyle(lineWidth: 1, dash: [4, 4])).padding(-min(max(model.sensitivityRadius, 0), 40) * 0.35)
-                        tile.fill(style.fill).overlay { tile.strokeBorder(style.stroke, lineWidth: style.width) }
-                        VStack(spacing: 4) {
-                            Text("Zone \(zone + 1)").font(.headline.monospacedDigit())
-                            Text(primary.traits.title).font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(tile).onTapGesture(count: 2) { model = model.applying(primary) }.onTapGesture {
-                        model = model.applying(.toggle(zone))
-                    }.accessibilityAddTraits(.isButton).contextMenu { actions(edits) }
+            HUDCanvasLayout(referenceSize: reference.size, minimumTileEdge: theme.spacing.xl) {
+                ForEach(zones.indexed(), id: \.index) { zone, frame in
+                    zoneTile(zone, size: frame.size).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: DisplayFrame.normalizedRect(frame, within: reference))
                 }
-            }.frame(minHeight: 260).background(theme.colors.panel, in: outline).overlay { outline.strokeBorder(theme.colors.border, lineWidth: 1) }
-            HStack(spacing: 16) {
-                Toggle("Spacing", isOn: $model.showSpacing)
-                Slider(value: $model.spacing, in: 0...48, step: 2) { Text("Spacing") }.frame(maxWidth: 140)
-                Slider(value: $model.sensitivityRadius, in: 0...60, step: 2) { Text("Sensitivity") }.frame(maxWidth: 140)
-                Picker("Overlap", selection: $model.overlappingAlgorithm) { ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) } }.frame(
-                    width: 150)
-                Picker("Hotkey", selection: $model.quickHotkey) {
-                    Text("None").tag(Int?.none)
-                    ForEach(0...9, id: \.self) { digit in Text("\(digit)").tag(Int?.some(digit)) }
-                }.frame(width: 110)
+            }.environment(\.layoutDirection, .leftToRight).clipShape(outline).background(theme.colors.panel, in: outline).hairlineBorder(theme.colors.border, in: outline)
+            Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
+                GridRow {
+                    Toggle("Spacing", isOn: $model.showSpacing)
+                    Slider(value: $model.spacing, in: 0...48, step: 2) { Text("Spacing") }
+                }
+                GridRow {
+                    Picker("Overlap", selection: $model.overlappingAlgorithm) { ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) } }
+                    Slider(value: $model.sensitivityRadius, in: 0...60, step: 2) { Text("Sensitivity") }
+                }
+                GridRow {
+                    Picker("Hotkey", selection: $model.quickHotkey) {
+                        Text("None").tag(Int?.none)
+                        ForEach(0...9, id: \.self) { digit in Text("\(digit)").tag(Int?.some(digit)) }
+                    }
+                }
             }
-        }.padding(16).onModifierKeysChanged(mask: .shift) { _, keys in axis = keys.contains(.shift) ? .vertical : .horizontal }
+        }.padding(theme.spacing.contentPadding).onModifierKeysChanged(mask: .shift) { _, keys in axis = keys.contains(.shift) ? .vertical : .horizontal }
     }
 
-    private func actions(_ edits: [ZoneEdit]) -> some View { ForEach(edits, id: \.self) { edit in Button(edit.traits.title, role: edit.traits.role) { model = model.applying(edit) } } }
+    private func zoneTile(_ zone: Int, size: CGSize) -> some View {
+        let toggle = ZoneEdit.toggle(zone)
+        let edits = [ZoneEdit.split(zone, along: axis), .split(zone, along: axis.opposite), .merge(model.selection), .duplicate(zone), .remove(zone)].filter(model.offers)
+        let primary = edits.first ?? toggle
+        let title = Text("Zone \(zone + 1)")
+        let selected = model.selection.contains(zone)
+        let tile = RoundedRectangle(cornerRadius: theme.radii.control)
+        let pixel = 1 / displayScale
+        let halo = selected ? theme.colors.accent : theme.colors.borderSubtle
+        let pattern = StrokeStyle(lineWidth: pixel, dash: [theme.spacing.xs, theme.spacing.xs])
+        let outline = tile.strokeBorder(selected ? theme.colors.accent : theme.colors.border, lineWidth: selected ? pixel * 2 : pixel)
+        let text = ViewThatFits {
+            VStack(spacing: theme.spacing.xxs) {
+                title.font(theme.typography.headline.monospacedDigit())
+                Text(primary.traits.title).font(theme.typography.caption2).foregroundStyle(.secondary)
+            }
+            title.font(theme.typography.caption.monospacedDigit()).lineLimit(1)
+        }
+        let fill = selected ? theme.colors[.selected] : theme.colors.surface
+        let sensitivity = GeometryReader { proxy in
+            let extent = min(proxy.size.width, proxy.size.height)
+            let scale = min(proxy.size.width / max(size.width, 1), proxy.size.height / max(size.height, 1))
+            let reach = min(max(model.sensitivityRadius, 0) * scale, extent / 2)
+            tile.strokeBorder(halo, style: pattern).padding(-reach)
+        }.allowsHitTesting(false)
+        let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).overlay { outline }.background { sensitivity }
+        let control = label.contentShape([.interaction, .focusEffect], tile).onTapGesture(count: 2) { apply(primary) }.onTapGesture { apply(toggle) }.accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton).focusable(interactions: .activate)
+        let keys: Set<KeyEquivalent> = [.space, .return]
+        let keyed = control.onKeyPress(keys: keys, phases: .down) { _ -> KeyPress.Result in
+            apply(toggle)
+            return .handled
+        }
+        let accessible = keyed.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).accessibilityAction(.default) { apply(toggle) }.accessibilityActions { actions(edits) }
+        return accessible.contextMenu { actions(edits + [toggle]) }
+    }
+
+    private func apply(_ edit: ZoneEdit) { model = model.applying(edit) }
+
+    private func actions(_ edits: [ZoneEdit]) -> some View { ForEach(edits, id: \.self) { edit in Button(edit.traits.title, role: edit.traits.role) { apply(edit) } } }
 }
 
 struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
+    @Environment(\.theme) private var theme
     @Binding var model: DesktopCaptureEditorModel<WindowID>
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let rowHeight = Typography.Role.body.defaultPointSize + theme.spacing.lg
+        VStack(alignment: .leading, spacing: theme.spacing.item) {
             TextField("Workspace Snapshot Name", text: $model.name).textFieldStyle(.bordered)
-            HStack(spacing: 12) {
-                ForEach(model.displays) { display in
-                    let windows: [WindowArrangementItem<WindowID>] = model.candidates.filter { candidate in candidate.isIncluded && candidate.displayFrame.id == display.id }.map { candidate in
-                        WindowArrangementItem(id: candidate.id, title: candidate.title, frame: candidate.frame, isFocused: candidate.id == model.selectedID)
-                    }
-                    WindowArrangementPreview(displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID).frame(height: 180)
-                }
+            ViewThatFits(in: .horizontal) {
+                previews
+                ScrollView(.horizontal) { previews }
             }
             List($model.candidates) { $candidate in
                 HStack {
@@ -274,7 +326,19 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     Text(candidate.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
                     Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)") }.formatted()).font(.caption2.monospacedDigit())
                 }
-            }.frame(minHeight: 140)
-        }.padding(16)
+            }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(4, max(1, model.candidates.count))))
+        }.padding(theme.spacing.contentPadding)
+    }
+
+    private var previews: some View {
+        let included = Dictionary(grouping: model.candidates.filter(\.isIncluded), by: \.displayFrame.id)
+        return HStack(spacing: theme.spacing.item) {
+            ForEach(model.displays) { display in
+                let windows = included[display.id, default: []].map { candidate in
+                    WindowArrangementItem(id: candidate.id, title: candidate.title, frame: candidate.frame, isFocused: candidate.id == model.selectedID)
+                }
+                WindowArrangementPreview(displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID)
+            }
+        }
     }
 }

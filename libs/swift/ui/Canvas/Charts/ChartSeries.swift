@@ -256,6 +256,16 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             area: viewportArea, extrema: extrema, categories: categories, readings: readings, observations: built.observations, seriesRanges: built.seriesRanges, baseline: baseline)
     }
 
+    func nearest<Distance: Comparable>(
+        partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?
+    ) -> Position.PrimitivePlottable? {
+        let keys = readings.keys
+        let index = keys.partitioningIndex(where: boundary)
+        let candidates = keys[((index - 1)..<(index + 1)).clamped(to: keys.indices)]
+        let measured: [(position: Position.PrimitivePlottable, distance: Distance)] = candidates.compactMap { position in distance(position).map { (position, $0) } }
+        return measured.min { lhs, rhs in lhs.distance < rhs.distance }?.position
+    }
+
     static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
         switch (start, end) {
         case (let start as Date, let end as Date): end.timeIntervalSince(start)
@@ -288,8 +298,8 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
                 let alternatives = sequence(first: 2) { $0 + 1 }.lazy.map { "\(name) (\($0))" }.filter { !usedLabels.contains($0) }
                 return Array(zip(indices, chain(CollectionOfOne(name), alternatives)))
             })
-        let runStarts = populated.lazy.map(\.runs.count).reductions(0) { total, count in total + count }
-        let namedRuns = zip(populated.indices, runStarts).map { index, firstRun in
+        let runStarts = populated.lazy.map(\.runs.count).reductions(Int.zero, +)
+        let namedRuns = zip(populated.indices, runStarts).map { index, firstRun -> [[Observation]] in
             let (id, name, runs) = populated[index]
             let seriesID = assigned[index] ?? id
             return runs.enumerated().map { offset, samples in
@@ -302,7 +312,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             }
         }
         let counts = namedRuns.lazy.map { runs in runs.reduce(0) { count, run in count + run.count } }
-        let ranges = counts.reductions(0) { total, count in total + count }.adjacentPairs().map { start, end in start..<end }
+        let ranges = counts.reductions(Int.zero, +).adjacentPairs().map { start, end in start..<end }
         let observations = namedRuns.flatMap { runs in runs.joined() }
         let isolated = isLine ? namedRuns.flatMap { runs in runs.compactMap { run in run.count == 1 ? run.first : nil } } : []
         let gaps =
@@ -328,7 +338,10 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
                 case (false, let extent?): continuousScrollDomain(extent, at: Double(points), keys: keys)
                 case (false, nil): nil
                 }
-            return domain.flatMap { entry in entry.minimumWidth.isFinite && entry.span.isFinite && entry.span > 0 && entry.minimumWidth > 0 ? entry : nil }
+            return switch domain {
+            case let (span, width)? where span.isFinite && width.isFinite && span > 0 && width > 0: (span, width)
+            default: nil
+            }
         }
     }
 

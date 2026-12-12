@@ -1,5 +1,5 @@
 public import Darwin
-@_exported public import DarwinC.IOMessage
+public import DarwinC.IOMessage
 internal import Dispatch
 public import Encoding
 public import Foundation

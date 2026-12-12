@@ -1,0 +1,12 @@
+module ShadingLayout {
+    header "aperture.h"
+    header "distortion.h"
+    header "fields.h"
+    header "gradient_noise.h"
+    header "hash.h"
+    header "noise.h"
+    header "primitives.h"
+    header "projections.h"
+    header "sampling.h"
+    export *
+}

@@ -114,7 +114,7 @@ static inline auto shadow_coverage(const float distance, const float radius) -> 
 
 static inline auto glow_coverage(const float distance, const float radius) -> float { return radius > 0.0F ? 1.0F - metal::smoothstep(0.0F, radius, metal::max(distance, 0.0F)) : 0.0F; }
 
-static inline auto stroke_coverage(const float distance, const float width, const rasm_stroke_position position) -> float {
+static inline auto stroke_coverage(const float distance, const float width, const shader_stroke_position position) -> float {
     const float low = -metal::max(width, 0.0F) * (1.0F - 0.5F * float(position));
     const float high = low + metal::max(width, 0.0F);
     return metal::saturate(high + 0.5F - distance) - metal::saturate(low + 0.5F - distance);
@@ -126,7 +126,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
 
 [[kernel]] void edt_row_pass(metal::texture2d<float, metal::access::write> horizontal [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant rasm_edt_uniforms& uniforms [[buffer(0)]],
+    constant shader_edt_uniforms& uniforms [[buffer(0)]],
     device ushort2* overflow [[buffer(1)]],
     threadgroup ushort2* local [[threadgroup(0)]],
     const uint row [[threadgroup_position_in_grid]],
@@ -146,7 +146,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
 
 [[kernel]] void edt_col_pass(metal::texture2d<float, metal::access::write> field [[texture(0)]],
     metal::texture2d<float, metal::access::read> horizontal [[texture(1)]],
-    constant rasm_edt_uniforms& uniforms [[buffer(0)]],
+    constant shader_edt_uniforms& uniforms [[buffer(0)]],
     device ushort2* overflow [[buffer(1)]],
     threadgroup ushort2* local [[threadgroup(0)]],
     const uint column [[threadgroup_position_in_grid]],
@@ -160,12 +160,11 @@ static inline auto stroke_coverage(const float distance, const float width, cons
         return int2(present ? dx * dx : INT_MAX, dx);
     };
     const auto write = [&](const uint pixel, const int2 outside, const int2 inside) {
-        const float2 distances = metal::sqrt(float2(squared_distance(outside), squared_distance(inside)));
-        const bool exterior = distances.x > distances.y;
-        const int2 nearest = exterior ? outside : inside;
-        const float gradient_sign = exterior ? 1.0F : -1.0F;
-        const float2 gradient = nearest.x == INT_MAX ? float2(0.0F) : gradient_sign * float2(nearest.yx) / metal::max(distances.x, distances.y);
-        field.write(float4(distances.x - distances.y, gradient, 0.0F), uint2(column, pixel));
+        const bool exterior = metal::all(outside == int2(0));
+        const int2 nearest = exterior ? inside : outside;
+        const float distance = (exterior ? 1.0F : -1.0F) * metal::sqrt(squared_distance(nearest));
+        const float2 gradient = nearest.x == INT_MAX ? float2(0.0F) : float2(nearest.yx) / distance;
+        field.write(float4(distance, gradient, 0.0F), uint2(column, pixel));
     };
     edt_line(uniforms.height, column, lane, lanes, local, overflow, counts, read, write);
 }
@@ -175,7 +174,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
 [[kernel]] void layer_effects_composite(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> field [[texture(2)]],
-    constant rasm_layer_effect_uniforms& uniforms [[buffer(0)]],
+    constant shader_layer_effect_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
 #pragma METAL fp math_mode(fast)
     const float4 base = source.read(gid);
@@ -195,25 +194,25 @@ static inline auto stroke_coverage(const float distance, const float width, cons
         };
         return metal::all(position >= 0.0F) && metal::all(position <= last) ? sampled() : metal::sqrt(FLT_MAX);
     };
-    const auto enabled = [&](const rasm_layer_effect_flags flag) { return (uniforms.flags & flag) != 0U; };
-    const auto layer = [&](const rasm_layer_effect_flags flag, const float4 color, const auto coverage) { return enabled(flag) ? premultiply(color, coverage()) : float4(0.0F); };
-    const float4 shadow = layer(rasm_layer_effect_flags_drop_shadow, uniforms.drop_shadow_color, [&] { return shadow_coverage(shifted(uniforms.drop_shadow_offset), uniforms.drop_shadow_radius); });
-    const float4 glow = layer(rasm_layer_effect_flags_outer_glow, uniforms.outer_glow_color, [&] { return (1.0F - inside) * glow_coverage(distance, uniforms.outer_glow_radius); });
+    const auto enabled = [&](const shader_layer_effect_flags flag) { return (uniforms.flags & flag) != 0U; };
+    const auto layer = [&](const shader_layer_effect_flags flag, const float4 color, const auto coverage) { return enabled(flag) ? premultiply(color, coverage()) : float4(0.0F); };
+    const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, uniforms.drop_shadow_color, [&] { return shadow_coverage(shifted(uniforms.drop_shadow_offset), uniforms.drop_shadow_radius); });
+    const float4 glow = layer(shader_layer_effect_flags_outer_glow, uniforms.outer_glow_color, [&] { return (1.0F - inside) * glow_coverage(distance, uniforms.outer_glow_radius); });
     const float4 backdrop = blend_normal_premul(shadow, glow);
     const float inner_shifted =
-        enabled(rasm_layer_effect_flags_inner_shadow) || enabled(rasm_layer_effect_flags_satin) ? shadow_coverage(shifted(uniforms.inner_shadow_offset), uniforms.inner_shadow_radius) : 0.0F;
-    const float4 inner_shadow = layer(rasm_layer_effect_flags_inner_shadow, uniforms.inner_shadow_color, [&] { return inside * (1.0F - inner_shifted); });
-    const float4 inner_glow = layer(rasm_layer_effect_flags_inner_glow, uniforms.inner_glow_color, [&] { return inside * glow_coverage(-distance, uniforms.inner_glow_radius); });
-    const float4 satin = layer(rasm_layer_effect_flags_satin, uniforms.inner_shadow_color, [&] {
+        enabled(shader_layer_effect_flags_inner_shadow) || enabled(shader_layer_effect_flags_satin) ? shadow_coverage(shifted(uniforms.inner_shadow_offset), uniforms.inner_shadow_radius) : 0.0F;
+    const float4 inner_shadow = layer(shader_layer_effect_flags_inner_shadow, uniforms.inner_shadow_color, [&] { return inside * (1.0F - inner_shifted); });
+    const float4 inner_glow = layer(shader_layer_effect_flags_inner_glow, uniforms.inner_glow_color, [&] { return inside * glow_coverage(-distance, uniforms.inner_glow_radius); });
+    const float4 satin = layer(shader_layer_effect_flags_satin, uniforms.inner_shadow_color, [&] {
         return inside * metal::abs(inner_shifted - shadow_coverage(shifted(-uniforms.inner_shadow_offset), uniforms.inner_shadow_radius));
     });
     const float lighting = metal::dot(sample.yz, float2(-metal::rsqrt(2.0F)));
-    const float4 bevel = layer(rasm_layer_effect_flags_bevel, lighting >= 0.0F ? uniforms.bevel_highlight_color : uniforms.bevel_shadow_color, [&] {
+    const float4 bevel = layer(shader_layer_effect_flags_bevel, lighting >= 0.0F ? uniforms.bevel_highlight_color : uniforms.bevel_shadow_color, [&] {
         return inside * metal::abs(lighting) * glow_coverage(-distance, uniforms.bevel_depth);
     });
     const float4 interior = blend_normal_premul(blend_normal_premul(blend_normal_premul(inner_shadow, inner_glow), satin), bevel);
     const float3 tinted = blend_normal_premul(base, float4(interior.rgb * base.a, interior.a)).rgb;
     const float4 styled = blend_normal_premul(backdrop, float4(tinted, base.a));
-    const float4 stroke = layer(rasm_layer_effect_flags_stroke, uniforms.stroke_color, [&] { return stroke_coverage(distance, uniforms.stroke_width, uniforms.stroke_position); });
+    const float4 stroke = layer(shader_layer_effect_flags_stroke, uniforms.stroke_color, [&] { return stroke_coverage(distance, uniforms.stroke_width, uniforms.stroke_position); });
     output.write(blend_normal_premul(styled, stroke), gid);
 }

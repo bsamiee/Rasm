@@ -39,6 +39,7 @@ target_sources(
                 optics/flares.h
                 optics/kuwahara.h
                 optics/maps.h
+                optics/moments.h
                 optics/outlines.h
                 optics/sharpen.h
                 optics/tone.h
@@ -52,3 +53,6 @@ target_sources(
                 present/guides.h
                 present/present.h
 )
+target_sources(rasm-imaging-shaders INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ImagingLayout.apinotes)
+
+install(TARGETS rasm-imaging-shaders COMPONENT Development FILE_SET HEADERS FILE_SET clang_module)

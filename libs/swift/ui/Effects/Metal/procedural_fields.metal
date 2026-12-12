@@ -26,7 +26,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 // --- [BACKDROPS]
 
 [[stitchable]] half4 theme_backdrop(const float2 position, const half4, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -37,7 +37,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 warp_starfield_nebula(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 uv = swiftui_normalized_uv(position, bounds) - 0.5F;
@@ -54,7 +54,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 }
 
 [[stitchable]] half4 volumetric_depth_fog(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto [density, scale, speed] = uniforms.params0.xyz;
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -67,7 +67,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 multi_basis_noise_field(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [scale, speed, opacity] = uniforms.params0.xyz;
@@ -82,7 +82,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 reaction_diffusion_pattern(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [scale, feed, opacity] = uniforms.params0.xyz;
@@ -101,7 +101,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 plasma_energy_field(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [frequency, speed, intensity] = uniforms.params0.xyz;
@@ -113,7 +113,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 procedural_lightning_bolt(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [jitter, thickness] = uniforms.params1.xy;
@@ -126,7 +126,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 }
 
 [[stitchable]] half4 fluid_dust_veil(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto [scale, speed, intensity] = uniforms.params0.xyz;
     const float2 at = swiftui_normalized_uv(position, bounds) * scale;
@@ -140,7 +140,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 bokeh_particle_field(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -157,7 +157,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 // --- [SHAPES]
 
 [[stitchable]] half4 aa_pattern_grid(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto [spacing, stroke, radius] = uniforms.params0.xyz;
     const float2 cell = (position - bounds.xy) / spacing;
@@ -171,7 +171,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 
 [[stitchable]] half4 sdf_shape_composer(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [corner, smoothing, rim] = uniforms.params0.xyz;
@@ -185,7 +185,7 @@ static inline auto scattered(const float2 at, const uint field, const float jitt
 }
 
 [[stitchable]] half4 jump_flood_outline(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const half4 center = swiftui_sample_inside(layer, position, bounds);
     const auto alpha = [&](const float2 offset) { return swiftui_sample_inside(layer, position + offset, bounds).a; };

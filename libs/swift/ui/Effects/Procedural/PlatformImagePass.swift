@@ -78,7 +78,7 @@ public enum PlatformImagePass: Sendable {
             [radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, subject: "Bounce light")
         let width = destination.width
         let height = destination.height
-        let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+        let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
             BounceHistory(
                 previous: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
                 position: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),

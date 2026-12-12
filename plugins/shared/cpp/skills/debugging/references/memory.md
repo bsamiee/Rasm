@@ -1,47 +1,46 @@
 # [MEMORY]
 
-Covers memory errors of a build without sanitizers: a host process, a library loaded into one, or a defect AddressSanitizer moves. Use `swift:debugging` for leak runs, memory graphs, and heap growth.
+Use `swift:debugging` for memory graphs and Instruments.
 
 ## [01]-[ALLOCATOR]
 
-Values of the macOS allocator decide what a corrupted read shows:
-- Use `man malloc` for the host's flags: current SDKs document `MallocScribble=1` for new blocks (`0xaa`) and freed blocks (`0x55`)
-- Older macOS uses `MallocPreScribble=1` for new blocks and `MallocScribble=1` for freed blocks
-- Scribble patterns suggest initialization and lifetime defects, allocator bookkeeping can overwrite parts of freed blocks
-- Double and interior frees stop in `libsystem_malloc` with `BUG IN CLIENT OF LIBMALLOC: not an allocated block` in `process status -v`
+Set `MallocScribble=1` on macOS to spot reads from uninitialized or freed heap storage.
+
+- Newly allocated storage can show `0xaa` and freed storage `0x55`. Allocator bookkeeping can overwrite scribbled bytes
+- Set `MallocPreScribble=1` on hosts whose `malloc` documents it for filling new allocations
+- At `not an allocated block`, compare the freed pointer with the allocation's base address and history to distinguish interior and repeat frees
 
 ## [02]-[USE_AFTER_FREE]
 
-Guard Malloc places each allocation against a protected page and faults at the access, `EXC_BAD_ACCESS` at the program's line:
+Guard Malloc puts an inaccessible page beside each allocation and unmaps its storage when freed. A read or write faults when it reaches the guard or storage that remains unmapped.
 
-| [INDEX] | [DEFECT]                               | [ENVIRONMENT]                                     |
-| :-----: | :------------------------------------- | :------------------------------------------------ |
-|  [01]   | Use after free, call on a freed object | `DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib` |
-|  [02]   | Write past the end                     | Same, caught past the size rounded up to 16 bytes |
-|  [03]   | Write before the start                 | Same and `MALLOC_PROTECT_BEFORE=1`                |
+| [INDEX] | [DEFECT]                               | [ENVIRONMENT]                                       |
+| :-----: | :------------------------------------- | :-------------------------------------------------- |
+|  [01]   | Use after free, call on a freed object | `DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`   |
+|  [02]   | Access past the end                    | Same, guard follows the size rounded up to 16 bytes |
+|  [03]   | Access before the start                | Same and `MALLOC_PROTECT_BEFORE=1`                  |
 
-- Allocations require at least 2 virtual memory pages, narrow a large program's reproduction
+- Narrow the reproduction when Guard Malloc's per-allocation page overhead is too high
 
-Stacks of a freed address, at a stop where the program reads it:
-1. Launch with `MallocStackLoggingNoCompact=1`, as `MallocStackLogging=1` keeps no stack of a freed block
-2. `malloc_history <pid> <address>` prints each `ALLOC` and `FREE` stack with file and line, newest last
-3. Delete the `/tmp/stack-logs.<pid>.*` files the logging wrote
+To trace allocations containing the faulting address, launch with `MallocStackLoggingNoCompact=1` and leave `MallocStackLogging` unset. Run `malloc_history <pid> <address>` while the process is stopped and match the relevant allocation and free stacks by address and order.
 
 ## [03]-[OBJECTIVE_C]
 
-Over-released objects fault in `objc_msgSend`, `objc_release`, or `objc_autoreleasePoolPop`, far from the extra release:
-1. `NSZombieEnabled=YES` turns freed objects into zombies, and the next message stops in `___forwarding___` naming the class and selector
-2. Stop at a line after the object's assignment, as its variable reads garbage before, then set conditional breakpoints on its address:
+Inspect ownership when a message or release reaches an object whose lifetime ended.
+
+1. Launch with `NSZombieEnabled=YES` so a message to a deallocated object reports its former class, selector, and address
+2. Stop after the object's assignment, record its address, and set address-filtered breakpoints at the runtime entries:
 
     ```text
-    script [lldb.target.BreakpointCreateByName(n).SetCondition("(unsigned long)$x0 == %s" % lldb.frame.FindVariable("<object>").GetValue()) for n in ("objc_retain", "objc_release", "objc_autorelease")]
+    breakpoint set -n objc_retain -n objc_release -n objc_autorelease -K false -c '$arg1 == <address>'
     ```
 
-3. `bt 3` at each stop lists retains and releases in order, and the release freeing the object before its owner's last use is the extra one
+3. Read each stop's backtrace and match ownership transfers. A release before the last use can also follow a missing retain
 
-- Zombies cover toll-free bridged Core Foundation objects (`-[CFString length]`)
-- Zombies keep the freed memory, so `malloc_history` prints the `ALLOC` stack alone
+- Include `CFRetain` and `CFRelease` when tracing ownership across a Core Foundation bridge
 
 ## [04]-[LEAKS]
 
-- `leaks` names leaked objects of a class with a virtual function by class (`<Node>`), and others by allocating function (`<malloc in main>`)
+- Disable zombies for a leak run, as their storage stays allocated
+- Run `leaks -atExit -- <program> <args>` for a short reproduction or `leaks <pid>` on a live process to find unreachable allocations
+- For reachable heap growth, compare live allocations with `malloc_history <pid> -allBySize` under stack logging

@@ -1,0 +1,62 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -183,6 +183,7 @@
+ 
+ # Install CMake configuration files
+ install(EXPORT OpenImageDenoise_Exports
++  NAMESPACE OpenImageDenoise::
+   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/OpenImageDenoise-${OIDN_VERSION}
+   FILE OpenImageDenoiseTargets.cmake
+   COMPONENT devel
+diff --git a/cmake/oidn_platform.cmake b/cmake/oidn_platform.cmake
+--- a/cmake/oidn_platform.cmake
++++ b/cmake/oidn_platform.cmake
+@@ -157,11 +157,6 @@
+   # Make sure code runs on older macOS/iOS versions
+   if(NOT IOS)
+     set(OIDN_APPLE_SDK "macosx")
+-    if(OIDN_ARCH STREQUAL "ARM64")
+-      set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
+-    else()
+-      set(CMAKE_OSX_DEPLOYMENT_TARGET 10.11)
+-    endif()
+   else()
+     set(OIDN_APPLE_SDK "iphoneos")
+     set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
+@@ -253,20 +248,13 @@
+   append(OIDN_C_CXX_FLAGS "/guard:cf")
+ 
+ else()
+-  append(OIDN_C_CXX_FLAGS_RELEASE "-fstack-protector")
+-
+   if(UNIX)
+     append(OIDN_C_CXX_FLAGS "-fPIC -Wformat -Wformat-security")
+     if(NOT OIDN_SANITIZER OR OIDN_SANITIZER STREQUAL "None")
+       append(OIDN_C_CXX_FLAGS_RELEASE "-D_FORTIFY_SOURCE=2")
+     endif()
+ 
+-    if(APPLE)
+-      if(NOT IOS)
+-        append(CMAKE_SHARED_LINKER_FLAGS "-Wl,-bind_at_load")
+-        append(CMAKE_EXE_LINKER_FLAGS "-Wl,-bind_at_load")
+-      endif()
+-    elseif(NOT OIDN_SANITIZER OR OIDN_SANITIZER STREQUAL "None")
++    if(NOT APPLE AND (NOT OIDN_SANITIZER OR OIDN_SANITIZER STREQUAL "None"))
+       append(CMAKE_EXE_LINKER_FLAGS "-pie")
+       append(CMAKE_SHARED_LINKER_FLAGS "-Wl,-z,noexecstack -Wl,-z,relro -Wl,-z,now")
+       append(CMAKE_EXE_LINKER_FLAGS "-Wl,-z,noexecstack -Wl,-z,relro -Wl,-z,now")
+diff --git a/devices/metal/CMakeLists.txt b/devices/metal/CMakeLists.txt
+--- a/devices/metal/CMakeLists.txt
++++ b/devices/metal/CMakeLists.txt
+@@ -56,5 +56,9 @@
+   target_link_libraries(OpenImageDenoise PRIVATE OpenImageDenoise_device_metal)
+ else()
+   oidn_strip_symbols(OpenImageDenoise_device_metal)
+-  oidn_install_module(OpenImageDenoise_device_metal)
++  install(TARGETS OpenImageDenoise_device_metal
++    EXPORT OpenImageDenoise_Exports
++    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel NAMELINK_SKIP
++    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT lib
++  )
+ endif()

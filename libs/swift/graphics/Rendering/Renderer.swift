@@ -9,15 +9,11 @@ internal import Synchronization
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct Dispatch: Sendable {
-    enum Grid: Sendable {
-        case threads(MTLSize, MTLSize)
-        case threadgroups(MTLSize, MTLSize)
-    }
-
     let name: String
     let pipeline: any MTLComputePipelineState
     let arguments: ReflectedArguments
-    let grid: Grid
+    let grid: Pass.Grid
+    let group: MTLSize
 
     var usages: [PassResourceUsage] { arguments.usages }
 
@@ -26,8 +22,8 @@ private struct Dispatch: Sendable {
         scope.setArgumentTable(table)
         arguments.threadgroupMemory.forEach { binding in scope.setThreadgroupMemoryLength(binding.length, atIndex: binding.index) }
         switch grid {
-        case .threads(let threads, let group): scope.dispatchThreads(threads, threadsPerThreadgroup: group)
-        case .threadgroups(let groups, let threads): scope.dispatchThreadgroups(groups, threadsPerThreadgroup: threads)
+        case .threads(let threads, _): scope.dispatchThreads(threads, threadsPerThreadgroup: group)
+        case .threadgroups(let groups, _): scope.dispatchThreadgroups(groups, threadsPerThreadgroup: group)
         }
     }
 }
@@ -394,16 +390,8 @@ public final class Renderer: Sendable {
         let tables = try dispatches.map { dispatch throws(DomainError<MetalPipelineReason>) in try dispatch.arguments.makeTable(in: &graph) }
         let usages = dispatches.flatMap(\.usages)
         try graph.computePass(label: dispatches.first?.name, usages: usages) { scope in
-            var tracking = BarrierTracker()
             zip(dispatches, tables).forEach { dispatch, table in
-                let accesses = BarrierTracker.accesses(for: dispatch.usages)
-                let dependencies = tracking.dependencies(for: accesses)
-                switch dependencies.afterQueue {
-                case []: ()
-                case let stages: scope.barrier(afterEncoderStages: stages, beforeEncoderStages: dependencies.beforePass)
-                }
-                dispatch.encode(table: table, into: &scope)
-                tracking.record(accesses, source: .encoder)
+                scope.encode(accessing: dispatch.usages) { encoder in dispatch.encode(table: table, into: &encoder) }
             }
         }
     }
@@ -572,10 +560,10 @@ public final class Renderer: Sendable {
             default: throw .init(subject: name, reason: .invalidPassUsage("Specify a grid when the shader has no writable texture"))
             }
         }
-        let dispatch = try resolve(grid, for: pipeline, label: name)
+        let group = try Self.threadgroupSize(for: grid, pipeline: pipeline, label: name)
         let dynamicMemory = bound.threadgroupMemory.reduce(pipeline.staticThreadgroupMemoryLength) { total, binding in total + binding.length }
         return switch dynamicMemory {
-        case 0...device.maxThreadgroupMemoryLength: .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: dispatch))
+        case 0...device.maxThreadgroupMemoryLength: .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: grid, group: group))
         default: throw .init(subject: name, reason: .invalidPassUsage("Threadgroup memory exceeds the device limit"))
         }
     }
@@ -587,25 +575,25 @@ public final class Renderer: Sendable {
         }
     }
 
-    private func resolve(_ grid: Pass.Grid, for pipeline: any MTLComputePipelineState, label: String) throws(DomainError<MetalPipelineReason>) -> Dispatch.Grid {
-        let limit = device.maxThreadsPerThreadgroup
+    package static func threadgroupSize(for grid: Pass.Grid, pipeline: any MTLComputePipelineState, label: String) throws(DomainError<MetalPipelineReason>) -> MTLSize {
+        let limit = pipeline.device.maxThreadsPerThreadgroup
         let maximum = pipeline.maxTotalThreadsPerThreadgroup
         let required = pipeline.requiredThreadsPerThreadgroup
-        let requiresGroup = Self.positive(required)
-        let (extent, group, dispatch): (MTLSize, MTLSize, Dispatch.Grid)
+        let requiresGroup = positive(required)
+        let (extent, group): (MTLSize, MTLSize)
         switch grid {
         case .threads(let threads, let stated):
             let width = min(pipeline.threadExecutionWidth, maximum, limit.width)
             let height = min(threads.height, maximum / max(width, 1), limit.height)
-            let defaultGroup = requiresGroup ? required : MTLSize(width: width, height: height, depth: 1)
-            let groupSize = stated ?? defaultGroup
-            (extent, group, dispatch) = (threads, groupSize, .threads(threads, groupSize))
-        case .threadgroups(let groups, let threads): (extent, group, dispatch) = (groups, threads, .threadgroups(groups, threads))
+            extent = threads
+            group = stated ?? (requiresGroup ? required : MTLSize(width: width, height: height, depth: 1))
+        case .threadgroups(let groups, let threads): (extent, group) = (groups, threads)
         }
-        guard Self.positive(extent), Self.validGroup(group, total: maximum, limit: limit),
-            !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)
-        else { throw .init(subject: label, reason: .invalidPassUsage("Invalid dispatch grid or threadgroup size")) }
-        return dispatch
+        let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)
+        return switch positive(extent) && matches && validGroup(group, total: maximum, limit: limit) {
+        case true: group
+        case false: throw .init(subject: label, reason: .invalidPassUsage("Invalid dispatch grid or threadgroup size"))
+        }
     }
 
     private static func positive(_ size: MTLSize) -> Bool { size.width > 0 && size.height > 0 && size.depth > 0 }

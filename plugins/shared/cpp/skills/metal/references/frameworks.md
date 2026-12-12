@@ -1,33 +1,23 @@
 # [FRAMEWORKS]
 
-Covers Apple frameworks running Metal work.
-
 ## [01]-[MPS]
 
-`MPSImage` wrappers around one texture compare equal through `isEqual:` while hashing separately through `NSObject`'s pointer hash:
-- Hash containers keyed by `MPSImage` (`NSSet`, Swift `Set`) retain duplicate wrappers or fail membership checks
-- `removeObject:` on an array removes every wrapper sharing the underlying texture
-- Track wrappers by pointer identity (`NSPointerFunctionsObjectPointerPersonality`, `removeObjectIdenticalTo:`, Swift `ObjectIdentifier`)
-
-`MPSCommandBuffer` methods may commit the wrapped command buffer and allocate another. Read `rootCommandBuffer` after encoding to wait on the active submission rather than holding an earlier reference.
+- Track `MPSImage` wrappers by pointer identity and storage by texture identity. Remove individual wrappers with `removeObjectIdenticalTo:`
+- `MPSCommandBuffer` can replace its underlying buffer during encoding. Read `rootCommandBuffer` to identify the active buffer
+- Commit the active buffer before waiting. To wait on the submission from `commitAndContinue`, capture its root before the call
+- Encode `MPSNDArrayUnaryKernel` with `encodeWithMTL4CommandEncoder:sourceArray:destinationArray:` and make its backing buffers resident
+- Synchronize dependent work against `MTLStageDispatch` for Metal Performance Shaders array kernels
 
 ## [02]-[MPSGRAPH]
 
-Runtime padding probes have encountered these limits and process termination; the SDK exposes every mode but does not guarantee these width bounds:
-
-| [INDEX] | [MODE]                            | [ACCEPTED_WIDTH]     |
-| :-----: | :-------------------------------- | :------------------- |
-|  [01]   | `Constant`, `ClampToEdge`, `Zero` | Any                  |
-|  [02]   | `Reflect`                         | Below an axis length |
-|  [03]   | `Symmetric`                       | Up to an axis length |
-|  [04]   | `Periodic`, `AntiPeriodic`        | None                 |
-
-- Use native periodic padding where supported; where its runtime rejects the mode, concatenate sliced views with `concatTensors:dimension:name:`
-- `runAsyncWithMTL4CommandQueue:` runs graphs or executables on a Metal 4 queue; no API encodes an `MPSGraph` into an `MTL4CommandBuffer` directly
+- Check widths on the target backend. Keep reflect padding below the axis length and symmetric padding at or below it
+- Where periodic padding is unavailable, concatenate wrapped slices with `concatTensors:dimension:name:`
+- Submit a whole graph or executable through the `runAsyncWithMTL4CommandQueue:` selector family
+- Pass an existing `MPSCommandBuffer` to `encodeToCommandBuffer:` to integrate graph work into a legacy submission
 
 ## [03]-[METALFX]
 
-`MTL4FX*` protocols compile through `MTL4Compiler` and encode into `MTL4CommandBuffer`:
+Create each MetalFX effect with an `MTL4Compiler` to encode it into an `MTL4CommandBuffer`.
 
 | [INDEX] | [PROTOCOL]                     | [FACTORY_METHOD_WITH_COMPILER]                  | [ROLE]                                    |
 | :-----: | :----------------------------- | :---------------------------------------------- | :---------------------------------------- |
@@ -36,30 +26,24 @@ Runtime padding probes have encountered these limits and process termination; th
 |  [03]   | `MTL4FXTemporalDenoisedScaler` | `newTemporalDenoisedScalerWithDevice:compiler:` | Joint ray-traced denoising and upscaling  |
 |  [04]   | `MTL4FXFrameInterpolator`      | `newFrameInterpolatorWithDevice:compiler:`      | Optical-flow intermediate frame synthesis |
 
-Temporal and denoised scaler defaults and conventions:
+Configure temporal inputs from the renderer's coordinate conventions.
 
-| [INDEX] | [PROPERTY]                                 | [DEFAULT]                               | [CONVENTION]                                   |
-| :-----: | :----------------------------------------- | :-------------------------------------- | :--------------------------------------------- |
-|  [01]   | `motionVectorScaleX`, `motionVectorScaleY` | Negative `inputWidth` and `inputHeight` | `1` for pixel vectors toward an earlier sample |
-|  [02]   | `depthReversed`                            | `YES`                                   | `NO` when `0` represents the near plane        |
-|  [03]   | `jitterOffsetX`, `jitterOffsetY`           | `0.0`                                   | Halton(2, 3) sequence in `[-0.5, +0.5)`        |
-
-- `+[<descriptor> supportsMetal4FX:]` answers whether `new*WithDevice:compiler:` can build a scaler
-- `newTemporalScalerWithDevice:` returns `nil` with no error past `supportedInputContentMaxScaleForDevice:`
-- Projection matrices take the same jitter as `jitterOffsetX` and `jitterOffsetY`
+- Check `supportsMetal4FX:` on the descriptor class. For temporal scaling, check its supported input content scale range on the device
+- Use motion vector scale `1` for pixel displacements from the current sample to its previous position
+- Match `depthReversed` to the depth buffer's near and far convention
+- Supply the projection's per-frame jitter in pixels through `jitterOffsetX` and `jitterOffsetY`
+- Enable `jitteredMotionVectorsEnabled` on the temporal scaler descriptor when its motion vectors include jitter
+- Set `reset` when temporal history becomes invalid, such as after a camera cut
 
 ## [04]-[CORE_IMAGE_AND_SWIFTUI]
 
-Core Image and SwiftUI `[[stitchable]]` targets use different link options. The Core Image target links its framework; neither uses the legacy `-fcikernel` flag:
+Include `<CoreImage/CoreImage.h>` and link `[[stitchable]]` Core Image kernels with `-framework CoreImage`. Legacy Core Image kernels use `extern "C"` and `-fcikernel`.
 
-```bash
-xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 -framework CoreImage <ci_kernels>.metal -o <ci>.metallib
-xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 <ui_effects>.metal -o <ui>.metallib
-```
+SwiftUI color effects use `[[stitchable]] half4 effect(float2 position, half4 color, ...)`. Bind uniforms through `Shader.Argument` in declaration order and load package shaders with `ShaderLibrary.bundle(.module)`. SwiftUI's shader interface has no function-constant arguments.
 
-- Core Image `[[stitchable]]` functions sit inside `extern "C"` and `namespace coreimage`, linking `-framework CoreImage` for `sampler` members
-- `-fcikernel` is for legacy Core Image kernels, not stitchable functions
-- `CIContext` takes an `MTLCommandQueue`, and one `MTLSharedEvent` orders its work against Metal 4 passes:
+SwiftUI color effects take and return premultiplied color in the destination color space. Apply nonlinear transforms to straight RGB, handle zero alpha, then premultiply. Preserve extended-range values when the effect supports them.
+
+For Core Image work between `MTL4CommandQueue` submissions, create `CIContext` on an `MTLCommandQueue` and pass its command buffer to the render destination.
 
 ```objcpp
 auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCommandBuffer> commands, NSError** error) -> CIRenderTask* {
@@ -69,8 +53,9 @@ auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCom
 }
 ```
 
-- `flipped` writes rows top first, the origin Metal textures read
-- Signal Metal 4 input readiness, encode the CI wait and render, then signal output readiness and commit only on successful task creation
-- Metal 4 consumers wait on the output-ready event at the same ticket; keep these events distinct so later inputs cannot signal earlier outputs
-- Destinations made with a nil `commandBuffer` render from buffers Core Image commits itself, ahead of a wait encoded in an uncommitted buffer
+- Set `flipped` when the Metal consumer expects the logical top row at texture row zero
+- Signal input readiness on the producer queue. Encode the Core Image wait and render
+- Signal output readiness and commit after task creation succeeds
+- Consumers wait on the output-ready event at the same ticket. Use distinct events so later input signals cannot satisfy earlier output waits
+- With a nil destination command buffer, Core Image submits its own work outside waits encoded on the application's buffer
 - `kCIContextCacheIntermediates: @NO` disables caching intermediate results, and `kCIContextCVMetalTextureCache` shares a host's texture cache

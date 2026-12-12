@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/shading/distortion.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "distortion.h"
+#include "primitives.h"
+#include "sampling.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,27 +42,27 @@ typedef struct rasm_metal_camera_parameters {
     rasm_metal_projection_parameters lens;
 } rasm_metal_camera_parameters;
 
-static_assert(sizeof(rasm_metal_projection_parameters) == 88U);
-static_assert(alignof(rasm_metal_projection_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, upright) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, width) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, height) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, across) == 16U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, down) == 20U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, center) == 24U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, size) == 32U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, has_distortion) == 40U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, distortion) == 44U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, sweep) == 68U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, focal_ratio) == 72U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, panini) == 76U);
-static_assert(__builtin_offsetof(rasm_metal_projection_parameters, alpha) == 84U);
-static_assert(sizeof(rasm_metal_camera_parameters) == 152U);
-static_assert(alignof(rasm_metal_camera_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_camera_parameters, lens) == 64U);
+static_assert(sizeof(rasm_metal_projection_parameters) == 88U, "rasm_metal_projection_parameters size");
+static_assert(alignof(rasm_metal_projection_parameters) == 4U, "rasm_metal_projection_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, upright) == 4U, "rasm_metal_projection_parameters.upright offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, width) == 8U, "rasm_metal_projection_parameters.width offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, height) == 12U, "rasm_metal_projection_parameters.height offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, across) == 16U, "rasm_metal_projection_parameters.across offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, down) == 20U, "rasm_metal_projection_parameters.down offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, center) == 24U, "rasm_metal_projection_parameters.center offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, size) == 32U, "rasm_metal_projection_parameters.size offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, has_distortion) == 40U, "rasm_metal_projection_parameters.has_distortion offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, distortion) == 44U, "rasm_metal_projection_parameters.distortion offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, sweep) == 68U, "rasm_metal_projection_parameters.sweep offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, focal_ratio) == 72U, "rasm_metal_projection_parameters.focal_ratio offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, panini) == 76U, "rasm_metal_projection_parameters.panini offset");
+static_assert(__builtin_offsetof(rasm_metal_projection_parameters, alpha) == 84U, "rasm_metal_projection_parameters.alpha offset");
+static_assert(sizeof(rasm_metal_camera_parameters) == 152U, "rasm_metal_camera_parameters size");
+static_assert(alignof(rasm_metal_camera_parameters) == 4U, "rasm_metal_camera_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_camera_parameters, lens) == 64U, "rasm_metal_camera_parameters.lens offset");
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/optics.h"
+#include "optics.h"
 
 struct Window {
     float2 center;
@@ -200,9 +200,9 @@ static inline auto panini_covers(const rasm_metal_projection_parameters lens, co
         const float radius = metal::length(view.xy);
         const float theta = metal::atan2(radius, -view.z);
         const float bisected = theta / 2.0F;
-        const float reach = (lens.kind == rasm_metal_projection_code_equidistant ? bisected
-                             : lens.kind == rasm_metal_projection_code_equisolid ? metal::sin(bisected)
-                                                                                 : metal::tan(bisected))
+        const float reach = (lens.kind == rasm_metal_projection_code_equidistant    ? bisected
+                                : lens.kind == rasm_metal_projection_code_equisolid ? metal::sin(bisected)
+                                                                                    : metal::tan(bisected))
                             * radial_scale(lens).y;
         const float2 azimuth = metal::select(float2(metal::copysign(1.0F, view.x), 0.0F), view.xy / radius, bool2(radius > 0.0F));
         return Optional<float2>{uncentered(azimuth * reach), theta <= (lens.kind == rasm_metal_projection_code_stereographic ? metal::nextafter(M_PI_F, 0.0F) : lens.sweep / 2.0F)};

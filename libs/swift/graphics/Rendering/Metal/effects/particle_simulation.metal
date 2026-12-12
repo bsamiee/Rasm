@@ -42,7 +42,7 @@ struct Particle_vertex_out {
 
 namespace {
 
-static inline auto particle_life(const rasm_particle_state state, const float dt, const float3 draw) -> float { return state.life - dt / (1.0F + 2.0F * draw.x); }
+static inline auto particle_life(const shader_particle_state state, const float dt, const float3 draw) -> float { return state.life - dt / (1.0F + 2.0F * draw.x); }
 
 static inline auto particle_spawn_offset(const float3 draw, const Particle_emitter shape) -> float2 {
     const float2 radial = float2(metal::cospi(2.0F * draw.x), metal::sinpi(2.0F * draw.x));
@@ -70,14 +70,14 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void particle_step(const device rasm_particle_state* const previous [[buffer(0)]],
-    constant rasm_particle_uniforms& uniforms [[buffer(1)]],
+[[kernel]] void particle_step(const device shader_particle_state* const previous [[buffer(0)]],
+    constant shader_particle_uniforms& uniforms [[buffer(1)]],
     device uint* const alive_indices [[buffer(2)]],
     device metal::atomic_uint* const indirect [[buffer(3)]],
-    device rasm_particle_state* const particles [[buffer(4)]],
+    device shader_particle_state* const particles [[buffer(4)]],
     const uint id [[thread_position_in_grid]],
     const uint count [[threads_per_grid]]) {
-    const rasm_particle_state state = previous[id];
+    const shader_particle_state state = previous[id];
     const float dt = metal::max(uniforms.delta_time, 0.0F);
     const auto draw_at = [&](const uint index, const uint seed) { return unit_draws(pcg(uint3(index, uniforms.seed, seed))); };
     const float3 draw = draw_at(id, state.seed);
@@ -89,7 +89,7 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
     const bool expired = state.active == 0U || life <= 0.0F;
     const auto subemit = [&] {
         const uint parent_id = (id - primary_count) % primary_count;
-        const rasm_particle_state parent = previous[parent_id];
+        const shader_particle_state parent = previous[parent_id];
         return parent.active != 0U && particle_life(parent, dt, draw_at(parent_id, parent.seed)) <= 0.0F;
     };
     const bool spawned = expired && (!child || subemit());
@@ -104,7 +104,7 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
         is_function_constant_defined(particle_boids_cohesion) ? particle_boids_cohesion : 0.0F);
     const auto boids = [&](const float4 motion) {
         const auto contribution = [&](const uint index) {
-            const device rasm_particle_state& other = previous[index];
+            const device shader_particle_state& other = previous[index];
             const float2 delta = other.position_velocity.xy - motion.xy;
             const float distance_sq = metal::dot(delta, delta);
             const bool neighbor = id != index && other.active != 0U && other.life > 0.0F && distance_sq < radius * radius;
@@ -134,7 +134,7 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
     const float2 delta = motion.xy - uniforms.bounds.xy;
     const bool2 crossed = metal::abs(delta) > half_extent;
     const float4 reflected = float4(uniforms.bounds.xy + metal::clamp(delta, -half_extent, half_extent), -motion.zw);
-    particles[id] = rasm_particle_state{metal::select(motion, reflected, crossed.xyxy), state.color, spawned ? 1.0F : metal::max(life, 0.0F), state.size, uint(alive), state.seed + uint(spawned)};
+    particles[id] = shader_particle_state{metal::select(motion, reflected, crossed.xyxy), state.color, spawned ? 1.0F : metal::max(life, 0.0F), state.size, uint(alive), state.seed + uint(spawned)};
     const uint kept = uint(alive);
     const uint total = metal::simd_sum(kept);
     const uint rank = metal::simd_prefix_exclusive_sum(kept);
@@ -144,7 +144,7 @@ static inline auto particle_tumble_quad(const float2 local, const float3 angles)
     }
 }
 
-static inline auto particle_vertex_value(const rasm_particle_state state, const float2 target_extent, const uint2 indices) -> Particle_vertex_out {
+static inline auto particle_vertex_value(const shader_particle_state state, const float2 target_extent, const uint2 indices) -> Particle_vertex_out {
     const auto [id, vertex_id] = indices;
     const float2 local = 2.0F * float2(vertex_id & 1U, vertex_id >> 1U) - 1.0F;
     const float life = metal::saturate(state.life);
@@ -163,7 +163,7 @@ static inline auto particle_vertex_value(const rasm_particle_state state, const 
     return {float4(clip, 0.0F, 1.0F), local, half4(half3(state.color.rgb) * alpha, alpha)};
 }
 
-[[vertex]] auto particle_vertex(const device rasm_particle_state* const particles [[buffer(0)]],
+[[vertex]] auto particle_vertex(const device shader_particle_state* const particles [[buffer(0)]],
     constant float2& target_extent [[buffer(1)]],
     const device uint* const alive_indices [[buffer(2)]],
     const uint vertex_id [[vertex_id]],
@@ -172,7 +172,7 @@ static inline auto particle_vertex_value(const rasm_particle_state state, const 
     return particle_vertex_value(particles[id], target_extent, uint2(id, vertex_id));
 }
 
-[[vertex]] auto particle_palette_vertex(const device rasm_particle_state* const particles [[buffer(0)]],
+[[vertex]] auto particle_palette_vertex(const device shader_particle_state* const particles [[buffer(0)]],
     constant float2& target_extent [[buffer(1)]],
     const device uint* const alive_indices [[buffer(2)]],
     const device float4* const palette [[buffer(3)]],
@@ -181,7 +181,7 @@ static inline auto particle_vertex_value(const rasm_particle_state state, const 
     const uint vertex_id [[vertex_id]],
     const uint instance_id [[instance_id]]) -> Particle_vertex_out {
     const uint id = alive_indices[instance_id];
-    const rasm_particle_state state = particles[id];
+    const shader_particle_state state = particles[id];
     const uint2 range = ramps[id % ramp_count];
     const float progress = (1.0F - metal::saturate(state.life)) * float(range.y - 1U);
     const uint lower = uint(progress);

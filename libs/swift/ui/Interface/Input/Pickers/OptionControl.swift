@@ -489,11 +489,11 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     private func list(searchable: Bool, maxHeight: CGFloat, dismiss: Bool, showsTokens: Bool = true) -> some View {
         let query = Binding(get: { draft ?? "" }, set: { draft = $0 })
-        let term = query.wrappedValue
-        let matches = matching(term)
+        let matches = matching(query.wrappedValue)
         let available = selection.allowsMultiple ? (matches ?? hierarchy.visible(expanded: expanded).map(\.item)).lazy.filter(isAvailable).map(\.id) : []
         let bulk = selection.bulkSelection(in: available)
-        let showClear = selection.allowsEmpty && !selection.selectedIDs.isEmpty
+        let selected = selection.selectedIDs
+        let clearLabel = selection.allowsEmpty && !selected.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             if searchable {
@@ -502,10 +502,10 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 ) { moveHighlight($0, query: query.wrappedValue, opens: false) }.onKeyPress(.delete) { query.wrappedValue.isEmpty && !fieldHasMarkedText && removeLastToken() ? .handled : .ignored }
             }
 
-            if showsTokens { tokenStrip }
+            showsTokens ? tokenStrip : nil
 
             SelectableList(
-                matches ?? items, selection: .activation(selected: selection.selectedIDs), children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
+                matches ?? items, selection: .activation(selected: selected), children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
                 isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) }
             ) { item, selected, highlighted in
                 HStack(spacing: 0) {
@@ -524,17 +524,13 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 isEnabled && press.modifiers == .command && !fieldHasMarkedText && selection.applyBulkSelection(in: available, selectOnly: true) ? .handled : .ignored
             }
 
-            if bulk != nil || showClear {
+            switch (bulk, clearLabel) {
+            case (nil, nil): EmptyView()
+            default:
                 HStack(spacing: theme.spacing.xs) {
-                    if let bulk { Button(bulk.title) { _ = selection.applyBulkSelection(in: available) }.disabled(bulk.update == nil) }
+                    bulk.map { action in Button(action.title) { _ = selection.applyBulkSelection(in: available) }.disabled(action.update == nil) }
                     Spacer(minLength: 0)
-                    if showClear {
-                        Button {
-                            selection.clear()
-                        } label: {
-                            Text("Clear Selection", bundle: .module)
-                        }
-                    }
+                    clearLabel.map { label in Button(label, action: selection.clear) }
                 }.buttonStyle(.plain).font(theme.typography.caption).padding(.horizontal, theme.spacing.xs)
             }
         }.onKeyPress(.escape) { dismiss ? dismissWithEscape() : .ignored }

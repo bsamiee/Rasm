@@ -122,7 +122,8 @@ internal import Testing
 
     @Test func framePacerUsesPolicyCadenceAndPreferredRangeOverride() throws {
         var state = FramePacerState()
-        #expect(state.frameRateRange == nil)
+        let usesSystemCadence = state.frameRateRange == nil
+        #expect(usesSystemCadence)
 
         let rawFirstTick = state.recordFrame(timestamp: 10, targetTimestamp: 10.125)
         let firstTick = try #require(rawFirstTick)

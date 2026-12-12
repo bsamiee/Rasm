@@ -6,6 +6,7 @@ public import Encoding
 public import Foundation
 internal import Host
 internal import Caching
+internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -428,7 +429,9 @@ extension TISInputSource {
     }
 }
 
-package func isSecureInputEnabled() -> Bool { IsSecureEventInputEnabled() }
+private let secureInputLock = Mutex(())
+
+package func isSecureInputEnabled() -> Bool { secureInputLock.withLock { _ in IsSecureEventInputEnabled() } }
 
 private func position<Root, Value>(of path: KeyPath<Root, Value>, in base: some BinaryInteger, at index: Int = 0) -> Int? {
     MemoryLayout<Root>.offset(of: path).map { field in Int(base) + field + index * MemoryLayout<Value>.stride }

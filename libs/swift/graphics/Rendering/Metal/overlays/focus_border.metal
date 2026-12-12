@@ -18,23 +18,23 @@ constant bool focus_border_glow_enabled [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto focus_border_reach(const float thickness, const rasm_border_alignment alignment) -> float { return 0.5F * thickness * float(alignment); }
+static inline auto focus_border_reach(const float thickness, const shader_border_alignment alignment) -> float { return 0.5F * thickness * float(alignment); }
 
 static inline auto focus_border_glows(const float glow_radius) -> bool { return is_function_constant_defined(focus_border_glow_enabled) ? focus_border_glow_enabled : glow_radius > 0.0F; }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[vertex]] auto focus_border_vertex(const uint vertex_id [[vertex_id]],
-                                    const uint instance_id [[instance_id]],
-                                    constant rasm_focus_border_uniforms& uniforms [[buffer(0)]],
-                                    const device rasm_focus_border_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
-    const rasm_focus_border_instance inst = instances[instance_id];
+    const uint instance_id [[instance_id]],
+    constant shader_focus_border_uniforms& uniforms [[buffer(0)]],
+    const device shader_focus_border_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
+    const shader_focus_border_instance inst = instances[instance_id];
     const float2 half_size = 0.5F * inst.bounds.zw;
     const float reach = focus_border_reach(inst.thickness, inst.alignment);
     const float glow_pad = metal::select(0.0F, inst.glow_radius * overlay_glow_sigma_extent, focus_border_glows(inst.glow_radius));
     const float aa_pad = 2.0F * uniforms.viewport.inv_pixel_scale + 2.0F;
     const float max_corner = metal::max(metal::max(inst.corner_radii.x, inst.corner_radii.y), metal::max(inst.corner_radii.z, inst.corner_radii.w));
-    const float has_rail = metal::select(0.0F, uniforms.rail_width, (inst.flags & (rasm_border_flags_tabbed_rail | rasm_border_flags_stacked_rail)) != 0U);
+    const float has_rail = metal::select(0.0F, uniforms.rail_width, (inst.flags & (shader_border_flags_tabbed_rail | shader_border_flags_stacked_rail)) != 0U);
     const float corner_cutout = max_corner * (1.0F - M_SQRT1_2_F) + has_rail + aa_pad;
 
     const float2 outer_half = half_size + reach + glow_pad + aa_pad;
@@ -50,10 +50,9 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     };
 }
 
-[[fragment]] auto focus_border_fragment(const Overlay_vertex_out in [[stage_in]],
-                                        constant rasm_focus_border_uniforms& uniforms [[buffer(0)]],
-                                        const device rasm_focus_border_instance* const instances [[buffer(1)]]) -> half4 {
-    const rasm_focus_border_instance inst = instances[in.instance_index];
+[[fragment]] auto focus_border_fragment(
+    const Overlay_vertex_out in [[stage_in]], constant shader_focus_border_uniforms& uniforms [[buffer(0)]], const device shader_focus_border_instance* const instances [[buffer(1)]]) -> half4 {
+    const shader_focus_border_instance inst = instances[in.instance_index];
     const float2 half_size = 0.5F * inst.bounds.zw;
     const float2 local = in.pixel - (inst.bounds.xy + half_size);
 
@@ -63,9 +62,9 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     const half glow = focus_border_glows(inst.glow_radius) ? overlay_compact_glow(metal::abs(d_center) - 0.5F * inst.thickness, inst.glow_radius) : 0.0H;
 
     const uint flags = inst.flags | uniforms.flags;
-    const bool reduce_transparency = (flags & rasm_border_flags_reduce_transparency) != 0U;
+    const bool reduce_transparency = (flags & shader_border_flags_reduce_transparency) != 0U;
     const uint active_style = is_function_constant_defined(focus_border_style) ? focus_border_style : uint(uniforms.style);
-    const float time = metal::select(uniforms.time * inst.animation_speed, 0.0F, (flags & rasm_border_flags_reduce_motion) != 0U);
+    const float time = metal::select(uniforms.time * inst.animation_speed, 0.0F, (flags & shader_border_flags_reduce_motion) != 0U);
     const float2 inv_extent = 1.0F / metal::max(inst.bounds.zw, 1.0F);
 
     const half3 primary = half3(inst.primary_color.rgb);
@@ -81,19 +80,19 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     };
     const auto style = [&]() -> half4 {
         switch (active_style) {
-        case rasm_border_style_rotating_gradient: {
+        case shader_border_style_rotating_gradient: {
             const half wave = metal::cospi(half(turn()) - half(metal::fract(time)));
             return half4(metal::mix(primary, secondary, wave * wave), 1.0H);
         }
-        case rasm_border_style_aurora:
+        case shader_border_style_aurora:
             return half4(metal::mix(primary, foil_interference(half(turn()), half(metal::fract(time * 0.25F))), 0.55H), 1.0H);
-        case rasm_border_style_sheen:
+        case shader_border_style_sheen:
             return half4(metal::mix(primary, secondary, half(specular_sweep_band(local * inv_extent + 0.5F, float2(M_SQRT1_2_F), metal::fract(time * 0.5F), uniforms.sheen_width))), 1.0H);
-        case rasm_border_style_ring:
+        case shader_border_style_ring:
             return half4(metal::mix(secondary, primary, half(1.0F - metal::smoothstep(0.0F, metal::max(0.25F * inst.thickness, aa), metal::abs(d_center)))), 1.0H);
-        case rasm_border_style_glow:
+        case shader_border_style_glow:
             return half4(metal::mix(primary, half3(inst.glow_color.rgb), 0.35H), 1.0H);
-        case rasm_border_style_dashed: {
+        case shader_border_style_dashed: {
             const float2 scaled = local * inv_extent;
             const float2 edge = local / metal::max(2.0F * metal::max(metal::abs(scaled.x), metal::abs(scaled.y)), 1e-4F);
             const float arc = metal::abs(scaled.x) > metal::abs(scaled.y) ? (local.x > 0.0F ? 2.0F * half_size.x + half_size.y + edge.y : 4.0F * half_size.x + 3.0F * half_size.y - edge.y)
@@ -103,40 +102,40 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
             const float dash = metal::abs(metal::fract(arc / spacing + 0.5F) - 0.5F) * spacing;
             return half4(primary, half(sdf_aa_fill(dash - spacing * 0.3F, aa)));
         }
-        case rasm_border_style_breathing_glow: {
+        case shader_border_style_breathing_glow: {
             const half breath = pulse(0.5F);
             return half4(metal::mix(primary, half3(inst.glow_color.rgb), breath * 0.65H), reduce_transparency ? 1.0H : metal::mix(0.55H, 1.0H, breath));
         }
-        case rasm_border_style_corner_brackets:
+        case shader_border_style_corner_brackets:
             return half4(primary, corner_mask(0.2F));
-        case rasm_border_style_neon_pulse: {
+        case shader_border_style_neon_pulse: {
             const half crest = metal::cospi(half(turn()) - half(metal::fract(time)));
             const half intensity = metal::smoothstep(0.6H, 0.98H, crest * crest);
             return half4(metal::mix(primary, secondary, intensity) * (1.0H + 0.25H * intensity), reduce_transparency ? 1.0H : metal::mix(0.7H, 1.0H, intensity));
         }
-        case rasm_border_style_liquid_shimmer: {
+        case shader_border_style_liquid_shimmer: {
             const float phase = metal::fract(time * 0.4F);
             const float rim = turn();
             const half waves = half(0.5F + 0.5F * metal::sinpi(6.0F * rim + 2.0F * phase + 0.65F * metal::sinpi(10.0F * rim - 2.0F * phase)));
             return half4(metal::mix(primary, secondary, waves), 1.0H);
         }
-        case rasm_border_style_chromatic_rim: {
+        case shader_border_style_chromatic_rim: {
             const half side = half(d_center / metal::max(inst.thickness, aa));
             const half3 bands = metal::saturate(0.5H + side + half3(-0.35H, 0.0H, 0.35H));
             return half4(metal::mix(primary, secondary, bands), 1.0H);
         }
-        case rasm_border_style_magnetic_snap: {
+        case shader_border_style_magnetic_snap: {
             const half magnet = corner_mask(0.16F) * metal::mix(0.65H, 1.0H, pulse(1.0F));
             return half4(metal::mix(primary, secondary, magnet), reduce_transparency ? 1.0H : metal::mix(0.65H, 1.0H, magnet));
         }
-        case rasm_border_style_solid:
+        case shader_border_style_solid:
         default:
             return half4(primary, 1.0H);
         }
     }();
 
     const float2 along = (in.pixel - inst.bounds.xy) * inv_extent;
-    const bool2 rails = (uint2(inst.flags) & uint2(rasm_border_flags_tabbed_rail, rasm_border_flags_stacked_rail)) != 0U;
+    const bool2 rails = (uint2(inst.flags) & uint2(shader_border_flags_tabbed_rail, shader_border_flags_stacked_rail)) != 0U;
     const bool2 spans = along >= inst.rail_offset && along <= inst.rail_offset + inst.rail_span && local.yx < 0.0F;
     const half rail_mask = metal::any(rails && spans) && inst.rail_span > 0.0F ? half(sdf_aa_stroke(d_center + 0.5F * uniforms.rail_width, uniforms.rail_width, aa)) : 0.0H;
 

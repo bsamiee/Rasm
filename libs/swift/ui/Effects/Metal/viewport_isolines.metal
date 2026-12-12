@@ -1,7 +1,7 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 
-#include "viewport/marks.h"
 #include "graphics/shading/color.h"
+#include "viewport/marks.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

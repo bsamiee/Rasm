@@ -20,8 +20,8 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void
-cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void cell_means(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     const uint2 pixels = uint2(input.get_width(), input.get_height());
     const uint2 cells = uint2(output.get_width(), output.get_height());
     const uint2 low = position * pixels;
@@ -44,17 +44,17 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
 }
 
 [[kernel]] void mosaic_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                             metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                             metal::texture2d<float, metal::access::read> means [[texture(2)]],
-                             const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    metal::texture2d<float, metal::access::read> means [[texture(2)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const uint2 cell = position * uint2(means.get_width(), means.get_height()) / uint2(output.get_width(), output.get_height());
     output.write(premultiply_translucent(float4(cell_color(means.read(cell)), input.read(position).a)), position);
 }
 
 [[kernel]] void mosaic_sites(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                             metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                             constant Mosaic_sites& parameters [[buffer(0)]],
-                             const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant Mosaic_sites& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float2 pixels = float2(output.get_width(), output.get_height());
     const float4 site = basis_sample(parameters.cells, float4(pixel_offset(position, pixels) / parameters.pitch, 0.0F, 0.0F), seeded(parameters.seed)).site;
     const int2 source = metal::clamp(int2(metal::floor(site.xy * parameters.pitch + pixels / 2.0F)), int2(0), int2(pixels) - 1);
@@ -62,10 +62,10 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
 }
 
 [[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                                metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                                metal::texture2d<float, metal::access::read> inks [[texture(2)]],
-                                constant Halftone_plates& parameters [[buffer(0)]],
-                                const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    metal::texture2d<float, metal::access::read> inks [[texture(2)]],
+    constant Halftone_plates& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 color = unpremultiply_translucent(input.read(position));
     const float2 point = pixel_offset(position, float2(output.get_width(), output.get_height()));
     const float3 saturated = metal::saturate(color.rgb);
@@ -73,15 +73,15 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
     const float4 levels = parameters.separation == separation_code_mono ? float4(float3(0.0F), 1.0F - metal::saturate(metal::dot(float3(parameters.luminance), color.rgb)))
                                                                         : float4(metal::select(float3(0.0F), 1.0F - saturated / most, most > 0.0F), 1.0F - most);
     const float4 coverage = float4(halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.x, parameters.cyan),
-                                   halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.y, parameters.magenta),
-                                   halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.z, parameters.yellow),
-                                   halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.w, parameters.key));
+        halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.y, parameters.magenta),
+        halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.z, parameters.yellow),
+        halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.w, parameters.key));
     const float3 transmitted = (1.0F - coverage.xyz) * (1.0F - coverage.w * (1.0F - inks.read(uint2(0U, 0U)).rgb));
     output.write(premultiply_translucent(float4((inks.get_width() > 1U ? inks.read(uint2(1U, 0U)).rgb : color.rgb) * transmitted, color.a)), position);
 }
 
-[[kernel]] void
-glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void glyph_ranks(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     const uint2 cell = uint2(position.x % means.get_width(), position.x / means.get_width());
     const float ink = means.read(cell).a;
     const auto ranked = [&](const auto& self, const uint rank, const uint other) -> uint {
@@ -93,13 +93,13 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
 }
 
 [[kernel]] void glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                            metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                            metal::texture2d<float, metal::access::read> atlas [[texture(2)]],
-                            metal::texture2d<float, metal::access::read> means [[texture(3)]],
-                            metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
-                            metal::texture2d<float, metal::access::read> colors [[texture(5)]],
-                            constant Glyph_tiles& parameters [[buffer(0)]],
-                            const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    metal::texture2d<float, metal::access::read> atlas [[texture(2)]],
+    metal::texture2d<float, metal::access::read> means [[texture(3)]],
+    metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
+    metal::texture2d<float, metal::access::read> colors [[texture(5)]],
+    constant Glyph_tiles& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const uint2 pixels = uint2(output.get_width(), output.get_height());
     const uint2 scaled = position * uint2(means.get_width(), means.get_height());
     const uint2 cell = scaled / pixels;

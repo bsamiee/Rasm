@@ -3,12 +3,16 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
+#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
+#include <assert.h>
+#include <stdalign.h>
+#endif
 #include <simd/vector_types.h>
 #endif
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct InterfaceEffectUniforms {
+typedef struct shader_interface_effect_uniforms {
     simd_float4 parameters;
     simd_float4 timing;
     simd_float4 region;
@@ -16,15 +20,10 @@ typedef struct InterfaceEffectUniforms {
     simd_float4 primary;
     simd_float4 secondary;
     simd_float4 tertiary;
-} InterfaceEffectUniforms;
+} shader_interface_effect_uniforms;
 
-#ifdef __cplusplus
-static_assert(sizeof(InterfaceEffectUniforms) == 112U);
-static_assert(alignof(InterfaceEffectUniforms) == 16U);
-#else
-_Static_assert(sizeof(InterfaceEffectUniforms) == 112U, "InterfaceEffectUniforms size");
-_Static_assert(__alignof__(InterfaceEffectUniforms) == 16U, "InterfaceEffectUniforms alignment");
-#endif
+static_assert(sizeof(shader_interface_effect_uniforms) == 112U, "shader_interface_effect_uniforms size");
+static_assert(alignof(shader_interface_effect_uniforms) == 16U, "shader_interface_effect_uniforms alignment");
 
 #ifdef __METAL_VERSION__
 
@@ -33,7 +32,7 @@ _Static_assert(__alignof__(InterfaceEffectUniforms) == 16U, "InterfaceEffectUnif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto interface_selection_edge(const float2 at, const float distance, const InterfaceEffectUniforms uniforms) -> float4 {
+static inline auto interface_selection_edge(const float2 at, const float distance, const shader_interface_effect_uniforms uniforms) -> float4 {
     const float pixel = uniforms.parameters.w;
     const float dash = metal::max(pixel, uniforms.parameters.y);
     const float phase = (at.x + at.y) * M_SQRT1_2_F - uniforms.parameters.x;

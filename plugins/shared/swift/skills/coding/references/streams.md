@@ -12,6 +12,7 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 |  [02]   | `AsyncMessage` system notifications    | `NotificationCenter.messages(of:for:bufferSize:)`    |
 |  [03]   | Producer paced by slow consumer        | `AsyncChannel` (`await send(_:)`)                    |
 |  [04]   | Stream ended by another stream's event | `merge` with that stream mapped to `nil`             |
+|  [05]   | Each request produces the next element | `AsyncStream(unfolding:onCancel:)`                  |
 
 ```swift
 @MainActor func observeDebouncedTitles(for model: DocumentModel, clock: some Clock<Duration>) -> some AsyncSequence<String, Never> {
@@ -94,6 +95,7 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 ```
 
 - Dynamic source arrays cannot pass to variadic `merge(_:_:)`; forward each source inside `withDiscardingTaskGroup`
+- Use a latest-value buffer where queued snapshots can be dropped under load. Debounce where a quiet interval determines delivery
 - Starting the forwarding `Task` outside `AsyncStream.init` lets `onTermination` capture and cancel the task handle cleanly
 - `AsyncChannel.send(_:)` suspends until a consumer calls `next()` or `finish()` resumes suspended senders
 - `makeChannel(of:backpressureStrategy: .watermark(low:high:))` gives `takeChannel()` to the consumer, which iterates `elements()`
@@ -162,7 +164,7 @@ func transfer(chunks: some AsyncSequence<[UInt8], Never>, acks: some AsyncSequen
 
 - `reduce`, `first(where:)`, `contains(where:)`, and `allSatisfy(_:)` rethrow a stream's `Failure` as `any Error`
 - Those members over a stream failing with `E` crash the compiler inside `throws(E)`, `try?`, and a plain `do`-`catch`, so `for try await` reads it
-- Their closure literals in actor-isolated code fail as a data race unless marked `@Sendable`, and `for await` reads a non-`Sendable` sequence there
+- For a sendable stream consumed by an actor, `await events.reduce(into: ()) { @Sendable _, event in await self.apply(event) }` awaits each actor-owned update
 - `prefix(while:)` over a failing stream is itself a throwing call and crashes in those places, while its elements keep `Failure`
 - `map`, `filter`, `compactMap`, and `drop(while:)` keep `Failure` under a closure that never throws, and widen it to `any Error` under one that does
 - Subscribing to `acks` before calling `send` prevents missing fast synchronous or cross-task replies

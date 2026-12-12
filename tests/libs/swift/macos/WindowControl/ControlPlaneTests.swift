@@ -55,7 +55,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(appTarget, .execute(command: .stash(edge: .left), target: .application(bundleID: "com.example.Notes")))
 
         let query = try router("myapp-wm://query/windows")
-        expectNoDifference(query, .query)
+        expectNoDifference(query, .query(kind: .windows))
 
         let grid = try router("myapp-wm://grid?columns=3&rows=2&column=1&row=0&columnSpan=2&rowSpan=1")
         expectNoDifference(grid, .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, rows: 2, column: 1, row: 0, columnSpan: 2, rowSpan: 1))), target: .focused))
@@ -86,10 +86,10 @@ private struct SocketReply<Result: Decodable>: Decodable {
         #expect(executeText.contains("{\"execute\":{"))
         expectNoDifference(try JSONDecoder().decode(WindowControlRequest.self, from: executeData), executeRequest)
 
-        let queryRequest: WindowControlRequest = .query
+        let queryRequest: WindowControlRequest = .query(kind: .windows)
         let queryData = try JSONEncoder().encode(queryRequest)
         let queryText = String(decoding: queryData, as: UTF8.self)
-        #expect(queryText == "{\"query\":{}}")
+        #expect(queryText == #"{"query":{"kind":"windows"}}"#)
         expectNoDifference(try JSONDecoder().decode(WindowControlRequest.self, from: queryData), queryRequest)
     }
 
@@ -116,7 +116,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.maximize)))
         expectNoDifference(summary.focusedWindowID, 77)
         let written = recordedFrames.withLock { log in log }
-        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: DesktopFixtures.primaryDisplay.usableBounds, lane: .ordinary)])
+        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: DesktopFixtures.primaryDisplay.usableBounds, lane: .ordinary, placement: WindowPlacement.resolve(.region(rect: WindowPlacement.maximize), in: DesktopFixtures.primaryDisplay.usableBounds))])
 
         _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
@@ -163,19 +163,23 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test(.socketDirectory) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "allowed.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        let serving = Task.immediate { try await controller.serve(at: socketPath, requestTimeout: .seconds(2), onDrop: { Issue.record($0) }) }
+        let serving = Task.immediate { try await controller.serve(at: socketPath, requestTimeout: .zero, onDrop: { Issue.record($0) }) }
         defer { serving.cancel() }
         let peer = try UnixSocket.connect(to: socketPath, receiveTimeout: .seconds(2))
         defer { _ = Darwin.close(peer.rawValue) }
         _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
-        let executed = try JSONDecoder().decode(SocketReply<CommandExecutionSummary>.self, from: peer.readLine())
+        let executed = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
         expectNoDifference(executed.id, 1)
-        expectNoDifference(executed.result, CommandExecutionSummary(command: .tileBalance, effectCount: 0, focusedWindowID: nil))
+        expectNoDifference(executed.result, .executed(summary: CommandExecutionSummary(command: .tileBalance, effectCount: 0, focusedWindowID: nil)))
         _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"query"}"# + "\n").utf8))
-        let queried = try JSONDecoder().decode(SocketReply<DesktopSnapshot>.self, from: peer.readLine())
+        let queried = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
         let snapshot = await controller.snapshot
         expectNoDifference(queried.id, 2)
-        expectNoDifference(queried.result, snapshot)
+        expectNoDifference(queried.result, .desktop(snapshot: snapshot))
+        _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"# + "\n").utf8))
+        let selected = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
+        expectNoDifference(selected.id, 3)
+        expectNoDifference(selected.result, .windows(items: snapshot.windows))
         serving.cancel()
         try await serving.value
     }
@@ -261,7 +265,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let matcher = RuleMatcher(rules: [valid, unconstrained], excludedApps: ["ignore"])
         let roundTrip = try JSONDecoder().decode(RuleMatcher.self, from: JSONEncoder().encode(matcher))
         expectNoDifference(roundTrip, matcher)
-        #expect(RulePattern(rawValue: "[") == nil)
+        expectNoDifference(RulePattern(rawValue: "["), nil)
         expectNoDifference(roundTrip.matching(RuleTarget(appBundleID: "app", title: "Report 82", role: "AXWindow")).compactMap(\.outcome.zoneIndex), [1, 3])
         expectNoDifference(roundTrip.matching(RuleTarget(appBundleID: "app", title: "Report 82")).compactMap(\.outcome.zoneIndex), [3])
         #expect(roundTrip.matching(RuleTarget(appBundleID: "ignore", title: "Report 82", role: "AXWindow")).isEmpty)

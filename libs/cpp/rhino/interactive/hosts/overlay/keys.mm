@@ -99,8 +99,8 @@ auto key_action_of(const scene::List& list, std::uint32_t part, Key keyed, std::
 
 auto announce(const ON_wString& text) -> void {
     NSWindow* const window = NSApp.mainWindow;
-    NSString* const spoken = (__bridge_transfer NSString*)text.ToAppleCFString();
-    if (window != nil && spoken != nil) {
+    NSString* const spoken = window == nil ? nil : (__bridge_transfer NSString*)text.ToAppleCFString();
+    if (spoken != nil) {
         NSAccessibilityPostNotificationWithUserInfo(
             window,
             NSAccessibilityAnnouncementRequestedNotification,

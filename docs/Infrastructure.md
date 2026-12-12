@@ -4,12 +4,16 @@ Cloud resources, local containers, and fleet operations.
 
 ## [01]-[CLOUD]
 
-[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program uses the Forge revision pinned in `flake.lock` for deployed VPS addresses, Traefik route hosts, and tailnet tags.
+[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program reads the Forge inventory pinned in `flake.lock` for VPS addresses, Traefik route hosts, and tailnet tags.
 
-- From the repository root, run `nix develop .#ci-deploy --command pnpm exec nx dry-run @rasm/infra --skip-nx-cache` to preview with provider refresh. The command selects the existing cloud stack and requires the deploy Doppler config and Google Application Default Credentials
-- The Deploy workflow applies the selected main commit to the existing stack, then runs `nx dry-run @rasm/infra --configuration=converged`
-- Set `PULUMI_RESULT_FILE` to append a JSON Lines record of the stack, checkout revision, operation, timestamps, and resource counts from each successful invocation
-- Deploy the portfolio Cloudflare stack with `nx deploy @rasm/portfolio --configuration=release`
+- Run the preview from the checkout root after `nix run .#ci-deploy-setup -- pnpm`. It uses the deploy Doppler config and Google ADC
+- Deploy applies the verified main revision, then checks convergence with `nx dry-run @rasm/infra --configuration=converged`
+- Set `PULUMI_RESULT_FILE` to append Pulumi receipts with stack, revision, operation, timestamps, and resource counts
+- Use `nx deploy @rasm/portfolio --configuration=release` for the separate portfolio Cloudflare stack
+
+```sh
+nix develop .#ci-deploy --command pnpm exec nx dry-run @rasm/infra --skip-nx-cache
+```
 
 Rasm's GitHub environments restrict deploy and release to `main`. Zirbana's release environment accepts `v*` tags. The stack reads provider settings from Doppler config `deploy` and uses `DOPPLER_IAC_TOKEN` for Doppler provider calls. The webhook listens to `deploy`. The stack writes workflow values to `ci` and `release`, which sync to repository and environment Actions secrets respectively.
 
@@ -32,12 +36,12 @@ Forge owns NixOS installation, activation, service configuration, and recovery f
 | [INDEX] | [HOST] | [SERVICES]                               |
 | :-----: | :----- | :--------------------------------------- |
 |  [01]   | Derby  | Nx cache, RustFS, Unreal Actions runners |
-|  [02]   | Lucky  | Niks3, PostgreSQL, Atuin, Restic backups |
+|  [02]   | Lucky  | Niks3, PostgreSQL, Atuin                 |
 
 - Run `redeploy deploy --dry-activate <host>` to preview activation
 - Run `redeploy deploy <host>` to activate through deploy-rs
-- Run `redeploy health --deep <host>` after activation
-- Check backups and recovery access before using `redeploy install <host>` for installation or recovery. `--force-wipe` authorizes disk deletion
+- Run `redeploy health <host>` after activation
+- Use `redeploy install <host>` for new hosts or disk replacement. For recovery, first confirm access and a recoverable copy of service data
 
 Forge declares service ports, Traefik routes, Tailscale enrollment, and machine secret references. Pulumi applies Cloudflare DNS records from that inventory and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel. Fleet service modules and deployment commands are in [Parametric Forge](https://github.com/bsamiee/Parametric_Forge).
 
@@ -45,9 +49,9 @@ Forge declares service ports, Traefik routes, Tailscale enrollment, and machine 
 
 - Niks3 on Lucky serves signed Nix paths from its R2 bucket. Pulumi publishes `NIKS3_SERVER_URL` to Rasm, Forge, and zirbana
 - Nx Cache on Derby stores task results in RustFS and accepts separate read-only and read-write service tokens
-- Rasm CI caches dependency directories through GitHub Actions cache. Zirbana uses RunsOn with the existing `rasm-ci-cache` R2 bucket on default-branch pushes when credentials are available
-- The R2 package cache expires objects after 14 days and aborts incomplete multipart uploads after a day. Zirbana's Actions variables supply the bucket and endpoint. Its Doppler `ci` config supplies the bucket-scoped credentials
-- Retire Rasm's four RunsOn Actions variables and two Doppler credential copies after the Actions cache workflow reaches `main` and older CI runs finish. The cloud preview should preserve the bucket, lifecycle, token, and zirbana wiring
+- Rasm CI caches dependency downloads through GitHub Actions. Zirbana uses RunsOn and R2 on default-branch pushes when credentials are available
+- R2 bucket `rasm-ci-cache` expires objects after 14 days and aborts incomplete multipart uploads after one day
+- Zirbana’s Actions variables supply the bucket and endpoint. Doppler config `ci` supplies bucket-scoped credentials
 
 ## [05]-[GOOGLE_CLOUD]
 

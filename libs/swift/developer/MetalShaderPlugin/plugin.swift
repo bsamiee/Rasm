@@ -10,6 +10,7 @@ internal import PackagePlugin
         let libraries = target.dependencies.compactMap { dependency -> URL? in
             switch dependency {
             case .target(let library as ClangSourceModuleTarget): library.publicHeadersDirectoryURL
+            case .target(let library as SystemLibraryTarget): library.directoryURL
             default: nil
             }
         }

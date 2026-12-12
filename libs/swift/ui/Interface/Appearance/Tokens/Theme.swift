@@ -54,6 +54,8 @@ public struct Theme: Equatable, Sendable {
     // --- [PRESETS]
 
     public static let `default` = Self()
+    public static let system = Self(
+        colors: Palette(standardScheme: Palette.default.standardScheme, highContrastScheme: Palette.default.highContrastScheme, accent: .system, usesNativeColors: true))
 
     // --- [NAMESPACES]
 
@@ -79,7 +81,7 @@ public struct Theme: Equatable, Sendable {
     }
 
     public init(accent: SwiftUI.Color) {
-        var palette = Palette.default
+        var palette = Self.system.colors
         palette.accentSource = .fixed(AdaptiveColor(accent))
         self.init(colors: palette)
     }
@@ -93,16 +95,16 @@ public struct Theme: Equatable, Sendable {
     }
 
     public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
-        let resolved = colors.resolved(in: environment)
+        let channel = { (role: Palette.Role) in colors[role].color(in: environment).linearDisplayP3SIMD4 }
         let pixelLength = environment.pixelLength
         let contrast = environment.colorSchemeContrast
         let validPixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1.0
         return ThemeUniforms(
-            canvas: resolved[.canvas].linearDisplayP3SIMD4, surface: resolved[.surface].linearDisplayP3SIMD4, panel: resolved[.panel].linearDisplayP3SIMD4,
-            overlay: resolved[.overlay].linearDisplayP3SIMD4, primaryInk: resolved[.primary].linearDisplayP3SIMD4, secondaryInk: resolved[.secondary].linearDisplayP3SIMD4,
-            mutedInk: resolved[.muted].linearDisplayP3SIMD4, border: resolved[.border].linearDisplayP3SIMD4, borderSubtle: resolved[.borderSubtle].linearDisplayP3SIMD4,
-            accent: resolved[.accent].linearDisplayP3SIMD4, selection: resolved[.selection].linearDisplayP3SIMD4, scrim: resolved[.scrim].linearDisplayP3SIMD4,
-            shadow: resolved[.shadow].linearDisplayP3SIMD4, cornerRadius: Float(radii.panel), hairlineWidth: Float(hairlineStrokeWidth(pixelLength: validPixelLength, contrast: contrast)),
+            canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel),
+            overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
+            mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle),
+            accent: channel(.accent), selection: channel(.selection), scrim: channel(.scrim),
+            shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(hairlineStrokeWidth(pixelLength: validPixelLength, contrast: contrast)),
             contrastScale: contrast == .increased ? 1.5 : 1.0, pixelScale: Float(1.0 / validPixelLength))
     }
 }
@@ -110,7 +112,7 @@ public struct Theme: Equatable, Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry package var configuredTheme: Theme = .default
+    @Entry package var configuredTheme: Theme = .system
     @Entry public var themeAccent: AdaptiveColor?
     @Entry var systemAccent: AdaptiveColor?
 

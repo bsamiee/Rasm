@@ -63,7 +63,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero",
-                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/asan/vcpkg_installed",
+                "VCPKG_INSTALLED_DIR": null,
                 "VCPKG_TARGET_TRIPLET": "llvm-asan"
             }
         },
@@ -74,7 +74,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "RASM_SANITIZERS": "thread",
-                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/tsan/vcpkg_installed",
+                "VCPKG_INSTALLED_DIR": null,
                 "VCPKG_TARGET_TRIPLET": "llvm-tsan"
             }
         },
@@ -113,7 +113,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "RASM_SANITIZERS": "address;undefined;nullability;local-bounds",
-                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-asan/vcpkg_installed",
+                "VCPKG_INSTALLED_DIR": null,
                 "VCPKG_TARGET_TRIPLET": "xcode-asan"
             }
         },
@@ -123,7 +123,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "RASM_SANITIZERS": "thread",
-                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-tsan/vcpkg_installed",
+                "VCPKG_INSTALLED_DIR": null,
                 "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense",
                 "VCPKG_TARGET_TRIPLET": "xcode-tsan"
             }

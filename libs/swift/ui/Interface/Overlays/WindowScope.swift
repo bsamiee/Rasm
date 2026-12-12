@@ -14,6 +14,7 @@ package import SwiftUI
         let fieldChrome: FieldChrome
         let syntax: SyntaxTheme
         let locale: Locale
+        let layoutDirection: LayoutDirection
     }
 
     fileprivate var values: Values?
@@ -45,11 +46,13 @@ private struct WindowScopeCapture: ViewModifier {
     @Environment(\.fieldChrome) private var fieldChrome
     @Environment(\.syntaxTheme) private var syntax
     @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var layoutDirection
 
     let scope: WindowScope
 
     func body(content: Content) -> some View {
-        let values = WindowScope.Values(theme: theme, accent: accent, motion: motion, scroll: scroll, cursor: cursor, fieldChrome: fieldChrome, syntax: syntax, locale: locale)
+        let values = WindowScope.Values(
+            theme: theme, accent: accent, motion: motion, scroll: scroll, cursor: cursor, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection)
         return content.environment(scope).onChange(of: values, initial: true) { _, next in scope.values = next }
     }
 }
@@ -62,7 +65,9 @@ private struct InheritedWindowScope: ViewModifier {
         case let values?:
             content.environment(scope).environment(\.theme, values.theme).environment(\.themeAccent, values.accent).environment(\.requestedMotionPolicy, values.motion).environment(
                 \.scrollViewportStyle, values.scroll
-            ).environment(\.cursorStyle, values.cursor).environment(\.fieldChrome, values.fieldChrome).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).observingSystemAccent()
+            ).environment(\.cursorStyle, values.cursor).environment(\.fieldChrome, values.fieldChrome).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(
+                \.layoutDirection, values.layoutDirection
+            ).observingSystemAccent()
         case nil: content
         }
     }

@@ -54,7 +54,7 @@ public struct TrailAgents: Equatable, Sendable {
         try requireProcedural(
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
                 && scalar.allSatisfy { value in value.isFinite && value >= 0 }, subject: "Trail agents")
-        let cache = try session.resources(of: State.self, for: (width, height, count, seed), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+        let cache = try session.resources(of: State.self, for: (width, height, count, seed), on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
             State(
                 agents: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Trails.Agents"),
                 deposits: try session.makeBuffer(length: width * height * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Trails.Deposits"),
@@ -137,7 +137,7 @@ public struct LiquidParticles: Equatable, Sendable {
         let gridEntries = width * height * 3
         try requireProcedural(gridEntries <= Int(UInt32.max), subject: "Liquid grid")
         let shape = (destination.width, destination.height, cellSize, count, seed, spawnPixels)
-        let cache = try session.resources(of: State.self, for: shape, by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+        let cache = try session.resources(of: State.self, for: shape, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
             State(
                 particles: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Liquid.Particles"),
                 masses: try session.makeBuffer(length: gridEntries * MemoryLayout<Int32>.stride, options: .storageModePrivate, label: "Liquid.Masses"),

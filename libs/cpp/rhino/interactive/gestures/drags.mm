@@ -9,6 +9,8 @@
 #import <AppKit/NSView.h>
 #import <Foundation/NSGeometry.h>
 #include <boost/scope/scope_exit.hpp>
+#include <boost/scope/scope_fail.hpp>
+#include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -60,34 +62,39 @@ auto mark_fault(scene::List& list, bool refused, scene::Clock::time_point now) -
 }
 
 struct Lowering::Loop final {
-    auto lower() -> void {
-        waiting = false;
+    auto lower() const -> void {
+        const scene::Clock::time_point at = marked_at;
         const std::shared_ptr<scene::List> lowered = list.lock();
-        const bool ready = lowered && magic_enum::enum_flags_test(lowered->rows->presence, rasm_rhino_presence_flags_follows) && !lowered->pending;
-        std::ranges::for_each(ready ? std::optional<scene::List&>{*lowered} : std::nullopt, [&](scene::List& held) {
+        auto ready =
+            borrowed(lowered.get()) | std::views::filter([](const scene::List& held) { return magic_enum::enum_flags_test(held.rows->presence, rasm_rhino_presence_flags_follows) && !held.pending; });
+        std::ranges::for_each(ready, [&](scene::List& held) {
             const std::expected<void, Refusal> outcome = raise(held, {.kind = rasm_rhino_display_event_kind_moved});
             const auto fault = outcome.error_or(Refusal::declined) == Refusal::declined ? std::optional{!outcome} : std::nullopt;
-            std::ranges::for_each(fault, [&](bool refused) { mark_fault(held, refused, marked_at); });
+            std::ranges::for_each(fault, [&](bool refused) { mark_fault(held, refused, at); });
             scene::redraw(held);
         });
     }
 
     std::weak_ptr<scene::List> list;
+    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0U, 0U, dispatch_get_main_queue());
     scene::Clock::time_point marked_at{};
-    bool waiting{};
 };
 
 Lowering::Lowering(std::weak_ptr<scene::List> list)
-    : loop_{std::make_shared<Loop>(std::move(list))} {}
+    : loop_{std::make_shared<Loop>(std::move(list))} {
+    const std::weak_ptr<Loop> weak = loop_;
+    dispatch_source_set_event_handler(loop_->source, ^{
+        contain([&] {
+            const auto loop = weak.lock();
+            std::ranges::for_each(borrowed(loop.get()), &Loop::lower);
+        });
+    });
+    dispatch_activate(loop_->source);
+}
 
 auto Lowering::mark(scene::Clock::time_point at) -> void {
     loop_->marked_at = at;
-    const auto lower = [weak = std::weak_ptr{loop_}] {
-        const std::shared_ptr<Loop> loop = weak.lock();
-        std::ranges::for_each(borrowed(loop.get()), &Loop::lower);
-    };
-    const auto scheduled = std::exchange(loop_->waiting, true) ? std::nullopt : std::optional{lower};
-    std::ranges::for_each(scheduled, [](const auto& work) { post(work); });
+    dispatch_source_merge_data(loop_->source, 1U);
 }
 
 auto Lowering::stop() -> void { loop_.reset(); }
@@ -127,8 +134,9 @@ auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray
 auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now)
     -> std::expected<Pointer, Refusal> {
     ON_Line ray;
-    return require(viewport.VP().GetFrustumLine(screen.x, screen.y, ray), Refusal::missing).transform([&] {
-        return pointer_from(screen, point ? *point : ray.ClosestPointTo(viewport.VP().TargetPoint()), ray, getter, event, now);
+    return require(viewport.VP().GetFrustumLine(screen.x, screen.y, ray) && ray.IsValid(), Refusal::missing).and_then([&] {
+        const ON_3dPoint world = point ? *point : ray.ClosestPointTo(viewport.VP().TargetPoint());
+        return require(world.IsValid(), Refusal::invalid).transform([&] { return pointer_from(screen, world, ray, getter, event, now); });
     });
 }
 
@@ -165,16 +173,6 @@ auto Resolver::preview(const ON_Xform& xform) -> void { previews_.UpdateDisplayF
 
 Subject::~Subject() = default;
 
-Defined_drag::Defined_drag(Subject& subject)
-    : subject_{subject} {
-    AcceptNumber(true);
-    ConstrainDistanceFromBasePoint(0.0);
-    if (!apply(Settings{}, *this)) {
-        __builtin_verbose_trap("rasm-rhino", "an unconstrained getter rejected its settings");
-    }
-    SetCommandPrompt(subject.prompt());
-}
-
 auto Defined_drag::get(std::reference_wrapper<decltype(scene::Clock::now)> read_time) -> CRhinoGet::result {
     const Protected_region region;
     const bool feedback = ObjectList().DisplayFeedbackEnabled();
@@ -194,7 +192,7 @@ auto Defined_drag::get(std::reference_wrapper<decltype(scene::Clock::now)> read_
         sample(shown, point, window == ON_2iPoint::Unset ? std::nullopt : std::optional<const ON_2iPoint&>{window}, read_time());
         const bool changed = pointer_
                              && (!prior || prior->point != pointer_->point || prior->screen != pointer_->screen || prior->typed != pointer_->typed || prior->snap != pointer_->snap
-                                 || prior->modifiers != pointer_->modifiers);
+                                 || prior->pressure != pointer_->pressure || prior->modifiers != pointer_->modifiers);
         std::ranges::for_each(changed ? std::optional<const Pointer&>{*pointer_} : std::nullopt, [&](const Pointer& final) { const auto _ = subject_.on_move(shown, final); });
     });
     return result;
@@ -207,8 +205,8 @@ auto Defined_drag::sample(CRhinoViewport& viewport, const ON_3dPoint& point, std
 
 auto Defined_drag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&, ON_Xform& xform) -> BOOL32 {
     return contain(BOOL32{FALSE}, [&] -> BOOL32 {
-        const std::optional<ON_Xform> moved = pointer_ ? subject_.on_move(viewport, *pointer_) : std::nullopt;
-        xform = moved.value_or(xform);
+        const std::optional<ON_Xform> moved = pointer_ && pointer_viewport_ == viewport.RuntimeSerialNumber() ? subject_.on_move(viewport, *pointer_) : std::nullopt;
+        std::ranges::for_each(moved, [&xform](const ON_Xform& updated) { xform = updated; });
         return moved ? TRUE : FALSE;
     });
 }
@@ -301,25 +299,28 @@ public:
 
     auto on_press(CRhinoGetXform& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void override {
         last_at_ = pointer.at;
-        if (state_) {
-            return;
-        }
-        const auto part = scene::pick(*list_, viewport, pointer.screen, scene::Selection{.inputs = hold_inputs}).transform([](const scene::Hit& hit) { return hit.part; }).or_else([this] {
-            return fallback_of(*list_);
+        const auto pick = [&] {
+            return scene::pick(*list_, viewport, pointer.screen, scene::Selection{.inputs = hold_inputs}).transform([](const scene::Hit& hit) { return hit.part; }).or_else([this] {
+                return fallback_of(*list_);
+            });
+        };
+        const auto configure = [&](Hold active) {
+            const auto restore = [&] noexcept {
+                contain([&] { getter.ClearConstraints(); });
+                contain([&] { cancel(*list_, std::move(active), pointer.at); });
+            };
+            const boost::scope::scope_fail interrupted{restore};
+            return apply(active.drag->settings, getter).transform([&] { return std::move(active); }).or_else([&](Refusal refusal) -> std::expected<Hold, Refusal> {
+                restore();
+                return std::unexpected{refusal};
+            });
+        };
+        const auto part = state_ ? std::nullopt : pick();
+        auto accepted = part.and_then([&](std::uint32_t chosen) -> std::optional<Hold> {
+            auto pressed = press(list_, chosen, viewport, pointer, document_).and_then(configure);
+            return pressed ? std::optional{*std::move(pressed)} : std::nullopt;
         });
-        if (!part) {
-            return;
-        }
-        auto pressed = press(list_, *part, viewport, pointer, document_);
-        if (!pressed) {
-            return;
-        }
-        take(*std::move(pressed), pointer.screen);
-        if (!constrain(getter)) {
-            getter.ClearConstraints();
-            auto failed = release();
-            std::ranges::for_each(failed, [&](Hold& active) { cancel(*list_, std::move(active), pointer.at); });
-        }
+        std::ranges::for_each(accepted, [&](Hold& active) { take(std::move(active), pointer.screen); });
     }
 
     auto take(Hold held, ON_2dPoint origin) -> void { state_ = Active_drag{.held = std::move(held), .origin = origin}; }
@@ -346,16 +347,21 @@ public:
 
     auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> override {
         last_at_ = pointer.at;
-        const auto normalized = [&](double number) { return number_component().transform([&](std::uint32_t component) { return number / scene::scale_of(format_of(*list_, component)); }); };
-        return state_.and_then([&](Active_drag& active) -> std::optional<ON_Xform> {
-            if (!pointer.typed && active.origin && !moved_past_threshold(*active.origin, viewport, pointer)) {
-                return ON_Xform::IdentityTransformation;
-            }
+        const auto update = [&](Active_drag& active) -> std::optional<ON_Xform> {
             active.origin.reset();
             Pointer typed = pointer;
-            typed.typed = pointer.typed.and_then(normalized);
+            typed.typed = pointer.typed.and_then([this](double number) {
+                return number_component().and_then([&](std::uint32_t component) {
+                    const double normalized = number / scene::scale_of(format_of(*list_, component));
+                    return ON_IsValid(normalized) ? std::optional{normalized} : std::nullopt;
+                });
+            });
             const auto moved = apply_move(*list_, active.held, viewport, typed);
             return moved ? std::optional{*moved} : std::nullopt;
+        };
+        return state_.and_then([&](Active_drag& active) {
+            const bool waiting = active.origin && !moved_past_threshold(*active.origin, viewport, pointer);
+            return waiting ? std::optional{ON_Xform::IdentityTransformation} : update(active);
         });
     }
 
@@ -406,16 +412,14 @@ private:
     auto drag() const [[clang::lifetimebound]] -> std::optional<const Drag&> { return state_ && state_->held.drag ? std::optional<const Drag&>{*state_->held.drag} : std::nullopt; }
 
     auto component() const -> std::optional<std::uint32_t> {
-        return drag().and_then([this](const Drag& active) { return step_of(*list_, active.part); }).or_else([this] {
-            return state_.and_then([](const Active_drag& active) { return active.held.increments.empty() ? std::nullopt : std::optional{active.held.increments.keys().front()}; });
-        });
+        return drag().transform([](const Drag& active) { return active.primary; });
     }
 
     auto number_component() const -> std::optional<std::uint32_t> {
         const auto active = drag();
         return component().and_then([&](std::uint32_t component) {
             const bool frame = active && std::ranges::any_of(active->frames, [component](rasm_rhino_range range) { return scene::contains(range, component); });
-            return frame ? std::nullopt : std::optional{component};
+            return frame || scene::is_locked(*list_->rows, component) ? std::nullopt : std::optional{component};
         });
     }
 
@@ -448,8 +452,7 @@ auto receiver_of(const CRhinoObjRefArray& picked, rasm_rhino_object_type onto) -
         const CRhinoObject* const object = reference.Object();
         return object != nullptr && (static_cast<std::uint32_t>(object->ObjectType()) & onto) != 0U;
     });
-    const auto taken = std::ranges::min_element(
-        suitable, &scene::Pick_sample::precedes, [](const CRhinoObjRef& reference) { return scene::Pick_sample{.distance = reference.SelectionDistance(), .depth = reference.SelectionDepth()}; });
+    const auto taken = std::ranges::min_element(suitable, {}, [](const CRhinoObjRef& reference) static { return std::pair{reference.SelectionDistance(), -reference.SelectionDepth()}; });
     return taken == suitable.end() ? std::nullopt : std::optional{*taken};
 }
 
@@ -521,7 +524,7 @@ private:
 
 struct Gesture {
     std::weak_ptr<scene::List> list;
-    std::function<bool(std::uint32_t part, CRhinoDoc& document)> entered;
+    std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered;
     std::function<void(Hold held, scene::Clock::time_point now)> ended;
     std::optional<Hold> held{};
     scene::Clock::time_point boot_epoch;
@@ -554,11 +557,18 @@ struct Change {
 
 auto change_of(const scene::List& list, std::uint32_t part, std::optional<CRhinoView&> view, NSEvent* event) -> std::optional<Change> {
     const bool turns = event.type == NSEventTypeRotate;
-    const std::span<const rasm_rhino_motion> held = scene::drag_slice(*list.rows, part, list.rows->motions, &rasm_rhino_drag::motions);
+    const auto kind = turns ? rasm_rhino_motion_kind_rotate : rasm_rhino_motion_kind_scale;
+    const auto held = scene::drag_slice(*list.rows, part, list.rows->motions, &rasm_rhino_drag::motions);
     const auto found = std::ranges::find_if(
-        held, [turns](const rasm_rhino_motion& motion) { return motion.kind == (turns ? rasm_rhino_motion_kind_rotate : rasm_rhino_motion_kind_scale) && (!turns || motion.components.count == 1U); });
+        held, [turns, kind](const rasm_rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && (!turns || motion.components.count == 1U); });
     return (found == held.end() ? std::nullopt : std::optional<const rasm_rhino_motion&>{*found}).transform([&](const rasm_rhino_motion& motion) {
-        const bool away = turns && view && plane_of(motion.plane).transform([&view](const ON_Plane& plane) { return plane.zaxis * view->ActiveViewport().VP().CameraZ() < 0.0; }).value_or(false);
+        const bool away = turns && view
+                          && plane_of(motion.plane)
+                                 .transform([&](const ON_Plane& plane) {
+                                     const std::array directions{plane.xaxis, plane.yaxis, plane.zaxis};
+                                     return directions[static_cast<std::size_t>(std::countr_zero(motion.axes))] * view->ActiveViewport().VP().CameraZ() < 0.0;
+                                 })
+                                 .value_or(false);
         return turns ? Change{.components = motion.components, .factor = 1.0, .offset = (away ? -1.0 : 1.0) * ON_RadiansFromDegrees(static_cast<double>(event.rotation))}
                      : Change{.components = motion.components, .factor = 1.0 + event.magnification, .offset = 0.0};
     });
@@ -574,63 +584,73 @@ auto pointer_over(const CRhinoView& view, NSEvent* event, scene::Clock::time_poi
     });
 }
 
+auto finish_gesture(Gesture& gesture, scene::List& list, NSEventPhase phase, scene::Clock::time_point now) -> bool {
+    const auto finish = [&](Hold held) {
+        switch (phase) {
+        case NSEventPhaseEnded:
+            std::invoke(gesture.ended, std::move(held), now);
+            return true;
+        case NSEventPhaseCancelled:
+            cancel(list, std::move(held), now);
+            return true;
+        default:
+            unreachable_enumerator();
+        }
+    };
+    return std::exchange(gesture.held, std::nullopt).transform(finish).value_or(false);
+}
+
+auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
+    const NSEventPhase phase = event.phase;
+    const bool ended = (phase & NSEventPhaseEnded) != 0U;
+    const bool canceled = !ended && (phase & NSEventPhaseCancelled) != 0U;
+    const auto view = view_under(gesture.document, event);
+    const auto begin = [&](CRhinoView& shown) -> std::optional<Hold&> {
+        auto held = pointer_over(shown, event, now).and_then([&](const Pointer& pointer) { return press(list, part, shown.ActiveViewport(), pointer, gesture.document); });
+        return held ? std::optional<Hold&>{gesture.held.emplace(*std::move(held))} : std::nullopt;
+    };
+    const auto advance = [&](const Change& change) {
+        const auto held = gesture.held ? std::optional<Hold&>{*gesture.held} : ended ? std::nullopt : view.and_then(begin);
+        return held
+            .transform([&](Hold& active) {
+                std::ranges::for_each(scene::indices_of(change.components),
+                    [&](std::uint32_t component) { move(*list, active, component, std::fma(list->values[component].current, change.factor, change.offset), now); });
+                return true;
+            })
+            .value_or(false);
+    };
+    const bool moved = !canceled && change_of(*list, part, view, event).transform(advance).value_or(false);
+    return ended || canceled ? finish_gesture(gesture, *list, ended ? NSEventPhaseEnded : NSEventPhaseCancelled, now) : moved;
+}
+
 auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
     const std::shared_ptr<scene::List> list = gesture.list.lock();
-    if (!list) {
-        return false;
-    }
-    const auto part = gesture.held ? gesture.held->part() : list->interaction.pressed ? std::nullopt : list->interaction.hovered;
-    if (!part) {
-        return false;
-    }
-    const auto view = view_under(gesture.document, event);
-    if (event.type == NSEventTypePressure) {
-        const auto document = view ? borrowed(view->GetDocument()) : std::nullopt;
-        const auto numeric = [&list](std::uint32_t component) { return format_of(*list, component).kind != rasm_rhino_format_kind_item; };
-        if (!document || event.stage != 2 || !std::isgreater(event.stageTransition, 0.0) || !step_of(*list, *part).transform(numeric).value_or(false)) {
-            return false;
-        }
-        return std::invoke(gesture.entered, *part, *document);
-    }
-    if (!gesture.held && !view) {
-        return false;
-    }
-    const auto change = change_of(*list, *part, view, event);
-    if (!change) {
-        return false;
-    }
-    if (!gesture.held) {
-        auto pressed = pointer_over(*view, event, now).and_then([&](const Pointer& pointer) { return press(list, *part, view->ActiveViewport(), pointer, gesture.document); });
-        if (!pressed) {
-            return false;
-        }
-        gesture.held.emplace(*std::move(pressed));
-    }
-    std::ranges::for_each(
-        scene::indices_of(change->components), [&](std::uint32_t component) { move(*list, *gesture.held, component, (list->values[component].current * change->factor) + change->offset, now); });
-    const auto phase = event.phase;
-    if ((phase & NSEventPhaseEnded) != 0U) {
-        std::invoke(gesture.ended, *std::exchange(gesture.held, std::nullopt), now);
-    } else if ((phase & NSEventPhaseCancelled) != 0U) {
-        cancel(*list, *std::exchange(gesture.held, std::nullopt), now);
-    }
-    return true;
+    const auto part = !list ? std::nullopt : gesture.held ? gesture.held->part() : !list->interaction.pressed ? list->interaction.hovered : std::nullopt;
+    const auto pressure = [&](std::uint32_t index) {
+        const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rasm_rhino_format_kind_item; };
+        const bool entered = !gesture.held && event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && step_of(*list, index).transform(numeric).value_or(false);
+        return entered
+               && view_under(gesture.document, event)
+                      .and_then([](CRhinoView& view) { return borrowed(view.GetDocument()); })
+                      .transform([&](CRhinoDoc& document) { return std::invoke(gesture.entered, index, document, now); })
+                      .value_or(false);
+    };
+    return part.transform([&](std::uint32_t index) { return event.type == NSEventTypePressure ? pressure(index) : track_gesture(gesture, list, index, event, now); }).value_or(false);
 }
 
 }
 
 Gestures::Gestures(std::weak_ptr<scene::List> list,
     std::uint32_t document,
-    std::function<bool(std::uint32_t part, CRhinoDoc& document)> entered,
+    std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered,
     std::function<void(Hold held, scene::Clock::time_point now)> ended,
-    scene::Clock::time_point now,
-    double uptime_seconds)
+    scene::Clock::time_point boot)
     : gesture_(std::make_shared<Gesture>(Gesture{
           .list = std::move(list),
           .entered = std::move(entered),
           .ended = std::move(ended),
-          .boot_epoch = now - std::chrono::duration_cast<scene::Clock::duration>(std::chrono::duration<double>{uptime_seconds}),
-          .last_at = now,
+          .boot_epoch = boot,
+          .last_at = {},
           .document = document,
       })) {
     const std::shared_ptr<Gesture> gesture = gesture_;
@@ -830,7 +850,7 @@ auto enclose(const std::shared_ptr<scene::List>& list, std::uint32_t part, const
         return std::move(pressed)
             .transform([&](Hold held) {
                 const scene::Reader reader{*list, scene::evaluation_of(*list, *pipeline, now), part};
-                const ON_3dPointArray places = places_of(reader, input.places);
+                const auto places = places_of(reader, input.places) | std::ranges::to<std::vector>();
                 std::ranges::for_each(std::views::zip(places, members), [&](const auto& entry) {
                     const auto& [place, join] = entry;
                     double depth = 0.0;
@@ -849,7 +869,7 @@ auto enter_number(const std::shared_ptr<scene::List>& list, double number, std::
     const std::optional<std::uint32_t> component = fallback_of(*list).and_then([&list](std::uint32_t part) { return step_of(*list, part); });
     return component
         .transform([&](std::uint32_t selected) {
-            return press(list, std::span{&selected, 1U}, document).and_then([&](Hold held) {
+            return press(list, std::array{selected}, document).and_then([&](Hold held) {
                 move(*list, held, selected, number / scene::scale_of(format_of(*list, selected)), now);
                 return drop(*list, std::move(held), now);
             });

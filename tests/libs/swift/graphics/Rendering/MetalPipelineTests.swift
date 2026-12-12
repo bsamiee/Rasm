@@ -6,10 +6,12 @@ import MetalFX
 @testable import Rendering
 import QuartzCore
 internal import ShaderLayout
+internal import ShadingLayout
 import Synchronization
 import Tagged
 import TestSupport
 import Testing
+internal import VectorLayout
 import simd
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -433,7 +435,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let scene = VectorGeometry.buildScene(paths: [rectPath], viewportWidth: 64, viewportHeight: 64)
         let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
 
-        let submissionID = try await ring.submit(label: "VectorComputeTest") { graph throws(DomainError<MetalPipelineReason>) in
+        let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(DomainError<MetalPipelineReason>) in
             let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
             try graph.computePass(label: "WarmReadPass", usages: [PassResourceUsage(resource: targetTexture, access: .read(stages: .dispatch))]) { pass in
                 primer.prime(pass.encoder)
@@ -446,7 +448,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
                 pass.writeTimestamp(counterHeap: counterHeap, index: 1)
             }
         }
-        let metrics = try await ring.awaitCompletion(submissionID)
+        let metrics = try await ring.awaitCompletion(submission)
         expectNoDifference(metrics.error, nil)
         #expect(metrics.gpuEndTime >= metrics.gpuStartTime)
 
@@ -1175,7 +1177,7 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
     descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     descriptor.colorAttachments[0].storeAction = .store
 
-    let submissionID = try await ring.submit(label: "OverlayOracleRender") { graph throws(DomainError<MetalPipelineReason>) in
+    let submission = try await ring.submit(label: "OverlayOracleRender") { graph throws(DomainError<MetalPipelineReason>) in
         let uniformSlice = try graph.scratch.allocate(uniforms)
         let instanceSlice = try graph.scratch.allocate(instances.span)
         graph.residency.retain(target)
@@ -1188,6 +1190,6 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
             pass.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: vertexCount, instanceCount: instanceCount)
         }
     }
-    let metrics = try await ring.awaitCompletion(submissionID)
-    if let gpuError = metrics.error { throw .init(subject: "OverlayOracleRender", reason: .submissionFailed(submissionID, gpuError)) }
+    let metrics = try await ring.awaitCompletion(submission)
+    if let gpuError = metrics.error { throw .init(subject: "OverlayOracleRender", reason: .submissionFailed(submission.id, gpuError)) }
 }

@@ -20,7 +20,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 iridescent_foil(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto foiled = [&]() -> half4 {
         const auto [tilt_x, tilt_y, intensity] = uniforms.params0.xyw;
@@ -59,7 +59,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 micro_glitter(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float2 scaled = swiftui_normalized_uv(position, bounds) * uniforms.params0.x;
     const float3 draw = unit_draws(pcg(uint3(as_type<uint2>(int2(metal::floor(scaled))), uniforms.seed + 17U)));
@@ -72,7 +72,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 [[stitchable]] half4 metallic_coat(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto coated = [&]() -> half4 {
@@ -90,7 +90,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 specular_sweep(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const half band = half(specular_sweep_band(swiftui_normalized_uv(position, bounds), uniforms.params0.xy, uniforms.params0.z, uniforms.params0.w));
     const half3 light = half3(primary.rgb) * (band * half(uniforms.params1.x * primary.a));
@@ -99,7 +99,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 physical_bloom(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float intensity = uniforms.params0.y;
     const metal::float2x2 golden = rotation(math_golden_angle);
@@ -123,7 +123,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 [[stitchable]] half4 procedural_lens_flare(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 uv = swiftui_normalized_uv(position, bounds);
@@ -140,7 +140,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 volumetric_god_rays(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const uint steps = uint(metal::max(1.0F, uniforms.params1.y));
     const float2 stride = (position - bounds.xy - bounds.zw * uniforms.params0.xy) * (uniforms.params0.z / float(steps));
@@ -155,7 +155,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 subject_rim_light(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const half4 center = swiftui_sample_inside(layer, position, bounds);
     const auto rimmed = [&]() -> half4 {
@@ -184,12 +184,12 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
     const half4 highlight,
     const half4 shade) {
 #pragma METAL fp math_mode(fast)
-    const auto u = load_uniforms<rasm_layer_effect_uniforms>(ptr, size);
+    const auto u = load_uniforms<shader_layer_effect_uniforms>(ptr, size);
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
     const half inside = center.a;
     const auto alpha = [&](const float2 offset) { return tap(offset).a; };
-    const auto enabled = [&](const rasm_layer_effect_flags flags) { return (u.flags & flags) != 0U; };
+    const auto enabled = [&](const shader_layer_effect_flags flags) { return (u.flags & flags) != 0U; };
     const auto ring = [&](const float2 offset, const float radius) {
         const float2 x = float2(radius, 0.0F);
         return half4(alpha(offset + x.xy), alpha(offset - x.xy), alpha(offset + x.yx), alpha(offset - x.yx));
@@ -201,37 +201,38 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
         const half4 samples = ring(float2(0.0F), radius);
         return half2(metal::max(metal::max(samples.x, samples.y), metal::max(samples.z, samples.w)), metal::min(metal::min(samples.x, samples.y), metal::min(samples.z, samples.w)));
     };
-    const half4 drop = enabled(rasm_layer_effect_flags_drop_shadow) ? shadow_tone * coverage(-u.drop_shadow_offset, u.drop_shadow_radius) : half4(0.0H);
-    const half4 outer = enabled(rasm_layer_effect_flags_outer_glow) && inside < 1.0H ? outer_tone * metal::max(edge(u.outer_glow_radius).x - inside, 0.0H) : half4(0.0H);
+    const half4 drop = enabled(shader_layer_effect_flags_drop_shadow) ? shadow_tone * coverage(-u.drop_shadow_offset, u.drop_shadow_radius) : half4(0.0H);
+    const half4 outer = enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H ? outer_tone * metal::max(edge(u.outer_glow_radius).x - inside, 0.0H) : half4(0.0H);
     const half4 backdrop = blend_normal_premul(drop, outer);
     const auto details = [&] {
-        const half shifted = enabled(rasm_layer_effect_flags(rasm_layer_effect_flags_inner_shadow | rasm_layer_effect_flags_satin)) ? coverage(-u.inner_shadow_offset, u.inner_shadow_radius) : 0.0H;
-        const half4 inset = enabled(rasm_layer_effect_flags_inner_shadow) ? inset_tone * (1.0H - shifted) : half4(0.0H);
-        const half4 satin = enabled(rasm_layer_effect_flags_satin) ? inset_tone * metal::abs(shifted - coverage(u.inner_shadow_offset, u.inner_shadow_radius)) : half4(0.0H);
-        const half4 glow = enabled(rasm_layer_effect_flags_inner_glow) ? inner_tone * metal::max(inside - edge(u.inner_glow_radius).y, 0.0H) : half4(0.0H);
+        const half shifted =
+            enabled(shader_layer_effect_flags(shader_layer_effect_flags_inner_shadow | shader_layer_effect_flags_satin)) ? coverage(-u.inner_shadow_offset, u.inner_shadow_radius) : 0.0H;
+        const half4 inset = enabled(shader_layer_effect_flags_inner_shadow) ? inset_tone * (1.0H - shifted) : half4(0.0H);
+        const half4 satin = enabled(shader_layer_effect_flags_satin) ? inset_tone * metal::abs(shifted - coverage(u.inner_shadow_offset, u.inner_shadow_radius)) : half4(0.0H);
+        const half4 glow = enabled(shader_layer_effect_flags_inner_glow) ? inner_tone * metal::max(inside - edge(u.inner_glow_radius).y, 0.0H) : half4(0.0H);
         const auto raised = [&] {
             const half2 gradient = half2(alpha(float2(-u.bevel_depth)), alpha(float2(u.bevel_depth)));
             const half lighting = gradient.y - gradient.x;
             return (lighting >= 0.0H ? highlight : shade) * metal::abs(lighting);
         };
-        const half4 bevel = enabled(rasm_layer_effect_flags_bevel) ? raised() : half4(0.0H);
+        const half4 bevel = enabled(shader_layer_effect_flags_bevel) ? raised() : half4(0.0H);
         const half4 lit = blend_normal_premul(blend_normal_premul(blend_normal_premul(inset, glow), satin), bevel);
         return half4(lit.rgb * inside + center.rgb * (1.0H - lit.a), inside);
     };
     const auto outline = [&] {
-        const half2 reach = edge(u.stroke_width * (u.stroke_position == rasm_stroke_position_center ? 0.5F : 1.0F));
-        const half outer_stroke = u.stroke_position == rasm_stroke_position_inside ? 0.0H : metal::max(reach.x - inside, 0.0H);
-        const half inner_stroke = u.stroke_position == rasm_stroke_position_outside ? 0.0H : metal::max(inside - reach.y, 0.0H);
+        const half2 reach = edge(u.stroke_width * (u.stroke_position == shader_stroke_position_center ? 0.5F : 1.0F));
+        const half outer_stroke = u.stroke_position == shader_stroke_position_inside ? 0.0H : metal::max(reach.x - inside, 0.0H);
+        const half inner_stroke = u.stroke_position == shader_stroke_position_outside ? 0.0H : metal::max(inside - reach.y, 0.0H);
         return stroke_tone * metal::saturate(outer_stroke + inner_stroke);
     };
     const half4 styled = blend_normal_premul(backdrop, inside > 0.0H ? details() : center);
-    return enabled(rasm_layer_effect_flags_stroke) ? blend_normal_premul(styled, outline()) : styled;
+    return enabled(shader_layer_effect_flags_stroke) ? blend_normal_premul(styled, outline()) : styled;
 }
 
 [[stitchable]] half4 backlit_icon_tile(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 half_size = swiftui_rect_half_size(bounds);
@@ -248,7 +249,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 [[stitchable]] half4 ambient_wash_mesh(
     const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 phase = swiftui_normalized_uv(position, bounds) * M_PI_F + uniforms.time * uniforms.params0.x * float2(1.0F, -0.7F);
@@ -259,7 +260,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 radiance_cascades_gi(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto marched = [&](const auto& self, const float2 ray, const uint step) -> float3 {
         constexpr uint steps = 4U;
         const float dist = float(step) / float(steps) * metal::max(uniforms.params0.x, 4.0F);
@@ -280,7 +281,7 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 [[stitchable]] half4 screen_space_indirect_lighting(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const half4 base = swiftui_sample_inside(layer, position, bounds);
     const float2 heading = dithered_bearing(position) * metal::max(uniforms.params0.x, 2.0F);
     const auto traced = [&](const float2 ray) -> float4 {

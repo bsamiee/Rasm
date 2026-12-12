@@ -92,22 +92,22 @@ STITCH_RGB(aces_fitted)
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                              metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                              const device uchar* steps [[buffer(0)]],
-                              constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                              const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    const device uchar* steps [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     output.write(color_run(input.read(position), position, uint2(output.get_width(), output.get_height()), steps), position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                             constant Signal_color& parameters [[buffer(0)]],
-                             constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                             const uint2 within [[thread_position_in_grid]]) {
+    constant Signal_color& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     output.write(float4(parameters.color), grid_position(within, origin));
 }
 
-[[kernel]] void
-aces_rendering(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Aces_rendering& rendering [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void aces_rendering(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Aces_rendering& rendering [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     output.write(aces_table_entry(rendering, position), position);
 }

@@ -1,34 +1,24 @@
 # [BLUEPRINT]
 
-Covers Blueprint script an editor runs as Kismet bytecode on the game thread, where a stop names an asset, graph, and node in place of a C++ line.
-
 ## [01]-[SITES]
 
-Breakpoints bind only where the Blueprint compiler wrote debug sites:
-- Compilers write `EX_Tracepoint` and `EX_WireTracepoint` around nodes only while `GIsEditor` holds and no commandlet runs
-- Run Blueprint breakpoint reproductions in an editor, including `-Cmd` editors, rather than in commandlets (`-run=`) or `-game`
-- Sites and runtime errors call `FBlueprintCoreDelegates::ThrowScriptException`, which broadcasts `OnScriptException` on the game thread alone
-- Breakpoints set in the Blueprint editor persist per asset in `PerBlueprintSettings` of `EditorPerProjectUserSettings.ini`
-- Hits of those breakpoints hold the game thread in a loop ticking Slate alone, so remote execution and MCP answer nothing until a resume
+Recompile the asset in the editor if a breakpoint has no debug site. Kismet emits `EX_Tracepoint` and `EX_WireTracepoint` when compiling with debug data. Commandlets compile without it.
+
+Set the breakpoint on a node, select the running instance in the Blueprint editor's Debug Object menu, and reproduce in Play In Editor. A hit enters Slate debugging mode and holds the game thread until you resume. Blueprint editor breakpoints persist per asset in `PerBlueprintSettings` of `EditorPerProjectUserSettings.ini`.
 
 ## [02]-[NATIVE_STOPS]
 
-`cpp` sessions on an editor stop on script errors with no Blueprint breakpoint:
-1. Attach by `SKILL.md` with one `function` breakpoint, which binds by name with no engine symbols:
-    - `FFrame::KismetExecutionMessage` -> script errors and warnings, with the native caller in frame 1
-    - `FBlueprintCoreDelegates::ThrowScriptException` -> every site and runtime error, worker threads included
-2. Reproduce in Play In Editor or in an automation test of the editor
-3. At a stop, repl `expression -- (void)PrintScriptCallstack()` logs `Script Stack (<n> frames)`, as Core exports the function by its C name
-4. Read stack lines in the `-abslog` file while stopped. Use `GetLogEntries` of `references/model-context-protocol.md` after resuming
-    - `Script Stack (0 frames)` -> stopped thread runs no script, so continue to the next hit
+Attach LLDB to an editor or a `-Cmd` run with a function breakpoint suited to the failure:
+- `FFrame::KismetExecutionMessage` catches script warnings and errors at their logging call
+- `FBlueprintCoreDelegates::ThrowScriptException` catches Blueprint exceptions and debug sites
 
-Reproductions take these flags:
-- `-SCRIPTSTACKONWARNINGS` prints the script stack with each script warning
-- `-FATALSCRIPTWARNINGS` makes script warnings and errors fatal in builds other than Shipping, for a run under the debugger alone
+`ThrowScriptException` can run on worker threads. It broadcasts `OnScriptException` only on the game thread.
+
+At the stop, run `expression -- (void)PrintScriptCallstack()` and read `Script Stack (<n> frames)` in the editor log file. Zero frames means the stopped thread has no recorded script stack. Use `-SCRIPTSTACKONWARNINGS` to include script stacks in the log or `-FATALSCRIPTWARNINGS` to make script warnings and errors fatal in a non-Shipping build.
 
 ## [03]-[CHECKS]
 
-Compile and asset checks are commandlet runs of `SKILL.md`, `-run=CompileAllBlueprints` and `-run=DataValidation`:
-- `CompileAllBlueprints` returns a count of fatal issues and failed loads. Read its `Compiling Completed with` summary as exit status values truncate
-- `DataValidation` returns 2 if validation could not run. Read validation results, as its default result handler returns true for invalid assets too
-- `BlueprintTools.compile_blueprint(<blueprint>, <warnings_as_errors>)` of `editor_toolset.toolsets.blueprint` compiles one asset in a running editor
+- `-run=CompileAllBlueprints` returns fatal issues plus failed loads. Read `Compiling Completed with` for the counts before exit status truncation
+- `-run=DataValidation` returns 2 if validation fails to run. Read its results for invalid assets, even if the handler returns success
+
+Use `unreal.BlueprintEditorLibrary.compile_blueprint(blueprint)` to compile an asset in the editor. Use `BlueprintTools.compile_blueprint(blueprint, warnings_as_errors=True)` in `editor_toolset.toolsets.blueprint` to fail on warnings and collect node diagnostics.

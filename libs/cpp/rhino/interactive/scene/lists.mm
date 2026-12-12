@@ -178,21 +178,17 @@ auto release(State& state, rasm_rhino_handle handle) -> std::expected<void, Refu
             redraw(*retired);
         });
     };
-    const auto taken = state.lists.take(handle);
-    if (!taken) {
-        return taken.error() == Refusal::mismatched ? state.hosts.take(handle).transform(refresh) : std::unexpected{taken.error()};
-    }
-    {
+    const auto release_hosts = [&] {
         const Protected_region region;
-        std::ranges::for_each(hosts_of(state, handle), [&state](const auto& entry) {
-            auto retired = state.hosts.take(entry.handle);
-            if (retired) {
-                Protected_region::end(*std::move(retired));
-            }
-        });
-    }
-    refresh(*taken);
-    return {};
+        return try_for_each(hosts_of(state, handle), [&state](const auto& entry) { return state.hosts.take(entry.handle).transform(Protected_region::end); });
+    };
+    return state.lists.take(handle)
+        .and_then([&](const std::shared_ptr<List>& list) {
+            const auto retired = release_hosts();
+            refresh(list);
+            return retired;
+        })
+        .or_else([&](Refusal error) -> std::expected<void, Refusal> { return error == Refusal::mismatched ? state.hosts.take(handle).transform(refresh) : std::unexpected{error}; });
 }
 
 }

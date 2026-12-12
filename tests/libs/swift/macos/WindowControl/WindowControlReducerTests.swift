@@ -22,7 +22,7 @@ internal import WindowServer
         let snapEffects = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.leftHalf)), target: .focused))
         let expectedLeft = CGRect(x: 0, y: 40, width: 960, height: 1_040)
         expectNoDifference(state.windows[1]?.frame, expectedLeft)
-        #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, lane: .ordinary)])))
+        #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, lane: .ordinary, placement: WindowPlacement.resolve(.region(rect: WindowPlacement.leftHalf), in: DesktopFixtures.primaryDisplay.usableBounds))])))
         #expect(snapEffects.contains { effect in effect.is(\.presentFocusBorder) })
 
         let undoEffects = state.reduce(.execute(command: .undo))

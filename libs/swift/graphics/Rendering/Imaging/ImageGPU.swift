@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Encoding
 internal import ImagingLayout
+internal import ShadingLayout
 @unsafe @preconcurrency internal import Metal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

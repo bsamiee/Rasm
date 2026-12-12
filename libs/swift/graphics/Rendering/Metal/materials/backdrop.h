@@ -52,7 +52,7 @@ struct Polygon_cell {
 static inline auto color_field(const Backdrop backdrop) -> float4 {
     const uint count = uint(backdrop.first.x);
     const float3 head = rgb_to_oklab(backdrop.words[8].rgb);
-    const float reference = metal::atan2(head.z, head.y);
+    const float reference = metal::precise::atan2(head.z, head.y);
     const float aspect = backdrop.extent.x / backdrop.extent.y;
     const auto finished = [](const metal::float2x4 state) { return state; };
     const auto composite = [&](const auto& self, const metal::float2x4 sum, const uint index) -> metal::float2x4 {
@@ -251,7 +251,7 @@ static inline auto truchet_paths(const Backdrop backdrop) -> float4 {
     const auto arc = [&]() {
         const float2 local = metal::abs(pos - corner);
         const float distance = metal::abs(metal::fast::length(local) - 0.5F);
-        const float section = metal::atan2(local.y, local.x) * (2.0F * M_1_PI_F);
+        const float section = metal::precise::atan2(local.y, local.x) * (2.0F * M_1_PI_F);
         const bool forward = (corner.y < 0.5F) == south;
         return strap(distance, forward ? section : 1.0F - section, 1.0F);
     };

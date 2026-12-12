@@ -90,7 +90,7 @@ extension Recognition {
             }
         }
         let contrasts: [Float] = try DomainError<AutomationReason>.catching {
-            try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imagingQueue?.ciContext)
+            try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext)
         }
         let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
         return Self(

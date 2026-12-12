@@ -90,15 +90,15 @@ extension InputRoute {
             let event: CGEvent
         }
 
-        let source: Input.Source
+        let stateID: CGEventSourceStateID
         let keyCode: CGKeyCode?
         let modifiers: Set<Modifier>
         private let terminals: Mutex<[Terminal]>
         private let deliver: @Sendable (CGEvent, Int64) -> Result<Void, DomainError<AutomationReason>>
         private let cursor: CursorController?
 
-        fileprivate init(source: Input.Source, terminals: sending [Terminal], cursor: CursorController?, deliver: @escaping @Sendable (CGEvent, Int64) -> Result<Void, DomainError<AutomationReason>>) {
-            self.source = source
+        fileprivate init(stateID: CGEventSourceStateID, terminals: sending [Terminal], cursor: CursorController?, deliver: @escaping @Sendable (CGEvent, Int64) -> Result<Void, DomainError<AutomationReason>>) {
+            self.stateID = stateID
             keyCode =
                 terminals.lazy.compactMap { terminal in
                     switch terminal.control {
@@ -165,16 +165,17 @@ extension InputRoute {
     // --- [DELIVERY]
 
     func post<Proof: Sendable>(
-        _ timeline: [Input.TimedEvent], from source: Input.Source, for process: pid_t, connection: ServerConnection, timeout: Duration, clock: some Clock<Duration>, cursor: Cursor = .restored,
+        _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, timeout: Duration, clock: some Clock<Duration>, cursor: Cursor = .restored,
         beforeKeyboard: () async throws(DomainError<AutomationReason>) -> Void = {},
         matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(DomainError<AutomationReason>) -> Proof, onReleased: (Input.Control) -> Void = { _ in },
         onPosted: (Release?) -> Void = { _ in }
     ) async throws(DomainError<AutomationReason>) -> (proof: Result<Proof, DomainError<AutomationReason>>, posted: Int, tapped: Bool, restored: DomainError<AutomationReason>?) {
         let failure = { @Sendable (reason: AutomationReason) in DomainError<AutomationReason>(subject: kind.rawValue, reason: reason) }
-        let stateID = source.stateID
+        let (source, timeline) = (input.source, input.events)
+        let stateID = Int64(source.sourceStateID.rawValue)
         let capacity = timeline.count * 2 + 1
         let base = Self.issued.wrappingAdd(Int64(capacity), ordering: .relaxed).oldValue
-        let id = { (index: Int) in base + Int64(index) + 1 }
+        let id = { @Sendable (index: Int) in base + Int64(index) + 1 }
         let ids = id(0)...id(capacity - 1)
         let pointed = timeline.firstIndex { sample in !Self.keyed.contains(sample.event.type) }
         let keyboard = timeline.firstIndex { sample in Self.keyed.contains(sample.event.type) }
@@ -233,7 +234,7 @@ extension InputRoute {
             }
         }
         let lead = target?.window.flatMap { _ in pointed }.flatMap { index in
-            source.withSource { native in CGEvent(mouseEventSource: native, mouseType: .mouseMoved, mouseCursorPosition: timeline[index].event.location, mouseButton: .left) }
+            CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: timeline[index].event.location, mouseButton: .left)
         }
         var start = clock.now
         var sent = 0
@@ -282,7 +283,7 @@ extension InputRoute {
                 break
             }
         }
-        let closing = { () -> DomainError<AutomationReason>? in
+        let closing = { @Sendable () -> DomainError<AutomationReason>? in
             opened.flatMap { activation in
                 Result { () throws(DomainError<WindowServerReason>) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error.map(
                     DomainError<AutomationReason>.init)
@@ -291,21 +292,19 @@ extension InputRoute {
         let last = sent > 0 ? id(sent - 1) : nil
         let flags = timeline.prefix(sent).last?.event.flags ?? []
         let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
-        let terminals = source.withSource { native in
-            zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
+        let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
                 let (held, flags) = pair
-                return held.key.release(from: held.value, source: native, flags: flags).map { event in Release.Terminal(control: held.key, id: id(timeline.count + index), event: event) }
+                return held.key.release(from: held.value, source: source, flags: flags).map { event in Release.Terminal(control: held.key, id: id(timeline.count + index), event: event) }
             }
-        }
         let incomplete = terminals.count == pending.count ? [] : [failure(.refused)]
-        let release = terminals.isEmpty ? nil : Release(source: source, terminals: terminals, cursor: cursor == .restored && stopped == nil ? controller : nil, deliver: deliver)
+        let release = terminals.isEmpty ? nil : Release(stateID: source.sourceStateID, terminals: terminals, cursor: cursor == .restored && stopped == nil ? controller : nil, deliver: deliver)
         let restoredInput = stopped.flatMap { _ in release?.post() }
         switch stopped {
         case nil: onPosted(release)
         case .some: break
         }
         let settlementID = restoredInput?.last ?? last
-        let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = sent > 0 && receiver == process ? (id(sent - 1)...id(sent - 1), stateID) : nil
+        let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = receiver == process ? last.map { ($0...$0, stateID) } : nil
         let proof = await Result { () async throws(DomainError<AutomationReason>) -> Proof in
             switch stopped {
             case let stopped?: throw stopped

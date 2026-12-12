@@ -67,16 +67,16 @@ dotnet-dump analyze <heap>.dmp -c syncblk -c dumpasync -c 'dumpheap -stat -type 
 
 ## [04]-[NATIVE]
 
-SOS plug-in bundled with `dotnet-dump` reads native and managed frames, and `<tool-dir>` holds its executable and `.store`:
+SOS bundled with `dotnet-dump` reads native and managed frames. Forge installs it under `lib/dotnet-dump/.store` in the Nix package. A .NET global tool install keeps it under `~/.dotnet/tools/.store`.
 
 ```bash
-plugin=$(fd -H -p '<rid>/libsosplugin' '<tool-dir>/.store')
+plugin=$(fd --hidden --full-path '<rid>/libsosplugin[.]dylib$' '<tool-root>')
 xcrun lldb --batch -c <file>.dmp -o "plugin load $plugin" -o 'clrstack -f' -o 'thread backtrace all'
 xcrun lldb --batch -p <pid> -o "plugin load $plugin" -o clrthreads -o 'clrstack -all' -o detach
 ```
 
-- Xcode's LLDB on macOS takes `osx-arm64` or `osx-x64`, and `lldb` on Linux the matching Linux RID
-- `mise which dotnet-dump` names the executable behind a mise shim
+- Run `command -v dotnet-dump` in the Rasm development shell to locate the wrapper. The Nix package root holds its deployed tool files
+- Match the plug-in to the LLDB process architecture. On Linux use `lldb` and the matching `libsosplugin.so`
 - `clrstack -f` interleaves native frames with managed ones, the read for a fault inside interop
 - `-p` needs `get-task-allow` on a hardened process: the `dotnet` host holds it, and `dotnet build` apphosts carry no hardening
 - Attached processes run on after `detach`

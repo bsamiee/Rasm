@@ -41,22 +41,29 @@ public final class ComputeEffectSession: Sendable {
 
     // --- [RESOURCES]
 
-    internal func resources<Key: Sendable, Value: Sendable>(
-        of effect: Any.Type, for key: Key, by areEqual: (Key, Key) -> Bool, on queue: any MTL4CommandQueue, make: () throws(DomainError<MetalPipelineReason>) -> Value
+    internal func resources<each Key: Equatable & Sendable, Value: Sendable>(
+        of effect: Any.Type, for key: (repeat each Key), on queue: any MTL4CommandQueue, make: () throws(DomainError<MetalPipelineReason>) -> Value
     ) throws(DomainError<MetalPipelineReason>) -> Value {
         try storage.held.withLock { held throws(DomainError<MetalPipelineReason>) in
             let slot = ResourceSlot(instanceID: instanceID, effect: ObjectIdentifier(effect))
-            let current = held.resources[slot].flatMap { entry in (entry.key as? Key).flatMap { heldKey in areEqual(heldKey, key) ? entry.value as? Value : nil } }
-            let value =
-                switch (held.queue ?? queue, current) {
-                case (let bound, _) where bound !== queue || queue.device !== device:
-                    throw DomainError<MetalPipelineReason>(subject: "ComputeEffectSession", reason: .invalidPassUsage("A simulation session must use one Metal command queue"))
-                case (_, let current?): current
-                case (_, nil): try make()
+            let current = held.resources[slot].flatMap { entry -> Value? in
+                switch entry.key {
+                case let previous as (repeat each Key):
+                    for case false in repeat ((each previous) == (each key)) { return nil }
+                    return entry.value as? Value
+                default: return nil
                 }
-            held.queue = queue
-            held.resources[slot] = (key, value)
-            return value
+            }
+            switch (held.queue ?? queue, current) {
+            case (let bound, _) where bound !== queue || queue.device !== device:
+                throw DomainError<MetalPipelineReason>(subject: "ComputeEffectSession", reason: .invalidPassUsage("A simulation session must use one Metal command queue"))
+            case (_, let current?): return current
+            case (_, nil):
+                let value = try make()
+                held.queue = queue
+                held.resources[slot] = (key, value)
+                return value
+            }
         }
     }
 
@@ -64,7 +71,7 @@ public final class ComputeEffectSession: Sendable {
         of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
     ) throws(DomainError<MetalPipelineReason>) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
         let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
-        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
             let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
             let levels = try (0..<count).map { level throws(DomainError<MetalPipelineReason>) in
                 try created(texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1), "Level \(level)", label: "Effects.Pyramid.\(level)")

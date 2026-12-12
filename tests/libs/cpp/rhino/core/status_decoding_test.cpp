@@ -16,6 +16,8 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -102,7 +104,7 @@ TEST_CASE("status conversion writes caller storage only on success", "[rhino][st
     CHECK(output == want);
 }
 
-TEMPLATE_TEST_CASE("successful borrowed status conversion returns the same object", "[rhino][status]", int, const int) {
+TEMPLATE_LIST_TEST_CASE("successful borrowed status conversion returns the same object", "[rhino][status]", decltype(std::tuple<int, const int>{})) {
     TestType held{37};
     TestType sentinel{-9};
     TestType* output = &sentinel;
@@ -113,7 +115,7 @@ TEMPLATE_TEST_CASE("successful borrowed status conversion returns the same objec
     CHECK(*output == 37);
 }
 
-TEMPLATE_TEST_CASE("refused borrowed outcomes preserve caller pointer identity", "[rhino][status]", int, const int) {
+TEMPLATE_LIST_TEST_CASE("refused borrowed outcomes preserve caller pointer identity", "[rhino][status]", decltype(std::tuple<int, const int>{})) {
     const auto [status, refusal] = GENERATE(table<rasm_rhino_status, Refusal>({{rasm_rhino_status_missing, Refusal::missing}, {rasm_rhino_status_declined, Refusal::declined}}));
     CAPTURE(status, refusal);
     TestType sentinel{-9};
@@ -174,7 +176,7 @@ TEST_CASE("a correspondence refuses unlisted codes and omits unmapped values", "
 
 // --- [HOST_ANSWERS]
 
-TEMPLATE_TEST_CASE("present and borrowed retain the identity of a nonnull object", "[rhino][decoding]", int, const int) {
+TEMPLATE_LIST_TEST_CASE("present and borrowed retain the identity of a nonnull object", "[rhino][decoding]", decltype(std::tuple<int, const int>{})) {
     TestType held{29};
 
     const auto present = rasm::rhino::present(&held, Refusal::missing);
@@ -185,7 +187,7 @@ TEMPLATE_TEST_CASE("present and borrowed retain the identity of a nonnull object
     CHECK(borrowed.transform([](TestType& value [[clang::lifetimebound]]) static noexcept { return std::addressof(value); }) == std::optional{&held});
 }
 
-TEMPLATE_TEST_CASE("a null object keeps the supplied refusal or is simply absent", "[rhino][decoding]", int, const int) {
+TEMPLATE_LIST_TEST_CASE("a null object keeps the supplied refusal or is simply absent", "[rhino][decoding]", decltype(std::tuple<int, const int>{})) {
     const auto refusal = GENERATE(Catch::Generators::from_range(magic_enum::enum_values<Refusal>()));
     CAPTURE(refusal);
     TestType* const missing = nullptr;
@@ -312,7 +314,8 @@ TEST_CASE("all preserves a refusal at any position in a heterogeneous outcome se
     CHECK_THAT(rasm::rhino::all(first, second, third), expected_refusal(refusal));
 }
 
-TEMPLATE_TEST_CASE("a refused argument prevents a void, value or fallible builder from running", "[rhino][decoding]", void, int, (std::expected<int, Refusal>)) {
+TEMPLATE_LIST_TEST_CASE(
+    "a refused argument prevents a void, value or fallible builder from running", "[rhino][decoding]", decltype(std::type_identity<std::tuple<void, int, std::expected<int, Refusal>>>{})::type) {
     const auto [first_refused, refusal] = GENERATE(table<bool, Refusal>({{true, Refusal::missing}, {false, Refusal::invalid}}));
     const auto left = first_refused ? std::expected<int, Refusal>{std::unexpect, refusal} : std::expected<int, Refusal>{17};
     const auto right = first_refused ? std::expected<int, Refusal>{8} : std::expected<int, Refusal>{std::unexpect, refusal};

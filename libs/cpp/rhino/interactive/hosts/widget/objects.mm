@@ -87,13 +87,14 @@ auto uuid_of(const ON_UUID& product, std::string_view name) -> ON_UUID {
 
 auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassId& {
     const ON_UUID id = uuid_of(product, base.ClassName());
-    if (const auto* const registered = ON_ClassId::ClassId(id)) {
-        return *registered;
-    }
-    ON_String product_text;
-    ON_String id_text;
-    const std::string class_name = std::format("{} {}", base.ClassName(), ON_UuidToString(product, product_text));
-    return *std::make_unique<ON_ClassId>(class_name.c_str(), base.ClassName(), nullptr, ON_UuidToString(id, id_text)).release();
+    const auto register_class = [&] -> const ON_ClassId& {
+        ON_String product_text;
+        ON_String id_text;
+        const std::string class_name = std::format("{} {}", base.ClassName(), ON_UuidToString(product, product_text));
+        return Process_slots<std::optional<ON_ClassId>>::slot_for(id)->emplace(class_name.c_str(), base.ClassName(), nullptr, ON_UuidToString(id, id_text));
+    };
+    const auto* const registered = ON_ClassId::ClassId(id);
+    return registered == nullptr ? register_class() : *registered;
 }
 
 // --- [EVENTS]
@@ -114,13 +115,13 @@ auto publish_feedback(Object_binding& binding) -> void {
 }
 
 auto delete_object(unsigned int serial, const ON_UUID& id) -> void {
-    CRhinoDoc* const document = ON_UuidIsNil(id) ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(serial);
-    if (document != nullptr) {
-        const auto* const object = CRhinoObject::FromId(serial, id);
-        if (object != nullptr) {
-            document->DeleteObject(CRhinoObjRef{object}, true, true);
+    const auto document = borrowed(ON_UuidIsNil(id) ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(serial));
+    std::ranges::for_each(document, [&](CRhinoDoc& target) {
+        const CRhinoObjRef object{serial, id};
+        if (object.Object() != nullptr) {
+            target.DeleteObject(object, true, true);
         }
-    }
+    });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -203,7 +204,7 @@ public:
                 const scene::Mark_state marked{.selected = this->IsSelected() != 0};
                 std::ranges::for_each(scene::indices_of(list.rows->parts) | std::views::filter([&](std::uint32_t index) { return takes(list, inputs, index); }),
                     [&](std::uint32_t part) { scene::mark(list, part, marked); });
-                const auto _ = scene::draw(list, *shown.state, pipeline, {.inputs = inputs}, now);
+                shown.draw(pipeline, {.inputs = inputs}, now);
             });
         });
     }
@@ -291,20 +292,20 @@ protected:
     }
 
     auto complete_drop(scene::Clock::time_point now) -> void {
-        std::optional<Pending_drop> landed = std::exchange(pending_drop_, std::nullopt);
-        const std::optional<scene::List_access> shown = access();
-        std::ranges::for_each(shown && landed ? shown : std::nullopt, [&](const scene::List_access& target) {
-            const auto cancel_copy = [&] -> std::expected<void, Refusal> {
-                input::cancel(*target.list, std::move(landed->held), now);
-                post([document = this->DocumentRuntimeSerialNumber(), copy = this->ModelObjectId()] { delete_object(document, copy); });
-                return {};
-            };
-            const auto _ =
-                (this->ModelObjectId() == landed->source ? input::drop(*target.list, std::move(landed->held), now) : cancel_copy()).or_else([&](Refusal fault) -> std::expected<void, Refusal> {
-                    scene::redraw(*target.list);
-                    return std::unexpected{fault};
-                });
-        });
+        auto landed = std::exchange(pending_drop_, std::nullopt);
+        if (!landed) {
+            return;
+        }
+        const auto id = this->ModelObjectId();
+        const auto shown = access();
+        if (id != landed->source) {
+            if (shown) {
+                input::cancel(*shown->list, std::move(landed->held), now);
+            }
+            post([document = this->DocumentRuntimeSerialNumber(), id] { delete_object(document, id); });
+        } else if (shown && !input::drop(*shown->list, std::move(landed->held), now)) {
+            scene::redraw(*shown->list);
+        }
     }
 
     // --- [RESIDENCE]
@@ -553,7 +554,12 @@ private:
         auto pending = slot_->pending.extract(document.RuntimeSerialNumber());
         const std::shared_ptr<Object_binding> binding = pending.empty() ? nullptr : pending.mapped().binding.lock();
         const auto target = binding && binding->hosted ? scene::access_of(binding->display, binding->list) : std::nullopt;
-        const bool ready = target && pending.mapped().part < target->list->rows->parts.size();
+        const auto eligible = [&] {
+            const auto& parts = target->list->rows->parts;
+            const auto part = pending.mapped().part;
+            return part < parts.size() && (parts[part].input.kind == rasm_rhino_input_kind_hold || parts[part].input.kind == rasm_rhino_input_kind_choose);
+        };
+        const bool ready = target && eligible();
         return borrowed(ready ? &*target : nullptr)
             .transform([&](const scene::List_access& shown) {
                 scene::List& list = *shown.list;

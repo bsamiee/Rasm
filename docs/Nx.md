@@ -13,9 +13,10 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Plugin globs match only project marker files, and plugins read side files inside `createNodes` and hash them into their cache key
 - Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
-- `mise install` builds .NET and Swift analyzers before graphs; missing analyzers warn and skip, while stale analyzers fail graph creation
+- `nix run .#setup -- analyzers` builds the .NET analyzer and, on macOS, the Swift analyzer. CI selects setup steps for each graph
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
 - `NxWorkspace.readTsconfigEmit` of `@rasm/nx/workspace` walks `extends` and local `references` for `@rasm/nx-{typescript,vite,pulumi,workspace}`
+- `@rasm/nx-typescript` infers Worker binding types from `cloudflare.config.*` through the Cloudflare SDK
 - `@rasm/nx-typescript` sets `dependsOn` to `build--typescript` for hybrid TS/Vite deps, else `^build`, and splits `check--{typescript,publint}`
 - C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
 - Stale CMake trees (an input vanished, changed, or newly globbed) warn with those paths and `nx run rasm:configure`, as an error stops it too
@@ -49,7 +50,8 @@ How `nx affected` reaches tasks:
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Runtime and env inputs alter cache keys without triggering `nx affected`, and external package moves trigger selection only from JS lockfiles
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
-- Root `uv.lock`, `package.json`, or `nx.json` edits select `rasm` (`check--{typescript,jscpd,python,rust,dotnet,cpp,mise,conformance}`)
+- Edits to root `uv.lock`, `package.json`, or `nx.json` select `rasm` (`check--{typescript,jscpd,python,rust,dotnet,cpp,conformance}`)
+- Python editable inputs include the declared import links and typing markers. Wheel builds hash packaged sources
 - `nx run rasm:check--python` checks uv members; `rasm:check--conformance` runs `tools/conformance` (`workspace`, `targets`, `tasks`, `boundaries`)
 
 ## [04]-[EXECUTION]
@@ -67,15 +69,14 @@ Task runs and scheduling constraints:
 ## [05]-[REMOTE_CACHE]
 
 Remote cache clients and machine-sharing inputs:
-- Owner's Mac reads Doppler `dev` via mise `[env]` using inherited PATH `doppler`, falling back to local cache when absent
-- Pull requests read remote cache with a read-only token, while pushes and manual runs write with a read-write token
-- Owner's Mac and CI share one remote cache, reusing results whenever inputs match (`macOS Swift` and `macOS .NET` share Apple and Darwin builds)
+- CI uses the read-write token for pushes to `main`. Other events use the read-only token when available
+- Forge supplies the workstation cache endpoint and session token. Nx reuses results across machines when their task hashes match
 - .NET, Vitest, and Playwright targets omit `CI` from inputs because builds normalize paths, forbid `.only`, and disable snapshot writes everywhere
 - Vitest, Playwright `pack`, Cargo (`rustc -vV`), and Python targets hash platform, keeping Linux, macOS, and Windows caches isolated
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 - Root project `rasm` holds no Docker targets, allowing macOS and Linux to share root cache entries
-- `.config/mise/config.toml` reads `NX_SELF_HOSTED_REMOTE_CACHE_*` from Doppler (`--timeout 3s`), caching hits `30d` and empty replies `15m`
+- Nx reads `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` from its process environment
 - Nx ignores HTTP 403 and 409 cache writes and fails a task after 6 failed attempts of any other write error
 
 ## [06]-[SHARED_WORKTREE]

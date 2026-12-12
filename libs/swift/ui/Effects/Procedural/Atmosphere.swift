@@ -18,7 +18,8 @@ public struct BackgroundCamera: Equatable, Sendable {
     var parameters: SIMD4<Float> {
         let length = simd_length(direction)
         let forward = length.isFinite && length > 0 ? direction / length : SIMD3(0, 0, 1)
-        return SIMD4(forward, Float(tan(min(max(verticalFieldOfView.radians, 0.01), .pi - 0.01) * 0.5)))
+        let radians = simd_clamp(verticalFieldOfView.radians, Double.ulpOfOne, Double.pi.nextDown)
+        return SIMD4(forward, Float(tan(radians * 0.5)))
     }
 }
 

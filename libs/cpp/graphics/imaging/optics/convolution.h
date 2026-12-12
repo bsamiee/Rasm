@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/optics/edges.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "../../shading/primitives.h"
+#include "../../shading/sampling.h"
+#include "edges.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,5 +21,5 @@ typedef struct Convolution_edges {
     uint32_t count;
 } Convolution_edges;
 
-static_assert(sizeof(Convolution) == 24, "Convolution size must be 24 bytes");
-static_assert(sizeof(Convolution_edges) == 36U);
+static_assert(sizeof(Convolution) == 24, "Convolution size");
+static_assert(sizeof(Convolution_edges) == 36U, "Convolution_edges size");

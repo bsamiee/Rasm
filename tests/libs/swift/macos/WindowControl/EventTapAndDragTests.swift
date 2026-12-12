@@ -7,6 +7,7 @@ internal import Foundation
 internal import Desktop
 internal import Keyboard
 internal import Synchronization
+internal import Tagged
 internal import Testing
 @testable internal import WindowControl
 @testable internal import WindowServer
@@ -62,8 +63,9 @@ private final class TestEventTapState: Sendable {
         ]
         expectNoDifference(held + [secured] + clicked, [.passThrough, .swallow, .passThrough, .passThrough, .passThrough, .swallow, .swallow, .swallow])
 
+        let delivered = await Array(stream.prefix(8))
         expectNoDifference(
-            await Array(stream.prefix(8)),
+            delivered,
             [
                 .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: anchor, activeModifiers: [.function])),
                 .keyChord(SystemShortcut(keyCode: 123, modifierMask: .function)), .modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .ended, cursorLocation: anchor)),
@@ -140,7 +142,8 @@ private final class TestEventTapState: Sendable {
         let synthetic = ([Key.Special.f4, .f17, .f18, .f19, .f20].map(\.codes.key) + [0xA0, 0xB0, 0xB1, 0xB2]).map { code in
             step(TapEventSample(kind: .flagsChanged, keyCode: code, flags: .maskSecondaryFn))
         }
-        #expect(synthetic.allSatisfy(\.events.isEmpty))
+        let ignored = synthetic.allSatisfy(\.events.isEmpty)
+        #expect(ignored)
         expectNoDifference(step(TapEventSample(kind: .flagsChanged, keyCode: Key.Special.globe.codes.key, flags: .maskSecondaryFn)).events.count, 1)
         #expect(step(TapEventSample(kind: .flagsChanged, keyCode: Key.Special.f20.codes.key)).events.isEmpty)
         expectNoDifference(step(TapEventSample(kind: .keyDown, keyCode: Key.Special.left.codes.key, flags: .maskSecondaryFn)).events.count, 1)

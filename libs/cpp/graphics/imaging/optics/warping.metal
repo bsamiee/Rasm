@@ -6,10 +6,10 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                       metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                       const device uchar* const buffer [[buffer(0)]],
-                       constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                       const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    const device uchar* const buffer [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint samples = reinterpret_cast<const device Warped_parameters*>(buffer)->samples;
     const uint2 position = grid_position(within, origin);
     const float2 pixel = float2(position) + 0.5F;
@@ -22,15 +22,18 @@
         return metal::float2x4(metal::select(float4(0.0F), contribution, gains != 0.0F), gains);
     };
     const auto gathered = [&](const auto& self, const metal::float2x4 held, const device uchar* const record, const uint index) -> float4 {
-        return index < samples ? self(self, held + weighed(record), next_record(record), index + 1U) : metal::select(held[0] / held[1], float4(0.0F), held[1] == 0.0F);
+        if (index < samples) {
+            [[clang::musttail]] return self(self, held + weighed(record), next_record(record), index + 1U);
+        }
+        return metal::select(held[0] / held[1], float4(0.0F), held[1] == 0.0F);
     };
     output.write(gathered(gathered, metal::float2x4(0.0F), step_after<Warped_parameters>(buffer), 0U), position);
 }
 
 [[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                       const device uchar* const buffer [[buffer(0)]],
-                       constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                       const uint2 within [[thread_position_in_grid]]) {
+    const device uchar* const buffer [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const St_map_parameters parameters = *reinterpret_cast<const device St_map_parameters*>(buffer);
     const uint2 position = grid_position(within, origin);
     const float2 source = float2(parameters.width, parameters.height);

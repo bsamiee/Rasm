@@ -15,6 +15,7 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -146,8 +147,17 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
-    return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
+    const auto rounded = [](float coordinate) static { return std::round(static_cast<double>(coordinate)); };
+    const double left = rounded(rectangle.left);
+    const double top = rounded(rectangle.top);
+    const double right = rounded(rectangle.right);
+    const double bottom = rounded(rectangle.bottom);
+    constexpr auto minimum = static_cast<double>(std::numeric_limits<int>::min());
+    constexpr auto maximum = static_cast<double>(std::numeric_limits<int>::max());
+    const auto fits = [](double coordinate) static { return coordinate >= minimum && coordinate <= maximum; };
+    return fits(left) && fits(top) && fits(right) && fits(bottom) && std::abs(right - left) <= maximum && std::abs(bottom - top) <= maximum
+               ? ON_4iRect{static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom)}
+               : ON_4iRect::Zero;
 }
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
@@ -163,7 +173,7 @@ auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const 
         return;
     }
     const double reach = shadow.blur * look.dpi;
-    const auto corner = static_cast<int>(std::lround(reach + (look.corner * look.dpi)));
+    const double corner = std::round(reach + (look.corner * look.dpi));
     const ON_4iRect frame = [&] {
         ON_4fRect cast{rectangle};
         const auto spread = static_cast<float>(reach);
@@ -173,7 +183,7 @@ auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const 
     }();
     const auto bands = [corner](int size, int from, int to) -> std::array<Band, 3> {
         const int edge = (size - 1) / 2;
-        const int outer = std::max(0, std::min(corner, (to - from) / 2));
+        const int outer = static_cast<int>(std::min(static_cast<double>(std::max(0, (to - from) / 2)), std::max(0.0, corner)));
         return {
             {
                 {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},

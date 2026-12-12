@@ -4,6 +4,7 @@ internal import CoreText
 internal import CustomDump
 internal import Encoding
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
 internal import OrderedCollections
 @testable import Relay

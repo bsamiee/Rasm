@@ -6,9 +6,9 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void spans(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                      metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                      constant Spans_parameters& parameters [[buffer(0)]],
-                      const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant Spans_parameters& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 stored = input.read(position);
     const float3 axis = float3(parameters.axis);
     const float3 weights = float3(parameters.luminance);
@@ -27,9 +27,8 @@
     output.write(stored.a > 0.0F ? keyed() : float4(0.0F), position);
 }
 
-[[kernel]] void normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                              metal::texture2d<float, metal::access::read> ranks [[texture(1)]],
-                              const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void normal_scores(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     const float4 tails = ranks.read(position);
     const auto ranked = [&](const auto... channel) { return float4(normal_quantile_from_tail(tails[channel])...); };
     output.write(ranked(0U, 1U, 2U, 3U), position);

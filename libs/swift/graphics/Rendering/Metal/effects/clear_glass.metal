@@ -10,12 +10,12 @@
 
 [[kernel]] void clear_glass_effect(metal::texture2d<half, metal::access::write> output [[texture(0)]],
     metal::texture2d<half, metal::access::sample> backdrop [[texture(1)]],
-    constant rasm_clear_glass_uniforms& uniforms [[buffer(0)]],
+    constant shader_clear_glass_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 position = float2(gid) + 0.5F;
     const float2 half_size = 0.5F * uniforms.bounds.zw;
     const float2 local = position - uniforms.bounds.xy - half_size;
-    const float distance = sdf_shape_distance(local, half_size, uniforms.corner_radii, (uniforms.flags & rasm_clear_glass_flags_continuous) != 0U);
+    const float distance = sdf_shape_distance(local, half_size, uniforms.corner_radii, (uniforms.flags & shader_clear_glass_flags_continuous) != 0U);
     const float feather = metal::max(uniforms.feather, 1.0F);
     const float coverage = sdf_aa_fill(distance, feather);
     const half4 base = backdrop.read(gid);

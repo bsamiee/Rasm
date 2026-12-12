@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "../../shading/primitives.h"
+#include "../../shading/projections.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,4 +47,4 @@ typedef struct Outlines_silhouette_fused_parameters {
     uint32_t orthographic;
 } Outlines_silhouette_fused_parameters;
 
-static_assert(sizeof(Outlines_silhouette_fused_parameters) == 12U);
+static_assert(sizeof(Outlines_silhouette_fused_parameters) == 12U, "Outlines_silhouette_fused_parameters size");

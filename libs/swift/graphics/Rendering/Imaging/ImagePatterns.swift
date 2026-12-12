@@ -1,6 +1,7 @@
 internal import Darwin
 public import Encoding
 public import ImagingLayout
+public import ShadingLayout
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------

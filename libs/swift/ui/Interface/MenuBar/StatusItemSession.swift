@@ -101,7 +101,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     private var expandedSession: NSStatusItemExpandedInterfaceSession?
 
     public init<MenuContent: View>(
-        autosaveName: String, length: CGFloat = NSStatusItem.variableLength, profile: PanelProfile = .popover, theme: Theme = .default, overlays: OverlayController? = nil,
+        autosaveName: String, length: CGFloat = NSStatusItem.variableLength, profile: PanelProfile = .popover, theme: Theme = .system, overlays: OverlayController? = nil,
         defaults: UserDefaults = .standard, glyph: (@MainActor () -> StatusItemGlyphSpec?)? = nil, makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, @ContentBuilder menu: () -> MenuContent = { EmptyView() }, @ContentBuilder content: () -> Content
     ) {

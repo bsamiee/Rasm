@@ -1,11 +1,14 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
 package import CoreGraphics
-@unsafe @preconcurrency internal import CoreImage
+@unsafe @preconcurrency package import CoreImage
 internal import CoreImage.CIFilterBuiltins
 package import CoreMedia
+internal import CoreVideo
+internal import VideoToolbox
 package import Encoding
 internal import Foundation
+@unsafe @preconcurrency package import IOSurface
 package import Rendering
 @unsafe @preconcurrency package import Metal
 internal import PrivateSPI
@@ -69,14 +72,124 @@ package struct ScreenFrameInfo: Sendable {
     }
 }
 
-package struct StreamedWindowFrame: Sendable {
-    package let info: ScreenFrameInfo
-    fileprivate let image: CIImage
+package struct CapturedWindowFrame: Sendable {
+    package let windowID: CGWindowID
+    package let image: CGImage
+    package let bounds: CGRect
+    package let children: [CGWindowID]
+    package let surface: IOSurfaceRef?
 
-    fileprivate init?(_ sample: CMSampleBuffer, info: ScreenFrameInfo) {
-        switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
-        case let buffer?: (self.info, image) = (info, CIImage(cvPixelBuffer: buffer))
-        case nil: return nil
+    package init(windowID: CGWindowID, image: CGImage, bounds: CGRect, children: [CGWindowID] = [], surface: IOSurfaceRef? = nil) {
+        (self.windowID, self.image, self.bounds, self.children, self.surface) = (windowID, image, bounds, children, surface)
+    }
+}
+
+package struct StreamedWindowFrame: Sendable {
+    // --- [TYPES]
+
+    package enum Scope: Sendable {
+        case window(CGWindowID, initialBounds: CGRect)
+        case region(CGRect)
+
+        package func bounds(for info: ScreenFrameInfo?) -> CGRect {
+            switch self {
+            case .window(_, let initialBounds): info?.screenRect ?? initialBounds
+            case .region(let bounds): bounds
+            }
+        }
+    }
+
+    // --- [STATE]
+
+    package let scope: Scope
+    package let info: ScreenFrameInfo?
+    package let surface: IOSurfaceRef?
+    private let raster: CIImage
+
+    package var bounds: CGRect { scope.bounds(for: info) }
+
+    private var contentPixels: CGRect {
+        let density = info?.scaleFactor ?? 1
+        let region = info?.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(raster.extent)
+        return region.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? raster.extent
+    }
+
+    package var image: CIImage {
+        let content = contentPixels
+        let crop = CGRect(x: content.minX, y: raster.extent.maxY - content.maxY, width: content.width, height: content.height)
+        return crop == raster.extent ? raster : raster.cropped(to: crop)
+    }
+
+    package var dirtyBounds: CGRect? {
+        let region = bounds
+        let content = contentPixels
+        let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
+            x: -content.minX, y: -content.minY)
+        let dirty = (info?.dirtyRects ?? []).map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
+        return dirty.isFiniteNonEmpty ? dirty : nil
+    }
+
+    // --- [INITIALIZATION]
+
+    package init(windowID: CGWindowID, bounds: CGRect, surface: IOSurfaceRef) {
+        (scope, info, self.surface, raster) = (.window(windowID, initialBounds: bounds), nil, surface, CIImage(ioSurface: surface))
+    }
+
+    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer) {
+        self.scope = scope
+        self.info = info
+        (surface, raster) = pixels.withUnsafeBuffer { buffer in (unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue(), CIImage(cvPixelBuffer: buffer)) }
+    }
+
+    // --- [STREAM]
+
+    package final class Receiver: Sendable {
+        private let scope: Scope
+        private let storage = Mutex<(session: VTPixelTransferSession?, pool: CVMutablePixelBuffer.Pool?)>((nil, nil))
+
+        package init(scope: Scope) { self.scope = scope }
+
+        deinit { storage.withLock { $0.session.map(VTPixelTransferSessionInvalidate) } }
+
+        package func frame(_ sample: CMSampleBuffer, info: ScreenFrameInfo) throws(DomainError<WindowServerReason>) -> StreamedWindowFrame {
+            let subject = "screen stream frame"
+            let source =
+                switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
+                case let buffer?: buffer
+                case nil: throw DomainError<WindowServerReason>(subject: subject, reason: .absent)
+                }
+            try DomainError<WindowServerReason>.check(scope.bounds(for: info).isFiniteNonEmpty ? .success : .illegalArgument, subject: subject)
+            let size = CVImageSize(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source))
+            let format = CVPixelFormatType(rawValue: CVPixelBufferGetPixelFormatType(source))
+            let pixels = try DomainError<WindowServerReason>.catching(subject: subject) {
+                try storage.withLock { held in
+                    let status = unsafe held.session == nil ? VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &held.session) : noErr
+                    let transfer =
+                        switch (status, held.session) {
+                        case (noErr, let session?): session
+                        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+                        }
+                    let pool: CVMutablePixelBuffer.Pool
+                    switch held.pool {
+                    case let current? where current.pixelBufferAttributes.size == size && current.pixelBufferAttributes.pixelFormatType == format: pool = current
+                    default:
+                        var attributes = CVPixelBufferCreationAttributes(pixelFormatType: format, size: size, compatibility: .metalTexture)
+                        attributes.backing = .ioSurface
+                        pool = try CVMutablePixelBuffer.Pool(pixelBufferAttributes: attributes)
+                        held.pool = pool
+                    }
+                    let destination = try pool.makeMutablePixelBuffer()
+                    try destination.withUnsafeBuffer { target in
+                        let copied = VTPixelTransferSessionTransferImage(transfer, from: source, to: target)
+                        switch copied {
+                        case noErr: CVBufferCopyAttachments(source, .shouldNotPropagate).map { CVBufferSetAttachments(target, $0, .shouldNotPropagate) }
+                        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(copied))
+                        }
+                    }
+                    return CVReadOnlyPixelBuffer(destination)
+                }
+            }
+            return StreamedWindowFrame(scope: scope, info: info, pixels: pixels)
         }
     }
 }
@@ -99,6 +212,7 @@ extension WindowServerReason {
     package var canRetryBackingStore: Bool {
         switch self {
         case .noBackingStore: true
+        case .attempts(let attempts): !attempts.isEmpty && attempts.allSatisfy(\.reason.canRetryBackingStore)
         case .foundation(let error):
             switch (error as? SCStreamError)?.code {
             case .failedToStart, .failedApplicationConnectionInterrupted, .internalError, .noWindowList, .noCaptureSource, .notSupported: true
@@ -136,7 +250,7 @@ struct Shot: Sendable {
         let coverage = found.map(\.frame).reduce(CGRect.null) { joint, next in joint.union(next) }
         let frame = area.map(coverage.intersection) ?? coverage
         return switch (root, ids.count == 1, found.count == ids.count && found.allSatisfy(\.isOnScreen), frame.isFiniteNonEmpty) {
-        case (let root?, true, _, true): (try await capture([(SCContentFilter(desktopIndependentWindow: root), frame)], in: frame, subject: subject), frame)
+        case (let root?, true, _, true): (try await capture([(SCContentFilter(desktopIndependentWindow: root), frame)], in: frame, subject: subject, fallbackDisplays: content.displays), frame)
         case (.some, false, true, true):
             (try await capture(screenRegions(of: frame, on: content.displays) { display in SCContentFilter(display: display, including: found) }, in: frame, subject: subject), frame)
         case (_, _, false, _)
@@ -146,17 +260,21 @@ struct Shot: Sendable {
         }
     }
 
-    func capture(_ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, subject: String) async throws(DomainError<WindowServerReason>) -> CGImage {
+    func capture(
+        _ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, subject: String, density: CGFloat? = nil, fallbackDisplays: [SCDisplay] = []
+    ) async throws(DomainError<WindowServerReason>) -> CGImage {
         try DomainError<WindowServerReason>.check(frame.isFiniteNonEmpty && regions.allSatisfy { frame.contains($0.frame) } ? .success : .illegalArgument, subject: subject)
-        let fitted = fittedPixelSize(for: frame, at: scale ?? CGFloat(regions.map(\.filter.pointPixelScale).max() ?? 1), longestSide: longestSide)
+        let fitted = fittedPixelSize(for: frame, at: density ?? scale ?? CGFloat(regions.map(\.filter.pointPixelScale).max() ?? 1), longestSide: longestSide)
         let shots: [(image: CGImage, frame: CGRect)] =
             switch (regions.first, regions.count) {
-            case (let first?, 1): [(try await capture(first.filter, region: first.frame, density: fitted.scale, subject: subject), first.frame)]
+            case (let first?, 1): [(try await capture(first.filter, region: first.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays, subject: subject), first.frame)]
             default:
                 try await DomainError<WindowServerReason>.catching(subject: subject) {
                     try await withThrowingTaskGroup(of: (Int, (image: CGImage, frame: CGRect)).self) { group in
                         regions.enumerated().forEach { index, region in
-                            group.addTask { (index, (try await capture(region.filter, region: region.frame, density: fitted.scale, subject: subject), region.frame)) }
+                            group.addTask { @Sendable in
+                                (index, (try await capture(region.filter, region: region.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays, subject: subject), region.frame))
+                            }
                         }
                         let shots = try await Dictionary(uniqueKeysWithValues: group)
                         return regions.indices.compactMap { index in shots[index] }
@@ -184,6 +302,22 @@ struct Shot: Sendable {
         return try await capture(size: size, subject: subject) { config in try await SCScreenshotManager.captureScreenshot(rect: region, configuration: config) }
     }
 
+    private func capture(_ filter: SCContentFilter, region: CGRect, density: CGFloat, fallbackDisplays: [SCDisplay], subject: String) async throws(DomainError<WindowServerReason>) -> CGImage {
+        do throws(DomainError<WindowServerReason>) { return try await capture(filter, region: region, density: density, subject: subject) } catch
+            where filter.style == .window && !fallbackDisplays.isEmpty && !Task.isCancelled && (error.reason.canRetryBackingStore || error.reason == .absent)
+        {
+            let windows = filter.includedWindows.filter(\.isOnScreen)
+            let fallback = windows.isEmpty ? [] : screenRegions(of: region, on: fallbackDisplays) { display in SCContentFilter(display: display, including: windows) }
+            return switch fallback.isEmpty {
+            case true: throw error
+            case false:
+                try await DomainError<WindowServerReason>.catching(
+                    subject: subject, as: { (failure: DomainError<WindowServerReason>) in failure.reason == .cancelled ? .cancelled : .attempts([error, failure]) }
+                ) { () async throws(DomainError<WindowServerReason>) in try await capture(fallback, in: region, subject: subject, density: density) }
+            }
+        }
+    }
+
     private func capture(_ filter: SCContentFilter, region: CGRect, density: CGFloat, subject: String) async throws(DomainError<WindowServerReason>) -> CGImage {
         let source =
             switch filter.style {
@@ -196,7 +330,9 @@ struct Shot: Sendable {
         let image = try await capture(size: size, subject: subject) { config in
             switch filter.style {
             case .window: break
-            default: config.sourceRect = region.offsetBy(dx: -source.minX, dy: -source.minY)
+            default:
+                config.sourceRect = output == source ? .zero : output.offsetBy(dx: -source.minX, dy: -source.minY)
+                config.ignoreClipping = ignoreShadows
             }
             return try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
         }
@@ -262,37 +398,66 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
 
     private let terminal = Mutex<Lifetime>(.running)
     private let subject: String
+    private let receiver: StreamedWindowFrame.Receiver
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
     private let output = AsyncStream<Result<StreamedWindowFrame, DomainError<WindowServerReason>>>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
     var frames: WindowFrames { WindowFrames(arrivals: output.stream) }
 
-    init(subject: String, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) {
+    init(subject: String, scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) {
         self.subject = subject
+        receiver = StreamedWindowFrame.Receiver(scope: scope)
         self.sound = sound
+    }
+
+    // --- [LIFETIME]
+
+    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue) async -> [DomainError<WindowServerReason>] {
+        let stopped: DomainError<WindowServerReason>?
+        do {
+            switch stream.isCapturing {
+            case true: try await stream.stopCapture()
+            case false: break
+            }
+            stopped = nil
+        } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing { stopped = nil } catch { stopped = .init(subject: subject, error) }
+        let detached = types.compactMap { type -> DomainError<WindowServerReason>? in
+            do {
+                try stream.removeStreamOutput(self, type: type)
+                return nil
+            } catch { return .init(subject: subject, error) }
+        }
+        let ended = finish()
+        await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
+        return [stopped, ended].compactMap(\.self) + detached
     }
 
     // --- [DELEGATE]
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        switch type {
-        case .screen:
+        let acceptsSamples = terminal.withLock { state in
+            switch state {
+            case .running: true
+            case .ended: false
+            }
+        }
+        switch (type, acceptsSamples) {
+        case (.screen, true) where sample.isValid && sample.dataReadiness == .ready:
             switch ScreenFrameInfo(sample) {
             case let info? where info.status == .complete || info.status == .started:
-                switch StreamedWindowFrame(sample, info: info) {
-                case let frame?:
+                do throws(DomainError<WindowServerReason>) {
+                    let frame = try receiver.frame(sample, info: info)
                     terminal.withLock { state in
                         switch state {
                         case .running: output.continuation.yield(.success(frame))
                         case .ended: break
                         }
                     }
-                case nil: finish(DomainError(subject: subject, reason: .absent))
-                }
+                } catch { finish(error) }
             default: break
             }
-        case .audio, .microphone: sound?(sample, type)
-        @unknown default: break
+        case (.audio, true), (.microphone, true): sound?(sample, type)
+        default: break
         }
     }
 
@@ -373,7 +538,7 @@ package struct CaptureService: Sendable {
     @concurrent package func captureWindow(
         _ windowID: CGWindowID, scale: CGFloat? = nil, region: CGRect? = nil, longestSide: Int? = nil, ignoreShadows: Bool = true, dynamicRange: SCScreenshotConfiguration.DynamicRange = .sdr,
         catalog: Catalog? = nil, ownerPID: pid_t? = nil
-    ) async throws(DomainError<WindowServerReason>) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
+    ) async throws(DomainError<WindowServerReason>) -> CapturedWindowFrame {
         let subject = "window \(windowID)"
         try DomainError<WindowServerReason>.catching(subject: subject, Task.checkCancellation)
         let windows = catalog?.windows ?? connection.windows(reading: [])
@@ -415,15 +580,15 @@ package struct CaptureService: Sendable {
             }
         try DomainError<WindowServerReason>.catching(subject: subject, Task.checkCancellation)
         (marksTransient ? source.markTransient : nil)?(captured.image)
-        return captured
+        return CapturedWindowFrame(windowID: windowID, image: captured.image, bounds: captured.bounds, children: captured.children)
     }
 
     @concurrent package func capture(
         _ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, scale: CGFloat? = nil, longestSide: Int? = nil, ignoreShadows: Bool = true,
-        dynamicRange: SCScreenshotConfiguration.DynamicRange = .sdr, subject: String = "screen regions"
+        dynamicRange: SCScreenshotConfiguration.DynamicRange = .sdr, fallbackDisplays: [SCDisplay] = [], subject: String = "screen regions"
     ) async throws(DomainError<WindowServerReason>) -> CGImage {
         let shot = Shot(scale: scale, longestSide: longestSide, ignoreShadows: ignoreShadows, includeChildWindows: false, dynamicRange: dynamicRange)
-        let image = try await shot.capture(regions, in: frame, subject: subject)
+        let image = try await shot.capture(regions, in: frame, subject: subject, fallbackDisplays: fallbackDisplays)
         (marksTransient ? source.markTransient : nil)?(image)
         return image
     }
@@ -462,18 +627,13 @@ package struct CaptureService: Sendable {
         let types: [SCStreamOutputType] = [.screen] + (configuration.capturesAudio ? [.audio] : []) + (configuration.captureMicrophone ? [.microphone] : [])
         try DomainError<WindowServerReason>.check(types.count == 1 || sound != nil ? .success : .illegalArgument, subject: subject)
         try DomainError<WindowServerReason>.catching(subject: subject, Task.checkCancellation)
-        let output = StreamOutput(subject: subject, sound: sound)
+        let output = StreamOutput(subject: subject, scope: .window(windowID, initialBounds: window.frame), sound: sound)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         let receiving = DispatchQueue(label: subject, qos: .userInteractive)
-        let attachments = types.map { type in
-            Result { () throws(DomainError<WindowServerReason>) -> SCStreamOutputType in
-                try DomainError<WindowServerReason>.catching(subject: subject) { try stream.addStreamOutput(output, type: type, sampleHandlerQueue: receiving) }
-                return type
-            }
-        }
+        let attachments = types.map { type in Result { try stream.addStreamOutput(output, type: type, sampleHandlerQueue: receiving) }.map { type } }
         let result = await Result { () async throws(DomainError<WindowServerReason>) -> Value in
-            _ = try attachments.map { attached throws(DomainError<WindowServerReason>) in try attached.get() }
             try await DomainError<WindowServerReason>.catching(subject: subject) {
+                try attachments.forEach { attachment in _ = try attachment.get() }
                 try Task.checkCancellation()
                 try await stream.startCapture()
                 try Task.checkCancellation()
@@ -482,26 +642,8 @@ package struct CaptureService: Sendable {
             try DomainError<WindowServerReason>.catching(subject: subject, Task.checkCancellation)
             return value
         }
-        let teardown = await withTaskCancellationShield {
-            let stopped = await Result { () async throws(DomainError<WindowServerReason>) in
-                switch stream.isCapturing {
-                case true:
-                    try await DomainError<WindowServerReason>.catching(subject: subject) {
-                        do { try await stream.stopCapture() } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing {}
-                    }
-                case false: break
-                }
-            }
-            let detached = attachments.compactMap { try? $0.get() }.compactMap { type in
-                switch Result(catching: { () throws(DomainError<WindowServerReason>) in
-                    try DomainError<WindowServerReason>.catching(subject: subject) { try stream.removeStreamOutput(output, type: type) }
-                }) {
-                case .success: nil as DomainError<WindowServerReason>?
-                case .failure(let failure): failure
-                }
-            }
-            return [stopped[case: \.failure], output.finish()].compactMap(\.self) + detached
-        }
+        let attached = attachments.compactMap { attachment in attachment[case: \.success] }
+        let teardown = await withTaskCancellationShield { await output.disconnect(from: stream, types: attached, receiving: receiving) }
         let failures =
             switch result {
             case .success: teardown
@@ -518,7 +660,19 @@ package struct CaptureService: Sendable {
 
     package func makeTexture(from image: CGImage) async throws(DomainError<WindowServerReason>) -> any MTLTexture { try await texture(of: CIImage(cgImage: image)) }
 
-    package func makeTexture(from frame: StreamedWindowFrame) async throws(DomainError<WindowServerReason>) -> any MTLTexture { try await texture(of: frame.image) }
+    package func makeTexture(from frame: CapturedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(DomainError<WindowServerReason>) -> any MTLTexture {
+        switch frame.surface {
+        case let surface?: try texture(of: surface, pixelFormat: pixelFormat)
+        case nil: try await texture(of: CIImage(cgImage: frame.image), pixelFormat: pixelFormat)
+        }
+    }
+
+    package func makeTexture(from frame: StreamedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(DomainError<WindowServerReason>) -> any MTLTexture {
+        switch (frame.info, frame.surface) {
+        case (nil, let surface?): try texture(of: surface, pixelFormat: pixelFormat)
+        default: try await texture(of: frame.image, pixelFormat: pixelFormat)
+        }
+    }
 
     package func makeImage(from frame: StreamedWindowFrame) throws(DomainError<WindowServerReason>) -> CGImage {
         let queue = try imaging
@@ -529,11 +683,36 @@ package struct CaptureService: Sendable {
         return image
     }
 
-    private func texture(of image: CIImage) async throws(DomainError<WindowServerReason>) -> any MTLTexture {
+    private func texture(of surface: IOSurfaceRef, pixelFormat: MTLPixelFormat?) throws(DomainError<WindowServerReason>) -> any MTLTexture {
+        let queue = try imaging
+        return try DomainError<WindowServerReason>.catching(subject: "window texture", as: WindowServerReason.imaging) { () throws(DomainError<ImagingReason>) in
+            try queue.makeTexture(from: surface, pixelFormat: pixelFormat)
+        }
+    }
+
+    private func texture(of image: CIImage, pixelFormat: MTLPixelFormat? = nil) async throws(DomainError<WindowServerReason>) -> any MTLTexture {
         let queue = try imaging
         return try await DomainError<WindowServerReason>.catching(subject: "window texture", as: WindowServerReason.imaging) { () async throws(DomainError<ImagingReason>) -> any MTLTexture in
-            let texture = try queue.makeTexture(width: Int(image.extent.width), height: Int(image.extent.height))
-            try await queue.render(image, to: texture)
+            let bounds = image.extent.integral
+            let width = Int(bounds.width)
+            let height = Int(bounds.height)
+            let format = pixelFormat ?? queue.colorContract.pixelFormat(for: .working)
+            let role = ColorRole.allCases.first { queue.colorContract.pixelFormat(for: $0) == format } ?? .working
+            let texture: any MTLTexture =
+                switch pixelFormat {
+                case let pixelFormat? where pixelFormat != queue.colorContract.pixelFormat(for: role):
+                    try { () throws(DomainError<ImagingReason>) -> any MTLTexture in
+                        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+                        descriptor.storageMode = .private
+                        descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
+                        return switch queue.device.makeTexture(descriptor: descriptor) {
+                        case let texture?: texture
+                        case nil: throw .init(subject: "window texture", reason: .allocationFailed("texture of \(width)x\(height) pixels"))
+                        }
+                    }()
+                default: try queue.makeTexture(width: width, height: height, role: role)
+                }
+            try await queue.render(image, to: texture, bounds: bounds, role: role)
             return texture
         }
     }
@@ -549,10 +728,19 @@ package struct CaptureService: Sendable {
         default: throw .init(subject: label, reason: .refused)
         }
         try DomainError<WindowServerReason>.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument, subject: label)
-        let shots = connection.withQueryConnection { (query: Int32) -> [(id: CGWindowID, image: CGImage)] in
-            let batch = source.backingStore(ids, backingStoreOptions, query)
-            return batch.count == ids.count
-                ? zip(ids, batch).map { id, image in (id, image) } : ids.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
+        let shots = try connection.withQueryConnection { (query: Int32) throws(DomainError<WindowServerReason>) -> [(id: CGWindowID, image: CGImage)] in
+            let knownOwners = Dictionary(family.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
+            let observed = knownOwners.isEmpty ? [] : connection.transport.windows(query, ids, []) ?? []
+            let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
+            let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
+            let _: Void =
+                switch confirmed.first == ids.first && !confirmed.isEmpty {
+                case true: ()
+                case false: throw .init(subject: label, reason: .absent)
+                }
+            let batch = source.backingStore(confirmed, backingStoreOptions, query)
+            return batch.count == confirmed.count
+                ? zip(confirmed, batch).map { id, image in (id, image) } : confirmed.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
         }
         let layers = shots.map { shot in (image: shot.image, frame: family.first { window in window.id == shot.id }?.bounds ?? bounds) }
         let backingScale: CGFloat =
@@ -601,10 +789,10 @@ private func screenRegions(of frame: CGRect, on displays: [SCDisplay], filter: (
 
 private func composite(_ layers: [(image: CGImage, frame: CGRect)], in frame: CGRect, scale: CGFloat) -> CGImage? {
     let size = fittedPixelSize(for: frame, at: scale, longestSide: nil)
-    let place = CGAffineTransform(scaleX: scale, y: scale)
     switch (layers.first, layers.count) {
     case (let only?, 1) where only.frame == frame && only.image.width == size.width && only.image.height == size.height: return only.image
     case (let base?, _):
+        let place = CGAffineTransform(scaleX: CGFloat(size.width) / frame.width, y: CGFloat(size.height) / frame.height)
         let floating = layers.contains { layer in layer.image.bitsPerComponent > 8 || layer.image.colorSpace.map(CGColorSpaceUsesExtendedRange) == true }
         let wide = layers.contains { layer in layer.image.colorSpace?.isWideGamutRGB == true }
         let color =

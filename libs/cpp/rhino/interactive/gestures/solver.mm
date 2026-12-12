@@ -80,12 +80,13 @@ auto value_of(const Solve_context& solving, std::size_t index, double placed) ->
         const ON_Interval reach{evaluate(solving.reader, spans[2U * index]), evaluate(solving.reader, spans[(2U * index) + 1U])};
         return std::isnormal(reach.Length()) ? scene::scale_of(component).value_at(reach.NormalizedParameterAt(placed)).value_or(solving.current[index]) : solving.current[index];
     };
-    return spans.empty() ? placed : ranged();
+    const double value = !ON_IsValid(placed) ? solving.current[index] : spans.empty() ? placed : ranged();
+    return ON_IsValid(value) ? value : solving.current[index];
 }
 
 template <std::invocable<std::size_t, std::size_t> Solve>
 auto solve_axes(const Solve_context& solving, const Frame& frame, Solve solve) -> void {
-    std::ranges::transform(std::views::indices(frame.count), frame.axes(), solving.next.begin(), solve);
+    std::ranges::transform(std::views::indices(solving.next.size()), frame.axes(), solving.next.begin(), solve);
 }
 
 auto along_of(const Solve_context& solving, const Rail_path& path) -> std::optional<double> {
@@ -94,12 +95,12 @@ auto along_of(const Solve_context& solving, const Rail_path& path) -> std::optio
     return (path.curve && path.curve->GetClosestPoint(solving.pointer, &parameter) ? std::optional{parameter} : std::nullopt)
         .and_then([&](double at) {
             const ON_Interval domain = path.curve->Domain();
-            const ON_Interval head{domain.Min(), at};
-            double reached{};
-            return magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length) ? path.length.and_then([&](double whole) {
-                return head.Length() <= 0.0 ? std::optional{0.0} : path.curve->GetLength(&reached, 1.0e-8, &head) ? std::optional{reached / whole} : std::nullopt;
-            })
-                                                                                            : std::optional{domain.NormalizedParameterAt(at)};
+            const auto length_fraction = [&](double whole) -> std::optional<double> {
+                const ON_Interval head{domain.Min(), at};
+                double reached{};
+                return head.IsIncreasing() && !path.curve->GetLength(&reached, 1.0e-8, &head) ? std::nullopt : std::optional{reached / whole};
+            };
+            return magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length) ? path.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
         })
         .and_then([&](double along) {
             const scene::Scale scale{
@@ -108,6 +109,29 @@ auto along_of(const Solve_context& solving, const Rail_path& path) -> std::optio
             };
             return scale.value_at(path.curve->IsClosed() ? along + std::round(scale.fraction_of(solving.current[0]) - along) : along);
         });
+}
+
+auto solve_scale(const Solve_context& solving, const Frame& frame, const std::optional<ON_Xform>& transform) -> void {
+    const ON_3dPoint& origin = frame.plane.origin;
+    const bool uniform = solving.current.size() == 1U && frame.count > 1U;
+    const bool transformed = transform && !transform->IsTranslation(ON_ZERO_TOLERANCE);
+    const ON_3dVector start = solving.start - origin;
+    const auto radial_projection = [&] {
+        const auto projections = frame.axes() | std::views::transform([&](std::size_t axis) {
+            const ON_3dVector& direction = frame.directions[axis];
+            return (start * direction) * direction;
+        });
+        return std::ranges::fold_left(projections, ON_3dVector::ZeroVector, std::plus{});
+    };
+    ON_3dVector radial = uniform && frame.count < frame.directions.size() ? radial_projection() : start;
+    const double radius = uniform ? radial.LengthAndUnitize() : 0.0;
+    solve_axes(solving, frame, [&](std::size_t index, std::size_t axis) {
+        const ON_3dVector& direction = uniform ? radial : frame.directions[axis];
+        const double travel = uniform ? radius : start * direction;
+        const auto projected = [&] { return std::fabs(travel) > ON_ZERO_TOLERANCE ? std::optional{((solving.pointer - origin) * direction) / travel} : std::nullopt; };
+        const auto ratio = uniform && (!ON_IsValid(radius) || radius <= ON_ZERO_TOLERANCE) ? std::nullopt : transformed ? std::optional{(*transform * direction) * direction} : projected();
+        return ratio.transform([&](double factor) { return value_of(solving, index, position_of(solving, index, solving.initial[index]) * factor); }).value_or(solving.current[index]);
+    });
 }
 
 auto solve_turn(const Solve_context& solving, const Frame& frame, const ON_Xform& target) -> void {
@@ -139,12 +163,13 @@ auto solve_rotation(const Solve_context& solving, const Frame& frame, const std:
             return offset - ((offset * axis) * axis);
         };
         const auto update = [&](const ON_3dVector& from, const ON_3dVector& to, double previous) {
-            const double angle = signed_turn(from, to, axis);
-            solving.next[0] = from.IsTiny() || to.IsTiny() ? solving.current[0] : value_of(solving, 0U, position_of(solving, 0U, previous) + angle);
+            const bool valid = from.IsValid() && to.IsValid() && !from.IsTiny() && !to.IsTiny();
+            solving.next[0] = valid ? value_of(solving, 0U, position_of(solving, 0U, previous) + signed_turn(from, to, axis)) : solving.current[0];
         };
         const auto turned = [&] {
             const ON_3dVector& from = frame.directions[(index + 1U) % frame.directions.size()];
-            update(from, projected(origin + (*transform * from)), solving.initial[0]);
+            const ON_3dVector target = *transform * from;
+            update(from, target - (target * axis) * axis, solving.initial[0]);
         };
         const auto dragged = [&] {
             const auto delta = motion_of(solving.reader, motion, solving.current) * motion_of(solving.reader, motion, solving.initial).Inverse();
@@ -166,15 +191,12 @@ auto solve_rotation(const Solve_context& solving, const Frame& frame, const std:
     frame.count == 1U ? one_axis() : many_axes();
 }
 
-auto transform_frame(const Solve_context& solving, const ON_Plane& before, const ON_Xform& transform, CRhinoGumballFrame& dragged) -> bool {
+auto transform_frame(const Solve_context& solving, const ON_Plane& before, const ON_Xform& translation, CRhinoGumballFrame& dragged) -> bool {
     const rasm_rhino_motion& motion = solving.motion;
-    if (!transform.IsTranslation(ON_ZERO_TOLERANCE)) {
-        return dragged.Transform(transform);
-    }
     const std::array axes{before.xaxis, before.yaxis, before.zaxis};
     switch (motion.kind) {
     case rasm_rhino_motion_kind_translate:
-        return dragged.Transform(transform);
+        return dragged.Transform(translation);
     case rasm_rhino_motion_kind_rotate: {
         const ON_3dVector& axis = axes[static_cast<std::size_t>(std::countr_zero(motion.axes))];
         const auto projected = [&](const ON_3dPoint& point) {
@@ -190,7 +212,7 @@ auto transform_frame(const Solve_context& solving, const ON_Plane& before, const
             const double from = (solving.start - before.origin) * axes[axis];
             const double at = (solving.pointer - before.origin) * axes[axis];
             const auto index = static_cast<int>(axis);
-            return (motion.axes & (1U << axis)) == 0U || std::fabs(from) <= ON_ZERO_TOLERANCE || dragged.SetScaleGripDistance(index, dragged.ScaleGripDistance(index) * at / from);
+            return (motion.axes & (1U << axis)) == 0U || std::fabs(from) <= ON_ZERO_TOLERANCE || dragged.SetScaleGripDistance(index, dragged.ScaleGripDistance(index) * (at / from));
         });
     case rasm_rhino_motion_kind_along:
         return false;
@@ -198,25 +220,7 @@ auto transform_frame(const Solve_context& solving, const ON_Plane& before, const
     unreachable_enumerator();
 }
 
-auto moved_frame(const Solve_context& solving, const Sample& sample, const Carry& carry, const std::optional<ON_Xform>& transform, double step) -> std::optional<ON_Plane> {
-    const rasm_rhino_motion& motion = solving.motion;
-    const GUMBALL_MODE mode = gumball_modes[std::to_underlying(motion.kind)][motion.axes];
-    const ON_Plane before = scene::plane_at([initial = solving.initial](std::size_t index) { return initial[index]; });
-    CRhinoGumballFrame gumball;
-    if (mode == gb_mode_nothing || !gumball.SetFromPlane(before)) {
-        return std::nullopt;
-    }
-    CRhinoGumballFrame after = transform ? gumball : CRhinoGumballFrame{};
-    const auto dragged_to = [&] {
-        ON_Line ray = sample.ray;
-        ON_3dPoint target = solving.pointer;
-        ON_Line direction;
-        const bool rays = !sample.constrained && ray.Transform(carry.pointer) && gumball.GetDragToPoint(mode, solving.pointer, ray, target);
-        return gumball.DragTo(mode, CRhinoGumballDragSettings{}, solving.start, rays ? target : solving.pointer, after, direction);
-    };
-    if (!(transform ? transform_frame(solving, before, *transform, after) : dragged_to())) {
-        return std::nullopt;
-    }
+auto frame_plane(const rasm_rhino_motion& motion, const CRhinoGumballFrame& gumball, CRhinoGumballFrame& after, const ON_Plane& before, double step) -> std::optional<ON_Plane> {
     const auto rounded = [step](double value) { return stepped(value, step); };
     const std::array axes{before.xaxis, before.yaxis, before.zaxis};
     ON_Plane plane = before;
@@ -250,6 +254,26 @@ auto moved_frame(const Solve_context& solving, const Sample& sample, const Carry
     unreachable_enumerator();
 }
 
+auto moved_frame(const Solve_context& solving, const Sample& sample, const Carry& carry, const std::optional<ON_Xform>& transform, double step) -> std::optional<ON_Plane> {
+    const rasm_rhino_motion& motion = solving.motion;
+    const GUMBALL_MODE mode = gumball_modes[std::to_underlying(motion.kind)][motion.axes];
+    const ON_Plane before = scene::plane_at([initial = solving.initial](std::size_t index) { return initial[index]; });
+    CRhinoGumballFrame gumball;
+    const auto moved = [&] -> std::optional<ON_Plane> {
+        CRhinoGumballFrame after = transform ? gumball : CRhinoGumballFrame{};
+        const auto dragged = [&] {
+            ON_Line ray = sample.ray;
+            ON_3dPoint target = solving.pointer;
+            ON_Line direction;
+            const bool projected = !sample.constrained && ray.Transform(carry.pointer) && gumball.GetDragToPoint(mode, solving.pointer, ray, target);
+            return gumball.DragTo(mode, CRhinoGumballDragSettings{}, solving.start, projected ? target : solving.pointer, after, direction);
+        };
+        const bool placed = !transform ? dragged() : transform->IsTranslation(ON_ZERO_TOLERANCE) ? transform_frame(solving, before, *transform, after) : after.Transform(*transform);
+        return placed ? frame_plane(motion, gumball, after, before, step) : std::nullopt;
+    };
+    return mode != gb_mode_nothing && gumball.SetFromPlane(before) ? moved() : std::nullopt;
+}
+
 auto solve_motion(const Solve_context& solving, const Frame& frame, const Sample& sample, const Carry& carry, const Rail_path& rail, const std::optional<ON_Xform>& transform) -> void {
     const rasm_rhino_motion& motion = solving.motion;
     switch (motion.kind) {
@@ -264,32 +288,43 @@ auto solve_motion(const Solve_context& solving, const Frame& frame, const Sample
     case rasm_rhino_motion_kind_rotate:
         solve_rotation(solving, frame, sample.trackball, carry, transform);
         return;
-    case rasm_rhino_motion_kind_scale: {
-        const ON_3dPoint& origin = frame.plane.origin;
-        const bool transformed = transform && !transform->IsTranslation(ON_ZERO_TOLERANCE);
-        const auto scaled = [&solving, &transform, transformed](std::size_t index, const ON_Line& line) {
-            double at_pointer = 0.0;
-            double at_start = 0.0;
-            const auto direction = line.Direction();
-            const double divisor = direction.LengthSquared();
-            const auto ratio = transformed && divisor > ON_ZERO_TOLERANCE ? std::optional{((*transform * direction) * direction) / divisor}
-                               : line.ClosestPointTo(solving.pointer, &at_pointer) && line.ClosestPointTo(solving.start, &at_start) && std::fabs(at_start) > ON_ZERO_TOLERANCE
-                                   ? std::optional{at_pointer / at_start}
-                                   : std::nullopt;
-            return ratio.transform([&](double factor) { return value_of(solving, index, position_of(solving, index, solving.initial[index]) * factor); }).value_or(solving.current[index]);
-        };
-        if (solving.current.size() == 1U && frame.count > 1U) {
-            solving.next[0] = solving.start.DistanceTo(origin) > ON_ZERO_TOLERANCE ? scaled(0U, ON_Line{origin, solving.start}) : solving.current[0];
-        } else {
-            solve_axes(solving, frame, [&](std::size_t index, std::size_t axis) { return scaled(index, ON_Line{origin, origin + frame.directions[axis]}); });
-        }
+    case rasm_rhino_motion_kind_scale:
+        solve_scale(solving, frame, transform);
         return;
-    }
     case rasm_rhino_motion_kind_along:
         solving.next[0] = along_of(solving, rail).value_or(solving.current[0]);
         return;
     }
     unreachable_enumerator();
+}
+
+auto adaptive_increment(const scene::Reader& reader, std::uint32_t component) -> std::optional<double> {
+    const scene::Rows& rows = reader.rows();
+    const double value = reader.list().values[component].current;
+    const ON_Xform& gauge = gauge_of(reader);
+    const auto visible_ticks = [&](const Located_ruler& location) {
+        const rasm_rhino_ruler& ruler = location.row;
+        const scene::Reader owner = reader.at(rows.owners[location.primitive]);
+        const ON_Xform placed = gauge * owner.placement().sized;
+        const auto sampled = [&, owner, placed, rail = ruler.rail](const rasm_rhino_graduation& graduation) -> std::optional<double> {
+            const double tick = graduation.step / std::max(graduation.divisions, 1U);
+            std::array<ON_3dPoint, 2> points{};
+            std::array<ON_3dVector, 2> tangents{};
+            sample(owner, rows.rails[rail], std::array{value, value + tick}, points, tangents);
+            return points[0].IsValid() && points[1].IsValid() && ON_2dPoint{placed * points[0]}.DistanceTo(ON_2dPoint{placed * points[1]}) >= 1.0 ? std::optional{tick} : std::nullopt;
+        };
+        return scene::slice(rows.graduations, ruler.graduations)
+               | std::views::filter([](const rasm_rhino_graduation& graduation) { return graduation.marks.count == 0U; })
+               | std::views::transform(sampled)
+               | std::views::join;
+    };
+    auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform(visible_ticks) | std::views::join;
+    const auto shown = ticks.begin();
+    const auto increment = [&] {
+        const rasm_rhino_component& row = rows.components[component];
+        return magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_logarithmic) ? 1.0 + (*shown / row.range.t0) : *shown;
+    };
+    return shown == ticks.end() ? std::nullopt : std::optional{increment()};
 }
 
 }
@@ -311,37 +346,8 @@ auto outer_of(const scene::Reader& reader, std::span<const double> values) -> ON
 // --- [INCREMENTS]
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double {
-    const scene::Rows& rows = reader.rows();
-    const rasm_rhino_component& row = rows.components[component];
-    if (!magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_adaptive)) {
-        return row.increment;
-    }
-    const double value = reader.list().values[component].current;
-    const ON_Xform gauge = gauge_of(reader);
-    const auto tick_at = [&](std::uint32_t primitive) -> std::optional<double> {
-        const auto ruler = ruler_at(rows, primitive);
-        if (!ruler) {
-            return std::nullopt;
-        }
-        const scene::Reader owner = reader.at(rows.owners[primitive]);
-        const ON_Xform placed = gauge * owner.placement().sized;
-        const auto sampled = [&](const rasm_rhino_graduation& graduation) -> std::optional<double> {
-            if (graduation.marks.count != 0U) {
-                return std::nullopt;
-            }
-            const double tick = graduation.step / std::max(graduation.divisions, 1U);
-            std::array<ON_3dPoint, 2> points{};
-            std::array<ON_3dVector, 2> tangents{};
-            sample(owner, rows.rails[ruler->rail], std::array{value, value + tick}, points, tangents);
-            return points[0].IsValid() && points[1].IsValid() && ON_2dPoint{placed * points[0]}.DistanceTo(ON_2dPoint{placed * points[1]}) >= 1.0 ? std::optional{tick} : std::nullopt;
-        };
-        auto ticks = scene::slice(rows.graduations, ruler->graduations) | std::views::transform(sampled) | std::views::join;
-        const auto shown = ticks.begin();
-        return shown == ticks.end() ? std::nullopt : std::optional{*shown};
-    };
-    auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform(tick_at) | std::views::join;
-    const auto shown = ticks.begin();
-    return shown == ticks.end() ? row.increment : magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_logarithmic) ? (row.range.t0 + *shown) / row.range.t0 : *shown;
+    const rasm_rhino_component& row = reader.rows().components[component];
+    return magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_adaptive) ? adaptive_increment(reader, component).value_or(row.increment) : row.increment;
 }
 
 // --- [INVERSES]

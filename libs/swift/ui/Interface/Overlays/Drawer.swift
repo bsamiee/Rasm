@@ -148,7 +148,7 @@ public struct DrawerScrollHandoff: Equatable, Sendable {
 
     public init(isAtScrollBoundary: Bool = true) { self.isAtScrollBoundary = isAtScrollBoundary }
 
-    public mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) {
+    fileprivate init(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection) {
         let tolerance = Self.boundaryTolerance
         isAtScrollBoundary =
             switch (edge, layoutDirection) {
@@ -162,6 +162,10 @@ public struct DrawerScrollHandoff: Equatable, Sendable {
                     || geometry.visibleRect.maxX >= geometry.contentSize.width + geometry.contentInsets.trailing - tolerance
             @unknown default: geometry.contentOffset.y + geometry.contentInsets.top <= tolerance
             }
+    }
+
+    public mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) {
+        self = Self(geometry, edge: edge, layoutDirection: layoutDirection)
     }
 
     public func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
@@ -214,7 +218,7 @@ public struct Drawer<Content: View>: View {
         }
     }
 
-    private struct AxisProjection {
+    private struct AxisProjection: Equatable {
         let isVertical: Bool
         let gripEdge: CGRectEdge
         let sign: CGFloat
@@ -246,7 +250,6 @@ public struct Drawer<Content: View>: View {
         var isInteractive: Bool { canResize || canDismiss }
     }
 
-    @Environment(OverlayController.self) private var controller: OverlayController?
     @Environment(\.overlayContext) private var overlayContext
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var direction
@@ -288,13 +291,12 @@ public struct Drawer<Content: View>: View {
         let stops = DrawerStops(detents, selection: selection, limit: viewport, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth)
         let acceptsInput =
             switch overlayContext?.phase {
-            case nil, .presenting, .presented: isEnabled && (controller?.isWindowActive ?? true)
+            case nil, .presenting, .presented: isEnabled
             case .queued, .awaitingCloseVeto, .dismissing, .finished: false
             }
         let controls = Controls(axis: axis, stops: stops, canResize: acceptsInput && stops.canResize, canDismiss: acceptsInput && allowsDismissal && stops.limit > 0)
         let isDeparting = overlayContext?.phase.is(\.dismissing) == true
         let extent = interaction.extent(in: stops, canDismiss: controls.canDismiss, hasBegunDeparture: isDeparting)
-        let dimming = stops.dimmingProgress(for: extent)
         let vertical = axis.isVertical
 
         DrawerLayout(vertical: vertical, gripEdge: axis.gripEdge, crossExtent: crossExtent, stops: stops, extent: extent) {
@@ -304,18 +306,16 @@ public struct Drawer<Content: View>: View {
                 viewport = length
             }
             bodyContainer(controls).accessibilityHidden(extent <= stops.gripDepth)
-
-            switch stops.canResize || allowsDismissal {
-            case true: gripperView(controls).accessibilityHidden(extent == 0 || !controls.isInteractive)
-            case false: EmptyView()
-            }
-        }.surface(.panel).onChange(of: dimming, initial: true) { _, progress in
+            gripperView(controls).accessibilityHidden(extent == 0 || !controls.isInteractive)
+        }.surface(.panel).onGeometryChange(for: Double.self) { proxy in
+            stops.dimmingProgress(for: vertical ? proxy.size.height : proxy.size.width)
+        } action: { progress in
             overlayContext?.backdropProgress = progress
             onDimmingChange?(progress)
-        }.onChange(of: acceptsInput) { _, enabled in
-            switch (enabled, interaction) {
-            case (false, .pointer), (false, .wheel): interaction = .idle
-            default: break
+        }.onChange(of: controls.isInteractive ? axis : nil) {
+            switch interaction {
+            case .pointer, .wheel: interaction = .idle
+            case .idle, .dismissing: break
             }
         }.onChange(of: overlayContext?.phase) { previous, current in
             switch (previous, current, interaction) {
@@ -324,28 +324,26 @@ public struct Drawer<Content: View>: View {
             }
         }.onDisappear {
             interaction = .idle
-            overlayContext?.backdropProgress = 1
-        }.trackingMotionVelocity(interaction.isTracking).transaction(value: extent) { transaction in
-            switch transaction.disablesAnimations {
-            case true: break
-            case false:
-                let animation: Animation? =
-                    switch (interaction, isDeparting) {
-                    case (.pointer, _), (.wheel, _): nil
-                    case (.dismissing(_, let velocity), true): springAnimation(initialVelocity: velocity)
-                    default: transaction.animation ?? springAnimation()
-                    }
-                transaction.animation = motionPolicy.resolve(animation, reducedAnimation: theme.motion.reducedCrossfadeAnimation)
+            switch overlayContext?.phase {
+            case .presenting, .presented, .awaitingCloseVeto: overlayContext?.backdropProgress = 1
+            case .queued, .dismissing, .finished, nil: break
             }
+        }.trackingMotionVelocity(interaction.isTracking).transaction(value: extent) { transaction in
+            let inherited = transaction.animation
+            let animation: Animation? =
+                switch interaction {
+                case .pointer, .wheel: nil
+                case .dismissing(_, let velocity) where isDeparting: springAnimation(initialVelocity: velocity)
+                case .idle, .dismissing: inherited ?? springAnimation()
+                }
+            transaction.animation = transaction.disablesAnimations ? inherited : motionPolicy.resolve(animation, reducedAnimation: theme.motion.reducedCrossfadeAnimation)
         }
     }
 
     private func bodyContainer(_ controls: Controls) -> some View {
         VStack(spacing: 0) { content }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().contentShape(.interaction, .rect).onScrollGeometryChange(
-            for: ScrollGeometry.self, of: \.self
-        ) { _, geometry in scrollHandoff.updateScrollGeometry(geometry, edge: edge, layoutDirection: direction) }.onWheelScroll { event, _ in
-            wheel(WheelSample(event, axis: controls.axis.wheelAxis), source: .scrollContent, controls: controls)
-        }.pointerDrag(
+            for: DrawerScrollHandoff.self, of: { DrawerScrollHandoff($0, edge: edge, layoutDirection: direction) }
+        ) { _, boundary in scrollHandoff = boundary }.onRoutedWheel { wheel($0, source: .scrollContent, controls: controls) }.pointerDrag(
             Drag.Configuration(minimumDistance: 6, axisLock: controls.axis.dragAxis, isCancellableByScrollGesture: false), isEnabled: allowsScrollHandoff && controls.isInteractive,
             shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }
         ) { drag($0, source: .scrollContent, controls: controls) }
@@ -354,14 +352,15 @@ public struct Drawer<Content: View>: View {
     private func gripperView(_ controls: Controls) -> some View {
         let vertical = controls.axis.isVertical
         return Color.clear.overlay { Capsule().fill(theme.colors.secondary).frame(maxWidth: vertical ? 28 : 4, maxHeight: vertical ? 4 : 28).allowsHitTesting(false) }.contentShape(.interaction, .rect)
-            .pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).onWheelScroll { event, _ in
-                wheel(WheelSample(event, axis: controls.axis.wheelAxis), source: .grip, controls: controls)
-            }.pointerDrag(Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive) { transition in drag(transition, source: .grip, controls: controls) }
-            .layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
-                let dismiss = Button {
-                    overlayContext?.dismiss(reason: .gesture)
-                } label: {
-                    Text("Dismiss", bundle: .module)
+            .pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
+                Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
+            ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
+                let dismiss = (controls.canDismiss ? overlayContext : nil).map { context in
+                    Button {
+                        context.dismiss(reason: .gesture)
+                    } label: {
+                        Text("Dismiss", bundle: .module)
+                    }
                 }
                 let stops = controls.stops
                 switch (controls.canResize, controls.canDismiss) {
@@ -375,38 +374,41 @@ public struct Drawer<Content: View>: View {
                             @unknown default: { _ in false }
                             }
                         stops.nearest(to: stops.selected.extent, where: constraint).map { selection = $0 }
-                    }.accessibilityActions {
-                        switch controls.canDismiss {
-                        case true: dismiss
-                        case false: EmptyView()
-                        }
-                    }
+                    }.accessibilityActions { dismiss }
                 case (false, true): dismiss
                 case (false, false): EmptyView()
                 }
             }
     }
 
-    private func wheel(_ sample: WheelSample?, source: InputSource, controls: Controls) -> Bool {
-        let allowed = controls.isInteractive && (source == .grip || allowsScrollHandoff)
-        let sequence: WheelSequence<CGFloat>? =
-            switch (interaction, sample) {
-            case (.wheel(let owner, let active), _) where owner == source: active
-            case (.idle, let input?) where source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: input.delta * controls.axis.sign): .idle
-            default: nil
+    private func wheel(_ delivery: WheelDelivery, source: InputSource, controls: Controls) -> Bool {
+        switch delivery {
+        case .packet(let packet, _, _, let onset) where controls.isInteractive && (source == .grip || allowsScrollHandoff):
+            let sample = WheelSample(packet, axis: controls.axis.wheelAxis, startsSequence: onset != nil)
+            let sequence: WheelSequence<CGFloat>? =
+                switch interaction {
+                case .wheel(let owner, let active) where owner == source: active
+                case .idle where source == .grip || scrollHandoff.canBeginDrawerDrag(outwardDelta: sample.delta * controls.axis.sign): .idle
+                default: nil
+                }
+            let next = sequence.flatMap { scrollHandoff.evaluateWheel(sample: sample, sequence: $0, outwardOffset: $0.pendingPosition ?? 0, sign: controls.axis.sign) }
+            switch next {
+            case let transition?:
+                switch transition.step {
+                case .update: interaction = .wheel(source: source, sequence: transition.sequence)
+                case .finish(let offset): finishGesture(offset: offset, velocity: 0, controls: controls)
+                case .cancel: interaction = .idle
+                }
+                return transition.consumed
+            case nil: return false
             }
-        let next =
-            allowed
-            ? sequence.flatMap { sequence in sample.flatMap { scrollHandoff.evaluateWheel(sample: $0, sequence: sequence, outwardOffset: sequence.pendingPosition ?? 0, sign: controls.axis.sign) } }
-            : nil
-        return next.map { transition in
-            switch transition.step {
-            case .update: interaction = .wheel(source: source, sequence: transition.sequence)
-            case .finish(let offset): finishGesture(offset: offset, velocity: 0, controls: controls)
-            case .cancel: interaction = .idle
+        case .interrupted, .packet:
+            switch interaction {
+            case .wheel(let owner, _) where owner == source: interaction = .idle
+            default: break
             }
-            return transition.consumed
-        } ?? false
+            return false
+        }
     }
 
     private func drag(_ transition: Drag.Transition, source: InputSource, controls: Controls) {
@@ -467,7 +469,7 @@ private struct DrawerLayout: Layout {
         let grip = subviews.dropFirst(2).first
         let available = availableSize(proposal, content: content)
         let limit = vertical ? available.height : available.width
-        let depth = grip == nil ? 0 : min(stops.resolved(in: limit).gripDepth, vertical ? bounds.height : bounds.width)
+        let depth = min(stops.resolved(in: limit).gripDepth, vertical ? bounds.height : bounds.width)
         let (gripFrame, contentFrame) = bounds.divided(atDistance: depth, from: gripEdge)
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(available))
         content?.place(at: contentFrame.origin, anchor: .topLeading, proposal: ProposedViewSize(contentFrame.size))

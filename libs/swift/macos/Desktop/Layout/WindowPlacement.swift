@@ -157,13 +157,81 @@ public struct CustomPlacement: Hashable, Codable, Sendable {
     // --- [RESIZE]
 
     public static func resize(edge: DisplayDirection, delta: Double, pinThreshold: Double) -> Self { .resize(edges: [edge], delta: edge.displacement(delta), pinThreshold: pinThreshold) }
+
+    // --- [CODING]
+
+    private enum CodingKeys: String, CodingKey {
+        case tag = "_tag"
+        case rect, size, at, alignment, placement, axis, axes, delta, pinThreshold, edges, factor, minimum, from, to, avoiding
+        case width, height, anchor, mode, minWidth, minHeight
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let tag = try fields.decode(String.self, forKey: .tag)
+        switch tag {
+        case "region", "snapRegion": self = try .region(rect: fields.decode(CGRect.self, forKey: .rect))
+        case "aligned": self = try .aligned(size: fields.decode(CGSize.self, forKey: .size), at: fields.decode(CGPoint.self, forKey: .at), alignment: fields.decode(CGPoint.self, forKey: .alignment))
+        case "custom": self = try .custom(placement: fields.decode(CustomPlacement.self, forKey: .placement))
+        case "sized":
+            self = try .custom(
+                placement: CustomPlacement(
+                    positionMode: .anchor(anchor: fields.decode(CustomAnchor.self, forKey: .anchor)),
+                    sizeMode: .fixed(size: CGSize(width: fields.decode(Double.self, forKey: .width), height: fields.decode(Double.self, forKey: .height)))))
+        case "center":
+            let anchor: CustomAnchor =
+                switch try fields.decode(String.self, forKey: .mode) {
+                case "geometric": .center
+                case "macOS": .macOSCenter
+                default: throw DecodingError.dataCorruptedError(forKey: .mode, in: fields, debugDescription: "Unknown centering mode")
+                }
+            self = .custom(placement: CustomPlacement(positionMode: .anchor(anchor: anchor)))
+        case "reasonableSize": self = .reasonableSize
+        case "maximizeAxis": self = try .maximizeAxis(axis: fields.decode(LayoutAxis.self, forKey: .axis))
+        case "move": self = try .move(delta: fields.decode(CGVector.self, forKey: .delta))
+        case "resize":
+            self = try .resize(
+                edges: fields.decode(Set<DisplayDirection>.self, forKey: .edges), delta: fields.decode(CGVector.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
+        case "adjustSize":
+            self = try .adjustSize(
+                axis: fields.decode(LayoutAxis.self, forKey: .axis), delta: fields.decode(Double.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
+        case "scale":
+            self = try .scale(
+                axes: fields.decode(Set<LayoutAxis>.self, forKey: .axes), factor: fields.decode(Double.self, forKey: .factor), minimum: fields.decodeIfPresent(CGSize.self, forKey: .minimum))
+        case "scaleUniform":
+            self = try .scale(
+                axes: [.horizontal, .vertical], factor: fields.decode(Double.self, forKey: .factor),
+                minimum: CGSize(width: fields.decode(Double.self, forKey: .minWidth), height: fields.decode(Double.self, forKey: .minHeight)))
+        case "doubleAxis", "halveAxis": self = try .scale(axes: [fields.decode(LayoutAxis.self, forKey: .axis)], factor: tag == "doubleAxis" ? 2 : 0.5, minimum: nil)
+        case "proportional": self = try .proportional(from: fields.decode(CGRect.self, forKey: .from), to: fields.decode(CGRect.self, forKey: .to))
+        case "fill": self = try .fill(avoiding: fields.decode([CGRect].self, forKey: .avoiding))
+        default: throw DecodingError.dataCorruptedError(forKey: .tag, in: fields, debugDescription: "Unknown window action \(tag)")
+        }
+    }
 }
 
 public struct WindowPlacement: Hashable, Codable, Sendable {
     // --- [PROPERTIES]
 
+    private struct Anchor: Hashable, Codable, Sendable {
+        let point: CGPoint
+        let alignment: CGPoint
+    }
+
     public let frame: CGRect
     public let bounds: CGRect
+    private let anchor: Anchor?
+
+    package init(frame: CGRect, bounds: CGRect, alignment: CGPoint = .zero, at point: CGPoint? = nil) {
+        let reference = point ?? CGPoint(x: frame.minX + frame.width * alignment.x, y: frame.minY + frame.height * alignment.y)
+        (self.frame, self.bounds, anchor) = (frame, bounds, alignment == .zero && point == nil ? nil : Anchor(point: reference, alignment: alignment))
+    }
+
+    package init(frame: CGRect, bounds: CGRect, preservingEdgesOf original: CGRect) {
+        self.init(
+            frame: frame, bounds: bounds,
+            alignment: CGPoint(x: frame.maxX == original.maxX && frame.minX != original.minX ? 1 : 0, y: frame.maxY == original.maxY && frame.minY != original.minY ? 1 : 0))
+    }
 
     // --- [CONSTANTS]
 
@@ -187,10 +255,34 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
         return CGRect(x: x.start, y: y.start, width: x.length, height: y.length)
     }
 
-    public func frame(accepting size: CGSize) -> CGRect? { size.isPositiveFinite ? DisplayFrame.clampedRect(CGRect(origin: frame.origin, size: size), to: bounds) : nil }
+    public func frame(accepting size: CGSize) -> CGRect? {
+        let alignment = anchor?.alignment ?? .zero
+        let point = anchor?.point ?? frame.origin
+        let x = point.x - size.width * alignment.x
+        let y = point.y - size.height * alignment.y
+        return switch (size.isPositiveFinite && bounds.isFiniteNonEmpty, size == frame.size) {
+        case (false, _): nil
+        case (true, true): frame
+        case (true, false): CGRect(x: max(bounds.minX, min(x, bounds.maxX - size.width)), y: max(bounds.minY, min(y, bounds.maxY - size.height)), width: size.width, height: size.height)
+        }
+    }
 
     public static func resolve(
         _ action: WindowAction, in bounds: CGRect, currentFrame: CGRect? = nil, initialFrame: CGRect? = nil, lastAppliedFrame: CGRect? = nil, padding: PaddingPolicy = .standard,
+        minimumSize: CGSize = CGSize(width: 100, height: 100), reasonableSize: (ratio: Double, maximum: CGSize) = (0.6, CGSize(width: 1025, height: 900))
+    ) -> Self? {
+        let place: WindowAction =
+            switch action {
+            case .proportional(let source, let target): .proportional(from: padding.outer.insetting(source), to: padding.outer.insetting(target))
+            default: action
+            }
+        return resolve(
+            place, inWorkArea: padding.outer.insetting(bounds), currentFrame: currentFrame, initialFrame: initialFrame, lastAppliedFrame: lastAppliedFrame, padding: padding, minimumSize: minimumSize,
+            reasonableSize: reasonableSize)
+    }
+
+    package static func resolve(
+        _ action: WindowAction, inWorkArea bounds: CGRect, currentFrame: CGRect? = nil, initialFrame: CGRect? = nil, lastAppliedFrame: CGRect? = nil, padding: PaddingPolicy = .standard,
         minimumSize: CGSize = CGSize(width: 100, height: 100), reasonableSize: (ratio: Double, maximum: CGSize) = (0.6, CGSize(width: 1025, height: 900))
     ) -> Self? {
         let target: CGRect =
@@ -198,7 +290,7 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
             case .proportional(_, let to): to
             case .region, .aligned, .custom, .reasonableSize, .maximizeAxis, .move, .resize, .adjustSize, .scale, .fill: bounds
             }
-        let latest = (lastAppliedFrame ?? currentFrame).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil }
+        let latest = [lastAppliedFrame, currentFrame].compacted().first(where: \.isFiniteNonEmpty)
         let gap = max(0, padding.windowGap)
         let centerGap = padding.skipInnerGapForCentering ? 0 : gap
         let frame: CGRect? =
@@ -222,10 +314,35 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
             case .adjustSize(let axis, let delta, let pin): latest.map { current in adjusted(current, along: axis, by: delta, pin: pin, minimum: minimumSize, in: target) }
             case .scale(let axes, let factor, let minimum): latest.map { current in rescaled(current, along: axes, minimum: minimum ?? minimumSize, in: target) { length in length * factor } }
             case .proportional(let source, _):
-                currentFrame.map { current in DisplayFrame.clampedRect(DisplayFrame.denormalizedRect(DisplayFrame.normalizedRect(current, within: source), within: target), to: target) }
+                currentFrame.flatMap { current in
+                    source.isFiniteNonEmpty ? DisplayFrame.clampedRect(DisplayFrame.denormalizedRect(DisplayFrame.normalizedRect(current, within: source), within: target), to: target) : nil
+                }
             case .fill(let obstacles): largestEmptyRect(in: target, avoiding: obstacles, gap: gap, minimum: minimumSize)
             }
-        return frame.flatMap { frame in frame.isFiniteNonEmpty && target.isFiniteNonEmpty ? Self(frame: frame, bounds: target) : nil }
+        let alignment: CGPoint =
+            switch action {
+            case .aligned(_, _, let alignment): alignment
+            case .custom(let placement):
+                switch placement.positionMode {
+                case .anchor(let anchor): anchor.traits.unit
+                case .coordinates: .zero
+                }
+            case .reasonableSize: CustomAnchor.center.traits.unit
+            case .maximizeAxis(let axis): CGPoint(x: axis == .horizontal ? 0.5 : 0, y: axis == .vertical ? 0.5 : 0)
+            case .resize(let edges, _, _): CGPoint(x: edges.contains(.left) && !edges.contains(.right) ? 1 : 0, y: edges.contains(.up) && !edges.contains(.down) ? 1 : 0)
+            case .adjustSize(let axis, _, let pin):
+                CGPoint(
+                    x: axis == .horizontal ? pinnedAlignment(along: axis, current: latest, in: target, threshold: pin) : 0,
+                    y: axis == .vertical ? pinnedAlignment(along: axis, current: latest, in: target, threshold: pin) : 0)
+            case .scale(let axes, _, _): CGPoint(x: axes.contains(.horizontal) ? 0.5 : 0, y: axes.contains(.vertical) ? 0.5 : 0)
+            case .region, .move, .proportional, .fill: .zero
+            }
+        let point: CGPoint? =
+            switch action {
+            case .aligned(_, let point, _): point
+            default: nil
+            }
+        return frame.flatMap { frame in frame.isFiniteNonEmpty && target.isFiniteNonEmpty ? Self(frame: frame, bounds: target, alignment: alignment, at: point) : nil }
     }
 
     fileprivate static func aligned(_ size: CGSize, at point: CGPoint, alignment: CGPoint, in bounds: CGRect, gap: Double = 0) -> CGRect {
@@ -267,10 +384,20 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
 
     private static func adjusted(_ rect: CGRect, along axis: LayoutAxis, by delta: Double, pin: Double, minimum: CGSize, in bounds: CGRect) -> CGRect {
         let (near, far) = axis.lanes.edges
-        return switch Set([near, far].filter { edge in abs(rect[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= pin }) {
-        case [near]: resized(rect, edges: [far], delta: far.displacement(delta), pin: pin, minimum: minimum, in: bounds)
-        case [far]: resized(rect, edges: [near], delta: near.displacement(delta), pin: pin, minimum: minimum, in: bounds)
+        return switch pinnedAlignment(along: axis, current: rect, in: bounds, threshold: pin) {
+        case 0: resized(rect, edges: [far], delta: far.displacement(delta), pin: pin, minimum: minimum, in: bounds)
+        case 1: resized(rect, edges: [near], delta: near.displacement(delta), pin: pin, minimum: minimum, in: bounds)
         default: rescaled(rect, along: [axis], minimum: minimum, in: bounds) { length in length + delta }
+        }
+    }
+
+    private static func pinnedAlignment(along axis: LayoutAxis, current: CGRect?, in bounds: CGRect, threshold: Double) -> CGFloat {
+        let (near, far) = axis.lanes.edges
+        let pinned = { (edge: DisplayDirection) in current.map { abs($0[keyPath: edge.coordinate] - bounds[keyPath: edge.coordinate]) <= threshold } ?? false }
+        return switch (pinned(near), pinned(far)) {
+        case (true, false): 0
+        case (false, true): 1
+        case (true, true), (false, false): 0.5
         }
     }
 

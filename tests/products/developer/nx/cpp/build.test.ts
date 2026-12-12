@@ -21,21 +21,23 @@ const nestedRelease = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ d
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 describe('build', () => {
-    it('selects and rehashes build when module it includes from outside its CMake tree changes, and skips when sibling project changes its list file', async ({ workspace }) => {
+    it('selects and rehashes build for configure modules and compiler includes outside its CMake tree, and skips sibling projects', async ({ workspace }) => {
         const project = 'fixture_tool';
         const target = 'build';
         const module = 'common/settings.cmake';
+        const header = 'common/include/settings.h';
         const sibling = 'nested/proj/sibling/CMakeLists.txt';
         const graph = await configuredGraph(
             workspace.write({
                 ...nested,
                 'nested/proj/CMakePresets.json': presets({ default: {} }),
                 'nested/proj/CMakeLists.txt': `${tree['CMakeLists.txt']}add_subdirectory(sibling)\n`,
-                'nested/proj/libs/tool/CMakeLists.txt': 'include("../../../../common/settings.cmake")\nproject(fixture_tool LANGUAGES CXX)\nadd_executable(fixture_tool main.cpp)\n',
-                'nested/proj/libs/tool/main.cpp': 'int main() { return 0; }\n',
+                'nested/proj/libs/tool/CMakeLists.txt': 'include("../../../../common/settings.cmake")\nproject(fixture_tool LANGUAGES CXX)\nadd_executable(fixture_tool main.cpp)\ntarget_include_directories(fixture_tool PRIVATE "../../../../common/include")\n',
+                'nested/proj/libs/tool/main.cpp': '#include "settings.h"\n\nint main() { return FIXTURE_RESULT; }\n',
                 [sibling]: 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC sibling.cpp)\n',
                 'nested/proj/sibling/sibling.cpp': 'int sibling() { return 0; }\n',
                 [module]: 'set(CMAKE_CXX_STANDARD 20)\n',
+                [header]: '#define FIXTURE_RESULT 0\n',
             }),
         );
         const nxJson = readNxJson(workspace.root);
@@ -48,10 +50,12 @@ describe('build', () => {
             return { value, affectedTaskIds };
         };
         const included = await changed(module, 'set(CMAKE_CXX_STANDARD 23)\n');
+        const compiled = await changed(header, '#define FIXTURE_RESULT 1\n');
         const unrelated = await changed(sibling, 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC sibling.cpp)\ntarget_compile_definitions(fixture_sibling PRIVATE FIXTURE_SIBLING)\n');
 
         expect({ selected: included.affectedTaskIds.has('fixture_tool:build:default'), rehashed: included.value !== before }).toStrictEqual({ selected: true, rehashed: true });
-        expect(unrelated).toStrictEqual({ affectedTaskIds: new Set(['fixture_sibling:build:default']), value: included.value });
+        expect({ selected: compiled.affectedTaskIds.has('fixture_tool:build:default'), rehashed: compiled.value !== included.value }).toStrictEqual({ selected: true, rehashed: true });
+        expect(unrelated).toStrictEqual({ affectedTaskIds: new Set(['fixture_sibling:build:default']), value: compiled.value });
     });
 
     it('unions build inputs only across presets where the member declares buildable targets', async ({ workspace }) => {

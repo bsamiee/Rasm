@@ -1,5 +1,9 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
+#include "rhino/core/runtime.h"
 #include "rhino/interactive/lists.h"
 
 RASM_RHINO_BEGIN

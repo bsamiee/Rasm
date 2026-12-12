@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/primitives.h"
+#include "primitives.h"
 
 // --- [CONSTANTS] -------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ static inline auto oklab_to_rgb(const float3 lab) -> float3 {
 }
 
 static inline auto polar_lab(const float3 lab, const float reference) -> float3 {
-    const float anchor = metal::atan2(lab.z, lab.y);
+    const float anchor = metal::precise::atan2(lab.z, lab.y);
     const float delta = anchor - reference;
     const float circle = 2.0F * M_PI_F;
     return float3(lab.x, metal::fast::length(lab.yz), delta - circle * metal::round(delta / circle));
@@ -35,7 +35,7 @@ static inline auto polar_lab(const float3 lab, const float reference) -> float3 
 static inline auto perceptual_mix(const float4 from, const float4 to, const float amount) -> float4 {
     const float3 start = rgb_to_oklab(from.rgb);
     const float3 end = rgb_to_oklab(to.rgb);
-    const float begin = metal::length_squared(start.yz) > 1e-6F ? metal::atan2(start.z, start.y) : metal::atan2(end.z, end.y);
+    const float begin = metal::length_squared(start.yz) > 1e-6F ? metal::precise::atan2(start.z, start.y) : metal::precise::atan2(end.z, end.y);
     const float3 a = polar_lab(start, begin);
     const float3 b = polar_lab(end, begin);
     const float3 mix = metal::mix(a, b, amount);

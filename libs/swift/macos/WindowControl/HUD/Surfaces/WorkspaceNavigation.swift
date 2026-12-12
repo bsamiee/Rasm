@@ -3,9 +3,11 @@ internal import AppKit
 internal import Interface
 public import CoreGraphics
 public import Color
+internal import Effects
 internal import Foundation
 internal import ShaderLayout
 internal import SwiftUI
+internal import Tagged
 internal import Desktop
 internal import WindowServer
 
@@ -26,7 +28,10 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
     public var rimColor: PerceptualColor?
     public var hdrBoost: Float
 
-    public init(tabHeight: CGFloat? = nil, peekSize: CGFloat = 1, marginRatio: CGFloat = 0.08, hitOutset: CGFloat = 6, indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil, hdrBoost: Float = 0.15) {
+    public init(
+        tabHeight: CGFloat? = nil, peekSize: CGFloat = 1, marginRatio: CGFloat = 0.08, hitOutset: CGFloat = 6, indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil,
+        hdrBoost: Float = 0.15
+    ) {
         self.tabHeight = tabHeight
         self.peekSize = peekSize
         self.marginRatio = marginRatio
@@ -38,8 +43,8 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
 
     var clamped: Self {
         Self(
-            tabHeight: tabHeight.map { max(0, $0) }, peekSize: max(0, peekSize), marginRatio: min(max(marginRatio, 0), 0.5), hitOutset: max(0, hitOutset), indicatorColor: indicatorColor, rimColor: rimColor,
-            hdrBoost: max(0, hdrBoost))
+            tabHeight: tabHeight.map { max(0, $0) }, peekSize: max(0, peekSize), marginRatio: min(max(marginRatio, 0), 0.5), hitOutset: max(0, hitOutset), indicatorColor: indicatorColor,
+            rimColor: rimColor, hdrBoost: max(0, hdrBoost))
     }
 
     func band(along edge: DisplayDirection, of size: CGSize, highlighted: Bool = false) -> CGRect {
@@ -48,6 +53,8 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
         let inset = size[keyPath: edge.axis.opposite.lanes.length] * marginRatio
         return strip.insetBy(dx: inset * CGFloat(abs(edge.step.dy)), dy: inset * CGFloat(abs(edge.step.dx)))
     }
+
+    func hitBand(along edge: DisplayDirection, of size: CGSize) -> CGRect { band(along: edge, of: size).insetBy(dx: -hitOutset, dy: -hitOutset).intersection(CGRect(origin: .zero, size: size)) }
 }
 
 struct WorkspaceNavigation: Equatable, Sendable {
@@ -68,11 +75,12 @@ struct WorkspaceNavigation: Equatable, Sendable {
             workspace = key
             display = shown.display
             let settings = desktop.settings.overlays.navigation
-            peeks = shown.strip.map { strip in
-                let edges = strip.axis.lanes.edges
-                let hidden = settings.peekSize > 0 && settings.marginRatio < 0.5 ? strip.edgePeeks(in: shown.bounds, gap: desktop.policy.padding.windowGap) : []
-                return [hidden.last { $0.edge == edges.near }, hidden.first { $0.edge == edges.far }].compactMap(\.self)
-            } ?? []
+            peeks =
+                shown.strip.map { strip in
+                    let edges = strip.axis.lanes.edges
+                    let hidden = settings.peekSize > 0 && settings.marginRatio < 0.5 ? strip.edgePeeks(in: shown.bounds, gap: desktop.policy.padding.windowGap) : []
+                    return [hidden.last { $0.edge == edges.near }, hidden.first { $0.edge == edges.far }].compactMap(\.self)
+                } ?? []
             let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
             let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
                 let members = ids.compactMap { desktop.windows[$0] }
@@ -103,8 +111,8 @@ struct WorkspaceNavigation: Equatable, Sendable {
     var isVisible: Bool { panel.isPresented }
 
     init(
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live, send: @escaping @MainActor (DesktopEvent) -> Void
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
+        presenter: SurfacePanelPresenter = .live, send: @escaping @MainActor (DesktopEvent) -> Void
     ) {
         self.send = send
         panel = SurfacePanel(profile: .hudOverlay(interactive: true), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { WorkspaceNavigationView?.none }
@@ -113,14 +121,16 @@ struct WorkspaceNavigation: Equatable, Sendable {
     func show(_ navigation: WorkspaceNavigation, configuration: WorkspaceNavigationConfiguration, accent: AdaptiveColor?) {
         let display = navigation.display.bounds
         let height = configuration.tabHeight ?? Self.tabHeight
-        let frames = navigation.tabs.compactMap { group -> (WindowSnapshot.ID, CGRect)? in
-            let region = group.active.frame.intersection(navigation.display.usableBounds)
-            let band = region.divided(atDistance: height, from: .minYEdge).slice
-            return region.isFiniteNonEmpty ? (group.id, band.offsetBy(dx: -display.minX, dy: -display.minY)) : nil
-        }
-        let reach = navigation.peeks.map { configuration.band(along: $0.edge, of: display.size).insetBy(dx: -configuration.hitOutset, dy: -configuration.hitOutset) } + frames.map(\.1)
+        let tabs: [WorkspaceNavigationView.Tab] =
+            height > 0
+            ? navigation.tabs.compactMap { group in
+                let region = group.active.frame.intersection(navigation.display.usableBounds)
+                return region.isFiniteNonEmpty
+                    ? WorkspaceNavigationView.Tab(group: group, band: region.divided(atDistance: height, from: .minYEdge).slice.offsetBy(dx: -display.minX, dy: -display.minY)) : nil
+            } : []
+        let reach = navigation.peeks.map { configuration.hitBand(along: $0.edge, of: display.size) } + tabs.map(\.band)
         panel.setHitRegion { point, _ in reach.contains { band in band.contains(point) } }
-        panel.updateContent(WorkspaceNavigationView(navigation: navigation, frames: Dictionary(uniqueKeysWithValues: frames), configuration: configuration, accent: accent, send: send))
+        panel.updateContent(WorkspaceNavigationView(navigation: navigation, tabs: tabs, configuration: configuration, accent: accent, send: send))
         panel.show(at: .frame(display.applying(.quartzToAppKit)))
     }
 
@@ -148,11 +158,18 @@ extension StripWorkspace {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct WorkspaceNavigationView: View {
+    struct Tab: Identifiable {
+        let group: WorkspaceNavigation.Tabs
+        let band: CGRect
+        var id: WindowSnapshot.ID { group.id }
+    }
+
     @Environment(\.theme) private var theme
-    @State private var hovered: Set<UUID> = []
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var hovered: UUID?
 
     let navigation: WorkspaceNavigation
-    let frames: [WindowSnapshot.ID: CGRect]
+    let tabs: [Tab]
     let configuration: WorkspaceNavigationConfiguration
     let accent: AdaptiveColor?
     let send: @MainActor (DesktopEvent) -> Void
@@ -163,52 +180,59 @@ struct WorkspaceNavigationView: View {
         let size = navigation.display.bounds.size
         ZStack(alignment: .topLeading) {
             if !peeks.isEmpty {
-            HUDMetalCanvas(accent: accent, passes: { _, context, _ in
-                let instances = peeks.map { peek -> WindowProxyInstanceInput in
-                    let lit = highlighted.contains(peek.column)
-                    let band = configuration.band(along: peek.edge, of: size, highlighted: lit)
-                    let edge: EdgeDirection =
-                        switch peek.edge {
-                        case .left: .left
-                        case .right: .right
-                        case .up: .top
-                        case .down: .bottom
+                HUDMetalCanvas(
+                    accent: accent,
+                    passes: { _, context, _ in
+                        let instances = peeks.map { peek -> WindowProxyInstanceInput in
+                            let lit = highlighted == peek.column
+                            let band = configuration.band(along: peek.edge, of: size, highlighted: lit)
+                            let edge: EdgeDirection =
+                                switch peek.edge {
+                                case .left: .left
+                                case .right: .right
+                                case .up: .top
+                                case .down: .bottom
+                                }
+                            let extent = min(band.width, band.height)
+                            return WindowProxyInstanceInput(
+                                bounds: band, targetBounds: band, progress: 0, cornerRadii: .uniform(extent / 2), edgePeekExtent: Float(extent), edge: edge,
+                                flags: lit ? [.hovered, .continuousCorners] : .continuousCorners)
                         }
-                    return WindowProxyInstanceInput(
-                        bounds: band, targetBounds: band, progress: 0, cornerRadii: .uniform(min(band.width, band.height) / 2),
-                        edgePeekExtent: Float(min(band.width, band.height)), edge: edge, flags: lit ? [.hovered, .continuousCorners] : .continuousCorners)
-                }
-                return [
-                    .windowProxies(
-                        WindowProxyPassInput(
-                            rimColor: configuration.rimColor?.linearDisplayP3SIMD4 ?? context.theme.border, shadowColor: .zero,
-                            burnColor: configuration.indicatorColor?.linearDisplayP3SIMD4 ?? context.theme.accent, mode: .edgePeek, instances: instances, shadowFeather: 0, rimWidth: context.theme.hairlineWidth,
-                            hdrBoost: configuration.hdrBoost))
-                ]
-            }).allowsHitTesting(false)
+                        return [
+                            .windowProxies(
+                                WindowProxyPassInput(
+                                    rimColor: configuration.rimColor?.linearDisplayP3SIMD4 ?? context.theme.border, shadowColor: .zero,
+                                    burnColor: configuration.indicatorColor?.linearDisplayP3SIMD4 ?? context.theme.accent, mode: .edgePeek, instances: instances, shadowFeather: 0,
+                                    rimWidth: context.theme.hairlineWidth, hdrBoost: configuration.hdrBoost))
+                        ]
+                    }
+                ).allowsHitTesting(false).accessibilityHidden(true)
             }
             ForEach(peeks, id: \.column) { peek in
-                let lit = hovered.contains(peek.column)
+                let lit = hovered == peek.column
                 let band = configuration.band(along: peek.edge, of: size, highlighted: lit)
+                let hit = configuration.hitBand(along: peek.edge, of: size)
                 let tint = configuration.indicatorColor.map(AdaptiveColor.init(uniform:)) ?? accent ?? theme.colors.accent
                 Button {
                     send(.stripCentered(workspace: navigation.workspace, columnID: peek.column))
                 } label: {
-                    Capsule(style: .continuous).fill(lit ? tint : theme.colors[.highlight]).frame(width: band.width, height: band.height).contentShape(Rectangle().inset(by: -configuration.hitOutset))
-                }.buttonStyle(.plain).onHoverIntent { admitted in
-                    hovered = admitted ? hovered.union([peek.column]) : hovered.subtracting([peek.column])
-                }.position(x: band.midX, y: band.midY).accessibilityLabel("Center off-screen column \(peek.index + 1)")
+                    Rectangle().fill(.clear).frame(width: hit.width, height: hit.height).overlay {
+                        Capsule().fill(lit ? tint : theme.colors[.highlight]).frame(width: band.width, height: band.height).position(x: band.midX - hit.minX, y: band.midY - hit.minY)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).onHoverIntent { admitted in hovered = admitted ? peek.column : hovered == peek.column ? nil : hovered }.position(x: hit.midX, y: hit.midY).accessibilityLabel(
+                    "Center off-screen column \(peek.index + 1)")
             }
-            ForEach(navigation.tabs) { group in
-                if let band = frames[group.id] {
-                    let items = group.members.map { window in OptionItem(id: window.id, title: "\(window.title.isEmpty ? window.appName : window.title)") }
-                    let selection = Binding(get: { group.active.id }) { id in
-                        _ = group.members.first { $0.id == id }.map { member in send(.tabSelected(workspace: navigation.workspace, member: member)) }
-                    }
-                    OptionControl("Windows", items: items, selection: .single(selection), presentation: band.width < band.height * CGFloat(items.count) ? .menu : .segmented)
-                        .frame(width: band.width, height: band.height).position(x: band.midX, y: band.midY)
+            ForEach(tabs) { tab in
+                let group = tab.group
+                let items = group.members.map { window in OptionItem(id: window.id, title: "\(window.title.isEmpty ? window.appName : window.title)") }
+                let selection = Binding(get: { group.active.id }) { id in
+                    if let member = group.members.first(where: { $0.id == id }) { send(.tabSelected(workspace: navigation.workspace, member: member)) }
                 }
+                ViewThatFits(in: .horizontal) {
+                    OptionControl("Windows", items: items, selection: .single(selection), presentation: .segmented).fixedSize(horizontal: true, vertical: false)
+                    OptionControl("Windows", items: items, selection: .single(selection))
+                }.environment(\.layoutDirection, layoutDirection).frame(width: tab.band.width, height: tab.band.height).position(x: tab.band.midX, y: tab.band.midY)
             }
-        }.frame(width: size.width, height: size.height)
+        }.frame(width: size.width, height: size.height).environment(\.layoutDirection, .leftToRight)
     }
 }

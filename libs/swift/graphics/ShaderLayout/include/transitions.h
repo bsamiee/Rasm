@@ -11,22 +11,69 @@
 #include <stdint.h>
 #endif
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum shader_paired_transition_field : uint32_t {
+    shader_paired_transition_field_direction,
+    shader_paired_transition_field_radial,
+    shader_paired_transition_field_clock,
+    shader_paired_transition_field_blinds,
+    shader_paired_transition_field_grid,
+    shader_paired_transition_field_noise,
+    shader_paired_transition_field_samples,
+    shader_paired_transition_field_texture,
+    shader_paired_transition_field_luminance,
+    shader_paired_transition_field_vector_noise,
+} shader_paired_transition_field;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_transition_uniforms {
+typedef struct shader_transition_uniforms {
     simd_float4 color;
     simd_float4 params;
     float progress;
     uint32_t mode;
     uint32_t edge;
     uint32_t rtl;
-} rasm_transition_uniforms;
+} shader_transition_uniforms;
 
-static_assert(sizeof(rasm_transition_uniforms) == 48U, "sizeof(rasm_transition_uniforms) == 48U");
-static_assert(alignof(rasm_transition_uniforms) == 16U, "alignof(rasm_transition_uniforms) == 16U");
-static_assert(__builtin_offsetof(rasm_transition_uniforms, color) == 0U, "__builtin_offsetof(rasm_transition_uniforms, color) == 0U");
-static_assert(__builtin_offsetof(rasm_transition_uniforms, params) == 16U, "__builtin_offsetof(rasm_transition_uniforms, params) == 16U");
-static_assert(__builtin_offsetof(rasm_transition_uniforms, progress) == 32U, "__builtin_offsetof(rasm_transition_uniforms, progress) == 32U");
-static_assert(__builtin_offsetof(rasm_transition_uniforms, mode) == 36U, "__builtin_offsetof(rasm_transition_uniforms, mode) == 36U");
-static_assert(__builtin_offsetof(rasm_transition_uniforms, edge) == 40U, "__builtin_offsetof(rasm_transition_uniforms, edge) == 40U");
-static_assert(__builtin_offsetof(rasm_transition_uniforms, rtl) == 44U, "__builtin_offsetof(rasm_transition_uniforms, rtl) == 44U");
+typedef struct shader_paired_transition_uniforms {
+    simd_float4 parameters;
+    simd_float4 timing;
+    simd_float4 from_rect;
+    simd_float4 to_rect;
+    simd_float4 tint;
+    simd_float4 ground;
+    simd_uint2 field_size;
+    float progress;
+    uint32_t taps;
+    shader_paired_transition_field field;
+    uint32_t seed;
+    uint32_t invert;
+    uint32_t field_packing;
+} shader_paired_transition_uniforms;
+
+typedef struct shader_transition_shard {
+    simd_float2 pivot;
+    simd_float2 point;
+    simd_float2 edge;
+    simd_float2 velocity;
+    float spin;
+    float delay;
+    simd_float2 opening;
+} shader_transition_shard;
+
+static_assert(sizeof(shader_transition_uniforms) == 48U, "shader_transition_uniforms size");
+static_assert(alignof(shader_transition_uniforms) == 16U, "shader_transition_uniforms alignment");
+static_assert(__builtin_offsetof(shader_transition_uniforms, color) == 0U, "shader_transition_uniforms.color offset");
+static_assert(__builtin_offsetof(shader_transition_uniforms, params) == 16U, "shader_transition_uniforms.params offset");
+static_assert(__builtin_offsetof(shader_transition_uniforms, progress) == 32U, "shader_transition_uniforms.progress offset");
+static_assert(__builtin_offsetof(shader_transition_uniforms, mode) == 36U, "shader_transition_uniforms.mode offset");
+static_assert(__builtin_offsetof(shader_transition_uniforms, edge) == 40U, "shader_transition_uniforms.edge offset");
+static_assert(__builtin_offsetof(shader_transition_uniforms, rtl) == 44U, "shader_transition_uniforms.rtl offset");
+static_assert(sizeof(shader_paired_transition_uniforms) == 128U, "shader_paired_transition_uniforms size");
+static_assert(alignof(shader_paired_transition_uniforms) == 16U, "shader_paired_transition_uniforms alignment");
+static_assert(__builtin_offsetof(shader_paired_transition_uniforms, tint) == 64U, "shader_paired_transition_uniforms.tint offset");
+static_assert(__builtin_offsetof(shader_paired_transition_uniforms, progress) == 104U, "shader_paired_transition_uniforms.progress offset");
+static_assert(sizeof(shader_transition_shard) == 48U, "shader_transition_shard size");
+static_assert(alignof(shader_transition_shard) == 8U, "shader_transition_shard alignment");

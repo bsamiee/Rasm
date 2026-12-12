@@ -1,10 +1,8 @@
-# [METAL_4]
-
-Covers Metal 4 objects from creation to commit.
+# [COMMAND_ENCODING]
 
 ## [01]-[CREATION]
 
-`MTLDevice` creates each object:
+Create queues, command storage, and binding tables on the device that executes the work.
 
 | [INDEX] | [OBJECT]               | [METHOD]                                |
 | :-----: | :--------------------- | :-------------------------------------- |
@@ -15,11 +13,12 @@ Covers Metal 4 objects from creation to commit.
 |  [05]   | `MTL4ArgumentTable`    | `newArgumentTableWithDescriptor:error:` |
 |  [06]   | `MTLResidencySet`      | `newResidencySetWithDescriptor:error:`  |
 
-- `MTL4ArgumentTableDescriptor` binding counts default to `0`; `maxBufferBindCount` takes the highest kernel buffer index plus `1`, up to `31`
+- Size each binding range to its highest used index plus one
+- Enable `initializeBindings` for initial nil entries. Clear stale bindings when reusing a table
 
 ## [02]-[RESIDENCY]
 
-Metal 4 makes allocations in committed residency sets resident while executing the command buffers to which they apply. Attach a nonempty set:
+Commit residency set membership before submitting its users. Use queue-level sets for persistent allocations and `useResidencySet:` for submission-local allocations.
 
 ```objcpp
 auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> allocations, NSError** error) -> id<MTLResidencySet> {
@@ -35,29 +34,26 @@ auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> all
 ```
 
 - `[queue addResidencySet:layer.residencySet]` runs once per `CAMetalLayer` and keeps drawable textures resident
-- Sets split by lifetime (persistent, per frame, awaiting release), so frames that allocate nothing commit none
+- Batch membership changes by allocation lifetime. Defer removal until the last user completes because changes can take effect during GPU execution
 - `requestResidency` can prepare a set ahead of submission; balance explicit residency with `endResidency`
 - Queues cap attached residency sets at `32`, and committed sets retain their allocations
 - Memoryless textures exist as render attachments alone and take no residency entry
 - `beginCommandBufferWithAllocator:` clears sets a command buffer took through `useResidencySet:`
-- Tensors made from a resident buffer are their own `MTLAllocation` and take their own entry
 
 ## [03]-[HEAPS_AND_TBDR]
 
-Heaps default to `MTLHazardTrackingModeUntracked`, so Metal 4 passes order aliased heap allocations through stage barriers rather than fences:
-- `makeAliasable` irrevocably permits future heap allocations to alias storage; neither address reuse nor contents of the new resource are guaranteed
-- Aliasable producers must precede the new allocation's first use across an explicit barrier
-- `MTLHeapTypePlacement` heaps require explicit byte offsets sized via `heapBufferSizeAndAlignWithLength:options:`
-- Memoryless buffers fail creation with `Invalid storageMode 3`, and API Validation rejects memoryless textures bound to compute encoders
-- Barriers of Apple GPU render passes refuse `.fragment` and `.tile` in `afterEncoderStages`
+For placement heaps, derive byte ranges with `heapBufferSizeAndAlignWithLength:options:` or `heapTextureSizeAndAlignWithDescriptor:` and use aligned offsets. With automatic heaps, `makeAliasable` allows subsequent allocations to reuse the old resource's storage. Order the old resource's final access before the new resource's first access and use `MTL4VisibilityOptionResourceAlias` for aliased virtual addresses.
+
+On tile-based deferred renderers, use a separate render pass and interpass synchronization when the whole fragment or tile stage must complete.
 
 ## [04]-[PIPELINED_ENCODING]
 
 Frame `ticket` takes the allocator at `ticket % ring.size()` after completion of its previous use. The ring is nonempty and tickets start at 1:
 
 ```objcpp
-auto acquire(std::span<const id<MTL4CommandAllocator>> ring, id<MTLSharedEvent> finished, uint64_t ticket) -> id<MTL4CommandAllocator> {
-    if (![finished waitUntilSignaledValue:std::sub_sat(ticket, uint64_t{ring.size()}) timeoutMS:UINT64_MAX]) return nil;
+auto acquire(std::span<const id<MTL4CommandAllocator>> ring, id<MTLSharedEvent> finished, uint64_t ticket, uint64_t timeout_ms) -> id<MTL4CommandAllocator> {
+    const uint64_t previous = std::sub_sat(ticket, uint64_t{ring.size()});
+    if (finished.signaledValue < previous && ![finished waitUntilSignaledValue:previous timeoutMS:timeout_ms]) return nil;
     const id<MTL4CommandAllocator> allocator = ring[ticket % ring.size()];
     [allocator reset];
     return allocator;
@@ -71,21 +67,21 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 }
 ```
 
-- `[queue signalEvent:finished value:ticket]` follows each commit
+- Serialize submissions in ticket order and call `[queue signalEvent:finished value:ticket]` after each commit
 - One `MTL4CommandBuffer` begins again right after its commit, as its allocator holds the encoded commands
 - `MTL4CommandAllocator` serves one command buffer between `beginCommandBufferWithAllocator:` and `endCommandBuffer`
-- Dispatches, encoders, and command buffers of one queue overlap until a barrier taking `MTL4VisibilityOptionDevice` orders their reads and writes
-- `barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:` orders commands inside one encoder
-- `barrierAfterQueueStages:beforeStages:visibilityOptions:` makes one encoder wait for earlier encoders of its queue
-- `barrierAfterStages:beforeQueueStages:visibilityOptions:` makes later encoders of the queue wait for this one
-- `CAMetalDisplayLink` paces frames, its `metalDisplayLink:needsUpdate:` update holding the drawable and `targetPresentationTimestamp`
+- `CAMetalDisplayLink` supplies a drawable and `targetPresentationTimestamp` to `metalDisplayLink:needsUpdate:` for frame pacing
 - `addFeedbackHandler:` of `MTL4CommitOptions` receives the `error`, `GPUStartTime`, and `GPUEndTime` of a commit
-- Encoders copy argument table bindings at each dispatch, so one `MTL4ArgumentTable` rebinds between dispatches
-- Small constants go into a resident buffer region per ticket, bound through `setAddress:atIndex:`
+- Encoders snapshot argument table bindings at dispatch or draw
+- Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
+
+Choose synchronization by dependency scope. `barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:` orders commands within one pass. `barrierAfterQueueStages:beforeStages:visibilityOptions:` delays consumer stages in the current and later passes until producer stages from earlier passes complete. `barrierAfterStages:beforeQueueStages:visibilityOptions:` delays consumer stages in later passes until producer stages in the current and earlier passes complete.
+
+Use `updateFence:afterEncoderStages:` and `waitForFence:beforeEncoderStages:` to order a known pair of passes. Use `MTL4VisibilityOptionDevice` to flush writes to the device coherence point. `MTL4VisibilityOptionNone` orders execution without a cache flush.
 
 ## [05]-[INDIRECT_COMMANDS]
 
-Indirect command buffers execute via `executeCommandsInBuffer:withRange:` on a Metal 4 compute encoder, with the ICB, referenced buffers, and pipeline states held in a committed residency set:
+Execute indirect commands with `executeCommandsInBuffer:withRange:` on an `MTL4ComputeCommandEncoder`. Make the ICB and its bound buffers and pipeline states resident.
 
 ```objcpp
 auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, MTLSize grid, id<MTLResidencySet> set)
@@ -110,9 +106,10 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
 }
 ```
 
-- Pipelines executed from an ICB require `supportIndirectCommandBuffers = MTL4IndirectCommandBufferSupportStateEnabled`
-- Pipeline states absent from every residency set pass validation and fault the GPU (`Caused GPU Address Fault Error`)
-- `concurrentDispatchThreads:` requires `MTLIndirectCommandTypeConcurrentDispatchThreads`; `ConcurrentDispatch` faults without validation
+- Set `supportIndirectCommandBuffers` to `MTL4IndirectCommandBufferSupportStateEnabled` when compiling an ICB pipeline
+- Thread count uses `MTLIndirectCommandTypeConcurrentDispatchThreads` and `concurrentDispatchThreads:threadsPerThreadgroup:`
+- Group count uses `MTLIndirectCommandTypeConcurrentDispatch` and `concurrentDispatchThreadgroups:threadsPerThreadgroup:`
+- Synchronize the stages of the commands inside an ICB. `executeCommandsInBuffer:withRange:` has no pipeline stage of its own
 
 ## [06]-[METAL_CPP_AND_COUNTERS]
 
@@ -127,7 +124,9 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 }
 ```
 
-- `MTL4CounterHeap` writes timestamps via `writeTimestampWithGranularity:` and resolves via `resolveCounterRange:` or GPU `resolveCounterHeap:`
+- Write compute timestamps with `writeTimestampWithGranularity:intoHeap:atIndex:`
+- Write render timestamps with `writeTimestampWithGranularity:afterStage:intoHeap:atIndex:`
+- Resolve with `resolveCounterRange:` on the CPU or `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` on the GPU
 - Pool counter slots, then wait for GPU use to finish before resolving on the CPU or calling `invalidateCounterRange:`
-- Metal 4 limits performance counter heaps to 32 per process
-- Timestamp sampling can depend on granularity. A one-thread compute pass has resolved missing samples on Apple silicon; confirm with a capture
+- Metal limits performance counter heaps to 32 per process
+- Request precise granularity when measuring intervals within a pass. Relaxed timestamps may be grouped at pass boundaries

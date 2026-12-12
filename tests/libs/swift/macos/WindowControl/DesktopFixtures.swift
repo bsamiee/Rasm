@@ -30,6 +30,6 @@ enum DesktopFixtures {
     static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: WindowSnapshot.ID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
         DesktopState(
             displays: [primaryDisplay, secondaryDisplay], activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
-            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, policy: policy)
+            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, settings: WindowSettings(policy: policy))
     }
 }

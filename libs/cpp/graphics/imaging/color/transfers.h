@@ -1,6 +1,10 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
+#include "../../shading/primitives.h"
+
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -116,26 +120,14 @@ inline auto log_applied(const float3 color, const Log_parameters parameters) -> 
 inline auto exponent_applied(const float3 color, const Exponent_parameters parameters) -> float3 {
     const bool forward = parameters.forward != 0U;
     const float3 power = float3(parameters.power);
-    const float3 offset = float3(parameters.offset);
-    const float3 exponent = forward ? power : 1.0F / power;
     const float3 magnitude = parameters.mirror != 0U || parameters.pass_thru != 0U ? metal::abs(color) : color;
-    const float3 bounded = metal::max(magnitude, 0.0F);
-    const auto toed = [&] {
-        const float3 spread = 1.0F + offset;
-        const float3 knee = offset / (power - 1.0F);
-        const float3 slope = metal::powr(knee * power / spread, power) / knee;
-        const bool3 has_toe = offset > 0.0F;
-        const bool3 upper = has_toe && magnitude >= (forward ? knee : knee * slope);
-        const float3 raised = metal::powr(metal::select(bounded, forward ? (magnitude + offset) / spread : magnitude, upper), exponent);
-        return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
-    };
-    const float3 curved = parameters.mon_curve != 0U ? toed() : metal::powr(bounded, exponent);
+    const float3 curved =
+        parameters.mon_curve != 0U ? power_curve_with_toe(magnitude, power, float3(parameters.offset), forward) : metal::powr(metal::max(magnitude, 0.0F), forward ? power : 1.0F / power);
     return parameters.mirror != 0U ? metal::copysign(curved, color) : parameters.pass_thru != 0U ? metal::select(curved, color, color < 0.0F) : curved;
 }
 
 inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_parameters parameters) -> float3 {
-    return exponent_applied(
-        color,
+    return exponent_applied(color,
         Exponent_parameters{.mon_curve = parameters.offset > 0.0F, .forward = parameters.transfer.inverted, .power = packed_float3(parameters.exponent), .offset = packed_float3(parameters.offset)});
 }
 
@@ -184,10 +176,10 @@ inline auto transfer_log_applied(const float3 color, const Transfer_log_paramete
     return parameters.has_lower == 0U ? upper
            : parameters.transfer.inverted != 0U
                ? metal::select(upper,
-                               power ? metal::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift : log_curve_inverse(parameters.below, color),
-                               color < log_curve_forward(parameters.curve, float3(parameters.joint)))
+                     power ? metal::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift : log_curve_inverse(parameters.below, color),
+                     color < log_curve_forward(parameters.curve, float3(parameters.joint)))
                : metal::select(upper,
-                               power ? parameters.scale * metal::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent) : log_curve_forward(parameters.below, color),
-                               color < parameters.joint);
+                     power ? parameters.scale * metal::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent) : log_curve_forward(parameters.below, color),
+                     color < parameters.joint);
 }
 #endif

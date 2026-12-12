@@ -36,7 +36,7 @@ static inline auto stencil_sum(const metal::texture2d<float, metal::access::read
 
 [[kernel]] void field_reaction_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant rasm_reaction_diffusion_uniforms& uniforms [[buffer(0)]],
+    constant shader_reaction_diffusion_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 center = input.read(gid).xy;
     const float2 laplacian =

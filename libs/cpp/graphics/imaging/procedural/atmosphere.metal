@@ -9,10 +9,10 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void fog_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                          metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                          metal::texture2d<float, metal::access::read> depth [[texture(2)]],
-                          constant Fog_layer& parameters [[buffer(0)]],
-                          const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(2)]],
+    constant Fog_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const Optional<Ray> sight = ray(parameters.lens, window_of(parameters.lens), float2(position) + 0.5F);
     const float distance = depth.read(position).r / view_depth(parameters.lens, sight.value.direction);
     const float path = sight.has_value && distance > parameters.start && distance <= parameters.cutoff ? (distance - parameters.start) * parameters.extinction : 0.0F;
@@ -30,9 +30,9 @@
 }
 
 [[kernel]] void starfield_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                                metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                                constant Starfield_layer& parameters [[buffer(0)]],
-                                const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    constant Starfield_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const uint field = seeded(parameters.seed);
     const uint width = colors.get_width();
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);

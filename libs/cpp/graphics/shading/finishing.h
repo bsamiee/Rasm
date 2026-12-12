@@ -1,9 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/color/transfers.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/noise.h"
+#include "color.h"
+#include "fields.h"
+#include "noise.h"
 
 #ifdef __METAL_VERSION__
 
@@ -74,7 +73,7 @@ template <typename Tap, typename Protection>
 [[gnu::always_inline]] static inline auto edge_antialiased(const Tap tap, const Protection protection, const float2 pixel, const float footprint, const Edge_antialias options) -> float4 {
     const auto signals = [&](const float4 color) {
         const float3 rgb = unpremultiply(color).rgb;
-        const float3 signal = options.linear ? transfer_gamma_applied(rgb, {{0U}, 2.4F, 0.055F}) : rgb;
+        const float3 signal = options.linear ? power_curve_with_toe(rgb, float3(2.4F), float3(0.055F), false) : rgb;
         return float2(rec709_luma(signal) * color.a, color.a);
     };
     const float4 center = tap(pixel);

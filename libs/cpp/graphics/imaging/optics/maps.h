@@ -1,10 +1,10 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "../../shading/hash.h"
+#include "../../shading/noise.h"
+#include "../../shading/primitives.h"
+#include "../../shading/projections.h"
+#include "../../shading/sampling.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

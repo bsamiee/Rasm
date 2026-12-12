@@ -248,7 +248,7 @@ public struct Palette: Equatable, Hashable, Sendable {
                 try SolvedColorScheme.solve(seeds: standard.seeds, variant: standard.variant, contrast: .high, distinction: standard.distinction, gamut: standard.gamut)
             })
         {
-        case .success(let high): Self(standardScheme: standard, highContrastScheme: high, accent: .system, usesNativeColors: true)
+        case .success(let high): Self(standardScheme: standard, highContrastScheme: high)
         case .failure(let error): preconditionFailure("Default high contrast scheme failed verification: \(error)")
         }
     }()

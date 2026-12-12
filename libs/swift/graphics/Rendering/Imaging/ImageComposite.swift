@@ -1,5 +1,6 @@
 public import Encoding
 public import ImagingLayout
+public import ShadingLayout
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -31,12 +32,12 @@ public struct ImageComposite: Sendable {
         }
     }
 
-    public var mode: ImageBlendMode
+    public var mode: ShaderBlendMode
     public var opacity: Float
     public var alpha: AlphaCompositionMode
     public var masks: [Mask]
 
-    public init(mode: ImageBlendMode = .normal, opacity: Float = 1, alpha: AlphaCompositionMode = .sourceOver, masks: [Mask] = []) {
+    public init(mode: ShaderBlendMode = .normal, opacity: Float = 1, alpha: AlphaCompositionMode = .sourceOver, masks: [Mask] = []) {
         self.mode = mode
         self.opacity = opacity
         self.alpha = alpha

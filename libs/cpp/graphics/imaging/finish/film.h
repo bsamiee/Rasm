@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/procedural/particles.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "../../shading/hash.h"
+#include "../../shading/noise.h"
+#include "../procedural/particles.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

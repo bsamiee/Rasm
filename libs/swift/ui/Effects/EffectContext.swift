@@ -70,12 +70,13 @@ public struct EffectContext: Equatable, Sendable {
     private let resolvedColors: [Color: ResolvedColor]
 
     public init(
-        interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms = Theme.default.uniforms(colorScheme: .dark), colorScheme: ColorScheme = .dark,
+        interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, colorScheme: ColorScheme = .dark,
         contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1, reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3,
         frameTiming: FrameTiming? = nil
     ) {
         self.init(
-            interaction: interaction, time: time, theme: theme, colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength, reduceTransparency: reduceTransparency, isRTL: isRTL,
+            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength),
+            colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength, reduceTransparency: reduceTransparency, isRTL: isRTL,
             destination: destination, frameTiming: frameTiming, resolvedColors: [:])
     }
 

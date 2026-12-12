@@ -5,10 +5,10 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void reference_scene(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                                metal::texture2d<float, metal::access::read> highlights [[texture(1)]],
-                                constant Reference_scene& parameters [[buffer(0)]],
-                                constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                                const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> highlights [[texture(1)]],
+    constant Reference_scene& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float2 point = device_point(position, float2(output.get_width(), output.get_height()));
     const uint count = highlights.get_width() / 2U;

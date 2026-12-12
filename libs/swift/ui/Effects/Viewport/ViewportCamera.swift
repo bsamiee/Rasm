@@ -43,10 +43,15 @@ public struct ViewportCamera: Sendable {
 
     public static func jitter(sample: UInt32) -> SIMD2<Float> {
         let index = sample &+ 1
-        let baseTwo = Float(index.bitReversed) / 4_294_967_296
-        let powers = sequence(first: (number: index, weight: Float(1) / 3)) { entry in entry.number > 0 ? (entry.number / 3, entry.weight / 3) : nil }
-        let baseThree = powers.reduce(Float.zero) { sum, entry in sum + Float(entry.number % 3) * entry.weight }
-        return SIMD2(baseTwo - 0.5, baseThree - 0.5)
+        func radicalInverse(_ base: UInt32) -> Float {
+            let scale = 1 / Double(base)
+            let first = (digits: index, weight: scale)
+            let places = sequence(first: first) { place -> (digits: UInt32, weight: Double)? in
+                place.digits < base ? nil : (place.digits / base, place.weight * scale)
+            }
+            return Float(places.reduce(0.0) { sum, place in sum.addingProduct(Double(place.digits % base), place.weight) })
+        }
+        return SIMD2(radicalInverse(2), radicalInverse(3)) - 0.5
     }
 }
 
@@ -72,12 +77,3 @@ public struct ViewportPlane: Sendable {
 }
 
 extension SIMD4 where Scalar == Float { fileprivate var xyz: SIMD3<Float> { SIMD3(x, y, z) } }
-
-extension UInt32 {
-    fileprivate var bitReversed: Self {
-        let pairs = ((self & 0x5555_5555) << 1) | ((self >> 1) & 0x5555_5555)
-        let nibbles = ((pairs & 0x3333_3333) << 2) | ((pairs >> 2) & 0x3333_3333)
-        let bytes = ((nibbles & 0x0F0F_0F0F) << 4) | ((nibbles >> 4) & 0x0F0F_0F0F)
-        return bytes.byteSwapped
-    }
-}

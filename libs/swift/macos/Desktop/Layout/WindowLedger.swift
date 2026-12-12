@@ -8,7 +8,7 @@ public struct LedgerEntry: Hashable, Codable, Sendable {
 
     public fileprivate(set) var initialFrame: CGRect
     public fileprivate(set) var initialDisplayBounds: CGRect
-    public fileprivate(set) var lastAppliedFrame: CGRect
+    public fileprivate(set) var lastAppliedFrame: CGRect?
     public fileprivate(set) var undoStack: [CGRect] = []
     public fileprivate(set) var redoStack: [CGRect] = []
 
@@ -28,7 +28,7 @@ public struct LedgerEntry: Hashable, Codable, Sendable {
     fileprivate mutating func step(from source: WritableKeyPath<Self, [CGRect]>, to destination: WritableKeyPath<Self, [CGRect]>, keeping depth: Int) -> CGRect? {
         self[keyPath: source].popLast().map { frame in
             let departed = exchange(&lastAppliedFrame, with: frame)
-            self[keyPath: destination].push([departed], keeping: depth)
+            self[keyPath: destination].push([departed].compacted(), keeping: depth)
             return frame
         }
     }
@@ -48,8 +48,12 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [HISTORY]
 
     public consuming func recording(_ frame: CGRect, previousFrame: CGRect?, for windowID: WindowID, in display: DisplayFrame) -> Self {
-        entries[windowID, default: LedgerEntry(initialFrame: previousFrame ?? frame, initialDisplayBounds: display.usableBounds, lastAppliedFrame: frame)].record(
-            frame, after: previousFrame, keeping: undoDepth)
+        switch previousFrame == frame {
+        case true: break
+        case false:
+            entries[windowID, default: LedgerEntry(initialFrame: previousFrame ?? frame, initialDisplayBounds: display.usableBounds, lastAppliedFrame: frame)].record(
+                frame, after: previousFrame, keeping: undoDepth)
+        }
         return self
     }
 
@@ -65,11 +69,12 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         return (self, frame)
     }
 
-    package mutating func settle(_ requested: CGRect, for windowID: WindowID, applied: CGRect?, restoring previous: LedgerEntry?) {
-        switch applied {
-        case nil: entries[windowID] = previous
-        case let actual? where entries[windowID]?.lastAppliedFrame == requested: entries[windowID]?.lastAppliedFrame = actual
-        case _?: break
+    package mutating func settle(_ requested: CGRect, for windowID: WindowID, applied: CGRect?, previousFrame: CGRect?, restoring previous: LedgerEntry?) {
+        let pending = entries[windowID]
+        switch (pending != previous && pending?.lastAppliedFrame == requested, applied) {
+        case (true, let actual?) where actual != previousFrame: entries[windowID]?.lastAppliedFrame = actual
+        case (true, _): entries[windowID] = previous
+        case (false, _): break
         }
     }
 
@@ -81,14 +86,32 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [DISPLAY_MAPPING]
 
     public func initialFrame(for windowID: WindowID, mappedTo display: DisplayFrame) -> CGRect? {
-        entries[windowID].map { entry in DisplayFrame.denormalizedRect(DisplayFrame.normalizedRect(entry.initialFrame, within: entry.initialDisplayBounds), within: display.usableBounds) }
+        entries[windowID].flatMap { entry in
+            entry.initialDisplayBounds.isFiniteNonEmpty && display.usableBounds.isFiniteNonEmpty
+                ? DisplayFrame.denormalizedRect(DisplayFrame.normalizedRect(entry.initialFrame, within: entry.initialDisplayBounds), within: display.usableBounds) : nil
+        }
     }
 }
 
 extension WindowLedger: Codable where WindowID: Codable {
+    private enum CodingKeys: String, CodingKey { case entries, undoDepth, policy }
+    private enum PolicyKey: String, CodingKey { case maxUndoDepth }
+
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(entries: fields.decode([WindowID: LedgerEntry].self, forKey: .entries), undoDepth: fields.decodeIfPresent(Int.self, forKey: .undoDepth))
+        let depth: Int? =
+            switch try fields.decodeIfPresent(Int.self, forKey: .undoDepth) {
+            case let stored?: stored
+            case nil where fields.contains(.policy): try fields.nestedContainer(keyedBy: PolicyKey.self, forKey: .policy).decode(Int.self, forKey: .maxUndoDepth)
+            case nil: nil
+            }
+        try self.init(entries: fields.decode([WindowID: LedgerEntry].self, forKey: .entries), undoDepth: depth)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(entries, forKey: .entries)
+        try fields.encode(undoDepth, forKey: .undoDepth)
     }
 }
 

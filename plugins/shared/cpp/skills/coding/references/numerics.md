@@ -1,20 +1,18 @@
 # [NUMERICS]
 
-Numeric code selects explicit overflow, mixed-sign, bit-manipulation, and floating-point contracts in place of wrap-around, implicit conversions, or unsafe math flags.
-
 ## [01]-[INTEGER_SAFETY]
 
 Values that can leave their type's range take standard checked and saturating primitives:
 
 | [INDEX] | [NEED]                                | [OPERATION]                                                                 |
 | :-----: | :------------------------------------ | :-------------------------------------------------------------------------- |
-|  [01]   | Detect overflow into `std::optional`  | `ckd_add`, `ckd_sub`, `ckd_mul` (`<stdckdint.h>`)                           |
+|  [01]   | Detect overflow                       | `ckd_add`, `ckd_sub`, `ckd_mul` (`<stdckdint.h>`)                           |
 |  [02]   | Clamp overflow to type bounds         | `std::saturating_add`, `saturating_sub`, `saturating_mul`, `saturating_div` |
 |  [03]   | Narrowing conversion clamped to range | `std::saturating_cast<Target>(value)`                                       |
 |  [04]   | Safe signed vs unsigned comparison    | `std::cmp_less`, `cmp_less_equal`, `cmp_greater`, `cmp_equal`               |
 |  [05]   | Runtime representability check        | `std::in_range<Target>(value)`                                              |
 
-`std::saturating_div` requires a nonzero divisor. Constrain checked arithmetic to signed and unsigned integer types through saturation's constraints:
+`std::saturating_div` requires a nonzero divisor. Test representability before narrowing, and consume the output of `ckd_*` only on success:
 
 ```cpp
 template <typename Number>
@@ -32,11 +30,9 @@ auto checked_mul(Target lhs, Target rhs) noexcept -> std::optional<Target> {
 }
 ```
 
-- Reject narrowing conversions at boundaries through `checked_narrow` before indexing or allocation
-
 ## [02]-[BIT_OPERATIONS]
 
-Power-of-2 checks, alignment rounding, bit counting, and rotations call `<bit>` functions on unsigned integers in place of shift masks:
+Use `<bit>` to test unsigned values with `has_single_bit`, count bits, and rotate words.
 
 ```cpp
 template <typename Target>
@@ -46,16 +42,17 @@ constexpr auto checked_bit_ceil(Target value) noexcept -> std::optional<Target> 
 }
 ```
 
-- `std::bit_ceil` is undefined above the largest power of 2 a type holds, which `checked_bit_ceil` returns as `std::nullopt`
-- Visit set bits with `flux::unfold([](auto rest) static { return rest & (rest - 1U); }, mask).take_while(std::identity{})` and `std::countr_zero`
+- `std::bit_ceil(0U)` returns `1U`. Its input must have a ceiling representable in its type
+- Clear the lowest set bit with `rest & (rest - 1U)` in `flux::unfold`. Stop at zero and use `std::countr_zero` to read each index
 
 ## [03]-[FLOATING_POINT]
 
-Use `-ffp-contract=fast` where contraction across statements is valid, and disable contraction where algorithms require separately rounded multiplications:
-- Global `-ffast-math` implies `-ffinite-math-only` (collapsing `std::isnan` to `false`) and `-fassociative-math` (erasing compensated sum terms)
-- Use `std::fma(a, b, c)` when single rounding is required (polynomial evaluation, exact product residuals)
-- Reject non-finite inputs through `Refined` at domain boundaries, and check operations that can overflow even with finite operands
-- Compare floating-point keys totally through `std::strong_order` and fold `-0.0` to `+0.0` before sorting or key comparison
+- Avoid `-ffast-math` when testing for non-finite values or tracking rounding error. It permits finite-only math and reassociation
+- Use `std::fma(a, b, c)` when single rounding is required. Disable contraction when an algorithm depends on rounding the multiply and add separately
+- Reject non-finite inputs when the domain requires finite values, and check intermediate results that can overflow with finite operands
+- Order floating-point keys with `std::strong_order` when NaN must have an order. Normalize signed zeros only when the key treats both as equivalent
+
+Compensated summation requires round-to-nearest arithmetic, ordered additions, and finite intermediates:
 
 ```cpp
 inline constexpr auto compensated_sum = [](std::ranges::input_range auto&& samples) static -> double {
@@ -71,28 +68,15 @@ inline constexpr auto compensated_sum = [](std::ranges::input_range auto&& sampl
 
 ## [04]-[DIMENSIONAL_TYPES]
 
-Units and roles are parameters of one type, where positions weigh 1 and displacements 0, so `+` and `-` exist only where the resulting weight is 0 or 1:
+Represent a point relative to an origin and a displacement as a quantity. For physical units, `mp_units::quantity_point` and `mp_units::quantity` enforce the distinction and check unit compatibility:
 
 ```cpp
-template <typename Unit, int Weight>
-    requires(Weight == 0 || Weight == 1)
-struct Affine {
-    double value{};
-    auto operator<=>(const Affine&) const = default;
-};
+using mp_units::si::unit_symbols::deg_C;
 
-template <typename Unit, int Left, int Right>
-constexpr auto operator+(Affine<Unit, Left> a, Affine<Unit, Right> b) -> Affine<Unit, Left + Right> {
-    return {a.value + b.value};
-}
-
-template <typename Unit, int Left, int Right>
-constexpr auto operator-(Affine<Unit, Left> a, Affine<Unit, Right> b) -> Affine<Unit, Left - Right> {
-    return {a.value - b.value};
-}
-
-using Position = Affine<struct Meters, 1>;
-using Displacement = Affine<struct Meters, 0>;
+constexpr auto start = mp_units::point<deg_C>(20.0);
+constexpr auto increase = mp_units::delta<deg_C>(5.0);
+constexpr auto finish = start + increase;
+static_assert(finish - start == increase);
 ```
 
 - Use `std::chrono::duration` and `std::chrono::time_point` for elapsed intervals and timestamps, the same affine pair over time

@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import CustomDump
 internal import Foundation
 internal import Interface
 internal import SwiftUI
@@ -118,7 +119,7 @@ internal import Testing
         let handoff = try #require(spring.handoff(position: interruption.position, velocity: 48, at: 0.05))
         let retargeted = spring.sample(target: -20, at: 0.05, from: handoff)
         #expect(retargeted.isActive)
-        #expect(retargeted.position == interruption.position)
+        expectNoDifference(retargeted.position, interruption.position)
         let handoffVelocityMatched = abs(retargeted.velocity - 24) < 1e-6
         #expect(handoffVelocityMatched)
     }

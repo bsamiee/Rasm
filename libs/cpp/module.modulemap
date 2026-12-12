@@ -1,5 +1,0 @@
-module ImagingLayout {
-    umbrella "graphics/imaging"
-    header "graphics/shading/primitives.h"
-    export *
-}

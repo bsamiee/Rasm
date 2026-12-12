@@ -1,15 +1,22 @@
-if(NOT APPLE OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR NOT TARGET rasm-test-catch2)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     return()
 endif()
-if(CMAKE_OSX_ARCHITECTURES)
-    if(NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
-        return()
-    endif()
-elseif(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+if((CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64") OR (NOT CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
     return()
 endif()
 
-project(rasm-test-metal LANGUAGES CXX OBJCXX)
+project(rasm-test-metal LANGUAGES CXX)
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+add_library(rasm-test-metal-buffer INTERFACE)
+target_include_directories(rasm-test-metal-buffer INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR NOT TARGET rasm-test-catch2)
+    return()
+endif()
+
+enable_language(OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

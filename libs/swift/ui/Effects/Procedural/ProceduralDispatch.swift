@@ -8,8 +8,7 @@ internal struct ProceduralDispatch {
     let function: String
     let textures: [any MTLTexture]
     let buffers: [BufferBinding]
-    let reads: [any MTLAllocation]
-    let writes: [any MTLAllocation]
+    let usages: [PassResourceUsage]
     let grid: MTLSize
 
     init(_ function: String, output: any MTLTexture, inputs: [any MTLTexture] = [], buffers: [BufferBinding] = [], reads: [any MTLAllocation] = []) {
@@ -20,33 +19,41 @@ internal struct ProceduralDispatch {
         self.function = function
         self.textures = textures
         self.buffers = buffers
-        self.reads = reads
-        self.writes = writes
+        self.usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
+            + writes.map { PassResourceUsage(resource: $0, access: .write(stages: .dispatch)) }
         self.grid = grid
     }
 
-    static func encode(_ dispatches: [Self], into graph: inout PassGraph, marking initialized: (any MTLBuffer)? = nil) throws(DomainError<MetalPipelineReason>) {
+    static func encode(
+        _ dispatches: [Self], into graph: inout PassGraph, label: String? = nil, constants: FunctionConstants = [:],
+        marking initialized: (any MTLBuffer)? = nil, preserving copies: [(from: any MTLTexture, to: any MTLTexture)] = []
+    ) throws(DomainError<MetalPipelineReason>) {
         let device = graph.commandQueue.device
         let prepared = try dispatches.map { dispatch throws(DomainError<MetalPipelineReason>) in
-            (
-                pipeline: try EffectLibrary.computePipeline(dispatch.function, device: device), table: try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures),
-                grid: dispatch.grid
-            )
+            let pipeline = try EffectLibrary.computePipeline(dispatch.function, device: device, constants: constants)
+            let group = try Renderer.threadgroupSize(for: .threads(dispatch.grid), pipeline: pipeline, label: dispatch.function)
+            let table = try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures)
+            return (pipeline, table, group)
         }
-        let usages =
-            dispatches.flatMap { dispatch in
-                dispatch.reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + dispatch.writes.map { PassResourceUsage(resource: $0, access: .write(stages: .dispatch)) }
-            } + (initialized.map { [PassResourceUsage(resource: $0, access: .write(stages: .blit))] } ?? [])
-        try graph.computePass(label: dispatches.last?.function, usages: usages) { scope in
-            prepared.forEach { pipeline, table, grid in
-                let width = min(pipeline.threadExecutionWidth, grid.width)
-                let height = min(grid.height, max(1, pipeline.threadExecutionWidth / width))
-                scope.setComputePipelineState(pipeline)
-                scope.setArgumentTable(table)
-                scope.dispatchThreads(grid, threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
-                scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit])
+        let marker = initialized.map { PassResourceUsage(resource: $0, access: .write(stages: .blit)) }
+        let completion = copies.flatMap { from, to in
+            [PassResourceUsage(resource: from, access: .read(stages: .blit)), PassResourceUsage(resource: to, access: .write(stages: .blit))]
+        } + [marker].compactMap(\.self)
+        try graph.computePass(label: label ?? dispatches.last?.function, usages: dispatches.flatMap(\.usages) + completion) { scope in
+            zip(dispatches, prepared).forEach { dispatch, arguments in
+                let (pipeline, table, group) = arguments
+                scope.encode(accessing: dispatch.usages) { encoder in
+                    encoder.setComputePipelineState(pipeline)
+                    encoder.setArgumentTable(table)
+                    encoder.dispatchThreads(dispatch.grid, threadsPerThreadgroup: group)
+                }
             }
-            _ = initialized.map { scope.fill(buffer: $0, range: 0..<MemoryLayout<UInt32>.size, value: 1) }
+            if !completion.isEmpty {
+                scope.encode(accessing: completion) { encoder in
+                    copies.forEach { from, to in encoder.copy(from: from, to: to) }
+                    if let initialized { encoder.fill(buffer: initialized, range: 0..<MemoryLayout<UInt32>.size, value: 1) }
+                }
+            }
         }
     }
 }
@@ -54,14 +61,12 @@ internal struct ProceduralDispatch {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLTexture {
-    internal var proceduralStorage: ObjectIdentifier { parent?.proceduralStorage ?? buffer.map(ObjectIdentifier.init) ?? ObjectIdentifier(self) }
-
     internal func validateField(inputs: [any MTLTexture], device: any MTLDevice, formats: [MTLPixelFormat]? = nil, matchingSize: Bool = true) throws(DomainError<MetalPipelineReason>) {
         let compatible = [self] + inputs
         let valid =
             device === self.device
             && compatible.allSatisfy { texture in texture.device === device && texture.textureType == .type2D && (!matchingSize || texture.width == width && texture.height == height) }
-            && inputs.allSatisfy { input in input.proceduralStorage != proceduralStorage } && (formats?.contains(pixelFormat) ?? true)
+            && inputs.allSatisfy { input in !StorageIdentity.overlaps(input, self) } && (formats?.contains(pixelFormat) ?? true)
         try requireProcedural(valid, subject: label ?? "Procedural field", message: "The destination must be a distinct, compatible 2D texture on the effect's command device")
     }
 }

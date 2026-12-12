@@ -62,24 +62,22 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
     package convenience init(captureService: CaptureService, imagingQueue: ImagingQueue? = nil, clock: ClockType = ContinuousClock(), swatchCount: Int = 5) {
         self.init(
             captureWallpaper: { area throws(DomainError<WindowServerReason>) -> (windowID: CGWindowID, image: CGImage)? in
-                let desktopLevel = CGWindowLevelForKey(.desktopWindow)
                 let overlap = { (window: WindowRecord) -> CGFloat in
                     let shared = area.map(window.bounds.intersection) ?? window.bounds
-                    return shared.isEmpty ? 0 : shared.width * shared.height
+                    return shared.isFiniteNonEmpty ? shared.width * shared.height : 0
                 }
                 let windows = captureService.connection.windows(reading: .title)
-                let wallpaper = windows.compactMap { window -> (record: WindowRecord, priority: Int, area: CGFloat)? in
+                let wallpaper = windows.compactMap { window -> (record: WindowRecord, rank: Int, area: CGFloat)? in
                     let covered = overlap(window)
-                    let matchesTitle = window.title?.hasPrefix("Wallpaper") == true || window.title == "Desktop Picture"
-                    let priority = window.tags.contains(.desktopPicture) ? 2 : (matchesTitle ? 1 : 0)
-                    return covered > 0 && (priority > 0 || window.level == desktopLevel || window.level == desktopLevel + 1) ? (window, priority, covered) : nil
-                }.max { lhs, rhs in (lhs.priority, lhs.area) < (rhs.priority, rhs.area) }
+                    return covered > 0 ? window.wallpaperRank.map { (window, $0, covered) } : nil
+                }.max { lhs, rhs in (lhs.rank, lhs.record.isOrderedIn ? 1 : 0, lhs.area) < (rhs.rank, rhs.record.isOrderedIn ? 1 : 0, rhs.area) }
                 return switch wallpaper {
                 case let selection?:
                     try await (
                         selection.record.id,
                         captureService.captureWindow(
-                            selection.record.id, scale: 1, region: area.map(selection.record.bounds.intersection), catalog: CaptureService.Catalog(windows: windows, screen: nil)
+                            selection.record.id, scale: 1, region: area.map(selection.record.bounds.intersection), catalog: CaptureService.Catalog(windows: windows, screen: nil),
+                            ownerPID: selection.record.ownerPID
                         ).image
                     )
                 case nil: nil
@@ -95,7 +93,39 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
 
     // --- [RESOLUTION]
 
-    package func invalidateCache() { samples.withLock { held in held.removeAll() } }
+    package func invalidateCache() {
+        let reading = samples.withLock { held in
+            let tasks = held.values.compactMap { entry in
+                switch entry.sample {
+                case .reading(_, let task): task
+                case .ready: nil
+                }
+            }
+            held.removeAll()
+            return tasks
+        }
+        reading.forEach { $0.cancel() }
+    }
+
+    package func invalidateCache(for change: WindowServerEvent, on connection: ServerConnection) {
+        let changed =
+            switch change {
+            case .activeSpaceChanged: true
+            case .windowCreated(let id), .windowShown(let id), .windowTitleChanged(let id), .windowAddedToSpace(_, let id):
+                !samples.withLock(\.isEmpty) && connection.window(id: id, reading: .title)?.wallpaperRank != nil
+            case .windowDestroyed(let id), .windowHidden(let id), .windowRemovedFromSpace(_, let id):
+                samples.withLock { held in
+                    held.values.contains { entry in
+                        switch entry.sample {
+                        case .ready(_, .wallpaper(let windowID, _)): windowID == id
+                        default: false
+                        }
+                    }
+                }
+            default: false
+            }
+        (changed ? invalidateCache : nil)?()
+    }
 
     @concurrent package func palette(for mode: AccentMode, on display: DisplayFrame? = nil, maximumAge: Duration = .seconds(5)) async throws(DomainError<WindowServerReason>) -> AccentPalette {
         switch mode {
@@ -151,6 +181,20 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
         return switch extracted {
         case let palette?: palette
         case nil: await .system(systemAccent())
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowRecord {
+    fileprivate var wallpaperRank: Int? {
+        let desktopLevel = CGWindowLevelForKey(.desktopWindow)
+        return switch self {
+        case _ where tags.contains(.desktopPicture): 2
+        case _ where title?.hasPrefix("Wallpaper") == true || title == "Desktop Picture": 1
+        case _ where level == desktopLevel || level == desktopLevel + 1: 0
+        default: nil
         }
     }
 }

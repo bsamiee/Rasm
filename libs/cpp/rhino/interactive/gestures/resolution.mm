@@ -40,7 +40,7 @@ namespace {
 struct Pull {
     double value;
     double distance;
-    std::optional<std::uint32_t> ruler;
+    std::optional<Located_ruler> ruler;
 };
 
 struct Magnet {
@@ -93,39 +93,55 @@ auto limit_of(const scene::List& list, scene::Evaluation& evaluation, const Hold
 
 auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double> {
     const bool logarithmic = magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic);
-    const double steps = logarithmic ? std::log(value / component.origin) / std::log(increment) : (value - component.origin) / increment;
-    return std::isfinite(increment) && increment > (logarithmic ? 1.0 : 0.0) && std::isfinite(steps) ? std::optional{steps} : std::nullopt;
+    const double origin = component.origin;
+    const auto measured = [&] {
+        const double base = std::fabs(origin);
+        const double at = std::fabs(value);
+        const double delta = at - base;
+        const double distance = std::fabs(delta) <= base * 0.5 ? std::log1p(delta / base) : std::log(at) - std::log(base);
+        return distance / std::log(increment);
+    };
+    const auto steps = [&] {
+        const double delta = value - origin;
+        const double count = logarithmic ? measured() : (std::isfinite(delta) ? delta / increment : value / increment - origin / increment);
+        return std::isfinite(count) ? std::optional{count} : std::nullopt;
+    };
+    const bool usable =
+        std::isfinite(increment) && (logarithmic ? increment > 1.0 && std::fabs(origin) > 0.0 && std::fabs(value) > 0.0 && std::signbit(origin) == std::signbit(value) : increment > 0.0);
+    return usable ? steps() : std::nullopt;
 }
 
 auto round_to(const rasm_rhino_component& component, double increment, double value, double steps) -> double {
     return steps_of(component, increment, value)
-        .transform([&component, increment, steps](double held) {
+        .transform([&component, increment, steps, value](double held) {
             const double count = std::round(held + steps);
-            return magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic) ? component.origin * std::pow(increment, count) : component.origin + (count * increment);
+            const auto logarithmic = [&] {
+                const double factor = std::pow(increment, count);
+                return std::isnormal(factor) ? component.origin * factor : std::copysign(std::exp(std::fma(count, std::log(increment), std::log(std::fabs(component.origin)))), component.origin);
+            };
+            const double placed = magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic) ? logarithmic() : std::fma(count, increment, component.origin);
+            return std::isnan(placed) ? value : placed;
         })
         .value_or(value);
 }
 
 // --- [MAGNETS]
 
-auto ruler_label(const scene::Reader& reader, std::uint32_t primitive, double value, std::optional<const CRhinoDoc&> document) -> std::optional<ON_wString> {
+auto ruler_label(const scene::Reader& reader, const rasm_rhino_ruler& ruler, double value, std::optional<const CRhinoDoc&> document) -> std::optional<ON_wString> {
     const scene::Rows& rows = reader.rows();
-    const auto ruler = ruler_at(rows, primitive);
-    if (!ruler) {
-        return std::nullopt;
-    }
-    const auto label = [&](const rasm_rhino_graduation& graduation) -> std::optional<ON_wString> {
+    const auto index_of = [&](const rasm_rhino_graduation& graduation) -> std::optional<double> {
         const std::span<const rasm_rhino_scalar> marks = scene::slice(rows.scalars, graduation.marks);
         const auto marked = [&] -> std::optional<double> {
             const auto found = std::ranges::find_if(marks, [&](const rasm_rhino_scalar& mark) { return scene::equal(evaluate(reader, mark), value); });
             return found == marks.end() ? std::nullopt : std::optional{static_cast<double>(found - marks.begin())};
         };
-        const auto tick = !marks.empty()                                              ? marked()
-                          : scene::equal(std::remainder(value, graduation.step), 0.0) ? std::optional{std::round((value - evaluate(reader, rows.rails[ruler->rail].from)) / graduation.step)}
-                                                                                      : std::nullopt;
-        return tick.transform([&](double index) { return scene::tick_label_of(rows, graduation, value, index, document); });
+        const auto tick = [&] { return std::round((value - evaluate(reader, rows.rails[ruler.rail].from)) / graduation.step); };
+        return marks.empty() ? (scene::equal(std::remainder(value, graduation.step), 0.0) ? std::optional{tick()} : std::nullopt) : marked();
     };
-    auto labels = scene::slice(rows.graduations, ruler->graduations) | std::views::reverse | std::views::transform(label) | std::views::join;
+    const auto label = [&](const rasm_rhino_graduation& graduation) {
+        return index_of(graduation).transform([&](double index) { return scene::tick_label_of(rows, graduation, value, index, document); });
+    };
+    auto labels = scene::slice(rows.graduations, ruler.graduations) | std::views::reverse | std::views::transform(label) | std::views::join;
     const auto match = labels.begin();
     return match == labels.end() ? std::nullopt : std::optional{*match};
 }
@@ -147,7 +163,7 @@ auto attract(const scene::Reader& reader,
         return ON_2dPoint{gauge * (placement_of(base, trial) * anchor)};
     };
     const ON_2dPoint asked = seen(trial[component]);
-    const auto nearer = [&](const std::optional<Pull>& best, double value, std::optional<std::uint32_t> ruler) {
+    const auto nearer = [&](const std::optional<Pull>& best, double value, std::optional<Located_ruler> ruler) {
         const std::optional<double> distance = limit.Includes(value) ? std::optional{seen(value).DistanceTo(asked)} : std::nullopt;
         return distance && *distance <= pickbox_radius && (!best || *distance < best->distance) ? std::optional{Pull{.value = value, .distance = *distance, .ruler = ruler}} : best;
     };
@@ -156,19 +172,19 @@ auto attract(const scene::Reader& reader,
         [&](const std::optional<Pull>& best, const rasm_rhino_scalar& snap) { return nearer(best, evaluate(reader, snap), std::nullopt); });
     const std::optional<Pull> rested =
         std::ranges::fold_left(rest_of(reader.list(), component), snapped, [&](const std::optional<Pull>& best, double rest) { return nearer(best, rest, std::nullopt); });
-    return std::ranges::fold_left(rulers_of(rows, reader.part(), component) | std::views::filter([&](std::uint32_t primitive) {
-        const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().sized;
-        const std::optional<const rasm_rhino_ruler&> ruler = ruler_at(rows, primitive);
-        return ruler && magic_enum::enum_flags_test(ruler->flags, rasm_rhino_ruler_flags_snaps) && std::ranges::any_of(reader.cache(primitive).marks.lines, [&](const ON_Line& line) {
+    return std::ranges::fold_left(rulers_of(rows, reader.part(), component) | std::views::filter([&](const Located_ruler& ruler) {
+        const ON_Xform placed = gauge * reader.at(rows.owners[ruler.primitive]).placement().sized;
+        return magic_enum::enum_flags_test(ruler.row.get().flags, rasm_rhino_ruler_flags_snaps) && std::ranges::any_of(reader.cache(ruler.primitive).marks.lines, [&](const ON_Line& line) {
             return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
         });
     }),
         rested,
-        [&](const std::optional<Pull>& best, std::uint32_t primitive) {
-            return std::ranges::fold_left(reader.cache(primitive).marks.values, best, [&](const std::optional<Pull>& nearest, double value) { return nearer(nearest, value, primitive); });
+        [&](const std::optional<Pull>& best, const Located_ruler& ruler) {
+            return std::ranges::fold_left(reader.cache(ruler.primitive).marks.values, best, [&](const std::optional<Pull>& nearest, double value) { return nearer(nearest, value, ruler); });
         })
         .transform([&](const Pull& pull) {
-            const std::optional<ON_wString> label = pull.ruler.and_then([&](std::uint32_t primitive) { return ruler_label(reader.at(rows.owners[primitive]), primitive, pull.value, document); });
+            const std::optional<ON_wString> label =
+                pull.ruler.and_then([&](const Located_ruler& ruler) { return ruler_label(reader.at(rows.owners[ruler.primitive]), ruler.row, pull.value, document); });
             return Magnet{.value = pull.value, .name = label ? *label : scene::format(reader.rows(), rows.formats[rows.components[component].format], pull.value, document)};
         });
 }
@@ -194,6 +210,7 @@ auto join(const scene::List& list, scene::Evaluation& evaluation, const Hold& he
         const double asked = resolution.resolved[resolution.primary] - origin;
         const double delta = window ? std::clamp(asked, window->Min(), window->Max()) : 0.0;
         const bool clamped = !members.empty() && (!window || !window->Includes(asked));
+        resolution.clamped = resolution.clamped || clamped;
         resolution.resolved[resolution.primary] = clamped ? origin + delta : resolution.resolved[resolution.primary];
         std::ranges::for_each(members, [&](std::uint32_t component) { resolution.resolved[component] = resolution.initials[component] + delta; });
     });
@@ -207,13 +224,13 @@ auto apply_resolution(scene::List& list, Hold& held, const Resolution& resolutio
     });
     const auto step = [&rows](std::uint32_t component, double value) {
         const rasm_rhino_component& row = rows.components[component];
-        return steps_of(row, row.increment, value).transform([](double count) { return std::lround(count); }).value_or(std::lround(value));
+        return std::round(steps_of(row, row.increment, value).value_or(value));
     };
     const bool aligns = held.drag && resolution.capture && (!held.drag->capture || held.drag->capture->name != resolution.capture->name);
     const bool limited = (resolution.clamped && !(held.drag && held.drag->clamped)) || std::ranges::any_of(held.increments.keys(), [&](std::uint32_t component) {
         const rasm_rhino_format& format = rows.formats[rows.components[component].format];
         return (format.kind == rasm_rhino_format_kind_item || (format.kind == rasm_rhino_format_kind_number && format.digits == 0))
-               && step(component, resolution.currents[component]) != step(component, resolution.resolved[component]);
+               && std::islessgreater(step(component, resolution.currents[component]), step(component, resolution.resolved[component]));
     });
     const id<NSHapticFeedbackPerformer> performer = NSHapticFeedbackManager.defaultPerformer;
     const std::array feedback{aligns ? std::optional{NSHapticFeedbackPatternAlignment} : std::nullopt, limited ? std::optional{NSHapticFeedbackPatternLevelChange} : std::nullopt};
@@ -258,9 +275,7 @@ auto follow_motion(
         .requested = requested,
         .resolved = resolved,
         .capture = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; }),
-        .primary = row.step.count != 0U ? row.step.first
-                   : drag.order.empty() ? held.increments.keys().front()
-                                        : drag.order.front(),
+        .primary = drag.primary,
     };
     const auto solving = [&] {
         invert(base,
@@ -282,7 +297,8 @@ auto follow_motion(
     };
     pointer.typed ? static_cast<void>(requested[resolution.primary] = *pointer.typed) : solving();
     const ON_3dPoint anchor = drag.placed.Inverse() * drag.start;
-    const std::span active = pointer.typed ? std::span<const std::uint32_t>{&resolution.primary, 1U} : std::span<const std::uint32_t>{drag.order};
+    const std::array typed{resolution.primary};
+    const std::span active = pointer.typed ? std::span<const std::uint32_t>{typed} : std::span<const std::uint32_t>{drag.order};
     const auto in_frame = [&](std::uint32_t component) { return std::ranges::any_of(drag.frames, [component](rasm_rhino_range frame) { return scene::contains(frame, component); }); };
     std::ranges::for_each(active | std::views::filter(std::not_fn(in_frame)), [&](std::uint32_t component) {
         const ON_Interval limit = limit_of(list, evaluation, held, component);
@@ -328,12 +344,17 @@ auto require_hold(const scene::Rows& rows, const Hold& held, std::uint32_t compo
 
 auto assign(scene::List& list, scene::Evaluation& evaluation, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
     const ON_Interval limit = limit_of(list, evaluation, held, component);
-    const std::vector<double> initials = scene::values_of(list, &scene::Value::initial);
-    const std::vector<double> currents = scene::values_of(list, &scene::Value::current);
-    std::vector<double> requested = currents;
-    std::vector<double> resolved = currents;
+    const std::size_t count = list.values.size();
+    std::vector<double> local(held.drag ? 0U : 3U * count);
+    const std::span workspace = held.drag ? std::span{held.drag->workspace} : std::span{local};
+    const auto currents = workspace.first(count);
+    const auto requested = workspace.subspan(count, count);
+    const auto resolved = workspace.last(count);
+    std::ranges::transform(list.values, currents.begin(), &scene::Value::current);
+    std::ranges::copy(currents, requested.begin());
+    std::ranges::copy(currents, resolved.begin());
     Resolution resolution{
-        .initials = initials,
+        .initials = held.drag ? std::span<const double>{held.drag->initials} : std::span<const double>{},
         .currents = currents,
         .requested = requested,
         .resolved = resolved,
@@ -349,19 +370,17 @@ auto assign(scene::List& list, scene::Evaluation& evaluation, Hold& held, std::u
 auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, const Pointer& pointer, std::uint32_t document, std::invocable auto evaluate_at) -> std::expected<Hold, Refusal> {
     scene::List& target = *list;
     const scene::Rows& rows = *target.rows;
-    if (part >= rows.parts.size()) {
-        return std::unexpected{Refusal::out_of_range};
-    }
-    const rasm_rhino_part& row = rows.parts[part];
-    if (magic_enum::enum_flags_test(row.flags, rasm_rhino_part_flags_disabled) || magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled)) {
-        return std::unexpected{Refusal::declined};
-    }
-    std::vector<std::uint32_t> components;
-    std::ranges::set_union(rows.facts[part].writes, scene::indices_of(row.step), std::back_inserter(components));
-    if (std::ranges::all_of(components, [&rows](std::uint32_t component) { return scene::is_locked(rows, component); })) {
-        return std::unexpected{Refusal::declined};
-    }
-    return std::invoke(evaluate_at).and_then([&](scene::Evaluation& evaluation) {
+    const auto components = [&] {
+        const rasm_rhino_part& row = rows.parts[part];
+        const bool enabled = !magic_enum::enum_flags_test(row.flags, rasm_rhino_part_flags_disabled) && !magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled);
+        return require(enabled, Refusal::declined).and_then([&] {
+            std::vector<std::uint32_t> writes;
+            std::ranges::set_union(rows.facts[part].writes, scene::indices_of(row.step), std::back_inserter(writes));
+            const bool writable = std::ranges::any_of(writes, [&rows](std::uint32_t component) { return !scene::is_locked(rows, component); });
+            return require(writable, Refusal::declined).transform([&] { return std::move(writes); });
+        });
+    };
+    const auto acquire = [&](const std::vector<std::uint32_t>& writes, scene::Evaluation& evaluation) {
         const scene::Reader reader{target, evaluation, part};
         std::vector<double> initials = scene::values_of(target, &scene::Value::current);
         const ON_Xform motions = outer_of(reader, initials);
@@ -377,7 +396,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
             return motion.kind == rasm_rhino_motion_kind_along ? path() : Rail_path{};
         }) | std::ranges::to<std::vector>();
         return settings_of(reader, rails, motions * framing_of(reader), motions, pointer.point, document).transform([&](Settings settings) {
-            std::flat_map<std::uint32_t, double> increments = components
+            std::flat_map<std::uint32_t, double> increments = writes
                                                               | std::views::transform([&](std::uint32_t component) { return std::pair{component, increment_of(reader, component)}; })
                                                               | std::ranges::to<std::flat_map<std::uint32_t, double>>();
             scene::Drag_base base = scene::base_of(target, evaluation);
@@ -386,6 +405,8 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
             std::vector<double> workspace(3U * initials.size());
             std::vector<std::uint32_t> order =
                 requested | std::views::transform([](const rasm_rhino_motion& motion) { return scene::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
+            const rasm_rhino_range step = reader.row().step;
+            const std::uint32_t primary = step.count != 0U ? step.first : (order.empty() ? writes.front() : order.front());
             Lowering lowering{list};
             scene::hold(target);
             scene::enter(target,
@@ -413,10 +434,14 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
                         .sampled = pointer.point,
                         .geared = pointer.point,
                         .part = part,
+                        .primary = primary,
                     },
                 .document = document,
             };
         });
+    };
+    return require(part < rows.parts.size(), Refusal::out_of_range).and_then(components).and_then([&](const auto& writes) {
+        return std::invoke(evaluate_at).and_then([&](scene::Evaluation& evaluation) { return acquire(writes, evaluation); });
     });
 }
 
@@ -454,9 +479,7 @@ auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32
 
 auto move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
     const auto measured = pointer_evaluation(list, held, viewport, pointer);
-    if (measured) {
-        follow_motion(list, *measured, held, pointer, viewport);
-    }
+    std::ranges::for_each(borrowed(measured ? &measured->get() : nullptr), [&](scene::Evaluation& evaluation) { follow_motion(list, evaluation, held, pointer, viewport); });
 }
 
 auto apply_move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
@@ -479,13 +502,14 @@ auto apply_move(scene::List& list, Hold& held, const ON_Xform& from_start, scene
 }
 
 auto move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
-    if (require_hold(*list.rows, held, component)) {
-        assign(list, scene::viewless(list, now), held, component, value, now);
-    }
+    const auto measured = require_hold(*list.rows, held, component).and_then([&] { return valid(value); });
+    std::ranges::for_each(measured ? std::optional{*measured} : std::nullopt, [&](double accepted) { assign(list, scene::viewless(list, now), held, component, accepted, now); });
 }
 
 auto apply_move(scene::List& list, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, Refusal> {
-    return require_hold(*list.rows, held, component).transform([&] { assign(list, scene::viewless(list, now), held, component, value, now); });
+    return require_hold(*list.rows, held, component).and_then([&] { return valid(value); }).transform([&](double accepted) {
+        assign(list, scene::viewless(list, now), held, component, accepted, now);
+    });
 }
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {

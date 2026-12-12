@@ -13,6 +13,7 @@ public import SwiftUI
     var onFragmentLayout: (@MainActor (NSTextRange) -> Void)?
     var onViewportLayout: (@MainActor () -> Void)?
     var currentLineColor: NSColor?
+    var findInsertionPoint: (location: Int, color: NSColor)?
     var onInputBoundary: (@MainActor () -> Void)?
     var onFocusChange: (@MainActor (Bool) -> Void)?
     var onLineCommand: (@MainActor (CodeEditingCommand) -> Bool)?
@@ -39,6 +40,22 @@ public import SwiftUI
         }.map { color, frame in
             color.setFill()
             NSRect(x: rect.minX, y: frame.minY + textContainerOrigin.y, width: rect.width, height: frame.height).intersection(rect).fill()
+        }
+        switch (findInsertionPoint, textLayoutManager) {
+        case (let insertion?, let manager?):
+            let carets = manager.textContentManager.flatMap { content in content.location(content.documentRange.location, offsetBy: insertion.location) }
+            switch carets.flatMap({ NSTextRange(location: $0, end: nil) }) {
+            case let caret?:
+                let origin = textContainerOrigin
+                let pixel = convertFromBacking(CGSize(width: 1, height: 1)).width
+                manager.enumerateTextSegments(in: caret, type: .selection, options: .rangeNotRequired) { _, frame, _, _ in
+                    insertion.color.setFill()
+                    CGRect(x: frame.minX + origin.x, y: frame.minY + origin.y, width: pixel, height: frame.height).intersection(rect).fill()
+                    return false
+                }
+            case nil: break
+            }
+        default: break
         }
     }
 
@@ -103,6 +120,11 @@ public import SwiftUI
 
     // --- [VIEWPORT]
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onViewportLayout?()
+    }
+
     override func textViewportLayoutController(_ controller: NSTextViewportLayoutController, configureRenderingSurfaceFor fragment: NSTextLayoutFragment) {
         onFragmentLayout?(fragment.rangeInElement)
         super.textViewportLayoutController(controller, configureRenderingSurfaceFor: fragment)
@@ -124,51 +146,102 @@ public import SwiftUI
     let textContainer: NSTextContainer
     let gutterView: CodeLineGutterView
 
-    private var editor: EditorHost?
+    private struct MountedPresentation {
+        let host: EditorHost
+        var version: DocumentVersion
+        let appearance: EditorHost.Appearance
+        let configuration: CodeEditorConfiguration
+        let fontContext: Font.Context?
+        let find: FindQuery.Presentation?
+    }
+
+    private enum Invalidation: CaseIterable { case appearance, configuration, text, analysis, selection, typing, layout, rendering, gutterWidth, gutter }
+
+    private enum Synchronization { case presentation, nativeEdit }
+
+    private struct DocumentVersion: Equatable {
+        let id: UUID
+        var revision: Int
+    }
+
+    private enum Phase {
+        case unmounted
+        case ready(MountedPresentation)
+        case nativeInput(MountedPresentation)
+        case pendingEdit(MountedPresentation)
+        case applyingPresentation
+        case publishingEdit
+    }
+
+    private enum NativeEdit {
+        case clean
+        case proposed(EditorSourceEdit)
+        case uncommitted(EditorSourceEdit?)
+
+        var processingCharacters: Self {
+            switch self {
+            case .clean: .uncommitted(nil)
+            case .proposed(let edit): .uncommitted(edit)
+            case .uncommitted: self
+            }
+        }
+    }
+
+    private var mounted: MountedPresentation?
     private var pendingEditor: EditorHost?
-    private var mountedRevision: Int?
+    private var updatePhase: Phase?
+    private var nativeEdit = NativeEdit.clean
+    private var editor: EditorHost? { mounted?.host }
+
+    private var phase: Phase {
+        updatePhase ?? mounted.map { presentation in
+            let outsideInput: Phase =
+                switch nativeEdit {
+                case .clean, .proposed: .ready(presentation)
+                case .uncommitted: .pendingEdit(presentation)
+                }
+            return isEditingTransaction ? .nativeInput(presentation) : outsideInput
+        } ?? .unmounted
+    }
 
     private struct HighlightRequest: Equatable {
-        let document: UUID
-        let revision: Int
+        let version: DocumentVersion
         let provider: UUID
     }
 
     private enum Highlight {
+        enum Layout { case pending, applied }
+
         case code(CodeSyntaxSnapshot)
-        case markdown(MarkdownSourceRendering)
+        case markdown(MarkdownSourceRendering, Layout)
 
         var spans: [CodeSyntaxSpan] {
             switch self {
             case .code(let syntax): syntax.renderingSpans
-            case .markdown(let markdown): markdown.syntax?.renderingSpans ?? []
+            case .markdown(let markdown, _): markdown.syntax?.renderingSpans ?? []
             }
         }
     }
 
     private var writingToolsActive = false
-    private var hasUncommittedText = false
     private var gutterWidth: CGFloat = 0
-    private var isProgrammaticUpdate = false
     private var nativeFolds = Set<Range<Int>>()
     private var parking = EditorParkingState()
     private var highlightKey: HighlightRequest?
     private var highlightTask: Task<Void, Never>?
     private var highlight: Highlight?
-    private var needsMarkdownLayout = false
     private var pendingRendering = RangeSet<Int>()
     private var pendingRestoration: CGPoint?
-    private var configuration = CodeEditorConfiguration()
-    private var fontContext: Font.Context?
-    private var themeInputs: (SyntaxTheme, Palette, ColorScheme, ColorSchemeContrast)?
+    private var configuration: CodeEditorConfiguration { mounted?.configuration ?? CodeEditorConfiguration() }
+    private var fontContext: Font.Context? { mounted?.fontContext }
     private var lastFindTarget: NSRange?
-    private var matchRanges: [NSRange] = []
     private var fallbackObserver: (any NSObjectProtocol)?
     private var clipBoundsObserver: NotificationCenter.ObservationToken?
+    private var liveScrollObservers: [NotificationCenter.ObservationToken] = []
 
     private var markdownRuns: [MarkdownSourceRendering.Run] {
         switch highlight {
-        case .markdown(let result): result.runs
+        case .markdown(let result, _): result.runs
         case .code, nil: []
         }
     }
@@ -210,11 +283,11 @@ public import SwiftUI
         textContainer.widthTracksTextView = false
         gutterView.textView = textView
         gutterView.unfold = { [weak controller = self] range in
-            controller.map { controller in
-                controller.editor.map { mounted in
-                    mounted.session.unfold(range)
-                    controller.mount(mounted)
-                }
+            switch controller?.phase {
+            case .ready(let current) where current.version.revision == current.host.document.revision:
+                current.host.session.unfold(range)
+                controller?.sync(current.host)
+            default: break
             }
         }
         scrollView.documentView = textView
@@ -226,12 +299,17 @@ public import SwiftUI
 
         clipBoundsObserver = NotificationCenter.default.addObserver(of: scrollView.insetClipView as NSView, for: .boundsDidChange) { [weak self] _ in
             self?.syncContainerWidth()
+            self?.settleViewport()
             self?.refreshGutter()
         }
+        liveScrollObservers = [
+            NotificationCenter.default.addObserver(of: scrollView as NSScrollView, for: .willStartLiveScroll) { [weak self] _ in self?.pendingRestoration = nil },
+            NotificationCenter.default.addObserver(of: scrollView as NSScrollView, for: .didLiveScroll) { [weak self] _ in self?.pendingRestoration = nil }
+        ]
 
         textView.onFragmentLayout = { [weak self] range in self?.invalidatePendingRendering(in: range) }
         textView.onViewportLayout = { [weak self] in
-            self?.restoreScroll()
+            self?.settleViewport()
             self?.refreshGutter()
         }
         textView.onInputBoundary = { [weak controller = self] in
@@ -258,11 +336,11 @@ public import SwiftUI
         pendingEditor = nil
         (textView.hasMarkedText() ? textView : nil)?.unmarkText()
         clearHighlight()
-        mountedRevision = nil
         scrollView.attachToken(nil)
         saveScroll()
         editor?.session.hasActiveInput = false
-        editor = nil
+        mounted = nil
+        nativeEdit = .clean
         gutterView.breakpoints = nil
         textView.setAccessibilityCustomActions(nil)
         textView.documentUndoManager = nil
@@ -272,36 +350,69 @@ public import SwiftUI
 
     private var isEditingTransaction: Bool { textView.isHandlingInput || textView.hasMarkedText() || writingToolsActive }
 
-    func sync(_ requested: EditorHost) { if isEditingTransaction { pendingEditor = requested } else { mount(requested) } }
+    func sync(_ requested: EditorHost) {
+        switch phase {
+        case .unmounted, .ready: mount(requested)
+        case .nativeInput, .pendingEdit, .applyingPresentation, .publishingEdit: pendingEditor = requested
+        }
+    }
 
-    private func mount(_ requested: EditorHost) {
+    private func mount(_ requested: EditorHost, after synchronization: Synchronization = .presentation) {
         let incoming = requested.document
         let presentation = requested.session.presentation
-        let ownerChanged = editor?.session !== requested.session
-        let modeChanged = editor?.mode != requested.mode
-        let documentChanged = editor?.document !== incoming || mountedRevision != presentation.revision
+        let previous = mounted
+        let ownerChanged = previous?.host.session !== requested.session
+        let modeChanged = previous?.host.mode != requested.mode
+        let version = DocumentVersion(id: incoming.id, revision: presentation.revision)
+        let storageChanged = previous?.version != version
+        let textChanged = storageChanged || synchronization == .nativeEdit
         let foldChanged = nativeFolds != presentation.position.folds
-        var nextConfiguration = requested.configuration
-        nextConfiguration.isEditable = nextConfiguration.isEditable && requested.isEnabled
-        nextConfiguration.tabWidth = max(1, nextConfiguration.tabWidth)
-        nextConfiguration.fontSize = nextConfiguration.fontSize.isFinite ? max(8, nextConfiguration.fontSize) : CodeEditorConfiguration().fontSize
+        let desired = requested.configuration
+        let nextConfiguration = CodeEditorConfiguration(
+            showsLineNumbers: desired.showsLineNumbers, wrapsLines: desired.wrapsLines, highlightsCurrentLine: desired.highlightsCurrentLine, isEditable: desired.isEditable && requested.isEnabled,
+            tabWidth: desired.tabWidth, fontSize: desired.fontSize, writingDirection: desired.writingDirection)
         let configChanged = configuration != nextConfiguration
-        let inputs = (requested.syntaxTheme, requested.theme.colors, requested.colorScheme, requested.contrast)
-        let themeChanged = themeInputs.map { $0 != inputs } ?? true
+        let currentAppearance = requested.appearance
+        let themeChanged = previous?.appearance != currentAppearance
         let nextFontContext = requested.fontContext
-        let typographyChanged = configChanged || fontContext != nextFontContext || editor?.theme.typography != requested.theme.typography
-        let findChanged = editor?.findQuery != requested.findQuery
-        let markersChanged = gutterView.diffMarkers != requested.diffMarkers
-        let parkingFlush = parking.setParked(requested.renderActivity == .paused || (requested.windowState.windowNumber != 0 && requested.windowState.isOccluded))
+        let typographyChanged = configChanged || fontContext != nextFontContext || previous?.host.theme.typography != requested.theme.typography
+        let scoped = requested.findQuery?.options.contains(.inSelection) == true
+        let selectionScopeChanged = scoped && previous?.host.presentation.position.selections != presentation.position.selections
+        let findChanged = textChanged || ownerChanged || selectionScopeChanged || previous?.host.findQuery != requested.findQuery
+        let find = findChanged ? requested.findQuery?.presentation(in: incoming.content.string, selections: presentation.position.selections) : previous?.find
+        let ranges = presentation.position.selections.map { NSValue(range: $0) }
+        let selectionChanged = textView.selectedRanges != ranges || textView.selectionAffinity != presentation.position.affinity
+        let parked = requested.renderActivity == .paused || (requested.windowState.windowNumber != 0 && requested.windowState.isOccluded)
+        let parkingChanged = parking.isParked != parked
+        let parkingFlush = parking.setParked(parked)
+        let configure = themeChanged || typographyChanged || ownerChanged || modeChanged || textView.isRichText != incoming.content.isAttributed
+        let gutterChanged = gutterView.diffMarkers != requested.diffMarkers || requested.breakpoints != nil
+        let invalidations = Invalidation.allCases.filter { invalidation in
+            switch invalidation {
+            case .appearance: themeChanged
+            case .configuration: configure
+            case .text: storageChanged
+            case .analysis: textChanged || modeChanged || ownerChanged || parkingChanged
+            case .selection: selectionChanged || storageChanged
+            case .typing: selectionChanged || storageChanged || configure || previous?.host.presentation.position.typing != presentation.position.typing
+            case .layout: foldChanged || typographyChanged || modeChanged || ownerChanged
+            case .rendering: textChanged || previous?.find != find || foldChanged || modeChanged || themeChanged || parkingChanged || parkingFlush.flushRestyle
+            case .gutterWidth: synchronization == .nativeEdit
+            case .gutter: textChanged || selectionChanged || themeChanged || configChanged || foldChanged || parkingFlush.flushGutter || gutterChanged
+            }
+        }
 
-        if ownerChanged {
+        switch previous?.host.session {
+        case let session? where session === requested.session: break
+        default:
             saveScroll()
             lastFindTarget = nil
+            pendingRestoration = requested.session.scrollOrigin
         }
-        editor = requested
         pendingEditor = nil
-        configuration = nextConfiguration
-        fontContext = nextFontContext
+        updatePhase = .applyingPresentation
+        mounted = MountedPresentation(host: requested, version: version, appearance: currentAppearance, configuration: nextConfiguration, fontContext: nextFontContext, find: find)
+        nativeEdit = .clean
 
         textView.documentUndoManager = incoming.undoManager
         textView.focusRingType = requested.focusModality != .pointer ? .exterior : .none
@@ -321,41 +432,43 @@ public import SwiftUI
                     }
                 ]
             })
-        if themeChanged {
-            themeInputs = inputs
-            gutterView.resolvedTheme = requested.syntaxTheme.resolved(palette: requested.theme.colors, colorScheme: requested.colorScheme, contrast: requested.contrast)
-            scrollView.scrollerPalette = ScrollerPalette(theme: requested.theme, colorScheme: requested.colorScheme, contrast: requested.contrast)
-        }
-
-        if modeChanged || documentChanged || parkingFlush.flushRestyle { requestHighlight(for: incoming, mode: requested.mode) }
-        isProgrammaticUpdate = true
-        if themeChanged || typographyChanged || ownerChanged || modeChanged || textView.isRichText != incoming.content.isAttributed { applyConfiguration() }
         nativeFolds = presentation.position.folds
         gutterView.folds = presentation.position.folds
-        if documentChanged { replaceText(incoming.content) }
-        mountedRevision = presentation.revision
-        let ranges = presentation.position.selections.map { NSValue(range: $0) }
-        if textView.selectedRanges != ranges || textView.selectionAffinity != requested.session.affinity {
-            textView.setSelectedRanges(ranges, affinity: requested.session.affinity, stillSelecting: false)
+        invalidations.forEach { invalidation in
+            switch invalidation {
+            case .appearance:
+                gutterView.resolvedTheme = currentAppearance.resolved
+                scrollView.scrollerPalette = ScrollerPalette(theme: requested.theme, colorScheme: requested.colorScheme, contrast: requested.contrast)
+            case .configuration: applyConfiguration()
+            case .text: replaceText(incoming.content)
+            case .analysis: requestHighlight(for: incoming, mode: requested.mode)
+            case .selection: textView.setSelectedRanges(ranges, affinity: presentation.position.affinity, stillSelecting: false)
+            case .typing: syncTypingAttributes(presentation.position.typing)
+            case .layout: layoutManager.invalidateLayout(for: contentStorage.documentRange)
+            case .rendering:
+                let insertion = find?.active.flatMap { $0.length == 0 ? $0.location : nil }
+                let color = gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[.activeFindMatch].cgColor) }
+                textView.findInsertionPoint = insertion.flatMap { location in color.map { (location, $0) } }
+                invalidateSyntax()
+                refreshMarkdownLayout()
+            case .gutterWidth: refreshGutterWidth()
+            case .gutter:
+                gutterView.activeLineIndex = activeLine
+                textView.needsDisplay = textView.needsDisplay || !parking.isParked
+                refreshGutter()
+            }
         }
-        syncTypingAttributes(presentation.position.typing)
-        if foldChanged || typographyChanged || modeChanged || ownerChanged { layoutManager.invalidateLayout(for: contentStorage.documentRange) }
-
-        if documentChanged || ownerChanged || findChanged || parkingFlush.flushRestyle { updateFind() }
-        gutterView.activeLineIndex = activeLine
-        if documentChanged || findChanged || foldChanged || modeChanged || themeChanged || parkingFlush.flushRestyle { invalidateSyntax() }
-        refreshMarkdownLayout()
-        if parkingFlush.flushGutter || themeChanged || configChanged || markersChanged || documentChanged || foldChanged || requested.breakpoints != nil {
-            textView.needsDisplay = true
-            refreshGutter()
-        }
-        isProgrammaticUpdate = false
-        if ownerChanged {
-            pendingRestoration = requested.session.scrollOrigin
-            scrollView.layoutSubtreeIfNeeded()
-        }
-        restoreScroll()
+        updatePhase = nil
+        settleViewport()
         scrollView.attachToken(requested.scrollToken)
+        switch synchronization {
+        case .nativeEdit: reportSelection()
+        case .presentation: break
+        }
+        switch pendingEditor.take() {
+        case let queued?: sync(queued)
+        case nil: break
+        }
     }
 
     private func applyConfiguration() {
@@ -404,7 +517,8 @@ public import SwiftUI
     }
 
     private func replaceText(_ content: EditorDocument.Content) {
-        if let storage = documentStorage {
+        switch documentStorage {
+        case let storage?:
             let replacement =
                 switch content {
                 case .source(let string): NSAttributedString(string: string)
@@ -416,6 +530,7 @@ public import SwiftUI
             case .some: contentStorage.performEditingTransaction { storage.setAttributedString(replacement) }
             }
             refreshGutterWidth()
+        case nil: break
         }
     }
 
@@ -443,15 +558,27 @@ public import SwiftUI
 
     private func saveScroll() { editor?.session.scrollOrigin = pendingRestoration ?? scrollView.insetClipView.bounds.origin }
 
-    private func restoreScroll() {
+    private func settleViewport() {
         let clip = scrollView.insetClipView
-        let size = clip.bounds.size
+        guard unsafe scrollView.window != nil, !clip.bounds.isEmpty, updatePhase == nil, !isEditingTransaction, !parking.isParked else { return }
         switch pendingRestoration {
-        case let origin? where size.width > 0 && size.height > 0 && !isProgrammaticUpdate:
+        case let origin?:
             pendingRestoration = nil
-            (origin == .zero ? nil : textView.textLayoutManager)?.ensureLayout(for: CGRect(origin: origin, size: size))
-            clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: origin, size: size)).origin)
+            scrollView.layoutSubtreeIfNeeded()
+            let target = CGRect(origin: origin, size: clip.bounds.size)
+            switch origin {
+            case .zero: break
+            default: textView.textLayoutManager?.ensureLayout(for: target)
+            }
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
             scrollView.reflectScrolledClipView(clip)
+        default: break
+        }
+        switch mounted?.find?.active {
+        case let range? where range != lastFindTarget:
+            lastFindTarget = range
+            textView.scrollRangeToVisible(range)
+        case nil: lastFindTarget = nil
         default: break
         }
     }
@@ -463,11 +590,11 @@ public import SwiftUI
         highlightTask = nil
         highlightKey = nil
         highlight = nil
-        needsMarkdownLayout = false
     }
 
     private func requestHighlight(for document: EditorDocument, mode: EditorHost.Mode) {
-        let request = parking.isParked ? nil : mode.provider.map { HighlightRequest(document: document.id, revision: document.revision, provider: $0) }
+        let version = DocumentVersion(id: document.id, revision: document.revision)
+        let request = parking.isParked ? nil : mode.provider.map { HighlightRequest(version: version, provider: $0) }
         switch request {
         case highlightKey: break
         case nil: clearHighlight()
@@ -479,19 +606,14 @@ public import SwiftUI
                 let result: Highlight? =
                     switch mode {
                     case .code(let provider): await provider?.render(source).flatMap { snapshot in snapshot.matches(source) ? .code(snapshot) : nil }
-                    case .markdown(let configuration): .markdown(await MarkdownSourceRendering.render(source, configuration: configuration))
+                    case .markdown(let configuration): .markdown(await MarkdownSourceRendering.render(source, configuration: configuration), .pending)
                     case .attributed: nil
                     }
                 switch self {
                 case let controller?
-                where !Task.isCancelled && controller.highlightKey == key && controller.editor?.document.id == key.document && controller.editor?.document.revision == key.revision:
+                where !Task.isCancelled && controller.highlightKey == key && controller.mounted?.version == key.version && controller.editor?.document.revision == key.version.revision:
                     controller.highlightTask = nil
                     controller.highlight = result
-                    controller.needsMarkdownLayout =
-                        switch result {
-                        case .markdown: true
-                        case .code, nil: false
-                        }
                     controller.invalidateSyntax()
                     controller.refreshMarkdownLayout()
                 case .some, nil: break
@@ -501,28 +623,17 @@ public import SwiftUI
     }
 
     private func refreshMarkdownLayout() {
-        if needsMarkdownLayout, !isEditingTransaction, parking.requestRestyle() {
-            needsMarkdownLayout = false
+        switch highlight {
+        case .markdown(let result, .pending) where !isEditingTransaction && !parking.isParked:
+            highlight = .markdown(result, .applied)
             layoutManager.invalidateLayout(for: contentStorage.documentRange)
+        default: break
         }
     }
 
     private var activeLine: Int? {
         let range = textView.selectedRange()
         return configuration.highlightsCurrentLine && range.location != NSNotFound ? gutterView.lineIndex.lineIndex(atUTF16Offset: range.location) : nil
-    }
-
-    private func updateFind() {
-        let find = editor?.findQuery
-        matchRanges = find?.matches(in: textView.string) ?? []
-        let next = find?.activeRange.flatMap { range in matchRanges.contains(range) ? range : nil }
-        switch (isEditingTransaction || parking.isParked, next) {
-        case (false, let range?) where range != lastFindTarget:
-            lastFindTarget = range
-            textView.scrollRangeToVisible(range)
-        case (false, nil): lastFindTarget = nil
-        default: break
-        }
     }
 
     private func invalidateSyntax() {
@@ -556,16 +667,21 @@ public import SwiftUI
         case (let visible?, let theme?):
             pendingRendering.remove(contentsOf: visible)
             layoutManager.setRenderingAttributes([:], for: fragment.rangeInElement)
-            if !isEditingTransaction {
+            switch phase {
+            case .nativeInput, .pendingEdit, .unmounted: break
+            case .ready, .applyingPresentation, .publishingEdit:
                 let spans = highlight?.spans ?? []
                 let start = spans.partitioningIndex { span in span.range.upperBound > visible.lowerBound }
                 spans[start...].prefix { span in span.range.location < visible.upperBound }.forEach { span in
                     applyRenderingColor(theme[span.role], key: .foregroundColor, range: span.range, within: visible)
                 }
-                let matchStart = matchRanges.partitioningIndex { range in range.upperBound > visible.lowerBound }
-                let active = editor?.findQuery?.activeRange
-                matchRanges[matchStart...].prefix { range in range.location < visible.upperBound }.forEach { range in
-                    applyRenderingColor(theme[range == active ? .activeFindMatch : .findMatch], key: .backgroundColor, range: range, within: visible)
+                switch mounted?.find {
+                case let find?:
+                    let matchStart = find.matches.partitioningIndex { range in range.upperBound > visible.lowerBound }
+                    find.matches[matchStart...].prefix { range in range.location < visible.upperBound }.forEach { range in
+                        applyRenderingColor(theme[range == find.active ? .activeFindMatch : .findMatch], key: .backgroundColor, range: range, within: visible)
+                    }
+                case nil: break
                 }
             }
         default: break
@@ -603,56 +719,100 @@ public import SwiftUI
         publishNativeEdit()
     }
 
+    func textView(_: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        switch phase {
+        case .ready, .nativeInput:
+            let length = gutterView.lineIndex.utf16Length
+            switch (nativeEdit, replacementStrings) {
+            case (.clean, let replacements?), (.proposed, let replacements?):
+                let ranges = ranges.map(\.rangeValue)
+                let valid =
+                    ranges.count == replacements.count && ranges.allSatisfy { range in (0...length).contains(range.location) && (0...length - range.location).contains(range.length) }
+                    && ranges.adjacentPairs().allSatisfy { left, right in left.upperBound <= right.location }
+                let edit = valid ? EditorSourceEdit(zip(ranges, replacements).map { range, replacement in .init(range: range, text: replacement) }) : nil
+                nativeEdit = edit.map(NativeEdit.proposed) ?? .clean
+            default: break
+            }
+        case .unmounted, .pendingEdit, .applyingPresentation, .publishingEdit: break
+        }
+        return true
+    }
+
     func textStorage(_ storage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
-        guard editedMask.contains(.editedCharacters), !isProgrammaticUpdate else { return }
-        gutterView.lineIndex.update(text: storage.string as NSString, editedRange: range)
-        hasUncommittedText = true
-        let moved = nativeFolds.translated(by: delta, replacing: NSRange(location: range.location, length: range.length - delta))
-        nativeFolds = gutterView.lineIndex.completeLineFolds(moved)
-        clearHighlight()
-        pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
+        switch (phase, editedMask.intersection(.editedCharacters)) {
+        case (.ready, .editedCharacters), (.nativeInput, .editedCharacters), (.pendingEdit, .editedCharacters):
+            pendingRestoration = nil
+            gutterView.lineIndex.update(text: storage.string as NSString, editedRange: range)
+            nativeEdit = nativeEdit.processingCharacters
+            let moved = nativeFolds.translated(by: delta, replacing: NSRange(location: range.location, length: range.length - delta))
+            nativeFolds = gutterView.lineIndex.completeLineFolds(moved)
+            clearHighlight()
+            pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
+        default: break
+        }
     }
 
     func textDidChange(_: Notification) { publishNativeEdit() }
 
     private func publishNativeEdit() {
-        guard let current = editor, let revision = mountedRevision, !isProgrammaticUpdate, !isEditingTransaction else { return }
-        hasUncommittedText = false
-        let document = current.document
-        let incoming = pendingEditor
-        if document.revision == revision {
-            let content: EditorDocument.Content =
-                switch document.content {
-                case .source: .source(textView.string)
-                case .attributed: .attributed(documentStorage.map { AttributedString($0) } ?? AttributedString(textView.string))
+        switch phase {
+        case .ready(let installation), .pendingEdit(let installation):
+            let current = installation.host
+            let document = current.document
+            let changes = exchange(&nativeEdit, with: .clean)
+            updatePhase = .publishingEdit
+            switch document.revision {
+            case installation.version.revision:
+                let content: EditorDocument.Content =
+                    switch document.content {
+                    case .source: .source(textView.string)
+                    case .attributed: .attributed(documentStorage.map { AttributedString($0) } ?? AttributedString(textView.string))
+                    }
+                let edit: EditorSourceEdit? =
+                    switch changes {
+                    case .uncommitted(let proposed?): proposed.applying(to: document.content.string).utf8.elementsEqual(content.string.utf8) ? proposed : nil
+                    default: nil
+                    }
+                let ranges = textView.selectedRanges.map(\.rangeValue)
+                let folds = edit.map { edit in gutterView.lineIndex.completeLineFolds(edit.translate(current.session.folds)) } ?? nativeFolds
+                let position = EditorSession.Position(selections: ranges, folds: folds, typing: current.session.position.typing, affinity: textView.selectionAffinity)
+                document.commit(content, selection: position.selecting(ranges, in: content.string), in: current.session, at: installation.version.revision, edit: edit)
+                mounted?.version.revision = document.revision
+                let synchronization: Synchronization =
+                    switch changes {
+                    case .uncommitted: .nativeEdit
+                    case .clean, .proposed: document.revision == installation.version.revision ? .presentation : .nativeEdit
+                    }
+                switch (synchronization, pendingEditor) {
+                case (.presentation, nil):
+                    updatePhase = nil
+                    settleViewport()
+                case (.nativeEdit, let next?) where next.session !== current.session:
+                    reportSelection()
+                    updatePhase = nil
+                    mount(pendingEditor.take() ?? next)
+                default:
+                    updatePhase = nil
+                    mount(pendingEditor.take() ?? current, after: synchronization)
                 }
-            current.session.affinity = textView.selectionAffinity
-            let ranges = textView.selectedRanges.map(\.rangeValue)
-            let position = EditorSession.Position(selections: ranges, folds: nativeFolds, typing: current.session.position.typing)
-            document.commit(content, selection: position.selecting(ranges, in: content.string), in: current.session, at: revision)
-            mountedRevision = document.revision
-            gutterView.folds = current.session.folds
-            requestHighlight(for: document, mode: current.mode)
-            updateFind()
-            refreshGutterWidth()
-            invalidateSyntax()
-            refreshMarkdownLayout()
-            refreshGutter()
-            reportSelection()
-        }
-        switch incoming {
-        case let request?: mount(request)
-        case nil where mountedRevision != document.revision: mount(current)
-        default: break
+            default:
+                updatePhase = nil
+                mount(pendingEditor.take() ?? current)
+            }
+        case .unmounted, .nativeInput, .applyingPresentation, .publishingEdit: break
         }
     }
 
     func textViewDidChangeSelection(_: Notification) {
-        switch (editor, isProgrammaticUpdate || isEditingTransaction || hasUncommittedText) {
-        case (let current?, false) where current.document.revision == mountedRevision:
-            current.session.affinity = textView.selectionAffinity
-            current.session.select(textView.selectedRanges.map(\.rangeValue))
-            reportSelection()
+        switch phase {
+        case .ready(let installation):
+            let current = installation.host
+            switch current.document.revision {
+            case installation.version.revision:
+                current.session.position = current.session.position.selecting(textView.selectedRanges.map(\.rangeValue), in: current.document.content.string, affinity: textView.selectionAffinity)
+                reportSelection()
+            default: break
+            }
         default: break
         }
     }
@@ -666,8 +826,9 @@ public import SwiftUI
     }
 
     private func perform(_ command: CodeEditingCommand) -> Bool {
-        switch (editor, isEditingTransaction, configuration.isEditable) {
-        case (let current?, false, true) where !current.document.content.isAttributed && mountedRevision == current.document.revision:
+        switch phase {
+        case .ready(let installation) where configuration.isEditable && !installation.host.document.content.isAttributed && installation.version.revision == installation.host.document.revision:
+            let current = installation.host
             current.session.perform(command, tabWidth: configuration.tabWidth)
             mount(current)
             return true
@@ -711,7 +872,10 @@ public import SwiftUI
                     let styled = (header ?? font).formatted(run.intent).resolve(in: fontContext).ctFont as NSFont
                     let local = NSRange(location: intersection.location - range.location, length: intersection.length)
                     attributed.addAttribute(.font, value: styled, range: local)
-                    if run.intent.contains(.strikethrough) { attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: local) }
+                    switch run.intent.intersection(.strikethrough) {
+                    case .strikethrough: attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: local)
+                    default: break
+                    }
                     run.target.map { target in attributed.addAttribute(.link, value: target.url, range: local) }
                     run.role.flatMap { role in gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[role].cgColor) } }.map { color in
                         attributed.addAttribute(.foregroundColor, value: color, range: local)
@@ -735,6 +899,15 @@ public import SwiftUI
 }
 
 struct EditorHost: NSViewRepresentable {
+    struct Appearance: Equatable {
+        let syntax: SyntaxTheme
+        let palette: Palette
+        let colorScheme: ColorScheme
+        let contrast: ColorSchemeContrast
+
+        var resolved: ResolvedSyntaxTheme { syntax.resolved(palette: palette, colorScheme: colorScheme, contrast: contrast) }
+    }
+
     enum Mode: Equatable, Sendable {
         case code(CodeHighlighter?)
         case markdown(MarkdownEditingConfiguration)
@@ -788,6 +961,7 @@ struct EditorHost: NSViewRepresentable {
     @Environment(\.fontResolutionContext) var fontContext
 
     var document: EditorDocument { session.document }
+    var appearance: Appearance { Appearance(syntax: syntaxTheme, palette: theme.colors, colorScheme: colorScheme, contrast: contrast) }
 
     func makeCoordinator() -> EditorTextController { EditorTextController() }
 

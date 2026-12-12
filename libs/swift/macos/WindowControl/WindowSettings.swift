@@ -14,7 +14,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
 
     public static let `default` = Self()
 
-    public var policy = DesktopPolicy.standard
+    public var policy: DesktopPolicy
     public var bindings = BindingStore<KeyChord>()
     public var rules = RuleMatcher()
     public var zones = ZoneStore()
@@ -25,7 +25,10 @@ public struct WindowSettings: Codable, Equatable, Sendable {
 
     fileprivate enum CodingKeys: String, CodingKey { case policy, bindings, rules, zones, input, overlays, motion, socket }
 
-    public init(shortcuts: [KeyChord: WindowCommand] = [:]) { self.shortcuts = shortcuts }
+    public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
+        self.policy = policy
+        self.shortcuts = shortcuts
+    }
 
     public var shortcuts: [KeyChord: WindowCommand] {
         get { Dictionary(uniqueKeysWithValues: bindings.bindings.map { link in (link.trigger, link.command) }) }
@@ -33,7 +36,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
             bindings = BindingStore(
                 bindings: newValue.sorted { lhs, rhs in lhs.key.description < rhs.key.description }.map { key, command in
                     let present = bindings.link(for: key)
-                    return BindingLink(trigger: key, command: command, id: present?.id ?? UUID(), sequenceOriginID: present?.sequenceOriginID)
+                    return BindingLink(trigger: key, command: command, id: present?.id ?? UUID(), sequenceOriginID: present?.sequenceOriginID, allowsReservedShortcut: present?.allowsReservedShortcut ?? false)
                 })
         }
     }
@@ -44,6 +47,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         policy.clamp()
         input.eventTap.clamp()
         input.multitouch.clamp()
+        input.reservedShortcutCacheTTL = max(.zero, input.reservedShortcutCacheTTL)
         overlays.radial = overlays.radial.clamped
         overlays.focusBorder.clamp()
         overlays.navigation = overlays.navigation.clamped
@@ -61,6 +65,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
         public var symbolicHotKeys: Set<UInt32> = []
+        public var reservedShortcutCacheTTL: Duration = .seconds(30)
 
         public init() {}
     }
@@ -73,6 +78,8 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var focusBorder = FocusBorderConfiguration()
         public var navigation = WorkspaceNavigationConfiguration()
         public var glassVariant: Int?
+        public var forcesActiveAppearance: Bool?
+        public var proxyPixelBudget: Int?
         public var lockScreenLevel: Int32?
         public var accent = WindowAccent.system
         public var avoidsOccupiedMenuBar = true

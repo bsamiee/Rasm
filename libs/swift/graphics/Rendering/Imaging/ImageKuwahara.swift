@@ -1,6 +1,7 @@
 internal import Darwin
 public import Encoding
-public import ImagingLayout
+internal import ImagingLayout
+public import ShadingLayout
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -108,8 +109,14 @@ public enum ImageKuwahara: Sendable {
         let means = try ImageGPU.surface(target, width: wide, height: high)
         let squares = try ImageGPU.surface(target, width: wide, height: high)
         let reach = Int32(radius)
-        let row = ImageGPU.kernel("box_moments", into: rowMeans, reading: [wideSquares, source, source], buffers: [.value(SIMD4<Int32>(reach, 1, 0, 1))])
-        let col = ImageGPU.kernel("box_moments", into: means, reading: [squares, rowMeans, wideSquares], buffers: [.value(SIMD4<Int32>(reach, 0, 1, 0))])
+        let row = Pass(
+            "box_moments",
+            bindings: ImageGPU.bindings([rowMeans, wideSquares, source, source], buffers: [.value(BoxMomentsParameters(reach: reach, across: 1, down: 0, squareValues: 1)), ImageGPU.origin]),
+            library: .rendering)
+        let col = Pass(
+            "box_moments",
+            bindings: ImageGPU.bindings([means, squares, rowMeans, wideSquares], buffers: [.value(BoxMomentsParameters(reach: reach, across: 0, down: 1, squareValues: 0)), ImageGPU.origin]),
+            library: .rendering)
         let choose = ImageGPU.kernel("kuwahara_quadrants", into: target, reading: [means, squares], buffers: [.value(KuwaharaQuadrantParameters(reach: reach))])
         return [row, col, choose]
     }

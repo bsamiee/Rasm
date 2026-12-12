@@ -7,7 +7,7 @@ argument-hint: "[analyze|clean] [targets] [threshold]"
 # [TOOL_STORAGE]
 
 Arguments `$ARGUMENTS` name a mode (`analyze` by default, or `clean`), targets, and a threshold in any order, each told by its form, and the request supplies values they lack:
-- Targets: paths by [01] and [02], rclone `<remote>:<path>`, `mega:<path>`, or `drive` by `references/cloud.md`, machines by `references/machines.md`, else the Mac
+- Targets: paths by [01] and [02], cloud remotes by `references/cloud.md`, and hosts by `references/machines.md`. Default target is the Mac
 - Threshold: a size (`2G`) cutting folder rows of cloud and machine listings, 1 GiB when absent
 
 Targets naming a cloud drive send your next call to Read `references/cloud.md`, and targets naming a VPS machine or its rclone sftp remote, a Docker engine, a Colima VM, CI runners, or a cache store to Read `references/machines.md` before any `ssh` or `docker` call, its steps replacing [STEPS]; Read each again after a compaction.
@@ -17,7 +17,7 @@ Targets naming a cloud drive send your next call to Read `references/cloud.md`, 
 - [02]-[MACHINES](references/machines.md): VPS machines with their runners and cache store, and Docker engines with the Mac's Colima VMs
 
 [SCRIPTS]:
-- [01]-[USAGE](scripts/usage.py): Walks a local target once, reporting bytes, clones, duplicates, and litter by [01], `--clone` cloning duplicates by [03]
+- [01]-[USAGE](scripts/usage.py): Measures a local path by [01] and clones duplicates with `--clone` by [03]
 
 Volume reads run as Claude Code loads this skill, and a Read of this file sends each line as its own parallel call first. Purgeable bytes are important-usage capacity minus available capacity, snapshots keep the blocks of deleted files until thinned and the processes `lsof +L1` names until each quits, and `df` available blocks are the baseline of every clean, as `du` counts each clone and misses what a clone keeps:
 
@@ -60,11 +60,13 @@ uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-
 - Floor (`4KiB`, `1`) sets the smallest file the `files` and `duplicates` rows and `--clone` take, 1 MiB when absent, and an absent field is zero
 - `allocated` counts every clone in full and each hard link once at its first path, the figure `du` gives
 - `physical` counts each clone stream once, and a clone written after cloning takes a stream of its own, counting the blocks it still shares again
-- `physical` equal to `allocated` means each shared stream holds one walked file, `private` below both counting blocks shared with clones outside the target
+- `physical` equals `allocated` when each shared stream holds one walked file
+- `private` below both counts blocks shared with clones outside the target
 - `volume` on a volume root states `used` and the gap that snapshots, refused folders, metadata, and deleted files still open hold
 - `private` counts bytes deleting a file or folder alone frees, a folder holding every clone of a stream freeing that stream, snapshots aside
 - `logical` above `allocated` marks a sparse, compressed, or dataless file, `flags` names which, and the walk never downloads a dataless one
-- Folders rank by bytes past their largest subfolder and files by `allocated`, 40 rows each, and a rerun on a listed folder reaches below the cut in place of `du`
+- Folders rank by bytes past their largest subfolder. Files rank by `allocated`. Both show 40 rows
+- Rerun the walk on a listed folder to inspect items below the cut
 - Duplicates compare files by size, then hash, across clone streams, copies sharing a `stream` number being clones
 - Refused `EACCES` paths take the `rerun` call of their line, `EPERM` ones sit under SIP, or under TCC that Full Disk Access lifts
 
@@ -74,26 +76,32 @@ Walk `litter` rows rank folders by empty files, empty folders, and broken links,
 - Untracked files -> `git -C <repo> ls-files --others --exclude-standard --directory`, ignored outputs belong to the project's clean
 - Temporary files -> `czkawka_cli temp -d <folder>... -C <out.json>` over `~/Downloads`, `~/Desktop`, and `~/Documents`
 - Stale files -> walk rows of installers, archives, and disk images with old modification dates
-- Stores -> `~/Library/Caches`, `~/Library/Logs`, `~/Library/Developer`, `~/.Trash`, `~/.cache`, `$TMPDIR`, `$(getconf DARWIN_USER_CACHE_DIR)`, tool caches
+- Stores -> `~/Library/{Caches,Logs,Developer}`, `~/.Trash`, `~/.cache`, `$TMPDIR`, `$(getconf DARWIN_USER_CACHE_DIR)`, and tool caches
 
 ## [03]-[CLEAN]
 
 Mode `clean` frees what [01] and [02] found, each item in this order:
 1. Owner: a project's clean target, else the tool's prune, else deletion, previewed by its dry run or the item's walk rows
-2. Holders: `lsof -nP -t -- <lock file>`, `pgrep -fl <tool>`, and `lsof -nP -- <file>...` over the log and temporary files a deletion names, a held item staying with holder pid and command, never forced
+2. Holders: Check locks, logs, and temporary files with `lsof -nP`. Find active tool processes with `pgrep -fl <tool>` and report PID and command
 
 Cases:
-- Project outputs and caches -> the project's clean from its root, once peer sessions and rows of `docker --context colima-<profile> ps -q` for its VM finish
-- `uv` -> `UV_CACHE_DIR=<root> uv cache prune` per root (`~/.cache/uv`, and the `uv cache dir` a project's mise env sets) when `<root>/.lock` has no holder, as `uvx` servers hold it for life
-- Tool caches -> `pnpm store prune`, `npm cache verify`, `uvx --from huggingface_hub hf cache prune --dry-run`, `mise prune -n`, `cargo clean -n`, `cargo -Zgc clean gc -n --max-download-age=<age>`
-- Data kept off the Mac -> `rsync -aHAXNS -n -i <src>/ <dst>/` to an APFS disk or `-aHXS` to a VPS, the real run, `rsync -c -n -i` printing nothing, deletion
-- Rust toolchains -> `rustup toolchain list -v`, a version `mise prune -n` keeps unnamed being pinned by a config `rg -l <version> $(readlink ~/.local/state/mise/tracked-configs/*)` names
-- Homebrew and Nix -> `brew cleanup -n -s --prune=all`, `nh clean all --dry --keep <n>`, and `nix-store --gc --print-dead | xargs du -sk | awk '{s += $1} END {print s}'` for dead KiB
-- Git LFS -> `git -C <repo> lfs dedup --test` then `lfs dedup` clones working files from LFS storage, `lfs prune --dry-run --verify-remote` drops pushed objects, per submodule too
+- Project outputs and caches -> Run the project clean from its root after peer sessions and `docker --context colima-<profile> ps -q` clear
+- `uv` -> Use `uv cache dir` outside and inside the project shell. Run `UV_CACHE_DIR=<root> uv cache prune` for each root with no active lock holder
+- Nix store -> `redeploy clean --dry` previews retention under Forge. Use `redeploy clean` for approved cleanup
+- Package and model caches -> `pnpm store prune` and `uvx --from huggingface_hub hf cache prune --dry-run`
+- Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
+- Transfers -> Preview APFS copies with `rsync -aHAXNS -n -i <src>/ <dst>/`. For a VPS use `-aHXS` with the same preview flags
+- Transferred originals -> Delete after the copy succeeds and `rsync -c -n -i` lists no changes
+- Rust toolchains -> Check `rust-toolchain.toml` in each checkout. `rustup toolchain list -v` inventories Rustup installations
+- Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup
+- Git LFS -> Preview file clones with `git -C <repo> lfs dedup --test` before `git lfs dedup`
+- Git LFS objects -> Preview removals with `git lfs prune --dry-run --verify-remote` in the repository and each submodule
 - Tool state under `.git` (`.git/<tool>`) -> deletion where `command -v <tool>` fails and no `.git/hooks` file names it
-- Xcode -> DerivedData whose `info.plist` `WorkspacePath` is gone, and `ModuleCache.noindex` with `SDKExplicitPrecompiledModules` once Xcode quits, `CompilationCache.noindex` staying under its size limit
-- Simulators -> `xcrun simctl delete unavailable`, `xcrun simctl runtime delete --dry-run` with `--unusable`, then `--outdated` for runtimes a newer one replaces
+- Xcode DerivedData -> Remove folders whose `info.plist` `WorkspacePath` is gone
+- Xcode module cache -> Clean `ModuleCache.noindex` and `SDKExplicitPrecompiledModules` once Xcode quits. Keep the bounded compilation cache
+- Simulators -> `xcrun simctl delete unavailable`
+- Simulator runtimes -> Preview `xcrun simctl runtime delete --dry-run` with `--unusable` or `--outdated`
 - Snapshots -> `tmutil thinlocalsnapshots /System/Volumes/Data <bytes> 4` for Time Machine, OS update snapshots stay
 - Copies a tool writes again on its next run (a package clone per project) -> a `findings` row with the line causing each copy, never a clean
-- Duplicates both paths need (files a `.indd`, `.ai`, or `.blend` links by path, project references) -> `usage.py <target> [floor] --clone`, deletion taking a ruling
+- Duplicates with project references -> Use `usage.py <target> [floor] --clone` to keep both paths. Deletion requires a ruling
 - Other duplicates, empty files and folders, broken links -> deletion outside `.git`, app libraries and containers, and tool state

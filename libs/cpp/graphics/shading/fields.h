@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
+#include "primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,19 +57,19 @@ typedef struct rasm_metal_focus_parameters {
     float cap;
 } rasm_metal_focus_parameters;
 
-static_assert(sizeof(rasm_metal_field_program_parameters) == 8U);
-static_assert(alignof(rasm_metal_field_program_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_field_program_parameters, depth) == 4U);
-static_assert(sizeof(rasm_metal_field_instruction_parameters) == 60U);
-static_assert(alignof(rasm_metal_field_instruction_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, frame) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, first) == 28U);
-static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, second) == 44U);
-static_assert(sizeof(rasm_metal_focus_parameters) == 20U);
-static_assert(alignof(rasm_metal_focus_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_focus_parameters, feather) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_focus_parameters, power) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_focus_parameters, cap) == 16U);
+static_assert(sizeof(rasm_metal_field_program_parameters) == 8U, "rasm_metal_field_program_parameters size");
+static_assert(alignof(rasm_metal_field_program_parameters) == 4U, "rasm_metal_field_program_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_field_program_parameters, depth) == 4U, "rasm_metal_field_program_parameters.depth offset");
+static_assert(sizeof(rasm_metal_field_instruction_parameters) == 60U, "rasm_metal_field_instruction_parameters size");
+static_assert(alignof(rasm_metal_field_instruction_parameters) == 4U, "rasm_metal_field_instruction_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, frame) == 4U, "rasm_metal_field_instruction_parameters.frame offset");
+static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, first) == 28U, "rasm_metal_field_instruction_parameters.first offset");
+static_assert(__builtin_offsetof(rasm_metal_field_instruction_parameters, second) == 44U, "rasm_metal_field_instruction_parameters.second offset");
+static_assert(sizeof(rasm_metal_focus_parameters) == 20U, "rasm_metal_focus_parameters size");
+static_assert(alignof(rasm_metal_focus_parameters) == 4U, "rasm_metal_focus_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_focus_parameters, feather) == 8U, "rasm_metal_focus_parameters.feather offset");
+static_assert(__builtin_offsetof(rasm_metal_focus_parameters, power) == 12U, "rasm_metal_focus_parameters.power offset");
+static_assert(__builtin_offsetof(rasm_metal_focus_parameters, cap) == 16U, "rasm_metal_focus_parameters.cap offset");
 
 #ifdef __METAL_VERSION__
 struct Field_sample {

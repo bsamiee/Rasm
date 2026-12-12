@@ -1,0 +1,4 @@
+module VectorLayout {
+    header "vector.h"
+    export *
+}

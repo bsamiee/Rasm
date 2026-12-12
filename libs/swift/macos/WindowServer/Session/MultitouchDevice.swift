@@ -57,21 +57,27 @@ package enum MultitouchDevice {
     package struct Attachment: Hashable, Sendable {
         package let id: UInt64
         package let registryID: UInt64?
+        package let senderID: UInt64?
 
-        package init(id: UInt64, registryID: UInt64? = nil) { (self.id, self.registryID) = (id, registryID) }
+        package init(id: UInt64, registryID: UInt64? = nil, senderID: UInt64? = nil) { (self.id, self.registryID, self.senderID) = (id, registryID, senderID) }
+    }
+
+    package static var supportsFrameStreaming: Bool {
+        unsafe MTDeviceCreateList != nil && MTDeviceGetDeviceID != nil && MTDeviceCreateFromDeviceID != nil && MTRegisterContactFrameCallbackWithRefcon != nil
+            && MTUnregisterContactFrameCallback != nil && MTDeviceStart != nil && MTDeviceStop != nil && MTDeviceIsRunning != nil
     }
 
     package static func attachedDevices(builtInOnly: Bool = false) -> [Attachment]? {
-        switch unsafe (MTDeviceGetDeviceID, MTDeviceIsBuiltIn) {
-        case (let read?, let builtIn) where !builtInOnly || builtIn != nil:
+        switch unsafe (supportsFrameStreaming, MTDeviceGetDeviceID, MTDeviceIsBuiltIn) {
+        case (true, let read?, let builtIn) where !builtInOnly || builtIn != nil:
             (unsafe MTDeviceCreateList?()?.takeRetainedValue() as? [MTDevice]).flatMap { devices in
                 let attachments = devices.lazy.filter { device in !builtInOnly || builtIn?(device) == true }.map { device in
-                    written(0) { id in unsafe read(device, &id) }.map { Attachment(id: $0, registryID: registryID(for: device)) }
+                    written(0) { id in unsafe read(device, &id) }.map { Attachment(id: $0, registryID: registryID(for: device), senderID: senderID(for: device)) }
                 }
                 let identified = Array(attachments)
-                return identified.contains(nil) ? nil : identified.compactMap { $0 }.filter { $0.id != 0 }
+                return identified.contains(nil) ? nil : identified.compactMap(\.self).filter { $0.id != 0 }
             }
-        case (.some, _), (nil, _): nil
+        default: nil
         }
     }
 
@@ -84,19 +90,15 @@ package enum MultitouchDevice {
         }
     }
 
-    package static func senderID(for deviceID: UInt64) -> UInt64? {
+    private static func senderID(for device: MTDevice) -> UInt64? {
         let isEventService = { (entry: io_registry_entry_t) in unsafe IOObjectConformsTo(entry, "IOHIDEventService") != 0 }
-        return unsafe (MTDeviceCreateFromDeviceID?(deviceID)?.takeRetainedValue()).flatMap { device in
-            withExtendedLifetime(device) {
-                let ancestry =
-                    (MTDeviceGetService?(device)).flatMap { service in service == IO_OBJECT_NULL ? nil : service }.map { service in
-                        Array(
-                            sequence(first: service) { entry in isEventService(entry) ? nil : written(0) { parent in unsafe IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) } }.prefix(
-                                32))
-                    } ?? []
-                defer { ancestry.dropFirst().forEach { entry in IOObjectRelease(entry) } }
-                return ancestry.last.flatMap { entry in isEventService(entry) ? written(0) { id in unsafe IORegistryEntryGetRegistryEntryID(entry, &id) } : nil }
-            }
+        return withExtendedLifetime(device) {
+            let ancestry =
+                (MTDeviceGetService?(device)).flatMap { service in service == IO_OBJECT_NULL ? nil : service }.map { service in
+                    Array(sequence(first: service) { entry in isEventService(entry) ? nil : written(0) { parent in unsafe IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) } }.prefix(32))
+                } ?? []
+            defer { ancestry.dropFirst().forEach { entry in IOObjectRelease(entry) } }
+            return ancestry.last.flatMap { entry in isEventService(entry) ? written(0) { id in unsafe IORegistryEntryGetRegistryEntryID(entry, &id) } : nil }
         }
     }
 

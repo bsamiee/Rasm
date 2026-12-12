@@ -28,6 +28,19 @@ extension ZoneEditorMode {
 // --- [SUITES] --------------------------------------------------------------------------
 
 @Suite struct WindowHUDSurfacesTests {
+    @Test func arrangementNormalizationAndSnapCoordinateTranslation() {
+        let item = WindowArrangementItem(id: 7, title: "Editor", frame: CGRect(x: 200, y: 100, width: 400, height: 300))
+        let norm = item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let normMinXMatches = abs(norm.minX - 0.25) < 0.001
+        let normWidthMatches = abs(norm.width - 0.5) < 0.001
+        #expect(normMinXMatches)
+        #expect(normWidthMatches)
+
+        let moved = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: CGPoint(x: 100, y: 500), quartzTranslation: CGSize(width: 40, height: -25))
+        let originMatches = moved == CGPoint(x: 140, y: 525)
+        #expect(originMatches)
+    }
+
     @Test func radialMenuPassInputMatchesRadialStateSectorMathAndAuthoredGeometry() {
         let clamped = RadialMenuConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6).clamped
         expectNoDifference(clamped.size, CGSize(width: 180, height: 180))

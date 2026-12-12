@@ -100,7 +100,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
                     children.enumerated().flatMap { index, child in index == active ? Array(child.backgroundTabs) : child.windowIDs.map { id in (key: id, value: selected) } },
                     uniquingKeysWith: { first, _ in first })
             } ?? [:]
-        case .container, .split: Dictionary(children.flatMap { child in child.backgroundTabs }, uniquingKeysWith: { first, _ in first })
+        case .container, .split: Dictionary(children.flatMap(\.backgroundTabs), uniquingKeysWith: { first, _ in first })
         case .leaf: [:]
         }
     }
@@ -314,7 +314,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         let second = children.firstIndex { child in child.contains(after) }
         return switch (self, first, second) {
         case (_, let a?, let b?) where a == b: replacingChild(at: a, with: children[a].updatingSplitRatio(between: before, and: after, along: axis, ratio: ratio))
-        case (.split(let splitAxis, _, let lhs, let rhs), 0?, 1?) where splitAxis == axis: .split(axis: axis, ratio: Self.validRatio(ratio), first: lhs, second: rhs)
+        case (.split(let splitAxis, _, let lhs, let rhs), let a?, let b?) where a == 0 && b == 1 && splitAxis == axis: .split(axis: axis, ratio: Self.validRatio(ratio), first: lhs, second: rhs)
         case (.container(let style, let weights, let children, let active), let a?, let b?) where a < b && style == ContainerStyle(kind: .tiles, axis: axis):
             .container(
                 style: style, weights: Self.resizing(Self.validWeights(weights, count: children.count), between: a, and: b, ratio: Self.validRatio(ratio)), children: children, activeIndex: active)
@@ -327,7 +327,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         let second = children.firstIndex { child in child.contains(after) }
         return switch (self, first, second) {
         case (_, let a?, let b?) where a == b: children[a].splitRatio(between: before, and: after, along: axis)
-        case (.split(let direction, let ratio, _, _), 0?, 1?) where direction == axis: Self.validRatio(ratio)
+        case (.split(let direction, let ratio, _, _), let a?, let b?) where a == 0 && b == 1 && direction == axis: Self.validRatio(ratio)
         case (.container(let style, let weights, let children, _), let a?, let b?) where a < b && style == ContainerStyle(kind: .tiles, axis: axis):
             Self.fractions([Self.validWeights(weights, count: children.count)[a], Self.validWeights(weights, count: children.count)[b]]).first
         case (_, _, _): nil
@@ -526,22 +526,38 @@ extension TilingNode: Codable where WindowID: Codable {}
 public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [PROPERTIES]
 
+    public enum MemberState: String, Hashable, Codable, Sendable { case tiled, floating, fullscreen, minimized, hidden }
+
     public let root: TilingNode<WindowID>?
-    public let floating: Set<WindowID>
     public let maxLeafMembers: Int
+    public let frozenFocus: WindowID?
+    private let overrides: [WindowID: MemberState]
+
+    public var floating: Set<WindowID> { Set(overrides.lazy.compactMap { $0.value == .floating ? $0.key : nil }) }
+
+    public var states: [WindowID: MemberState] {
+        Dictionary((root?.windowIDs ?? []).map { ($0, MemberState.tiled) }, uniquingKeysWith: { state, _ in state }).merging(overrides) { _, override in override }
+    }
 
     // --- [INITIALIZATION]
 
-    public init(root: TilingNode<WindowID>? = nil, floating: Set<WindowID> = [], maxLeafMembers: Int = 32) {
+    public init(root: TilingNode<WindowID>? = nil, floating: Set<WindowID> = [], maxLeafMembers: Int = 32, states: [WindowID: MemberState] = [:], frozenFocus: WindowID? = nil) {
         let limit = max(1, maxLeafMembers)
-        (self.root, self.floating, self.maxLeafMembers) = (root?.normalized(maxLeafMembers: limit), floating, limit)
+        self.root = root?.normalized(maxLeafMembers: limit)
+        self.maxLeafMembers = limit
+        self.frozenFocus = frozenFocus
+        overrides = Dictionary(uniqueKeysWithValues: floating.map { ($0, MemberState.floating) }).merging(states) { _, state in state }.filter { _, state in state != .tiled }
     }
 
     // --- [QUERIES]
 
-    public func contains(_ id: WindowID) -> Bool { floating.contains(id) || root?.contains(id) == true }
+    public func contains(_ id: WindowID) -> Bool { state(of: id) != nil }
 
-    public func inhabited(by isEligible: (WindowID) -> Bool) -> TilingNode<WindowID>? { root?.retaining(maxLeafMembers: maxLeafMembers) { id in !floating.contains(id) && isEligible(id) } }
+    public func state(of id: WindowID) -> MemberState? { overrides[id] ?? (root?.contains(id) == true ? .tiled : nil) }
+
+    package func isFloating(_ id: WindowID) -> Bool { overrides[id] == .floating }
+
+    public func inhabited(by isEligible: (WindowID) -> Bool) -> TilingNode<WindowID>? { root?.retaining(maxLeafMembers: maxLeafMembers) { id in overrides[id] == nil && isEligible(id) } }
 
     public func neighbor(of id: WindowID, direction: DisplayDirection, in bounds: CGRect, gap: Double = 0) -> WindowID? {
         inhabited { _ in true }.flatMap { tree in
@@ -560,16 +576,24 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func balancing() -> Self { with(root: root?.balanced()) }
 
-    public func togglingFloating(_ id: WindowID) -> Self {
-        let anchored = floating.contains(id) ? inserting(id) : self
-        return anchored.with(root: anchored.root, floating: floating.symmetricDifference([id]))
+    public func togglingFloating(_ id: WindowID) -> Self { isFloating(id) ? inserting(id).settingState(.tiled, for: id) : settingState(.floating, for: id) }
+
+    public func settingState(_ state: MemberState, for id: WindowID) -> Self {
+        let mark = state == .tiled ? nil : state
+        var updated = overrides
+        updated[id] = mark
+        return updated == overrides ? self : with(root: root, states: updated)
     }
 
     public func inserting(_ id: WindowID, beside target: WindowID? = nil, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
         with(root: root?.inserting(id, beside: target, axis: axis, ratio: ratio) ?? .single(id))
     }
 
-    public func removing(_ id: WindowID) -> Self { with(root: root?.normalized(removing: id), floating: floating.subtracting([id])) }
+    public func removing(_ id: WindowID) -> Self {
+        Self(
+            root: root?.normalized(removing: id, maxLeafMembers: maxLeafMembers), maxLeafMembers: maxLeafMembers, states: overrides.filter { $0.key != id },
+            frozenFocus: frozenFocus == id ? nil : frozenFocus)
+    }
 
     public func moving(_ id: WindowID, direction: DisplayDirection, in bounds: CGRect, gap: Double = 0) -> Self {
         neighbor(of: id, direction: direction, in: bounds, gap: gap).map { neighbor in moving(id, past: neighbor, direction: direction) } ?? self
@@ -647,12 +671,12 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     public func dropping(_ drop: DropZone, dragged id: WindowID, onto target: WindowID) -> DropOutcome {
         let members = root?.stack(holding: target)?.members
         let edited: Self
-        switch (drop, members, contains(id), id == target) {
+        switch (drop, members, state(of: id), id == target) {
         case (_, nil, _, _): return .refused(.unavailableTarget)
-        case (_, _, _, _) where floating.contains(target): return .refused(.unavailableTarget)
-        case (_, _, false, _): return .refused(.unavailableSource)
+        case (_, _, _, _) where overrides[target] != nil: return .refused(.unavailableTarget)
+        case (_, _, .hidden, _), (_, _, .minimized, _), (_, _, .fullscreen, _), (_, _, nil, _): return .refused(.unavailableSource)
         case (_, _, _, true): return .unchanged
-        case (.centerSwap, _, _, _) where floating.contains(id): return .refused(.unavailableSource)
+        case (.centerSwap, _, .floating, _): return .refused(.unavailableSource)
         case (.centerSwap, _, _, _): edited = with(root: root?.swapping(id, with: target))
         case (.centerStack, let members?, _, _) where members.contains(id): return .unchanged
         case (.centerStack, let members?, _, _) where members.count >= maxLeafMembers: return .refused(.stackCapacity)
@@ -669,17 +693,32 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     }
 
     private func relocating(_ id: WindowID, beside target: WindowID, _ edit: (TilingNode<WindowID>) -> TilingNode<WindowID>) -> Self {
-        root?.normalized(removing: id)?.editing(target, edit).map { edited in with(root: edited, floating: floating.subtracting([id])) } ?? self
+        root?.normalized(removing: id)?.editing(target, edit).map { edited in with(root: edited, states: overrides.filter { $0.key != id }) } ?? self
     }
 
-    private func with(root next: TilingNode<WindowID>?, floating marks: Set<WindowID>? = nil) -> Self { Self(root: next, floating: marks ?? floating, maxLeafMembers: maxLeafMembers) }
+    private func with(root next: TilingNode<WindowID>?, states: [WindowID: MemberState]? = nil) -> Self {
+        Self(root: next, maxLeafMembers: maxLeafMembers, states: states ?? overrides, frozenFocus: frozenFocus)
+    }
 }
 
 extension TilingWorkspace: Codable where WindowID: Codable {
+    private enum CodingKeys: String, CodingKey { case root, states, frozenFocus, maxLeafMembers, floating, policy }
+
+    private struct Policy: Decodable { let maxLeafMembers: Int }
+
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            root: try fields.decodeIfPresent(TilingNode<WindowID>.self, forKey: .root), floating: try fields.decode(Set<WindowID>.self, forKey: .floating),
-            maxLeafMembers: try fields.decode(Int.self, forKey: .maxLeafMembers))
+        try self.init(
+            root: fields.decodeIfPresent(TilingNode<WindowID>.self, forKey: .root), floating: fields.decodeIfPresent(Set<WindowID>.self, forKey: .floating) ?? [],
+            maxLeafMembers: fields.decodeIfPresent(Int.self, forKey: .maxLeafMembers) ?? fields.decodeIfPresent(Policy.self, forKey: .policy)?.maxLeafMembers ?? 32,
+            states: fields.decodeIfPresent([WindowID: MemberState].self, forKey: .states) ?? [:], frozenFocus: fields.decodeIfPresent(WindowID.self, forKey: .frozenFocus))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeIfPresent(root, forKey: .root)
+        try fields.encode(overrides, forKey: .states)
+        try fields.encodeIfPresent(frozenFocus, forKey: .frozenFocus)
+        try fields.encode(maxLeafMembers, forKey: .maxLeafMembers)
     }
 }

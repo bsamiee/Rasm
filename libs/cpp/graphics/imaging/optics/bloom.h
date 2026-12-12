@@ -1,10 +1,10 @@
 #pragma once
 
-#include "graphics/imaging/optics/maps.h"
-#include "graphics/shading/primitives.h"
+#include "../../shading/primitives.h"
+#include "maps.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color.h"
+#include "../../shading/color.h"
 #endif
 
 // --- [MODELS] --------------------------------------------------------------------------

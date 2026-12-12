@@ -45,6 +45,19 @@ static inline auto soft_knee(const float level, const float threshold, const flo
     return metal::max(level - threshold, 0.0F) + (knee > 0.0F ? 0.25F * rise * (rise / knee) : 0.0F);
 }
 
+// --- [TRANSFER]
+
+static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {
+    const float3 spread = 1.0F + offset;
+    const float3 knee = offset / (power - 1.0F);
+    const float3 slope = metal::powr(knee * power / spread, power) / knee;
+    const bool3 has_toe = offset > 0.0F;
+    const bool3 upper = has_toe && magnitude >= (forward ? knee : knee * slope);
+    const float3 sample = metal::select(metal::max(magnitude, 0.0F), forward ? (magnitude + offset) / spread : magnitude, upper);
+    const float3 raised = metal::powr(sample, forward ? power : 1.0F / power);
+    return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
+}
+
 // --- [DITHER]
 
 static inline auto ign_dither(const float2 pixel) -> float { return metal::fract(52.9829189F * metal::fract(metal::dot(pixel, float2(0.06711056F, 0.00583715F)))); }

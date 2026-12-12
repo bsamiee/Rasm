@@ -8,9 +8,9 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void noise_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                            metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                            constant Noise_layer& parameters [[buffer(0)]],
-                            const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    constant Noise_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const uint field = seeded(parameters.seed);
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
     const auto vortex = [&]() -> float4 {

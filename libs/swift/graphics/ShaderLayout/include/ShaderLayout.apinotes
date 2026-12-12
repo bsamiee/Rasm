@@ -1,21 +1,21 @@
 ---
 Name: ShaderLayout
 Tags:
-- Name: rasm_clear_glass_flags
+- Name: shader_clear_glass_flags
   SwiftName: ClearGlassFlags
   EnumKind: CFOptions
-- Name: rasm_blur_flags
+- Name: shader_blur_flags
   SwiftName: BlurFlags
   EnumKind: CFOptions
-- Name: rasm_layer_effect_flags
+- Name: shader_layer_effect_flags
   SwiftName: LayerEffectFlags
   EnumKind: CFOptions
-- Name: rasm_stroke_position
+- Name: shader_stroke_position
   SwiftName: StrokePosition
   EnumKind: CFClosedEnum
-- Name: rasm_effect_uniforms
+- Name: shader_effect_uniforms
   SwiftName: EffectUniforms
-- Name: rasm_clear_glass_uniforms
+- Name: shader_clear_glass_uniforms
   SwiftName: ClearGlassUniforms
   Fields:
   - Name: corner_radii
@@ -30,7 +30,7 @@ Tags:
     SwiftName: refractiveIndex
   - Name: specular_strength
     SwiftName: specularStrength
-- Name: rasm_liquid_lens_uniforms
+- Name: shader_liquid_lens_uniforms
   SwiftName: LiquidLensUniforms
   Fields:
   - Name: tint_color
@@ -47,24 +47,24 @@ Tags:
     SwiftName: bandAngle
   - Name: band_width
     SwiftName: bandWidth
-- Name: rasm_blur_uniforms
+- Name: shader_blur_uniforms
   SwiftName: BlurUniforms
   Fields:
   - Name: tap_count
     SwiftName: tapCount
-- Name: rasm_particle_uniforms
+- Name: shader_particle_uniforms
   SwiftName: ParticleUniforms
   Fields:
   - Name: delta_time
     SwiftName: deltaTime
   - Name: particle_count
     SwiftName: particleCount
-- Name: rasm_particle_state
+- Name: shader_particle_state
   SwiftName: ParticleState
   Fields:
   - Name: position_velocity
     SwiftName: positionVelocity
-- Name: rasm_reaction_diffusion_uniforms
+- Name: shader_reaction_diffusion_uniforms
   SwiftName: ReactionDiffusionUniforms
   Fields:
   - Name: feed_rate
@@ -79,9 +79,9 @@ Tags:
     SwiftName: deltaTime
   - Name: tint_shift
     SwiftName: tintShift
-- Name: rasm_plasma_uniforms
+- Name: shader_plasma_uniforms
   SwiftName: PlasmaUniforms
-- Name: rasm_layer_effect_uniforms
+- Name: shader_layer_effect_uniforms
   SwiftName: LayerEffectUniforms
   Fields:
   - Name: drop_shadow_color
@@ -116,51 +116,51 @@ Tags:
     SwiftName: bevelDepth
   - Name: stroke_position
     SwiftName: strokePosition
-- Name: rasm_edt_uniforms
+- Name: shader_edt_uniforms
   SwiftName: EdtUniforms
   Fields:
   - Name: alpha_threshold
     SwiftName: alphaThreshold
   - Name: invert_mask
     SwiftName: invertMask
-- Name: rasm_luma_reduce_result
+- Name: shader_luma_reduce_result
   SwiftName: LumaReduceResult
   Fields:
   - Name: sum_luma
     SwiftName: sumLuma
   - Name: sum_weight
     SwiftName: sumWeight
-- Name: rasm_radial_menu_flags
+- Name: shader_radial_menu_flags
   SwiftName: RadialMenuFlags
   EnumKind: CFOptions
-- Name: rasm_zone_flags
+- Name: shader_zone_flags
   SwiftName: ZoneFlags
   EnumKind: CFOptions
-- Name: rasm_zone_appearance
+- Name: shader_zone_appearance
   SwiftName: ShaderZoneAppearance
   EnumKind: CFClosedEnum
-- Name: rasm_guide_kind
+- Name: shader_guide_kind
   SwiftName: GuideKind
   EnumKind: CFClosedEnum
-- Name: rasm_border_flags
+- Name: shader_border_flags
   SwiftName: BorderFlags
   EnumKind: CFOptions
-- Name: rasm_border_style
+- Name: shader_border_style
   SwiftName: ShaderBorderStyle
   EnumKind: CFClosedEnum
-- Name: rasm_border_alignment
+- Name: shader_border_alignment
   SwiftName: ShaderBorderAlignment
   EnumKind: CFClosedEnum
-- Name: rasm_window_proxy_flags
+- Name: shader_window_proxy_flags
   SwiftName: WindowProxyFlags
   EnumKind: CFOptions
-- Name: rasm_window_proxy_mode
+- Name: shader_window_proxy_mode
   SwiftName: ShaderWindowProxyMode
   EnumKind: CFClosedEnum
-- Name: rasm_edge_direction
+- Name: shader_edge_direction
   SwiftName: EdgeDirection
   EnumKind: CFClosedEnum
-- Name: rasm_overlay_viewport
+- Name: shader_overlay_viewport
   SwiftName: OverlayViewport
   Fields:
   - Name: inv_size
@@ -169,7 +169,7 @@ Tags:
     SwiftName: pixelScale
   - Name: inv_pixel_scale
     SwiftName: invPixelScale
-- Name: rasm_radial_menu_uniforms
+- Name: shader_radial_menu_uniforms
   SwiftName: RadialMenuUniforms
   Fields:
   - Name: primary_color
@@ -214,7 +214,7 @@ Tags:
     SwiftName: maxVisitedRing
   - Name: segment_count
     SwiftName: segmentCount
-- Name: rasm_zone_pass_uniforms
+- Name: shader_zone_pass_uniforms
   SwiftName: ZonePassUniforms
   Fields:
   - Name: glow_color
@@ -233,7 +233,7 @@ Tags:
     SwiftName: zoneOffset
   - Name: zone_count
     SwiftName: zoneCount
-- Name: rasm_zone_instance
+- Name: shader_zone_instance
   SwiftName: ZoneInstance
   Fields:
   - Name: corner_radii
@@ -256,7 +256,7 @@ Tags:
     SwiftName: stateFlags
   - Name: shadow_offset
     SwiftName: shadowOffset
-- Name: rasm_tiling_guide_instance
+- Name: shader_tiling_guide_instance
   SwiftName: TilingGuideInstance
   Fields:
   - Name: primary_color
@@ -271,7 +271,7 @@ Tags:
     SwiftName: cornerRadius
   - Name: active_sector
     SwiftName: activeSector
-- Name: rasm_focus_border_uniforms
+- Name: shader_focus_border_uniforms
   SwiftName: FocusBorderUniforms
   Fields:
   - Name: hdr_boost
@@ -280,7 +280,7 @@ Tags:
     SwiftName: railWidth
   - Name: sheen_width
     SwiftName: sheenWidth
-- Name: rasm_focus_border_instance
+- Name: shader_focus_border_instance
   SwiftName: FocusBorderInstance
   Fields:
   - Name: corner_radii
@@ -299,7 +299,7 @@ Tags:
     SwiftName: railOffset
   - Name: rail_span
     SwiftName: railSpan
-- Name: rasm_window_proxy_uniforms
+- Name: shader_window_proxy_uniforms
   SwiftName: WindowProxyUniforms
   Fields:
   - Name: rim_color
@@ -318,7 +318,7 @@ Tags:
     SwiftName: burnEmberWidth
   - Name: shadow_offset
     SwiftName: shadowOffset
-- Name: rasm_window_proxy_instance
+- Name: shader_window_proxy_instance
   SwiftName: WindowProxyInstance
   Fields:
   - Name: target_bounds
@@ -333,19 +333,19 @@ Tags:
     SwiftName: edgePeekExtent
   - Name: shadow_pad
     SwiftName: shadowPad
-- Name: rasm_ripple_wave
+- Name: shader_ripple_wave
   SwiftName: RippleWave
   Fields:
   - Name: origin_time
     SwiftName: originTime
   - Name: amp_freq_speed_decay
     SwiftName: ampFreqSpeedDecay
-- Name: rasm_ripple_uniforms
+- Name: shader_ripple_uniforms
   SwiftName: RippleUniforms
   Fields:
   - Name: peak_offset
     SwiftName: peakOffset
-- Name: rasm_theme_uniforms
+- Name: shader_theme_uniforms
   SwiftName: ShaderThemeUniforms
   Fields:
   - Name: primary_ink
@@ -364,230 +364,188 @@ Tags:
     SwiftName: contrastScale
   - Name: pixel_scale
     SwiftName: pixelScale
-- Name: rasm_transition_uniforms
+- Name: shader_transition_uniforms
   SwiftName: TransitionUniforms
-- Name: rasm_vector_fill_rule
-  SwiftName: ShaderVectorFillRule
-  EnumKind: CFClosedEnum
-- Name: rasm_vector_tile_uniforms
-  SwiftName: VectorTileUniforms
+- {Name: shader_interface_effect_uniforms, SwiftName: InterfaceEffectUniforms}
+- {Name: shader_transition_shard, SwiftName: TransitionShard}
+- Name: shader_paired_transition_uniforms
+  SwiftName: PairedTransitionUniforms
   Fields:
-  - Name: background_color
-    SwiftName: backgroundColor
-  - Name: viewport_width
-    SwiftName: viewportWidth
-  - Name: viewport_height
-    SwiftName: viewportHeight
-  - Name: tile_size
-    SwiftName: tileSize
-  - Name: primitive_count
-    SwiftName: primitiveCount
-- Name: rasm_vector_primitive
-  SwiftName: VectorPrimitive
-  Fields:
-  - Name: fill_color
-    SwiftName: fillColor
-  - Name: stroke_color
-    SwiftName: strokeColor
-  - Name: molecule_offset
-    SwiftName: moleculeOffset
-  - Name: quad_count
-    SwiftName: quadCount
-  - Name: stroke_width
-    SwiftName: strokeWidth
-  - Name: fill_rule
-    SwiftName: fillRule
-  - Name: blend_mode
-    SwiftName: blendMode
-- Name: rasm_vector_clip
-  SwiftName: VectorClip
-  Fields:
-  - Name: molecule_offset
-    SwiftName: moleculeOffset
-  - Name: quad_count
-    SwiftName: quadCount
-  - Name: fill_rule
-    SwiftName: fillRule
-- Name: rasm_vector_clip_span
-  SwiftName: VectorClipSpan
-- Name: rasm_vector_tile_bin
-  SwiftName: VectorTileBin
-- Name: PairedTransitionField
-  EnumKind: CFClosedEnum
+  - {Name: from_rect, SwiftName: fromRect}
+  - {Name: to_rect, SwiftName: toRect}
+  - {Name: field_size, SwiftName: fieldSize}
+  - {Name: field_packing, SwiftName: fieldPacking}
+- {Name: shader_paired_transition_field, SwiftName: PairedTransitionField, EnumKind: CFClosedEnum}
 Enumerators:
-- Name: rasm_clear_glass_flags_none
+- Name: shader_clear_glass_flags_none
   SwiftName: none
-- Name: rasm_clear_glass_flags_continuous
+- Name: shader_clear_glass_flags_continuous
   SwiftName: continuous
-- Name: rasm_blur_flags_none
+- Name: shader_blur_flags_none
   SwiftName: none
-- Name: rasm_blur_flags_no_karis
+- Name: shader_blur_flags_no_karis
   SwiftName: noKaris
-- Name: rasm_layer_effect_flags_none
+- Name: shader_layer_effect_flags_none
   SwiftName: none
-- Name: rasm_layer_effect_flags_drop_shadow
+- Name: shader_layer_effect_flags_drop_shadow
   SwiftName: dropShadow
-- Name: rasm_layer_effect_flags_inner_shadow
+- Name: shader_layer_effect_flags_inner_shadow
   SwiftName: innerShadow
-- Name: rasm_layer_effect_flags_outer_glow
+- Name: shader_layer_effect_flags_outer_glow
   SwiftName: outerGlow
-- Name: rasm_layer_effect_flags_inner_glow
+- Name: shader_layer_effect_flags_inner_glow
   SwiftName: innerGlow
-- Name: rasm_layer_effect_flags_stroke
+- Name: shader_layer_effect_flags_stroke
   SwiftName: stroke
-- Name: rasm_layer_effect_flags_bevel
+- Name: shader_layer_effect_flags_bevel
   SwiftName: bevel
-- Name: rasm_layer_effect_flags_satin
+- Name: shader_layer_effect_flags_satin
   SwiftName: satin
-- Name: rasm_stroke_position_inside
+- Name: shader_stroke_position_inside
   SwiftName: inside
-- Name: rasm_stroke_position_center
+- Name: shader_stroke_position_center
   SwiftName: center
-- Name: rasm_stroke_position_outside
+- Name: shader_stroke_position_outside
   SwiftName: outside
-- Name: rasm_radial_menu_flags_none
+- Name: shader_radial_menu_flags_none
   SwiftName: none
-- Name: rasm_radial_menu_flags_reduce_motion
+- Name: shader_radial_menu_flags_reduce_motion
   SwiftName: reduceMotion
-- Name: rasm_radial_menu_flags_reduce_transparency
+- Name: shader_radial_menu_flags_reduce_transparency
   SwiftName: reduceTransparency
-- Name: rasm_radial_menu_flags_has_selection
+- Name: shader_radial_menu_flags_has_selection
   SwiftName: hasSelection
-- Name: rasm_radial_menu_flags_fill_ring
+- Name: shader_radial_menu_flags_fill_ring
   SwiftName: fillRing
-- Name: rasm_radial_menu_flags_center_selected
+- Name: shader_radial_menu_flags_center_selected
   SwiftName: centerSelected
-- Name: rasm_zone_flags_none
+- Name: shader_zone_flags_none
   SwiftName: none
-- Name: rasm_zone_flags_hovered
+- Name: shader_zone_flags_hovered
   SwiftName: hovered
-- Name: rasm_zone_flags_active
+- Name: shader_zone_flags_active
   SwiftName: active
-- Name: rasm_zone_flags_spanned
+- Name: shader_zone_flags_spanned
   SwiftName: spanned
-- Name: rasm_zone_flags_highlighted
+- Name: shader_zone_flags_highlighted
   SwiftName: highlighted
-- Name: rasm_zone_flags_reduce_motion
+- Name: shader_zone_flags_reduce_motion
   SwiftName: reduceMotion
-- Name: rasm_zone_flags_reduce_transparency
+- Name: shader_zone_flags_reduce_transparency
   SwiftName: reduceTransparency
-- Name: rasm_zone_flags_continuous_corners
+- Name: shader_zone_flags_continuous_corners
   SwiftName: continuousCorners
-- Name: rasm_zone_appearance_system
+- Name: shader_zone_appearance_system
   SwiftName: system
-- Name: rasm_zone_appearance_glass
+- Name: shader_zone_appearance_glass
   SwiftName: glass
-- Name: rasm_zone_appearance_custom
+- Name: shader_zone_appearance_custom
   SwiftName: custom
-- Name: rasm_guide_kind_drop_zone
+- Name: shader_guide_kind_drop_zone
   SwiftName: dropZone
-- Name: rasm_guide_kind_dwindle_split
+- Name: shader_guide_kind_dwindle_split
   SwiftName: dwindleSplit
-- Name: rasm_guide_kind_snap_strip
+- Name: shader_guide_kind_snap_strip
   SwiftName: snapStrip
-- Name: rasm_guide_kind_resize_seam
+- Name: shader_guide_kind_resize_seam
   SwiftName: resizeSeam
-- Name: rasm_guide_kind_zone_divider
+- Name: shader_guide_kind_zone_divider
   SwiftName: zoneDivider
-- Name: rasm_border_flags_none
+- Name: shader_border_flags_none
   SwiftName: none
-- Name: rasm_border_flags_reduce_motion
+- Name: shader_border_flags_reduce_motion
   SwiftName: reduceMotion
-- Name: rasm_border_flags_reduce_transparency
+- Name: shader_border_flags_reduce_transparency
   SwiftName: reduceTransparency
-- Name: rasm_border_flags_tabbed_rail
+- Name: shader_border_flags_tabbed_rail
   SwiftName: tabbedRail
-- Name: rasm_border_flags_stacked_rail
+- Name: shader_border_flags_stacked_rail
   SwiftName: stackedRail
-- Name: rasm_border_style_solid
+- Name: shader_border_style_solid
   SwiftName: solid
-- Name: rasm_border_style_rotating_gradient
+- Name: shader_border_style_rotating_gradient
   SwiftName: rotatingGradient
-- Name: rasm_border_style_aurora
+- Name: shader_border_style_aurora
   SwiftName: aurora
-- Name: rasm_border_style_sheen
+- Name: shader_border_style_sheen
   SwiftName: sheen
-- Name: rasm_border_style_ring
+- Name: shader_border_style_ring
   SwiftName: ring
-- Name: rasm_border_style_glow
+- Name: shader_border_style_glow
   SwiftName: glow
-- Name: rasm_border_style_dashed
+- Name: shader_border_style_dashed
   SwiftName: dashed
-- Name: rasm_border_style_breathing_glow
+- Name: shader_border_style_breathing_glow
   SwiftName: breathingGlow
-- Name: rasm_border_style_corner_brackets
+- Name: shader_border_style_corner_brackets
   SwiftName: cornerBrackets
-- Name: rasm_border_style_neon_pulse
+- Name: shader_border_style_neon_pulse
   SwiftName: neonPulse
-- Name: rasm_border_style_liquid_shimmer
+- Name: shader_border_style_liquid_shimmer
   SwiftName: liquidShimmer
-- Name: rasm_border_style_chromatic_rim
+- Name: shader_border_style_chromatic_rim
   SwiftName: chromaticRim
-- Name: rasm_border_style_magnetic_snap
+- Name: shader_border_style_magnetic_snap
   SwiftName: magneticSnap
-- Name: rasm_border_alignment_inside
+- Name: shader_border_alignment_inside
   SwiftName: inside
-- Name: rasm_border_alignment_center
+- Name: shader_border_alignment_center
   SwiftName: center
-- Name: rasm_border_alignment_outside
+- Name: shader_border_alignment_outside
   SwiftName: outside
-- Name: rasm_window_proxy_flags_none
+- Name: shader_window_proxy_flags_none
   SwiftName: none
-- Name: rasm_window_proxy_flags_hovered
+- Name: shader_window_proxy_flags_hovered
   SwiftName: hovered
-- Name: rasm_window_proxy_flags_selected
+- Name: shader_window_proxy_flags_selected
   SwiftName: selected
-- Name: rasm_window_proxy_flags_reduce_motion
+- Name: shader_window_proxy_flags_reduce_motion
   SwiftName: reduceMotion
-- Name: rasm_window_proxy_flags_reduce_transparency
+- Name: shader_window_proxy_flags_reduce_transparency
   SwiftName: reduceTransparency
-- Name: rasm_window_proxy_flags_continuous_corners
+- Name: shader_window_proxy_flags_continuous_corners
   SwiftName: continuousCorners
-- Name: rasm_window_proxy_mode_card
+- Name: shader_window_proxy_mode_card
   SwiftName: card
-- Name: rasm_window_proxy_mode_genie
+- Name: shader_window_proxy_mode_genie
   SwiftName: genie
-- Name: rasm_window_proxy_mode_dissolve
+- Name: shader_window_proxy_mode_dissolve
   SwiftName: dissolve
-- Name: rasm_window_proxy_mode_burn
+- Name: shader_window_proxy_mode_burn
   SwiftName: burn
-- Name: rasm_window_proxy_mode_wipe
+- Name: shader_window_proxy_mode_wipe
   SwiftName: wipe
-- Name: rasm_window_proxy_mode_pixelate
+- Name: shader_window_proxy_mode_pixelate
   SwiftName: pixelate
-- Name: rasm_window_proxy_mode_circle
+- Name: shader_window_proxy_mode_circle
   SwiftName: circle
-- Name: rasm_window_proxy_mode_edge_peek
+- Name: shader_window_proxy_mode_edge_peek
   SwiftName: edgePeek
-- Name: rasm_edge_direction_bottom
+- Name: shader_edge_direction_bottom
   SwiftName: bottom
-- Name: rasm_edge_direction_top
+- Name: shader_edge_direction_top
   SwiftName: top
-- Name: rasm_edge_direction_left
+- Name: shader_edge_direction_left
   SwiftName: left
-- Name: rasm_edge_direction_right
+- Name: shader_edge_direction_right
   SwiftName: right
-- Name: rasm_vector_fill_rule_non_zero
-  SwiftName: nonZero
-- Name: rasm_vector_fill_rule_even_odd
-  SwiftName: evenOdd
-- Name: paired_transition_field_direction
+- Name: shader_paired_transition_field_direction
   SwiftName: direction
-- Name: paired_transition_field_radial
+- Name: shader_paired_transition_field_radial
   SwiftName: radial
-- Name: paired_transition_field_clock
+- Name: shader_paired_transition_field_clock
   SwiftName: clock
-- Name: paired_transition_field_blinds
+- Name: shader_paired_transition_field_blinds
   SwiftName: blinds
-- Name: paired_transition_field_grid
+- Name: shader_paired_transition_field_grid
   SwiftName: grid
-- Name: paired_transition_field_noise
+- Name: shader_paired_transition_field_noise
   SwiftName: noise
-- Name: paired_transition_field_samples
+- Name: shader_paired_transition_field_samples
   SwiftName: samples
-- Name: paired_transition_field_texture
+- Name: shader_paired_transition_field_texture
   SwiftName: texture
-- Name: paired_transition_field_luminance
+- Name: shader_paired_transition_field_luminance
   SwiftName: luminance
-- Name: paired_transition_field_vector_noise
+- Name: shader_paired_transition_field_vector_noise
   SwiftName: vectorNoise

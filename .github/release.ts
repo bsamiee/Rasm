@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { env } from 'node:process';
+import { join } from 'node:path';
+import { argv, env } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync, readCachedProjectGraph, readJsonFile, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
+import { getDependencyConfigs, getOutputs } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Option, PathFilter, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
@@ -19,13 +22,21 @@ const writeNote = Schema.encodeSync(noteJson);
 const writePlan = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const readDispatch = Schema.decodeUnknownSync(Dispatch);
 const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyString));
+const readSignedEnv = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['PACK_OUTPUTS', 'RUNNER_TEMP'], Schema.NonEmptyString)));
+const readSignedOutputs = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.NonEmptyString)));
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
 const readCommitMessage = Schema.decodeUnknownSync(Schema.Struct({ release: Schema.Struct({ git: Schema.Struct({ commitMessage: Schema.NonEmptyString }) }) }));
-const readDraft = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NullOr(Schema.Struct({ isDraft: Schema.Boolean }))));
+const readDraft = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+        Schema.Struct({
+            data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean })) }) }),
+        }),
+    ),
+);
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
-const command = (program: 'git' | 'gh', args: readonly string[], input?: string) => run([program, ...args], { stdin: Stream.fromIterable(Array.fromNullishOr(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
+const command = (program: 'git' | 'gh' | 'tar', args: readonly string[], input?: string) => run([program, ...args], { stdin: Stream.fromIterable(Array.fromNullishOr(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
 const git = (...args: readonly string[]) => command('git', args);
 const append = (file: string, contents: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(file, contents, { flag: 'a' }));
 
@@ -36,7 +47,7 @@ const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: fa
 const version = Effect.fnUntraced(function* () {
     assert.equal(yield* git('diff', '--cached', '--name-only'), '', 'The release index already contains staged changes');
     const { projectsVersionData, releaseGraph } = yield* Effect.promise(() => releaseVersion({ ...selection, ...stage }));
-    const { projectChangelogs = {} } = yield* Effect.promise(() => releaseChangelog({ ...stage, releaseGraph, versionData: projectsVersionData, createRelease: false, forceChangelogGeneration: true, deleteVersionPlans: true }));
+    const { projectChangelogs = {} } = yield* Effect.promise(() => releaseChangelog({ ...stage, releaseGraph, versionData: projectsVersionData, createRelease: false, forceChangelogGeneration: true }));
     const changed = Record.toEntries(projectsVersionData).filter(([, { newVersion, dockerVersion }]) => Predicate.isNotNullish(newVersion ?? dockerVersion));
     const notes = changed.map(([project, { newVersion, dockerVersion }]) => {
         const entry = projectChangelogs[project];
@@ -54,10 +65,10 @@ const version = Effect.fnUntraced(function* () {
 });
 
 const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
-    const [parent, runId, listed] = (yield* git('show', '-s', '--format=%P%n%(trailers:key=Actions-Run,valueonly,separator=%00)%n%(trailers:key=Actions-Tags,valueonly,separator=%00)', commit)).split('\n');
-    assert.ok(parent === GITHUB_SHA && runId === GITHUB_RUN_ID && listed, 'Release commit does not match this dispatch');
+    const [parent, runId, listed, ...extra] = (yield* git('show', '-s', '--format=%P%n%(trailers:key=Actions-Run,valueonly,separator=%00)%n%(trailers:key=Actions-Tags,valueonly,separator=%00)', commit)).split('\n');
+    assert.ok(parent === GITHUB_SHA && runId === GITHUB_RUN_ID && listed && extra.length === 0, 'Release commit does not match this dispatch');
     const tags = listed.split(' ');
-    assert.ok(tags.every(Boolean) && new Set(tags).size === tags.length, 'Invalid or duplicate tags in the release commit');
+    assert.ok(tags.every((tag) => tag.length > 0 && !tag.includes('\0')) && new Set(tags).size === tags.length, 'Invalid or duplicate tags in the release commit');
     const entries = yield* git('for-each-ref', '--format=%(refname:strip=2)%00%(*objectname)%00%(contents:subject)', ...tags.map((tag) => `refs/tags/${tag}`));
     const notes = entries.split('\n').map((line) => {
         const [tag, target, body] = line.split('\0');
@@ -67,6 +78,7 @@ const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHU
         return note;
     });
     assert.deepEqual(new Set(notes.map(({ tag }) => tag)), new Set(tags), 'Missing annotated release tags');
+    assert.equal(new Set(notes.map(({ project }) => project)).size, notes.length, 'Duplicate projects in the sealed release');
     return notes;
 });
 
@@ -81,22 +93,23 @@ const seal = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Not
 });
 
 const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: Note) {
-    const query = 'query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { isDraft } } }';
-    const existing = readDraft(yield* command('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`, '--jq', '.data.repository.release | tojson']));
+    const query = 'query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { tagName isDraft } } }';
+    const { release: existing } = readDraft(yield* command('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`])).data.repository;
+    assert.ok(existing === null || existing.tagName === tag, `GitHub returned a different release for ${tag}`);
     return yield* Option.match(Option.fromNullishOr(existing), {
         onSome: ({ isDraft }) => Effect.succeed(isDraft),
         onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)),
     });
 });
 
-const dependencies = (graph: ProjectGraph, frontier: ReadonlySet<string>, seen: ReadonlySet<string> = new Set()): ReadonlySet<string> => {
-    const visited = seen.union(frontier);
-    const next = new Set(Array.fromIterable(frontier).flatMap((name) => (graph.dependencies[name] ?? []).map(({ target }) => target).filter((target) => Record.has(graph.nodes, target)))).difference(visited);
-    return next.size === 0 ? visited : dependencies(graph, next, visited);
-};
-
 const publishTarget = 'nx-release-publish';
 const lanes = { unreal: 'unreal', chrome: 'browser' } as const;
+const stageSignedRelease = Effect.gen(function* () {
+    const { PACK_OUTPUTS, RUNNER_TEMP } = readSignedEnv(env);
+    const fs = yield* FileSystem.FileSystem;
+    const paths = Array.dedupe((yield* Effect.forEach(readSignedOutputs(PACK_OUTPUTS), (pattern) => fs.glob(PathFilter.select(pattern, { dot: true })).pipe(Effect.tap((files) => Effect.sync(() => assert.ok(files.length > 0, `Signed package is missing for ${pattern}`)))))).flat());
+    yield* command('tar', ['-cf', join(RUNNER_TEMP, 'signed-release.tar'), '--null', '-T', '-'], `${paths.join('\0')}\0`);
+});
 
 const route = (graph: ProjectGraph, notes: readonly Note[]) => {
     const rows = notes.map(({ project, tag }) => {
@@ -114,6 +127,21 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
         return { project, tag, attach, publish, targets, metadata, lane };
     });
     const { browser = [], deliver = [], unreal = [] } = Object.groupBy(rows, ({ lane }) => lane);
+    const [signed, regular] = Array.partition(
+        deliver,
+        Result.liftPredicate(({ attach, publish, targets }) => (attach || publish !== undefined) && targets['pack']?.executor === '@rasm/nx-swift:pack', Function.identity),
+    );
+    const signedOutputs = signed.flatMap(({ project, attach, publish, targets }) => {
+        if (attach) {
+            assert.deepEqual(targets['attach']?.dependsOn, ['pack'], `Signed attachment for ${project} must consume its pack target`);
+        }
+        if (publish !== undefined) {
+            assert.deepEqual(publish.dependsOn, ['pack'], `Signed publication for ${project} must consume its pack target`);
+        }
+        const outputs = getOutputs(graph.nodes, { project, target: 'pack', configuration: 'release' }, {});
+        assert.ok(outputs.length > 0 && outputs.every((path) => path.startsWith('.artifacts/')), `Missing or invalid signed package outputs for ${project}`);
+        return outputs;
+    });
     const projects = (members: typeof rows, target: 'attach' | 'publish') =>
         members
             .filter((row) => row[target])
@@ -121,7 +149,18 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
             .join(',');
     const destinations = (members: typeof rows) => ({ attach: projects(members, 'attach'), publish: projects(members, 'publish') });
     const publishing = deliver.filter(({ publish }) => publish !== undefined);
-    const native = new Set(Array.fromIterable(dependencies(graph, new Set(deliver.filter(({ attach, publish }) => attach || publish !== undefined).map(({ project }) => project)))).flatMap((project) => graph.nodes[project]?.data.metadata?.technologies ?? []));
+    const scheduled = deliver.filter(({ attach, publish }) => attach || publish !== undefined).map(Struct.get('project'));
+    const tasks = Record.values(createTaskGraph(graph, {}, scheduled, ['attach', publishTarget], 'release', {}).tasks);
+    const allTargets = Array.dedupe(Record.values(graph.nodes).flatMap(({ data }) => Record.keys(data.targets ?? {})));
+    const native = new Set(
+        tasks.flatMap(({ target, id }) => {
+            assert.ok(
+                getDependencyConfigs(target, {}, graph, allTargets).every(({ projects }) => projects === undefined || projects.length > 0),
+                `Declared dependency projects are missing from the Nx task graph for ${id}`,
+            );
+            return graph.nodes[target.project]?.data.targets?.[target.target]?.metadata?.technologies ?? [];
+        }),
+    );
     const publishers = Array.dedupe(publishing.flatMap(({ publish }) => publish?.metadata?.technologies ?? []));
     const credentials = Array.dedupe(
         publishing.flatMap(({ targets }) =>
@@ -136,7 +175,14 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
     );
     return {
         browser: destinations(browser),
-        deliver: { ...destinations(deliver), cmake: native.has('cpp'), codesign: native.has('swift') || native.has('xcode'), publishers, credentials },
+        deliver: {
+            ...destinations(regular),
+            signed: { ...destinations(signed), projects: signed.map(Struct.get('project')).join(','), outputs: signedOutputs },
+            cmake: native.has('cpp'),
+            codesign: native.has('swift') || native.has('xcode'),
+            publishers,
+            credentials,
+        },
         unreal: Record.toEntries(engines).map(([engine, members = []]) => ({ engine, projects: members.map(Struct.get('project')).join(',') })),
         assetTags: rows.filter(({ attach }) => attach).map(({ tag }) => tag),
     };
@@ -170,4 +216,6 @@ const dispatch = Effect.gen(function* () {
     });
 });
 
-runMain((DRY_RUN === 'true' ? Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true })) : dispatch).pipe(Effect.provide(layer)));
+const operation = argv[2];
+assert.ok(operation === undefined || operation === 'stage-signed', `Unknown release operation ${operation}`);
+runMain((operation === 'stage-signed' ? stageSignedRelease : DRY_RUN === 'true' ? Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true })) : dispatch).pipe(Effect.provide(layer)));

@@ -35,9 +35,11 @@ Rasm/
 │   ├── dylint/               # Rust
 │   └── refurb/               # Python
 ├── assets/                   # Repo submodule durable assets no product owns
-├── infra/                    # Pulumi programs for the repository, machines, and hosting
+├── infra/                    # Pulumi programs for cloud resources and local services
 ├── plugins/                  # Agent harness plugins, shared or per host
 ├── docs/                     # Repo guidelines and standards
+├── flake.nix                 # Development environments and CI toolchains
+├── flake.lock                # Forge and toolchain inputs
 ├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance
 ├── package.json              # TypeScript
@@ -84,19 +86,23 @@ Rasm/
 - Use `docs/Naming.md` for identifier and file casing in every language
 - Use `docs/Quality.md` for choosing, writing, and running checks
 
-## [03]-[MISE]
+## [03]-[DEVELOPMENT_ENVIRONMENTS]
 
-mise installs every tool, `[env]` holds process variables, and `[bootstrap]` holds what a machine's OS keeps across boots:
-- Shells, Claude Code sessions through a `SessionStart` hook, and CI jobs through `jdx/mise-action` activate mise
-- `mise bootstrap` configures a machine for the workspace after a clone or a pull changing a `[bootstrap]` table
-- `mise install` installs every tool and project dependency and sets rustup default to the pinned toolchain
-- `mise install` runs `cargo clean` when `.rustc_info.json` matches a different compiler commit
-- `.config/mise/config.toml` `[tools]` rows use `latest` where backends list releases, and `version_regex` excludes builds missing a locked platform
-- LLVM rows and `http:clangsharp` take the major `vars.llvm` states, as libClangSharp builds against `conda:clangdev` and reads `clang++` headers
-- Platform rows sit in `.config/mise/config.<os>.toml`, and CI jobs load lean self-contained `.config/mise/config.ci-*.toml` allowlists
-- `nx run rasm:check--mise` runs `mise lock --check` across every locked environment, and `nx upgrade` updates mise pins and lockfiles
-- Lockfiles stay unwritten if any tool fails on a `lockfile_platforms` platform, so every tool uses a source publishing all locked platforms
-- `[env]` rows calling `exec()` omit `tools = true` and run commands from inherited PATH
+[Flake](flake.nix) composes locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
+
+From the checkout root, prepare workspace dependencies, analyzers, hooks, and editor binaries, then enter the default environment.
+
+```sh
+nix run .#setup
+nix develop
+```
+
+- Forge-managed shells use `flakenv` for directory activation. Run `flakenv allow` if prompted
+- Use `flakenv exec -- <command>` from a harness. The shared terminal plugin calls `flakenv hook claude` for Claude Code sessions
+- Use `nix run .#blender-setup -- blender` and `nix develop .#blender` for Blender's isolated Python environment from the checkout root
+- `lib.devEnvRoutes` selects `blender` for members of the Blender lock and `default` elsewhere. Both shells derive tools from the same flake
+- Run `nix run .#editor-setup` to refresh the editor tool link at `.cache/editor-tools`. Use `docs/Python.md` for Python editor environments
+- Use `docs/Workflows.md` for `ci-*` shells, matching setup apps, and the native Windows SDK actions
 
 ## [04]-[WORKSPACES]
 
@@ -106,14 +112,13 @@ Projects inherit versions and settings from their ecosystem root:
 | :-----: | :---------- | :--------------------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types` and `lib`           |
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root  |
-|  [03]   | .NET        | `dotnet` row of mise, root `Directory.*.props`             | Root and folder `Directory.Build.props`, folder sets kind |
+|  [03]   | .NET        | `global.json`, root `Directory.*.props`                    | Root and folder `Directory.Build.props`, folder sets kind |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`        |
 |  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                           |
-|  [06]   | C++         | LLVM and Rhino SDK rows of mise, `builtin-baseline`        | Root `CMakeLists.txt`, `CMakePresets.json` families       |
+|  [06]   | C++         | Forge LLVM and Rhino SDK, vcpkg `builtin-baseline`         | Root `CMakeLists.txt`, `CMakePresets.json` families       |
 
 Ecosystem details where a host or tool decides:
-- LLVM comes from release archives on Linux and Windows and conda-forge on macOS
-- Each uv root resolves one Python range, Blender roots pin Blender's minor, Pixi supplies sdist native libs, and nested roots take `[deps.<root>]`
+- Python uses CPython 3.15 for the general workspace and CPython 3.13 for Blender. Forge supplies native libraries
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
 - Projects compiling Metal sources build only on macOS; platform-limited projects record supported OSes in `metadata.platforms`
 - `pack` places each `NativeLibrary` row's file under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
@@ -122,12 +127,10 @@ Ecosystem details where a host or tool decides:
 - Swift modules live in root `Package.swift` and build via `.config/xcode/Rasm.xcworkspace` (`Rasm-Package`, `-c asan`, `-c tsan`)
 - `.config/xcode/xcode.xcconfig` enables Xcode compilation caching (`CompilationCachingDiskSizeLimit` `4G`); apps include `.config/xcode/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
-- `http:rhino-sdk-cpp` installs the exact build the lower bound of `RhinoSdkLine` names, a build RhinoCommon and the C++ SDK both publish
+- Forge supplies the macOS Rhino C++ SDK. `Directory.Build.props` declares the compatible RhinoCommon build range
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
-- `mise install` builds ClangSharp from source with `.config/patches/ClangSharp.patch`
+- Forge ClangSharp and the Windows SDK action both build the generator with `.config/patches/ClangSharp.patch`
 - `.config/patches/ClangSharp.patch` escapes keyword enum members, strips enum names from members in any case, and binds `flag_enum` as `[Flags]`
-- On macOS, `libClangSharp` builds against `conda:clangdev` of ClangSharp's LLVM major and loads its `libclang`, as NuGet's build links Homebrew zstd
-- Edits to `.config/patches/ClangSharp.patch` take `mise install --force http:clangsharp`, as mise builds a version once
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Shared TypeScript UI, chat, and terminal SDKs live in `@rasm/web-ui`, `@rasm/chat`, and `@rasm/tui`
 
@@ -142,7 +145,7 @@ hk checks changed files and Nx runs project targets:
 
 Collapsed target names across every ecosystem:
 - `check` reports and `fix` applies project checker diagnostics
-- Root `rasm` exposes `check--{typescript,jscpd,python,rust,dotnet,cpp,mise,conformance}`
+- Root `rasm` exposes `check--{typescript,jscpd,python,rust,dotnet,cpp,conformance}`
 - `build` compiles or bundles outputs; `pack` writes release archives (`.tgz`, `.whl`, `.nupkg`, `.yak`, `.zip`, `.dmg`, `.ccx`)
 - `test` runs portable suites; `test-host` runs isolated host suites (Blender, Rhino, Metal); `bench` runs local benchmarks
 - `configure` builds CMake preset trees and compile databases; `typegen` writes declarations (`cloudflare`, `claude-code`, `unreal`)
@@ -154,7 +157,7 @@ Collapsed target names across every ecosystem:
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
 - `nx conformance:check` / `nx run rasm:check--conformance` -> checks graph and workspace rules in `tools/conformance/`
-- `nx upgrade` -> updates every ecosystem lockfile, mise pins, and `jactionlint`
+- `nx upgrade` -> updates dependency pins for inferred package and infrastructure targets. Use the Update pins workflow for Forge and Actions
 - `nx clean` / `nx clean -c cache` -> removes outputs, caches, and workspace data
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
 - Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, Release, and Maintenance workflows
@@ -177,14 +180,14 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 |  [05]   | Rasm.Rhino.Modeling               | `nx run Rasm.Rhino.Modeling.Tests:test-host`  |
 |  [06]   | Grasshopper 2                     | `nx run Rasm.Grasshopper.Tests:test-host`     |
 |  [07]   | Arches in Rhino                   | `nx run Arches.Tests:test-host`               |
-|  [08]   | Darkroom in desktop Rhino for Mac | `nx run Darkroom.Tests:test-host`             |
+|  [08]   | Darkroom in desktop Rhino for Mac | `nx run Darkroom.Installed.Tests:test-host`   |
 |  [09]   | Apple silicon Metal               | `nx run Rasm.Metal.Tests:test-host`           |
 
 Host prerequisites:
-- Blender suites run built ZIPs inside the pinned `http:blender` binary from `.config/mise/mise.lock`
+- Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `rasm:upgrade--dotnet` moves
-- Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Tests:test-host` to assert Metal path-tracing dispatches, and leave it unset during timing runs
+- Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Installed.Tests:test-host` to assert Metal path-tracing dispatches, and leave it unset during timing runs
 - Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmarks
 
 ### [06.1]-[BENCHMARKS]
@@ -225,9 +228,9 @@ Products deliver locally through `install` and publicly through `nx release`, `a
 
 ## [08]-[MACHINES]
 
-`infra/` Pulumi programs manage repository settings, remote hosts, and local container services:
-- Stacks declare and build every machine container image (`nx install @rasm/infra` runs `Apps` locally under `rasm.localhost`)
-- Project `docker` runs on every host; `docker:serve` leases Colima (`COLIMA_HOME`, `COLIMA_PROFILE`) on macOS or checks Docker Engine on Linux
+Pulumi manages repository settings, cloud resources, and local containers. Forge manages the NixOS hosts:
+- `nx install @rasm/infra` runs the local container stack `local.rasm.localhost`
+- Project `docker` provisions a local daemon: `docker:serve` leases Colima (`COLIMA_HOME`, `COLIMA_PROFILE`) on macOS or checks Docker Engine on Linux
 - `docker:clean` prunes images and cache, and `nx clean -c cache` deletes the Colima VM
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures

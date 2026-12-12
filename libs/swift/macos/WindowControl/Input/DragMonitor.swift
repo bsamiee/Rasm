@@ -15,6 +15,7 @@ enum DragKind: Hashable, Sendable {
 
 enum DragInput: Sendable {
     case tap(TapEventSample)
+    case sample(DragSample)
     case refresh
     case cancel
 }
@@ -86,6 +87,7 @@ struct DragEnvironmentSnapshot: Equatable, Sendable {
     var displays: [DisplayFrame] = []
     var zonesByDisplay: [DisplayFrame.ID: ZoneLayout] = [:]
     var windows: [WindowRecord] = []
+    var focusedWindow: WindowSnapshot?
     var dropZones: DropPrecedence?
     var missionControlActive = false
 }
@@ -162,7 +164,10 @@ struct DragMonitor: Sendable {
                 case (.cancelled, _), (_, .resize): DragEnvironmentSnapshot()
                 }
             let drop: DropZone? = desktop.dropZones.flatMap { _ in
-                desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.contains(cursor) }.map { window in DropZone(at: cursor, in: window.bounds) }
+                let frame =
+                    desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.contains(cursor) }?.bounds
+                    ?? desktop.focusedWindow.flatMap { window in window.id != origin.windowID && window.frame.contains(cursor) ? window.frame : nil }
+                return frame.map { DropZone(at: cursor, in: $0) }
             }
             let displays = desktop.displays.filter(\.isUsable)
             let display: DisplayFrame? =
@@ -206,9 +211,14 @@ struct DragMonitor: Sendable {
 
     private var drag: Drag?
     private var spanButtonHeld = false
+    private(set) var latestSample: DragSample?
 
     var isDragging: Bool { drag?.targets != nil }
     var dropZone: DropZone? { drag?.targets?.drop }
+
+    init(latestSample: DragSample? = nil) { self.latestSample = latestSample }
+
+    mutating func takeLatestSample() -> DragSample? { latestSample.take() }
 
     // --- [TRANSITIONS]
 
@@ -224,9 +234,15 @@ struct DragMonitor: Sendable {
         let (sample, swallow): (DragSample?, Bool) =
             switch input {
             case .tap(let tap): follow(tap, policy: policy, in: environment)
+            case .sample(let sample): (sample, false)
             case .refresh: (drag?.latest.with { sample in (sample.phase, sample.environment) = (.changed, environment(sample.cursor)) }, false)
             case .cancel: (drag?.latest.with { sample in sample.phase = .cancelled }, false)
             }
+        switch input {
+        case .sample(let sample) where sample.outcome == .began: drag = Drag(origin: sample, latest: sample, targets: nil)
+        case .tap, .sample, .refresh, .cancel: break
+        }
+        latestSample = sample ?? latestSample
         let advanced = sample.flatMap { sample in drag?.advance(to: sample, policy: policy) }
         switch advanced {
         case let advanced?:

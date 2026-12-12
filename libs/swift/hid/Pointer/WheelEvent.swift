@@ -44,7 +44,7 @@ public struct WheelEvent: Equatable, Sendable {
         case .scrollWheel:
             self.init(
                 delta: CGVector(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY), unit: event.hasPreciseScrollingDeltas ? .points : .lines,
-                timing: WheelTiming(direct: event.phase, momentum: event.momentumPhase, timestamp: event.timestamp), isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice,
+                timing: WheelTiming(direct: event.phase, timestamp: event.timestamp, momentum: event.momentumPhase), isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice,
                 modifiers: event.modifierFlags, locationInWindow: event.locationInWindow)
         default: return nil
         }
@@ -58,7 +58,7 @@ public struct WheelTiming: Equatable, Sendable {
     public let momentum: NSEvent.Phase
     public let timestamp: TimeInterval
 
-    public init(direct: NSEvent.Phase, momentum: NSEvent.Phase = [], timestamp: TimeInterval) {
+    public init(direct: NSEvent.Phase, timestamp: TimeInterval, momentum: NSEvent.Phase = []) {
         self.direct = direct
         self.momentum = momentum
         self.timestamp = timestamp
@@ -76,19 +76,14 @@ public struct WheelTiming: Equatable, Sendable {
     }
 
     package var stage: Stage {
-        let phase = phase
-        return switch isMomentum {
-        case true where phase.contains(.cancelled): .momentumCancel
-        case true where phase.contains(.ended): .momentumEnd
-        case true where phase.contains(.began): .momentumBegin
-        case true where !phase.isDisjoint(with: [.changed, .stationary]): .momentumUpdate
-        case false where phase.contains(.cancelled): .cancel
-        case false where phase.contains(.ended): .release
-        case false where phase.contains(.mayBegin): .preview
-        case false where phase.isEmpty: .impulse
-        case false where phase.contains(.began): .begin
-        case false where !phase.isDisjoint(with: [.changed, .stationary]): .update
-        case true, false: .ignored
+        switch phase {
+        case let phase where phase.contains(.cancelled): isMomentum ? .momentumCancel : .cancel
+        case let phase where phase.contains(.ended): isMomentum ? .momentumEnd : .release
+        case let phase where !isMomentum && phase.contains(.mayBegin): .preview
+        case []: .impulse
+        case let phase where phase.contains(.began): isMomentum ? .momentumBegin : .begin
+        case let phase where !phase.isDisjoint(with: [.changed, .stationary]): isMomentum ? .momentumUpdate : .update
+        default: .ignored
         }
     }
 }

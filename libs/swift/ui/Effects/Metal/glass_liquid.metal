@@ -16,14 +16,14 @@
 [[stitchable]] half4 clear_glass_surface(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_tint_color, const half4 arg_rim_color, const float material) {
 #pragma METAL fp math_mode(fast)
-    const rasm_clear_glass_uniforms uniforms = load_uniforms<rasm_clear_glass_uniforms>(ptr, size);
+    const shader_clear_glass_uniforms uniforms = load_uniforms<shader_clear_glass_uniforms>(ptr, size);
     const float4 tint_color = unpremultiply(float4(arg_tint_color));
     const float4 rim_color = unpremultiply(float4(arg_rim_color));
     const bool placed = metal::all(uniforms.bounds.zw > 0.0F);
     const float4 frame = placed ? float4(bounds.xy + uniforms.bounds.xy, uniforms.bounds.zw) : bounds;
     const float2 half_size = swiftui_rect_half_size(frame);
     const float2 local = position - swiftui_rect_center(frame);
-    const float distance = sdf_shape_distance(local, half_size, uniforms.corner_radii, (uniforms.flags & rasm_clear_glass_flags_continuous) != 0U);
+    const float distance = sdf_shape_distance(local, half_size, uniforms.corner_radii, (uniforms.flags & shader_clear_glass_flags_continuous) != 0U);
     const float px_w = swiftui_pixel_width(position);
     const float feather = metal::max(uniforms.feather, px_w);
     const float coverage = sdf_aa_fill(distance, feather);
@@ -64,7 +64,7 @@
 [[stitchable]] half4 liquid_lens_surface(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_tint_color, const half4 arg_rim_color, const float material) {
 #pragma METAL fp math_mode(fast)
-    const rasm_liquid_lens_uniforms uniforms = load_uniforms<rasm_liquid_lens_uniforms>(ptr, size);
+    const shader_liquid_lens_uniforms uniforms = load_uniforms<shader_liquid_lens_uniforms>(ptr, size);
     const float4 tint_color = unpremultiply(float4(arg_tint_color));
     const float4 rim_color = unpremultiply(float4(arg_rim_color));
     const bool placed = metal::all(uniforms.extent > 0.0F);
@@ -72,7 +72,7 @@
     const float4 frame = placed ? float4(bounds.xy + uniforms.center, uniforms.extent) : float4(swiftui_rect_center(region), swiftui_rect_half_size(region));
     const float2 local = position - frame.xy;
     const auto field = [&](const float2 at)
-                           __attribute__((always_inline)) { return sdf_shape_distance(at, frame.zw, float4(uniforms.corner_radius), (uniforms.flags & rasm_clear_glass_flags_continuous) != 0U); };
+                           __attribute__((always_inline)) { return sdf_shape_distance(at, frame.zw, float4(uniforms.corner_radius), (uniforms.flags & shader_clear_glass_flags_continuous) != 0U); };
     const float distance = field(local);
     const float pixel_width = swiftui_pixel_width(position);
     const float coverage = sdf_aa_fill(distance, pixel_width);
@@ -99,7 +99,7 @@
 [[stitchable]] half4 glass_enclosure_bevel(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 half_size = swiftui_rect_half_size(bounds);
@@ -122,7 +122,7 @@
 
 [[stitchable]] half4 glass_relief_surface(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float2 reach = float2(uniforms.params0.y, 0.0F);
     const auto alpha = [&](const float2 offset) { return float(swiftui_sample_clamped(layer, position + offset, bounds).a); };
@@ -137,7 +137,7 @@
 [[stitchable]] half4 organic_liquid_glass(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float2 half_size = swiftui_rect_half_size(bounds);
@@ -168,7 +168,7 @@
 
 [[stitchable]] half4 orbiting_refractive_drops(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float2 center = swiftui_rect_center(bounds);
     const float min_side = metal::min(bounds.z, bounds.w) * 0.5F;
@@ -204,7 +204,7 @@
 [[stitchable]] half4 volumetric_jelly_sdf(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float thickness = metal::max(uniforms.params0.x, 4.0F);
@@ -244,7 +244,7 @@
 
 [[stitchable]] half4 water_caustic_refraction(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
 #pragma METAL fp math_mode(fast)
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float2 uv = swiftui_normalized_uv(position, bounds) * uniforms.params0.x;
     const float t = uniforms.time * uniforms.params0.w;

@@ -4,12 +4,6 @@ endif()
 
 project(rasm-rhino-document LANGUAGES CXX OBJCXX)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(rhino_sdk_cpp REQUIRED)
-find_package(magic_enum CONFIG REQUIRED)
-find_package(boost_scope CONFIG REQUIRED)
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
 file(GLOB units CONFIGURE_DEPENDS "*.mm")

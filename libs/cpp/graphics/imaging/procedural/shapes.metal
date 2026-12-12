@@ -36,23 +36,23 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
         float cosine = 0.0F;
         const float sine = metal::sincos(metal::select(-1.0F, 1.0F, at.y % 2 == 0) * parameters.spread * (0.5F + bolt_draw(parameters, int3(at.y, 0, 1))), cosine);
         return bolt_vertex<bolt_limit_forks>(parameters,
-                                             at,
-                                             bolt_channel(parameters, (2 * (at.y - (1 << level)) + 1) * (1 << bolt_limit_levels) >> (level + 1)),
-                                             float2(sine, -cosine),
-                                             parameters.reach * 2.0F * parameters.length * (0.5F + bolt_draw(parameters, int3(at.y, 0, 2))));
+            at,
+            bolt_channel(parameters, (2 * (at.y - (1 << level)) + 1) * (1 << bolt_limit_levels) >> (level + 1)),
+            float2(sine, -cosine),
+            parameters.reach * 2.0F * parameters.length * (0.5F + bolt_draw(parameters, int3(at.y, 0, 2))));
     };
     output.write(at.y == 0       ? float4(bolt_channel(parameters, at.x), parameters.thickness / 2.0F, 1.0F)
                  : at.x <= forks ? float4(forked(), parameters.taper * parameters.thickness * (1.0F - float(at.x) / float(forks)) / 2.0F, 1.0F)
                                  : float4(0.0F),
-                 position);
+        position);
 }
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void bolt_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                                                                   metal::texture2d<float, metal::access::read> paths [[texture(1)]],
-                                                                   constant Bolt_field& parameters [[buffer(0)]],
-                                                                   const uint2 position [[thread_position_in_grid]],
-                                                                   const uint2 local [[thread_position_in_threadgroup]],
-                                                                   const uint2 size [[threads_per_threadgroup]]) {
+    metal::texture2d<float, metal::access::read> paths [[texture(1)]],
+    constant Bolt_field& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 nodes[256];
     constexpr uint channel = (1U << bolt_limit_levels) + 1U;
     constexpr uint fork = (1U << bolt_limit_forks) + 1U;
@@ -77,10 +77,10 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
 }
 
 [[kernel]] void shape_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                            metal::texture2d<float, metal::access::read> distances [[texture(1)]],
-                            metal::texture2d<float, metal::access::read> colors [[texture(2)]],
-                            constant Shape_layer& parameters [[buffer(0)]],
-                            const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> distances [[texture(1)]],
+    metal::texture2d<float, metal::access::read> colors [[texture(2)]],
+    constant Shape_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 sampled = distances.read(position);
     const Field_sample field{sampled.x, sampled.y};
     const Field_sample shape = parameters.inverted != 0U ? field_inverted(field) : field;

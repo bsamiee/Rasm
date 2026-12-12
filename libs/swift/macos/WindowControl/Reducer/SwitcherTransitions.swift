@@ -67,14 +67,11 @@ extension DesktopState {
     mutating func switcherInteraction(_ action: SwitcherInteraction, in session: UInt64) -> [DesktopEffect] {
         switch (interactionMode, action) {
         case (.switcher(let state), _) where state.id != session: []
-        case (.switcher(var state), .query(let text)):
-            state.input = SwitcherState.Input(session: state.id, focus: .search)
-            return show(SwitcherState(state.profile, query: text, input: state.input, displayID: state.displayID, in: self, previous: state))
+        case (.switcher(let state), .query(let text)):
+            show(SwitcherState(state.profile, query: text, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
         case (.switcher(let state), .profile(let slot)):
             switcherProfile(slot).map { profile in show(SwitcherState(profile, query: state.query, input: state.input, displayID: state.displayID, in: self, previous: state)) } ?? []
-        case (.switcher(var state), .search):
-            state.input = SwitcherState.Input(session: state.id, focus: .search)
-            return show(state)
+        case (.switcher(let state), .search): show(state.searching())
         case (.switcher, .navigate(let direction)): stepSwitcher(direction)
         case (.switcher(let state), .commit): activateSwitcher(state.selectedCandidate)
         case (.switcher(let state), .activate(let target)): state.candidate(target).map { candidate in activateSwitcher(candidate) } ?? []

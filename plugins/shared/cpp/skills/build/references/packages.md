@@ -1,15 +1,12 @@
 # [PACKAGES]
 
-vcpkg in manifest mode installs each package of `vcpkg.json` during a tree's configure, built by the toolchain its triplet chains.
-
 ## [01]-[MANIFEST]
 
-Features hold the optional dependencies, and each preset selects its features:
+CMake's vcpkg toolchain installs manifest dependencies during configure. Put optional dependencies in features and select them with `VCPKG_MANIFEST_FEATURES` before the first `project()` call.
 
 ```json
 {
-    "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-    "vcpkg-configuration": { "overlay-triplets": ["cmake/triplets"], "overlay-ports": ["cmake/ports"] },
+    "configuration": { "overlay-triplets": ["cmake/triplets"], "overlay-ports": ["cmake/ports"] },
     "builtin-baseline": "<vcpkg commit>",
     "features": {
         "<feature>": { "description": "<what members gain>", "dependencies": ["<port>"] }
@@ -17,13 +14,14 @@ Features hold the optional dependencies, and each preset selects its features:
 }
 ```
 
-- `vcpkg x-update-baseline --add-initial-baseline` writes `builtin-baseline`, and `vcpkg x-update-baseline` moves it to the newest registry commit
+- Initialize a missing baseline with `vcpkg x-update-baseline --add-initial-baseline`. Update registry baselines with `vcpkg x-update-baseline`
+- Inspect a port's installed `share/<port>/usage` file for exported targets and components
 - Share `VCPKG_INSTALLED_DIR` only across presets with identical triplets, features, and ABI inputs
-- Ports build under `VCPKG_ROOT` by default, so each preset sets its own `--x-buildtrees-root` and `--x-packages-root` in `VCPKG_INSTALL_OPTIONS`
+- Isolate concurrent port builds with separate `--x-buildtrees-root` and `--x-packages-root` paths in `VCPKG_INSTALL_OPTIONS`
 
 ## [02]-[TRIPLETS]
 
-Overlay triplets chain the members' toolchain. Example for a native arm64 macOS build:
+Use an overlay triplet to build ports with the application's toolchain. Match the target platform, architecture, and linkage to the consumer.
 
 ```cmake
 set(VCPKG_TARGET_ARCHITECTURE arm64)
@@ -31,53 +29,48 @@ set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_BUILD_TYPE release)
 set(VCPKG_CMAKE_SYSTEM_NAME Darwin)
-set(VCPKG_CMAKE_CONFIGURE_OPTIONS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_CROSSCOMPILING=OFF)
+set(VCPKG_OSX_ARCHITECTURES arm64)
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/../llvm.cmake")
-set(VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../<included>.cmake")
 set(VCPKG_ENV_PASSTHROUGH MACOSX_DEPLOYMENT_TARGET SDKROOT)
-set(VCPKG_ENV_PASSTHROUGH_UNTRACKED PATH)
 ```
 
-- Package hashes hold the chained toolchain's text and leave out each file it includes, which `VCPKG_HASH_ADDITIONAL_FILES` adds
-- Custom toolchains supply target system and processor settings, and native builds set `CMAKE_CROSSCOMPILING` off
-- `VCPKG_BUILD_TYPE release` builds no debug variant, and a debug member links the release package
-- `VCPKG_ENV_PASSTHROUGH_UNTRACKED` passes a variable into port builds without hashing it, where `VCPKG_ENV_PASSTHROUGH` hashes its value
-- Native builds can set `VCPKG_HOST_TRIPLET` to the target triplet, whereas cross-builds require a triplet for runnable host tools
+- List files included by the chainloaded toolchain in `VCPKG_HASH_ADDITIONAL_FILES` so their contents affect the ABI hash
+- Specify the target system and architecture in cross toolchains
+- Pass `CMAKE_OSX_ARCHITECTURES` to Apple CMake ports through `VCPKG_CMAKE_CONFIGURE_OPTIONS`
+- Use `VCPKG_BUILD_TYPE release` when release libraries can satisfy all consumer configurations, including their runtime and ABI requirements
+- `VCPKG_ENV_PASSTHROUGH` hashes named environment values into the ABI. On Windows it also passes them into the clean build environment
+- Reserve `VCPKG_ENV_PASSTHROUGH_UNTRACKED` for Windows build environment values independent of package contents
+- Set `VCPKG_HOST_TRIPLET` for runnable host tools when it differs from vcpkg's default host triplet
 
 ## [03]-[CACHES]
 
-Archive names are package hashes, and each variable decides one kind of reuse:
+Reuse binary archives across configurations through `VCPKG_BINARY_SOURCES`. vcpkg resolves archives by package ABI hash.
 
-| [INDEX] | [VARIABLE]                   | [HOLDS]                                                                 |
-| :-----: | :--------------------------- | :---------------------------------------------------------------------- |
-|  [01]   | `VCPKG_DEFAULT_BINARY_CACHE` | Archive folder of the default store, which must exist before vcpkg runs |
-|  [02]   | `VCPKG_DOWNLOADS`            | Source archives and tools, `VCPKG_ROOT/downloads` by default            |
-|  [03]   | `X_VCPKG_REGISTRIES_CACHE`   | Registry clones, which must exist as a folder before vcpkg runs         |
-
-Reuse CI archive caches across compatible builds, as vcpkg looks up each binary by its package ABI hash.
+| [INDEX] | [VARIABLE]                   | [HOLDS]                                            |
+| :-----: | :--------------------------- | :------------------------------------------------- |
+|  [01]   | `VCPKG_DEFAULT_BINARY_CACHE` | Existing directory for the default binary store    |
+|  [02]   | `VCPKG_DOWNLOADS`            | Existing directory for download archives and tools |
+|  [03]   | `X_VCPKG_REGISTRIES_CACHE`   | Existing directory for registry clones             |
 
 ## [04]-[EXPORT]
 
-Members export a Common Package Specification file with `install(PACKAGE_INFO)` and a bill of materials with `install(SBOM)`, from the export set of their targets:
+Use one export set for the installed targets, Common Package Specification metadata, and software bill of materials.
 
 ```cmake
-set(${PROJECT_NAME}_SPDX_LICENSE "${CMAKE_PROJECT_SPDX_LICENSE}")
-set(${PROJECT_NAME}_HOMEPAGE_URL "${CMAKE_PROJECT_HOMEPAGE_URL}")
-target_compile_features(<member> INTERFACE c_std_23)
-install(TARGETS <member> EXPORT <member> FILE_SET HEADERS)
-install(PACKAGE_INFO <member> EXPORT <member>)
-install(SBOM <member> EXPORTS <member>)
+install(PACKAGE_INFO core EXPORT core DEFAULT_TARGETS core)
+install(SBOM core EXPORTS core)
 ```
 
-- Members inherit no license or homepage from the root `project()`, so `CMAKE_PROJECT_INCLUDE` copies both into the member's variables
-- `find_package(<member> CONFIG)` searches the prefix in `CMAKE_PREFIX_PATH` and prefers CPS files over CMake scripts in most cases
-- `INTERFACE_COMPILE_FEATURES` of `c_std_<standard>` exports as `compile_features` and raises each C consumer to that standard
-- CPS export refuses links to dependencies without a namespace and to imported targets no package declares, static libraries' `PRIVATE` links included
-- `$<BUILD_LOCAL_INTERFACE:...>` excludes build-only dependencies from exported links; retain links a static library consumer needs
+- Declare version, license, and homepage on the package's `project()`. Use metadata options on install rules when package metadata differs
+- Install a script config with `install(EXPORT ...)` and a package config file for consumers requiring CMake scripts
+- Use namespaced targets from `find_package()` for exported dependencies. A static library's private link dependencies can still reach consumers
+- Enclose build-only dependencies in `$<BUILD_LOCAL_INTERFACE:...>` and keep dependencies required by installed consumers
 
-Consumer tests install exports and configure a separate consumer using `find_package`, then build and run against the prefix:
+Verify the install by building and testing a separate consumer using `find_package(core CONFIG REQUIRED)` and `core::core`. Check that `core_CONFIG` names the installed package file.
 
 ```bash
-cmake --install <tree> --prefix <prefix>
-ctest --build-and-test <consumer> <consumer-tree> --build-generator Ninja --build-options -DCMAKE_TOOLCHAIN_FILE=<toolchain> -DCMAKE_PREFIX_PATH=<prefix> --test-command <consumer-tree>/<consumer>
+cmake --install "<tree>" --prefix "<prefix>"
+cmake -S "<consumer>" -B "<consumer-tree>" -DCMAKE_PREFIX_PATH="<prefix>"
+cmake --build "<consumer-tree>"
+ctest --test-dir "<consumer-tree>" --output-on-failure --no-tests=error
 ```

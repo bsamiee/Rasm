@@ -105,7 +105,7 @@ package struct WindowRecord: Hashable, Sendable {
         package static let onscreen = Self(rawValue: 1 << 34)
         package static let all: Self = [.spaces, .title, .cornerRadii]
 
-        fileprivate var query: UInt64 { intersection([.spaces, .managedDisplays]).rawValue }
+        fileprivate var query: UInt64 { subtracting([.title, .cornerRadii, .onscreen]).rawValue }
     }
 
     // --- [PROPERTIES]

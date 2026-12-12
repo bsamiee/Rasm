@@ -530,8 +530,9 @@ internal sealed class CommandScope {
 
     internal IO<Unit> Dispatch(
         KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default, Option<PixelExtent> codedExtent = default,
-        ReadOnlyMemory<float> inlineWeights = default) =>
-        Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function).Bind(pipeline => Dispatched(pipeline.Value, dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights)).Bracket();
+        ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default) =>
+        Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)
+            .Bind(pipeline => Dispatched(pipeline.Value, dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights, additionalDestinations)).Bracket();
 
     // --- [NODES]
 
@@ -768,12 +769,13 @@ internal sealed class CommandScope {
         };
 
     private IO<Unit> Dispatched(
-        IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> textures, Option<PixelExtent> codedExtent = default, Option<IMTLBuffer> inputBuffer = default,
-        ReadOnlyMemory<float> inlineWeights = default) =>
+        IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<PixelExtent> codedExtent = default,
+        Option<IMTLBuffer> inputBuffer = default, ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default) =>
         (from pieces in IO.lift(Pieces(pipeline, dispatch, destination, codedExtent))
          from handles in Handles(dispatch.Parameters.Bindings)
+         let textures = (Destinations: destination.Cons(additionalDestinations), Inputs: inputs)
          let length = (int.Max(dispatch.Parameters.Bytes.Length, Parameters.s_span) + Parameters.s_span - 1) / Parameters.s_span * Parameters.s_span
-         from issued in IO.lift(Issued(dispatch.Function, pipeline, pieces, destination, textures, dispatch.Parameters.Bytes, length, handles, inputBuffer, inlineWeights))
+         from issued in IO.lift(Issued(dispatch.Function, pipeline, pieces, textures, dispatch.Parameters.Bytes, length, handles, inputBuffer, inlineWeights))
          select issued).Bracket();
 
     private static Fin<Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(
@@ -830,8 +832,9 @@ internal sealed class CommandScope {
     }
 
     private Fin<Unit> Issued(
-        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces, MPSImage destination,
-        Seq<MPSImage> textures, ImmutableArray<byte> parameters, int length, Seq<(int Offset, MPSImage Image)> handles, Option<IMTLBuffer> inputBuffer, ReadOnlyMemory<float> inlineWeights) {
+        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
+        (Seq<MPSImage> Destinations, Seq<MPSImage> Inputs) textures, ImmutableArray<byte> parameters, int length, Seq<(int Offset, MPSImage Image)> handles,
+        Option<IMTLBuffer> inputBuffer, ReadOnlyMemory<float> inlineWeights) {
         using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(length, AllocationMode.Clear);
         parameters.AsSpan().CopyTo(bytes.Span);
         foreach ((int offset, MPSImage image) in handles)
@@ -839,29 +842,30 @@ internal sealed class CommandScope {
         fixed (byte* start = bytes.Span) {
             nint address = (nint)start;
             return length <= 4096
-                ? EncodeData(name, pipeline, pieces, destination, textures, handles, inputBuffer, inlineWeights, pass => pass.SetBytes(address, (nuint)length, 0))
+                ? EncodeData(name, pipeline, pieces, textures, handles, inputBuffer, inlineWeights, pass => pass.SetBytes(address, (nuint)length, 0))
                 : Optional(Encoder.Device.CreateBuffer(address, (nuint)length, MTLResourceOptions.StorageModeShared))
                     .ToFin(Fault.Of(MetalReason.Refused, length))
                     .Bind(arguments => {
                         using (arguments)
-                            return EncodeData(name, pipeline, pieces, destination, textures, handles, inputBuffer, inlineWeights, pass => pass.SetBuffer(arguments, 0, 0));
+                            return EncodeData(name, pipeline, pieces, textures, handles, inputBuffer, inlineWeights, pass => pass.SetBuffer(arguments, 0, 0));
                     });
         }
     }
 
     private Fin<Unit> EncodeData(
-        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces, MPSImage destination,
-        Seq<MPSImage> textures, Seq<(int Offset, MPSImage Image)> handles, Option<IMTLBuffer> inputBuffer, ReadOnlyMemory<float> inlineWeights, Action<IMTLComputeCommandEncoder> bindParameters) {
+        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
+        (Seq<MPSImage> Destinations, Seq<MPSImage> Inputs) textures, Seq<(int Offset, MPSImage Image)> handles, Option<IMTLBuffer> inputBuffer, ReadOnlyMemory<float> inlineWeights,
+        Action<IMTLComputeCommandEncoder> bindParameters) {
         long byteLength = (long)inlineWeights.Length * sizeof(float);
         fixed (float* dataStart = inlineWeights.Span) {
             nint dataAddress = (nint)dataStart;
             return (inlineWeights.IsEmpty, byteLength <= 4096L) switch {
-                (true, _) => EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => {
+                (true, _) => EncodePieces(name, pipeline, pieces, textures, handles, pass => {
                     bindParameters(pass);
                     if (inputBuffer.Case is IMTLBuffer input)
                         pass.SetBuffer(input, 0, 2);
                 }),
-                (false, true) => EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => {
+                (false, true) => EncodePieces(name, pipeline, pieces, textures, handles, pass => {
                     bindParameters(pass);
                     pass.SetBytes(dataAddress, (nuint)byteLength, 2);
                 }),
@@ -869,7 +873,7 @@ internal sealed class CommandScope {
                     .ToFin(Fault.Of(MetalReason.Refused, byteLength))
                     .Bind(extra => {
                         using (extra)
-                            return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => {
+                            return EncodePieces(name, pipeline, pieces, textures, handles, pass => {
                                 bindParameters(pass);
                                 pass.SetBuffer(extra, 0, 2);
                             });
@@ -879,10 +883,10 @@ internal sealed class CommandScope {
     }
 
     private Fin<Unit> EncodePieces(
-        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces, MPSImage destination,
-        Seq<MPSImage> textures, Seq<(int Offset, MPSImage Image)> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
+        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
+        (Seq<MPSImage> Destinations, Seq<MPSImage> Inputs) textures, Seq<(int Offset, MPSImage Image)> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
         using NSAutoreleasePool pool = new();
-        IMTLTexture[] slots = [destination.Texture, .. textures.Map(static image => image.Texture)];
+        IMTLTexture[] slots = [.. (textures.Destinations + textures.Inputs).Map(static image => image.Texture)];
         IMTLResource[] resident = [.. handles.Map(static handle => handle.Image.Texture)];
         return pieces.Fold(Fin.Succ(unit), (encoded, piece) => encoded.Bind(_ => {
             ignore(Buffer.Spent(piece.WorkUnits));
@@ -901,6 +905,6 @@ internal sealed class CommandScope {
                 }
                 return unit;
             });
-        })).Map(_ => (textures + handles.Map(static handle => handle.Image)).Distinct().Iter(image => Read(image)));
+        })).Map(_ => (textures.Inputs + handles.Map(static handle => handle.Image)).Distinct().Iter(image => Read(image)));
     }
 }

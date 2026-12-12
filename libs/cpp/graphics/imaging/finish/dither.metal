@@ -33,11 +33,11 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void uniform_diffusion_kernel(metal::texture2d<float, metal::access::read_write> output [[texture(0)]],
-                                         metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                                         constant Uniform_parameters& parameters [[buffer(0)]],
-                                         constant rasm_metal_step_window& window [[buffer(1)]],
-                                         const uint2 local [[thread_position_in_threadgroup]],
-                                         const uint2 size [[threads_per_threadgroup]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant Uniform_parameters& parameters [[buffer(0)]],
+    constant rasm_metal_step_window& window [[buffer(1)]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
     const float max_code = parameters.max_code;
     diffused(output, input, parameters.dither, parameters.amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, window, local, size);
 }

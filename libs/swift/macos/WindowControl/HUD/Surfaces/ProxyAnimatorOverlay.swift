@@ -1,11 +1,12 @@
 internal import simd
+internal import Algorithms
+internal import AsyncAlgorithms
 internal import AppKit
 internal import CoreGraphics
 internal import Effects
 internal import Encoding
 @unsafe @preconcurrency internal import Metal
 internal import Interface
-internal import OrderedCollections
 internal import ShaderLayout
 internal import SwiftUI
 internal import Desktop
@@ -21,6 +22,7 @@ enum ProxyTransitionDirection {
 enum ProxyAnimatorStrategy {
     case windowServerTransform(ServerConnection)
     case metalProxyShader
+    case sampledProxy(ServerConnection)
     case hybrid(ServerConnection)
 }
 
@@ -30,6 +32,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
     let id: CGWindowID
     var proxy: WindowProxyInstanceInput
     var mode = WindowProxyMode.card
+    var ownerPID: pid_t?
     var direction = ProxyTransitionDirection.vanish
 
     var shaderProgress: Float {
@@ -64,39 +67,103 @@ struct ProxyAnimationItem: Identifiable, Equatable {
 
 @MainActor final class ProxyAnimatorController {
     private let style: WindowProxyPassInput
-    private let layers: (server: ServerConnection?, overlay: SurfacePanel<ProxyAnimatorOverlayView?>?)
+    private let strategy: ProxyAnimatorStrategy
+    private let overlay: SurfacePanel<ProxyAnimatorOverlayView?>?
+    private let captures: [CGWindowID: any MTLTexture]
+    private var sharedTexture: (any MTLTexture)?
+    private var proxyPresented = false
 
-    var isVisible: Bool { layers.overlay?.isPresented ?? false }
+    var isVisible: Bool { overlay?.isPresented ?? false }
 
     init(
-        strategy: ProxyAnimatorStrategy, style: WindowProxyPassInput = WindowProxyPassInput(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live
+        strategy: ProxyAnimatorStrategy, style: WindowProxyPassInput = WindowProxyPassInput(), captures: [CGWindowID: any MTLTexture] = [:],
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
+        presenter: SurfacePanelPresenter = .live
     ) {
-        let overlay: @MainActor () -> SurfacePanel<ProxyAnimatorOverlayView?> = {
-            SurfacePanel(profile: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ProxyAnimatorOverlayView?.none }
-        }
-        self.style = style
-        self.layers =
+        (self.strategy, self.style, self.captures) = (strategy, style, captures)
+        overlay =
             switch strategy {
-            case .windowServerTransform(let server): (server, nil)
-            case .metalProxyShader: (nil, overlay())
-            case .hybrid(let server): (server, overlay())
+            case .windowServerTransform: nil
+            case .metalProxyShader, .sampledProxy, .hybrid:
+                SurfacePanel(profile: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ProxyAnimatorOverlayView?.none }
             }
     }
 
+    @concurrent nonisolated static func capture(_ items: [ProxyAnimationItem], on connection: ServerConnection, pixelBudget: Int?) async -> [CGWindowID: any MTLTexture] {
+        let requests = items.filter(\.proxy.bounds.isFiniteNonEmpty).uniqued(on: \.id)
+        switch (requests.isEmpty || (pixelBudget.map { $0 <= 0 } ?? false), MTLCreateSystemDefaultDevice()) {
+        case (false, let device?):
+            let capture = CaptureService(connection: connection, method: .backingStore, includeChildSheets: false)
+            let catalog = await capture.catalog()
+            let area = requests.reduce(CGFloat.zero) { total, item in total + item.proxy.bounds.width * item.proxy.bounds.height }
+            let budget: CGFloat =
+                switch pixelBudget {
+                case let total?: CGFloat(total)
+                case nil:
+                    await MainActor.run {
+                        NSScreen.screens.map { screen in
+                            let size = screen.convertRectToBacking(screen.frame).size
+                            return size.width * size.height
+                        }.max() ?? area
+                    }
+                }
+            let density = (budget / area).squareRoot()
+            return await withTaskGroup(of: (CGWindowID, (any MTLTexture)?).self) { group in
+                requests.forEach { item in
+                    let bounds = item.proxy.bounds.applying(.quartzToAppKit)
+                    let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
+                    group.addTask {
+                        let texture = await Result { () async throws(DomainError<WindowServerReason>) -> (any MTLTexture)? in
+                            let image = try await capture.captureWindow(item.id, region: bounds, longestSide: maximumSide, catalog: catalog, ownerPID: item.ownerPID)
+                            return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
+                        }
+                        return (item.id, (try? texture.get()).flatMap { sample in sample.device === device ? sample : nil })
+                    }
+                }
+                return await Dictionary(uniqueKeysWithValues: group).compactMapValues(\.self)
+            }
+        default: return [:]
+        }
+    }
+
     func update(_ items: [ProxyAnimationItem], on canvas: CGRect, texture: (any MTLTexture)? = nil) throws(DomainError<WindowServerReason>) {
-        try layers.server?.performTransaction(items.flatMap(\.operations))
-        layers.overlay?.updateContent(ProxyAnimatorOverlayView(items: items, texture: texture, canvas: canvas, style: style))
-        layers.overlay?.show(at: .frame(canvas))
+        sharedTexture = texture ?? sharedTexture
+        let renderable = items.compactMap { item -> (ProxyAnimationItem, (any MTLTexture)?)? in
+            let sample = captures[item.id] ?? sharedTexture
+            return sample != nil || item.mode == .edgePeek ? (item, sample) : nil
+        }
+        let server: ServerConnection?
+        let operations: [WindowTransactionOperation]
+        switch strategy {
+        case .windowServerTransform(let connection), .hybrid(let connection): (server, operations) = (connection, items.flatMap(\.operations))
+        case .sampledProxy(let connection):
+            let replaced: Set<CGWindowID> = proxyPresented ? Set(renderable.compactMap { $0.1 == nil ? nil : $0.0.id }) : []
+            (server, operations) = (connection, items.flatMap { item in replaced.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.operations })
+        case .metalProxyShader: (server, operations) = (nil, [])
+        }
+        _ = try (operations.isEmpty ? nil : server).map { connection throws(DomainError<WindowServerReason>) in try connection.performTransaction(operations) }
+        switch (overlay, renderable.isEmpty, strategy) {
+        case (let panel?, false, _), (let panel?, true, .metalProxyShader):
+            let present: @MainActor @Sendable () -> Void = { [weak self] in self?.proxyPresented = true }
+            panel.updateContent(ProxyAnimatorOverlayView(items: renderable, canvas: canvas, style: style, onPresentation: proxyPresented ? nil : present))
+            panel.show(at: .frame(canvas))
+        default: break
+        }
     }
 
     func restore(_ items: [ProxyAnimationItem]) throws(DomainError<WindowServerReason>) {
-        try layers.server?.performTransaction(items.flatMap { item in [WindowTransactionOperation.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
+        switch (strategy, items.isEmpty) {
+        case (.windowServerTransform(let server), false), (.sampledProxy(let server), false), (.hybrid(let server), false):
+            try server.performTransaction(items.flatMap { item in [.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
+        default: break
+        }
     }
 
     func dismiss() {
-        layers.overlay?.updateContent(nil)
-        layers.overlay?.dismiss(animated: false)
+        overlay?.dismiss(animated: false)
+        overlay?.updateContent(nil)
+        sharedTexture = nil
+        proxyPresented = false
     }
 }
 
@@ -109,23 +176,19 @@ private extension Float { var saturated: Float { isFinite ? simd_clamp(self, 0, 
 private struct ProxyAnimatorOverlayView: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
-    let items: [ProxyAnimationItem]
-    let texture: (any MTLTexture)?
+    let items: [(ProxyAnimationItem, (any MTLTexture)?)]
     let canvas: CGRect
     let style: WindowProxyPassInput
+    let onPresentation: (@MainActor @Sendable () -> Void)?
 
     var body: some View {
-        let batches: [WindowProxyPassInput] = OrderedDictionary(grouping: items, by: \.mode).map { mode, members in
-            var batch = style
-            (batch.mode, batch.instances) = (mode, members.map { item in item.instance(in: canvas) })
-            return batch
-        }
-        let (proxy, motion): ((any MTLTexture)?, WindowProxyFlags) = (texture, motionPolicy.permitsSpatialMotion ? [] : .reduceMotion)
-        HUDMetalCanvas(renderActivity: batches.isEmpty ? .paused : .active) { _, context, _ in
-            batches.map { batch -> HUDPass in
-                var flagged = batch
-                flagged.flags.formUnion([motion, context.reduceTransparency ? .reduceTransparency : []])
-                return .windowProxies(flagged, texture: proxy)
+        let motion: WindowProxyFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
+        HUDMetalCanvas(renderActivity: items.isEmpty ? .paused : .active, onPresentation: onPresentation) { _, context, _ in
+            items.map { item, sample in
+                var pass = style
+                (pass.mode, pass.instances) = (item.mode, [item.instance(in: canvas)])
+                pass.flags.formUnion([motion, context.reduceTransparency ? .reduceTransparency : []])
+                return .windowProxies(pass, texture: sample)
             }
         }.allowsHitTesting(false)
     }

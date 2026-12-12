@@ -224,8 +224,7 @@ extension Drag {
         public var mouseNumber: Int64? { capture?.mouseNumber }
 
         private var capture: Capture?
-        private var observation: WindowObservation?
-        private var escapeMonitor: EventMonitor?
+        private var interruption: DragInterruption?
 
         public init(configuration: Configuration = .init()) { drag = Drag(configuration: configuration) }
 
@@ -244,7 +243,14 @@ extension Drag {
                             view: view, window: window, coordinateMode: coordinateMode, timestamp: event.timestamp, mouseNumber: event.cgEvent?.getIntegerValueField(.mouseEventNumber),
                             onTransition: onTransition)
                         startTimestamp = event.timestamp
-                        observe(window, since: event.timestamp)
+                        interruption = DragInterruption(in: window, since: event.timestamp, cancelsOnEscape: drag.configuration.cancelsOnEscape) { [weak self] reason in
+                            switch self {
+                            case let session? where session.isActive:
+                                session.cancel(reason: reason)
+                                return true
+                            default: return false
+                            }
+                        }
                         drag.receive(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags))).map { onTransition($0, nil) }
                         return true
                     case .some: return false
@@ -301,30 +307,8 @@ extension Drag {
 
         private func teardown() {
             capture = nil
-            escapeMonitor = nil
-            observation = nil
+            interruption = nil
             drag.reset()
-        }
-
-        private func observe(_ window: NSWindow, since timestamp: TimeInterval) {
-            observation = WindowObservation(
-                for: window,
-                onInterruption: { [weak self] interruption in
-                    switch interruption {
-                    case .application: self?.cancel(reason: .applicationResigned)
-                    case .window, .visibility, .display: self?.cancel(reason: .windowInvalidated)
-                    }
-                })
-            if drag.configuration.cancelsOnEscape {
-                escapeMonitor = EventMonitor.escape(in: window, since: timestamp) { [weak self] in
-                    switch self?.capture {
-                    case .some:
-                        self?.cancel(reason: .escapeKey)
-                        return true
-                    case nil: return false
-                    }
-                }
-            }
         }
 
         private func point(for event: NSEvent, in view: NSView, mode: CoordinateMode) -> CGPoint? {
@@ -339,6 +323,23 @@ extension Drag {
     }
 }
 
+@MainActor private struct DragInterruption {
+    private let window: WindowObservation
+    private let escape: EventMonitor?
+
+    init(in window: NSWindow, since timestamp: TimeInterval, cancelsOnEscape: Bool, cancel: @escaping @MainActor (Drag.Session.ReleaseReason) -> Bool) {
+        self.window = WindowObservation(
+            for: window,
+            onInterruption: { interruption in
+                switch interruption {
+                case .application: _ = cancel(.applicationResigned)
+                case .window, .visibility, .display: _ = cancel(.windowInvalidated)
+                }
+            })
+        escape = cancelsOnEscape ? EventMonitor.escape(in: window, since: timestamp) { cancel(.escapeKey) } : nil
+    }
+}
+
 @MainActor private final class DragPanRecognizer: NSGestureRecognizer {
     var minimumDistance: CGFloat = 2
     var button: MouseButton = .left
@@ -346,8 +347,7 @@ extension Drag {
     private(set) var startEvent: NSEvent?
     private(set) var activationEvent: NSEvent?
     private(set) var currentEvent: NSEvent?
-    private var escapeMonitor: EventMonitor?
-    private var windowObservation: WindowObservation?
+    private var interruption: DragInterruption?
 
     override func location(in view: NSView?) -> NSPoint { currentEvent.map { sample in view?.convert(sample.locationInWindow, from: nil) ?? sample.locationInWindow } ?? super.location(in: view) }
 
@@ -363,8 +363,7 @@ extension Drag {
         startEvent = nil
         activationEvent = nil
         currentEvent = nil
-        escapeMonitor = nil
-        windowObservation = nil
+        interruption = nil
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -414,7 +413,10 @@ extension Drag {
 
     override func mouseCancelled(with event: NSEvent) {
         super.mouseCancelled(with: event)
-        invalidateGesture()
+        switch startEvent {
+        case let start? where (event.window ?? start.window) === start.window && event.timestamp >= start.timestamp: invalidateGesture()
+        default: break
+        }
     }
 
     @discardableResult private func invalidateGesture() -> Bool {
@@ -430,35 +432,31 @@ extension Drag {
     }
 
     private func receive(_ event: NSEvent) {
-        switch (state, MouseButton.Change(event), startEvent) {
-        case (.possible, .down(button), nil):
+        let change = event.timestamp.isFinite && event.locationInWindow.isFinite ? MouseButton.Change(event) : nil
+        let start = startEvent.flatMap { start in start.window === event.window && event.timestamp >= start.timestamp ? start : nil }
+        switch (state, change, start, event.window) {
+        case (.possible, .down(button), nil, let window?) where startEvent == nil:
             startEvent = event
             currentEvent = event
-            event.window.map { observe($0, since: event.timestamp) }
-            switch minimumDistance <= 0 {
-            case true:
-                activationEvent = event
-                state = .began
-            case false: break
+            interruption = DragInterruption(in: window, since: event.timestamp, cancelsOnEscape: cancelsOnEscape) { [weak self] _ in self?.invalidateGesture() ?? false }
+            activationEvent = minimumDistance <= 0 ? event : nil
+            switch activationEvent {
+            case .some: state = .began
+            case nil: break
             }
-        case (.possible, .dragged(button), let start?) where hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) >= minimumDistance:
+        case (.possible, .dragged(button), let start?, _) where hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y) >= minimumDistance:
             activationEvent = event
             currentEvent = event
             state = .began
-        case (.began, .dragged(button), .some), (.changed, .dragged(button), .some):
+        case (.began, .dragged(button), .some, _), (.changed, .dragged(button), .some, _):
             currentEvent = event
             state = .changed
-        case (.began, .up(button), .some), (.changed, .up(button), .some):
+        case (.began, .up(button), .some, _), (.changed, .up(button), .some, _):
             currentEvent = event
             state = .ended
-        case (.possible, .up(button), .some): state = .failed
+        case (.possible, .up(button), .some, _): state = .failed
         default: break
         }
-    }
-
-    private func observe(_ window: NSWindow, since timestamp: TimeInterval) {
-        windowObservation = WindowObservation(for: window, onInterruption: { [weak self] _ in self?.invalidateGesture() })
-        if cancelsOnEscape { escapeMonitor = EventMonitor.escape(in: window, since: timestamp) { [weak self] in self?.invalidateGesture() ?? false } }
     }
 }
 

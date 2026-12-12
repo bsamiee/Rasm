@@ -16,34 +16,67 @@ internal func storage(of resource: any MTLAllocation) -> any MTLAllocation {
     }
 }
 
-enum StorageIdentity: Hashable {
+package enum StorageIdentity: Hashable {
     case allocation(ObjectIdentifier)
     case surface(id: IOSurfaceID, plane: Int)
+    case placement(ObjectIdentifier)
     case metalFX(ObjectIdentifier)
 
-    private init(root: any MTLAllocation) {
-        switch root as? any MTLTexture {
-        case let texture?: self = texture.iosurface.map { .surface(id: IOSurfaceGetID($0), plane: texture.iosurfacePlane) } ?? .allocation(ObjectIdentifier(root))
-        case nil: self = .allocation(ObjectIdentifier(root))
+    enum Region: Hashable {
+        case allocation(ObjectIdentifier)
+        case placed(ObjectIdentifier, Range<Int>)
+        case heap(Range<Int>)
+
+        var bytes: Range<Int>? {
+            switch self {
+            case .allocation: nil
+            case .placed(_, let bytes), .heap(let bytes): bytes
+            }
+        }
+
+        func overlaps(_ other: Self) -> Bool {
+            switch (bytes, other.bytes) {
+            case let (left?, right?): left.overlaps(right)
+            case (nil, nil): true
+            default: false
+            }
+        }
+
+        func sharesAllocation(with other: Self) -> Bool {
+            switch (self, other) {
+            case let (.allocation(left), .allocation(right)), let (.placed(left, _), .placed(right, _)): left == right
+            default: false
+            }
+        }
+
+        func subtracting(_ written: RangeSet<Int>) -> [Self] {
+            switch self {
+            case .allocation: [self]
+            case .placed(let origin, let bytes): RangeSet(bytes).subtracting(written).ranges.map { .placed(origin, $0) }
+            case .heap(let bytes): RangeSet(bytes).subtracting(written).ranges.map(Self.heap)
+            }
         }
     }
 
-    static func hazard(for allocation: any MTLAllocation) -> Self {
+    static func region(of allocation: any MTLAllocation) -> (Self, Region) {
         let root = storage(of: allocation)
-        return switch (root as? any MTLResource)?.heap {
-        case let heap? where heap.type == .placement: .allocation(ObjectIdentifier(heap))
-        default: Self(root: root)
+        let origin = ObjectIdentifier(root)
+        let resource = root as? any MTLResource
+        switch (root as? any MTLHeap, resource, resource?.heap) {
+        case (let heap?, _, _) where heap.type == .placement: return (.placement(origin), .heap(0..<heap.size))
+        case (_, let resource?, let heap?) where resource.storageMode != .memoryless && heap.type == .placement:
+            let start = resource.heapOffset
+            return (.placement(ObjectIdentifier(heap)), .placed(origin, start..<(start + resource.allocatedSize)))
+        default:
+            let surface = (root as? any MTLTexture).flatMap { texture in texture.iosurface.map { Self.surface(id: IOSurfaceGetID($0), plane: texture.iosurfacePlane) } }
+            return (surface ?? .allocation(origin), .allocation(origin))
         }
     }
 
-    static func overlaps(_ first: any MTLAllocation, _ second: any MTLAllocation) -> Bool {
-        let lhs = storage(of: first)
-        let rhs = storage(of: second)
-        return switch (lhs as? any MTLResource, rhs as? any MTLResource) {
-        case let (left?, right?) where left.heap?.type == .placement && right.heap === left.heap:
-            left.heapOffset <= right.heapOffset ? right.heapOffset - left.heapOffset < left.allocatedSize : left.heapOffset - right.heapOffset < right.allocatedSize
-        default: Self(root: lhs) == Self(root: rhs)
-        }
+    package static func overlaps(_ first: any MTLAllocation, _ second: any MTLAllocation) -> Bool {
+        let (left, leftRegion) = region(of: first)
+        let (right, rightRegion) = region(of: second)
+        return left == right && leftRegion.overlaps(rightRegion)
     }
 }
 
@@ -134,19 +167,71 @@ struct BarrierTracker {
         func union(_ access: Self) -> Self { Self(reads: reads.union(access.reads), writes: writes.union(access.writes)) }
     }
 
-    struct Dependencies {
-        var afterQueue: MTLStages = []
-        var beforePass: MTLStages = []
-        var fences: [ObjectIdentifier: (fence: any MTLFence, stages: MTLStages)] = [:]
+    struct Accesses {
+        let storage: [StorageIdentity: [StorageIdentity.Region: Access]]
 
-        mutating func include(_ source: Source, after: MTLStages, before: MTLStages) {
-            switch source {
-            case .encoder:
-                afterQueue.formUnion(after)
-                beforePass.formUnion(before)
-            case .metalFX(let fence):
-                let key = ObjectIdentifier(fence)
-                fences[key] = (fence, fences[key].map { $0.stages.union(before) } ?? before)
+        init(_ usages: [PassResourceUsage], effect: ObjectIdentifier? = nil) {
+            let effects = effect.map { [StorageIdentity.metalFX($0): [StorageIdentity.Region.allocation($0): Access(reads: .dispatch, writes: .dispatch)]] } ?? [:]
+            storage = usages.reduce(into: effects) { storage, usage in
+                let access = Access(reads: usage.access.readStages, writes: usage.access.writeStages)
+                let planes = (usage.resource as? any MTLTensor)?.auxiliaryPlanes ?? []
+                let primary = CollectionOfOne(StorageIdentity.region(of: usage.resource))
+                let auxiliary = planes.lazy.compactMap(\.buffer).map { StorageIdentity.region(of: $0) }
+                chain(primary, auxiliary).forEach { backing, region in storage[backing, default: [:]][region] = storage[backing]?[region].map { $0.union(access) } ?? access }
+            }
+        }
+    }
+
+    struct Dependencies {
+        enum Boundary {
+            case encoder
+            case queue
+        }
+
+        struct Barrier: Hashable {
+            let before: MTLStages
+            let visibility: MTL4VisibilityOptions
+
+            func hash(into hasher: inout Hasher) {
+                hasher.combine(before.rawValue)
+                hasher.combine(visibility.rawValue)
+            }
+        }
+
+        struct FenceWait {
+            let fence: any MTLFence
+            var stages: MTLStages = []
+            var aliasStages: MTLStages = []
+        }
+
+        private(set) var barriers: [Barrier: MTLStages] = [:]
+        private(set) var fences: [ObjectIdentifier: FenceWait] = [:]
+
+        mutating func include(_ source: Source, after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
+            switch (source, before.isEmpty, after.isEmpty) {
+            case (.encoder, false, false): barriers[Barrier(before: before, visibility: visibility), default: []].formUnion(after)
+            case (.metalFX(let fence), false, _):
+                let keyPath: WritableKeyPath<FenceWait, MTLStages> = visibility.contains(.resourceAlias) ? \.aliasStages : \.stages
+                fences[ObjectIdentifier(fence), default: FenceWait(fence: fence)][keyPath: keyPath].formUnion(before)
+            default: ()
+            }
+        }
+
+        func encodeBarriers(in encoder: any MTL4CommandEncoder, at boundary: Boundary) {
+            barriers.forEach { barrier, after in
+                let aliases = barriers[Barrier(before: barrier.before, visibility: .resourceAlias)] ?? []
+                let device = barriers[Barrier(before: barrier.before, visibility: .device)] ?? []
+                let uncovered =
+                    switch barrier.visibility {
+                    case .resourceAlias: after
+                    case .device: after.subtracting(aliases)
+                    default: after.subtracting(device.union(aliases))
+                    }
+                switch (boundary, uncovered.isEmpty) {
+                case (_, true): ()
+                case (.encoder, false): encoder.barrier(afterEncoderStages: uncovered, beforeEncoderStages: barrier.before, visibilityOptions: barrier.visibility)
+                case (.queue, false): encoder.barrier(afterQueueStages: uncovered, beforeStages: barrier.before, visibilityOptions: barrier.visibility)
+                }
             }
         }
     }
@@ -156,61 +241,86 @@ struct BarrierTracker {
         var encoderReads: [UInt64: MTLStages] = [:]
         var metalFXReads: [ObjectIdentifier: (fence: any MTLFence, ticket: UInt64)] = [:]
 
-        mutating func discard(completedThrough completed: UInt64) -> Bool {
-            write = write.flatMap { access in access.ticket > completed ? access : nil }
-            encoderReads = encoderReads.filter { ticket, _ in ticket > completed }
-            metalFXReads = metalFXReads.filter { _, access in access.ticket > completed }
-            return write == nil && encoderReads.isEmpty && metalFXReads.isEmpty
+        func pending(after completed: UInt64) -> Self? {
+            let pending = Self(
+                write: write.flatMap { $0.ticket > completed ? $0 : nil }, encoderReads: encoderReads.filter { ticket, _ in ticket > completed },
+                metalFXReads: metalFXReads.filter { _, access in access.ticket > completed })
+            return pending.write == nil && pending.encoderReads.isEmpty && pending.metalFXReads.isEmpty ? nil : pending
+        }
+
+        func union(_ other: Self) -> Self {
+            Self(
+                write: write ?? other.write, encoderReads: encoderReads.merging(other.encoderReads) { first, second in first.union(second) },
+                metalFXReads: metalFXReads.merging(other.metalFXReads) { first, second in first.ticket > second.ticket ? first : second })
+        }
+
+        mutating func record(_ access: Access, from source: Source, ticket: UInt64) {
+            write = access.writes.isEmpty ? write : (source, access.writes, ticket)
+            let reads = access.reads.subtracting(access.writes)
+            switch (source, reads.isEmpty) {
+            case (.encoder, false): encoderReads[ticket, default: []].formUnion(reads)
+            case (.metalFX(let fence), false): metalFXReads[ObjectIdentifier(fence)] = (fence, ticket)
+            default: ()
+            }
         }
     }
 
-    private var history: [StorageIdentity: History] = [:]
+    private var history: [StorageIdentity: [StorageIdentity.Region: History]] = [:]
     private var ticket: UInt64 = 0
     private var completedThrough: UInt64 = 0
 
     mutating func beginSubmission(completedThrough completed: UInt64) {
         ticket += 1
-        guard completed > completedThrough else { return }
-        completedThrough = completed
-        history.keys.filter { resource in history[resource]?.discard(completedThrough: completed) == true }.forEach { history[$0] = nil }
+        switch completed > completedThrough {
+        case true:
+            completedThrough = completed
+            history = history.compactMapValues { regions in
+                let pending = regions.compactMapValues { $0.pending(after: completed) }
+                return pending.isEmpty ? nil : pending
+            }
+        case false: ()
+        }
     }
 
     mutating func discardHistory() { history.removeAll(keepingCapacity: true) }
 
-    static func accesses(for usages: [PassResourceUsage]) -> [StorageIdentity: Access] {
-        Dictionary(
-            usages.lazy.flatMap { usage in
-                let access = Access(reads: usage.access.readStages, writes: usage.access.writeStages)
-                let primary = CollectionOfOne((StorageIdentity.hazard(for: usage.resource), access))
-                let planes = (usage.resource as? any MTLTensor)?.auxiliaryPlanes ?? []
-                return chain(primary, planes.lazy.compactMap { $0.buffer.map { (StorageIdentity.hazard(for: $0), access) } })
-            }, uniquingKeysWith: { first, next in first.union(next) })
-    }
-
-    func dependencies(for accesses: [StorageIdentity: Access]) -> Dependencies {
-        var dependencies = Dependencies()
-        for (resource, access) in accesses where !access.stages.isEmpty {
-            guard let previous = history[resource] else { continue }
-            if let write = previous.write { dependencies.include(write.source, after: write.stages, before: access.stages) }
-            if !access.writes.isEmpty {
-                let readers = previous.encoderReads.values.reduce(MTLStages()) { stages, reads in stages.union(reads) }
-                if !readers.isEmpty { dependencies.include(.encoder, after: readers, before: access.writes) }
-                for reader in previous.metalFXReads.values { dependencies.include(.metalFX(reader.fence), after: [], before: access.writes) }
-            }
-        }
-        return dependencies
-    }
-
-    mutating func record(_ accesses: [StorageIdentity: Access], source: Source) {
-        for (resource, access) in accesses {
-            if !access.writes.isEmpty { history[resource] = History(write: (source, access.writes, ticket)) }
-            let reads = access.reads.subtracting(access.writes)
-            if !reads.isEmpty {
-                switch source {
-                case .encoder: history[resource, default: History()].encoderReads[ticket, default: []].formUnion(reads)
-                case .metalFX(let fence): history[resource, default: History()].metalFXReads[ObjectIdentifier(fence)] = (fence, ticket)
+    func dependencies(for accesses: Accesses) -> Dependencies {
+        accesses.storage.reduce(into: Dependencies()) { dependencies, storage in
+            history[storage.key]?.forEach { prior, previous in
+                storage.value.forEach { region, access in
+                    switch prior.overlaps(region) {
+                    case true:
+                        let aliases = !prior.sharesAllocation(with: region)
+                        previous.write.map { write in dependencies.include(write.source, after: write.stages, before: access.stages, visibility: aliases ? .resourceAlias : .device) }
+                        switch access.writes.isEmpty {
+                        case true: ()
+                        case false:
+                            let visibility: MTL4VisibilityOptions = aliases ? .resourceAlias : []
+                            let readers = previous.encoderReads.values.reduce(MTLStages()) { stages, reader in stages.union(reader) }
+                            dependencies.include(.encoder, after: readers, before: access.writes, visibility: visibility)
+                            previous.metalFXReads.values.forEach { dependencies.include(.metalFX($0.fence), after: [], before: access.writes, visibility: visibility) }
+                        }
+                    case false: ()
+                    }
                 }
             }
+        }
+    }
+
+    mutating func record(_ accesses: Accesses, source: Source) {
+        accesses.storage.forEach { backing, regions in
+            let previous = history[backing] ?? [:]
+            let remaining: [StorageIdentity.Region: History]
+            switch backing {
+            case .placement:
+                let written = RangeSet(regions.lazy.filter { !$0.value.writes.isEmpty }.map(\.key).compactMap(\.bytes))
+                remaining =
+                    written.isEmpty
+                    ? previous : Dictionary(previous.flatMap { region, access in region.subtracting(written).map { ($0, access) } }, uniquingKeysWith: { first, second in first.union(second) })
+            default: remaining = regions.values.contains { !$0.writes.isEmpty } ? [:] : previous
+            }
+            let next = regions.reduce(into: remaining) { histories, usage in histories[usage.key, default: History()].record(usage.value, from: source, ticket: ticket) }
+            history[backing] = next
         }
     }
 }
@@ -359,6 +469,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     public let encoder: any MTL4ComputeCommandEncoder
     private var residency: RecordingResidency
     private var boundPipeline: ObjectIdentifier?
+    private var commands = BarrierTracker()
 
     init(encoder: any MTL4ComputeCommandEncoder, residency: consuming RecordingResidency) {
         self.encoder = encoder
@@ -368,6 +479,13 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     fileprivate mutating func takeResidency() -> RecordingResidency { exchange(&residency, with: RecordingResidency()) }
 
     // --- [DISPATCH_AND_BLIT]
+
+    package mutating func encode(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) {
+        let accesses = BarrierTracker.Accesses(usages)
+        commands.dependencies(for: accesses).encodeBarriers(in: encoder, at: .encoder)
+        command(&self)
+        commands.record(accesses, source: .encoder)
+    }
 
     public mutating func setComputePipelineState(_ pipelineState: any MTLComputePipelineState) {
         let identifier = ObjectIdentifier(pipelineState)
@@ -515,9 +633,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public mutating func renderPass<Value>(
         descriptor: MTL4RenderPassDescriptor, label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout RenderPassScope) throws(DomainError<MetalPipelineReason>) -> Value
     ) throws(DomainError<MetalPipelineReason>) -> Value {
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else {
-            throw .init(subject: label ?? "RenderPass", reason: .resourceCreationFailed("MTL4RenderCommandEncoder"))
-        }
         let colors = (0..<8).compactMap { index in descriptor.colorAttachments[index] as MTLRenderPassAttachmentDescriptor? }
         let attachments = colors + [descriptor.depthAttachment, descriptor.stencilAttachment].compactMap { $0 as MTLRenderPassAttachmentDescriptor? }
         _ = descriptor.rasterizationRateMap.map { residency.retain(rasterizationRateMap: $0) }
@@ -528,32 +643,37 @@ public struct PassGraph: ~Copyable, ~Sendable {
                 attachment.resolveTexture.map { PassResourceUsage(resource: $0, access: .write(stages: .fragment)) }
             ].compactMap(\.self)
         }
-        return try executePass(encoder: encoder, label: label, usages: usages + attachmentUsages + [visibility].compactMap(\.self), makeScope: RenderPassScope.init, body)
+        let recording = try preparePass(usages + attachmentUsages + [visibility].compactMap(\.self))
+        switch commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) {
+        case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: RenderPassScope.init, body)
+        case nil: throw .init(subject: label ?? "RenderPass", reason: .resourceCreationFailed("MTL4RenderCommandEncoder"))
+        }
     }
 
     public mutating func computePass<Value>(
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(DomainError<MetalPipelineReason>) -> Value
     ) throws(DomainError<MetalPipelineReason>) -> Value {
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { throw .init(subject: label ?? "ComputePass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder")) }
-        return try executePass(encoder: encoder, label: label, usages: usages, makeScope: ComputePassScope.init, body)
+        let recording = try preparePass(usages)
+        switch commandBuffer.makeComputeCommandEncoder() {
+        case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: ComputePassScope.init, body)
+        case nil: throw .init(subject: label ?? "ComputePass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder"))
+        }
     }
 
     public mutating func machineLearningPass<Value>(
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(DomainError<MetalPipelineReason>) -> Value
     ) throws(DomainError<MetalPipelineReason>) -> Value {
-        guard let encoder = commandBuffer.makeMachineLearningCommandEncoder() else {
-            throw .init(subject: label ?? "MachineLearningPass", reason: .resourceCreationFailed("MTL4MachineLearningCommandEncoder"))
+        let recording = try preparePass(usages)
+        switch commandBuffer.makeMachineLearningCommandEncoder() {
+        case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: MachineLearningPassScope.init, body)
+        case nil: throw .init(subject: label ?? "MachineLearningPass", reason: .resourceCreationFailed("MTL4MachineLearningCommandEncoder"))
         }
-        return try executePass(encoder: encoder, label: label, usages: usages, makeScope: MachineLearningPassScope.init, body)
     }
 
     mutating func metalFXPass(_ effect: NativeMetalFXEffect, usages: [PassResourceUsage]) throws(DomainError<MetalPipelineReason>) {
-        usages.forEach { usage in residency.retain(usage.resource) }
-        var accesses = BarrierTracker.accesses(for: usages)
-        accesses[.metalFX(effect.identity)] = BarrierTracker.Access(reads: .dispatch, writes: .dispatch)
-        let dependencies = tracker.dependencies(for: accesses)
+        let (accesses, dependencies) = try preparePass(usages, effect: effect.identity)
         let fence = try fences.acquire()
-        switch (dependencies.afterQueue.isEmpty, dependencies.fences.isEmpty) {
+        switch (dependencies.barriers.isEmpty, dependencies.fences.isEmpty) {
         case (true, true): ()
         default:
             let encoder: any MTL4ComputeCommandEncoder =
@@ -561,14 +681,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
                 case let encoder?: encoder
                 case nil: throw .init(subject: "MetalFX", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder"))
                 }
-            switch dependencies.afterQueue {
-            case []: ()
-            case let stages: encoder.barrier(afterQueueStages: stages, beforeStages: .dispatch, visibilityOptions: [.device])
-            }
-            dependencies.fences.values.forEach { dependency in
-                residency.retain(fence: dependency.fence)
-                encoder.waitForFence(dependency.fence, beforeEncoderStages: .dispatch)
-            }
+            dependencies.encodeBarriers(in: encoder, at: .queue)
+            waitForFences(dependencies, in: encoder)
             encoder.updateFence(fence, afterEncoderStages: .dispatch)
             encoder.endEncoding()
         }
@@ -590,20 +704,51 @@ public struct PassGraph: ~Copyable, ~Sendable {
             scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, submittedHistory: submittedHistory)
     }
 
+    private mutating func preparePass(_ usages: [PassResourceUsage], effect: ObjectIdentifier? = nil) throws(DomainError<MetalPipelineReason>) -> (BarrierTracker.Accesses, BarrierTracker.Dependencies)
+    {
+        usages.forEach { residency.retain($0.resource) }
+        let accesses = BarrierTracker.Accesses(usages, effect: effect)
+        let dependencies = tracker.dependencies(for: accesses)
+        let aliases = dependencies.fences.values.filter { !$0.aliasStages.isEmpty }
+        switch aliases.isEmpty {
+        case true: ()
+        case false:
+            let encoder: any MTL4ComputeCommandEncoder =
+                switch commandBuffer.makeComputeCommandEncoder() {
+                case let encoder?: encoder
+                case nil: throw .init(subject: "PassGraph", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder"))
+                }
+            aliases.forEach { wait in
+                residency.retain(fence: wait.fence)
+                encoder.waitForFence(wait.fence, beforeEncoderStages: .dispatch)
+            }
+            let before = aliases.reduce(MTLStages()) { stages, wait in stages.union(wait.aliasStages) }
+            encoder.barrier(afterStages: .dispatch, beforeQueueStages: before, visibilityOptions: .resourceAlias)
+            encoder.endEncoding()
+        }
+        return (accesses, dependencies)
+    }
+
+    private mutating func waitForFences(_ dependencies: BarrierTracker.Dependencies, in encoder: any MTL4CommandEncoder) {
+        dependencies.fences.values.forEach { wait in
+            switch wait.stages.subtracting(wait.aliasStages) {
+            case []: ()
+            case let stages:
+                residency.retain(fence: wait.fence)
+                encoder.waitForFence(wait.fence, beforeEncoderStages: stages)
+            }
+        }
+    }
+
     private mutating func executePass<Encoder: MTL4CommandEncoder, Scope: RecordingScope & ~Copyable, Value>(
-        encoder: Encoder, label: String?, usages: [PassResourceUsage], makeScope: (Encoder, consuming RecordingResidency) -> Scope,
+        encoder: Encoder, label: String?, recording: (BarrierTracker.Accesses, BarrierTracker.Dependencies), makeScope: (Encoder, consuming RecordingResidency) -> Scope,
         _ body: (inout Scope) throws(DomainError<MetalPipelineReason>) -> Value
     ) throws(DomainError<MetalPipelineReason>) -> Value {
         defer { encoder.endEncoding() }
         encoder.label = label
-        usages.forEach { usage in residency.retain(usage.resource) }
-        let accesses = BarrierTracker.accesses(for: usages)
-        let dependencies = tracker.dependencies(for: accesses)
-        if !dependencies.afterQueue.isEmpty { encoder.barrier(afterQueueStages: dependencies.afterQueue, beforeStages: dependencies.beforePass, visibilityOptions: [.device]) }
-        dependencies.fences.values.forEach { dependency in
-            residency.retain(fence: dependency.fence)
-            encoder.waitForFence(dependency.fence, beforeEncoderStages: dependency.stages)
-        }
+        let (accesses, dependencies) = recording
+        dependencies.encodeBarriers(in: encoder, at: .queue)
+        waitForFences(dependencies, in: encoder)
         var scope = makeScope(encoder, exchange(&residency, with: RecordingResidency()))
         defer {
             residency = scope.takeResidency()

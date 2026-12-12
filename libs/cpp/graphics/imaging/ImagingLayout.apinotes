@@ -1,63 +1,7 @@
 ---
 Name: ImagingLayout
 Tags:
-# --- [SHARED_LAYOUTS] ------------------------------------------------------------------
-- {Name: packed_float3, SwiftName: PackedFloat3}
-- {Name: rasm_metal_packed_float3x2, SwiftName: PackedFloat3x2}
-- {Name: rasm_metal_packed_float3x3, SwiftName: PackedFloat3x3}
-- {Name: rasm_metal_packed_float4x4, SwiftName: PackedFloat4x4}
-- {Name: rasm_metal_table_texture, SwiftName: TextureTableHandle}
-- {Name: rasm_metal_step_header, SwiftName: ImageStepHeader}
-- {Name: rasm_metal_grid_origin, SwiftName: GridOrigin}
-- {Name: rasm_metal_step_window, SwiftName: ImageStepWindow}
-- {Name: rasm_metal_seed_parameters, SwiftName: SeedParameters}
-- {Name: rasm_metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}
-- Name: rasm_metal_projection_parameters
-  SwiftName: ProjectionParameters
-  Fields:
-  - {Name: has_distortion, SwiftName: hasDistortion}
-  - {Name: focal_ratio, SwiftName: focalRatio}
-- Name: rasm_metal_camera_parameters
-  SwiftName: CameraParameters
-  Fields:
-  - {Name: view_to_world, SwiftName: viewToWorld}
-- {Name: rasm_metal_iris_parameters, SwiftName: IrisParameters}
-- {Name: rasm_metal_lens_distortion_parameters, SwiftName: LensDistortionParameters}
-
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
-- {Name: rasm_metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_field_limit, SwiftName: DistanceFieldLimit, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_spot_function_code, SwiftName: HalftoneSpot, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_field_program_parameters, SwiftName: DistanceFieldHeader}
-- Name: rasm_metal_field_instruction_parameters
-  SwiftName: DistanceFieldInstruction
-  Fields:
-  - {Name: code, SwiftName: operation}
-- {Name: rasm_metal_focus_parameters, SwiftName: DistanceFieldFocusParameters}
-- {Name: rasm_metal_noise_basis_code, SwiftName: NoiseBasis, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_fractal_code, SwiftName: FractalKind, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_voronoi_feature_code, SwiftName: VoronoiFeature, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_wave_type_code, SwiftName: WaveKind, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_wave_profile_code, SwiftName: WaveProfile, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_octaves_parameters, SwiftName: NoiseOctaves}
-- Name: rasm_metal_noise_source_parameters
-  SwiftName: NoiseSourceParameters
-  Fields:
-  - {Name: scale_x, SwiftName: scaleX}
-  - {Name: scale_y, SwiftName: scaleY}
-  - {Name: drift_x, SwiftName: driftX}
-  - {Name: drift_y, SwiftName: driftY}
-- {Name: rasm_metal_noise_parameters, SwiftName: NoiseParameters}
-- Name: rasm_metal_normals_parameters
-  SwiftName: RandomNormalParameters
-  Fields:
-  - {Name: has_lines, SwiftName: hasLines}
-- Name: rasm_metal_tiled_parameters
-  SwiftName: TiledNoiseParameters
-  Fields:
-  - {Name: has_seed, SwiftName: hasSeed}
 - {Name: Fog_layer, SwiftName: FogLayer}
 - Name: Starfield_layer
   SwiftName: StarfieldLayer
@@ -119,8 +63,6 @@ Tags:
 - {Name: World_position_parameters, SwiftName: WorldPositionParameters}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
-- {Name: Blending_mode_code, SwiftName: ImageBlendMode, EnumKind: CFClosedEnum}
-- {Name: Pixel_alpha_composition_mode_code, SwiftName: AlphaCompositionMode, EnumKind: CFClosedEnum}
 - {Name: Mask_operation_code, SwiftName: MaskOperation, EnumKind: CFClosedEnum}
 - {Name: Mask_key_code, SwiftName: MaskKey, EnumKind: CFClosedEnum}
 - {Name: Mask_parameters, SwiftName: MaskParameters}
@@ -335,6 +277,10 @@ Tags:
 - {Name: Surface_frosted_parameters, SwiftName: FrostedSurfaceParameters}
 
 # --- [OPTICS_AND_GEOMETRY] --------------------------------------------------------------
+- Name: Box_moments_parameters
+  SwiftName: BoxMomentsParameters
+  Fields:
+  - {Name: square_values, SwiftName: squareValues}
 - {Name: Coordinate_map_code, SwiftName: CoordinateMapKind, EnumKind: CFClosedEnum}
 - {Name: Displacement_code, SwiftName: DisplacementKind, EnumKind: CFClosedEnum}
 - {Name: Warped_parameters, SwiftName: WarpParameters}
@@ -484,19 +430,7 @@ Tags:
   Fields:
   - {Name: software_linear, SwiftName: softwareLinear}
 
-Typedefs:
-- {Name: rasm_metal_packed_quaternion, SwiftName: PackedQuaternion}
-
 Enumerators:
-- {Name: rasm_metal_field_limit_stack, SwiftName: stackDepth}
-- {Name: rasm_metal_wrap_mode_code_black, SwiftName: transparentBlack}
-- {Name: rasm_metal_wave_profile_code_saw, SwiftName: sawtooth}
-- {Name: rasm_metal_fractal_code_hetero_terrain, SwiftName: heteroTerrain}
-- {Name: rasm_metal_fractal_code_hybrid_multifractal, SwiftName: hybridMultifractal}
-- {Name: rasm_metal_fractal_code_ridged_multifractal, SwiftName: ridgedMultifractal}
-- {Name: rasm_metal_voronoi_feature_code_distance_to_edge, SwiftName: distanceToEdge}
-- {Name: rasm_metal_voronoi_feature_code_n_sphere_radius, SwiftName: nSphereRadius}
-- {Name: rasm_metal_spot_function_code_wavy_line, SwiftName: wavyLine}
 - {Name: separation_code_mono, SwiftName: monochrome}
 - {Name: separation_code_process, SwiftName: process}
 - {Name: glyph_coloring_code_input, SwiftName: input}
@@ -512,46 +446,6 @@ Enumerators:
 - {Name: bolt_limit_forks, SwiftName: forks}
 - {Name: bolt_limit_levels, SwiftName: levels}
 
-- {Name: blending_mode_code_normal, SwiftName: normal}
-- {Name: blending_mode_code_multiply, SwiftName: multiply}
-- {Name: blending_mode_code_screen, SwiftName: screen}
-- {Name: blending_mode_code_overlay, SwiftName: overlay}
-- {Name: blending_mode_code_darken, SwiftName: darken}
-- {Name: blending_mode_code_lighten, SwiftName: lighten}
-- {Name: blending_mode_code_color_dodge, SwiftName: colorDodge}
-- {Name: blending_mode_code_color_burn, SwiftName: colorBurn}
-- {Name: blending_mode_code_hard_light, SwiftName: hardLight}
-- {Name: blending_mode_code_soft_light, SwiftName: softLight}
-- {Name: blending_mode_code_difference, SwiftName: difference}
-- {Name: blending_mode_code_exclusion, SwiftName: exclusion}
-- {Name: blending_mode_code_hue, SwiftName: hue}
-- {Name: blending_mode_code_saturation, SwiftName: saturation}
-- {Name: blending_mode_code_color, SwiftName: color}
-- {Name: blending_mode_code_luminosity, SwiftName: luminosity}
-- {Name: blending_mode_code_add, SwiftName: add}
-- {Name: blending_mode_code_subtract, SwiftName: subtract}
-- {Name: blending_mode_code_divide, SwiftName: divide}
-- {Name: blending_mode_code_linear_light, SwiftName: linearLight}
-- {Name: blending_mode_code_dissolve, SwiftName: dissolve}
-- {Name: blending_mode_code_linear_burn, SwiftName: linearBurn}
-- {Name: blending_mode_code_darker_color, SwiftName: darkerColor}
-- {Name: blending_mode_code_lighter_color, SwiftName: lighterColor}
-- {Name: blending_mode_code_vivid_light, SwiftName: vividLight}
-- {Name: blending_mode_code_pin_light, SwiftName: pinLight}
-- {Name: blending_mode_code_hard_mix, SwiftName: hardMix}
-- {Name: pixel_alpha_composition_mode_code_src_over, SwiftName: sourceOver}
-- {Name: pixel_alpha_composition_mode_code_src, SwiftName: source}
-- {Name: pixel_alpha_composition_mode_code_src_atop, SwiftName: sourceAtop}
-- {Name: pixel_alpha_composition_mode_code_src_in, SwiftName: sourceIn}
-- {Name: pixel_alpha_composition_mode_code_src_out, SwiftName: sourceOut}
-- {Name: pixel_alpha_composition_mode_code_dest, SwiftName: destination}
-- {Name: pixel_alpha_composition_mode_code_dest_atop, SwiftName: destinationAtop}
-- {Name: pixel_alpha_composition_mode_code_dest_over, SwiftName: destinationOver}
-- {Name: pixel_alpha_composition_mode_code_dest_in, SwiftName: destinationIn}
-- {Name: pixel_alpha_composition_mode_code_dest_out, SwiftName: destinationOut}
-- {Name: pixel_alpha_composition_mode_code_clear, SwiftName: clear}
-- {Name: pixel_alpha_composition_mode_code_xor, SwiftName: xor}
-- {Name: pixel_alpha_composition_mode_code_plus, SwiftName: plus}
 - {Name: mask_operation_code_add, SwiftName: add}
 - {Name: mask_operation_code_subtract, SwiftName: subtract}
 - {Name: mask_operation_code_multiply, SwiftName: multiply}

@@ -13,6 +13,22 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
     case up
     case down
 
+    // --- [CODING]
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        let name = try value.decode(String.self)
+        self =
+            switch (Self(rawValue: name), name) {
+            case (let direction?, _): direction
+            case (nil, "minX"): .left
+            case (nil, "maxX"): .right
+            case (nil, "minY"): .up
+            case (nil, "maxY"): .down
+            case (nil, _): throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown display direction \(name)")
+            }
+    }
+
     // --- [GEOMETRY]
 
     public var step: (dx: Int, dy: Int) { traits.step }
@@ -211,19 +227,22 @@ extension DisplayFrame {
             let ahead = others.filter { display in display.bounds.facing(direction).midX > origin.bounds.facing(direction).midX }
             let aligned = ahead.filter { display in
                 let overlap = display.bounds.overlap(origin.bounds, across: direction)
-                return display.bounds.facing(direction).midX > origin.bounds.facing(direction).maxX && overlap.shared >= overlap.shorter * spanOverlapRatio
+                return display.bounds.facing(direction).midX > origin.bounds.facing(direction).maxX && max(0, overlap.shared) >= overlap.shorter * spanOverlapRatio
             }
             return nearest(to: origin.bounds, in: aligned) ?? nearest(to: origin.bounds, in: ahead)
                 ?? (wrap ? others.min { lhs, rhs in lhs.bounds.facing(direction).midX < rhs.bounds.facing(direction).midX } : nil)
         }
     }
 
-    public static func outerEdgeDisplay(for edge: DisplayDirection, in displays: [Self], from originID: ID? = nil, overlapThreshold: Double = 100) -> Self? {
+    public static func outerEdgeDisplay(for edge: DisplayDirection, in displays: [Self], from originID: ID? = nil, overlapThreshold: Double? = nil) -> Self? {
         let usable = displays.filter(\.isUsable)
         let outward = { (display: Self) -> Self? in
             nearest(
                 to: display.bounds,
-                in: usable.filter { other in other.bounds.facing(edge).midX > display.bounds.facing(edge).maxX && other.bounds.overlap(display.bounds, across: edge).shared >= overlapThreshold })
+                in: usable.filter { other in
+                    let overlap = other.bounds.overlap(display.bounds, across: edge)
+                    return other.bounds.facing(edge).midX > display.bounds.facing(edge).maxX && max(0, overlap.shared) >= (overlapThreshold ?? min(100, overlap.shorter / 2))
+                })
         }
         return switch originID {
         case let id?: usable.first { display in display.id == id }.map { origin in sequence(first: origin, next: outward).reduce(origin) { _, next in next } }
@@ -239,9 +258,12 @@ extension DisplayFrame {
         return frameArea > 0 ? majority?.display ?? usable.first(where: \.isMain) ?? usable.first : greatestOverlap(for: frame, in: usable)
     }
 
-    public static func greatestOverlap(for frame: CGRect, in displays: [Self]) -> Self? {
-        let held: [(display: Self, area: Double)] = displays.filter(\.isUsable).compactMap { display in frame.overlapArea(with: display.bounds).map { area in (display: display, area: area) } }
-        return held.max { lhs, rhs in lhs.area < rhs.area }?.display
+    public static func greatestOverlap(for frame: CGRect, in displays: [Self], preferring preferred: ID? = nil) -> Self? {
+        let held: [(display: Self, area: Double)] = displays.filter(\.isUsable).compactMap { display in
+            frame.overlapArea(with: display.bounds).flatMap { area in area > 0 ? (display: display, area: area) : nil }
+        }
+        let rank = { (display: Self, area: Double) in (area, display.id == preferred ? 1 : 0, display.isMain ? 1 : 0, UInt32.max - display.id.rawValue) }
+        return held.max { lhs, rhs in rank(lhs.display, lhs.area) < rank(rhs.display, rhs.area) }?.display
     }
 
     private static func nearest(to origin: CGRect, in displays: [Self]) -> Self? {

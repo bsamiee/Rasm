@@ -284,27 +284,23 @@ internal static class Filters {
 
     private static IO<Unit> Quadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants) =>
         (from reach in IO.lift(Fault.Unless(quadrants.Radius is >= 0d and < int.MaxValue, ImagingReason.Range, quadrants.Radius).Map(_ => (int)quadrants.Radius))
-         from _ in IO.lift(
-             from wide in PixelExtent.Validated(target.Extent.Width + reach, target.Extent.Height).Bind(TexturePool.Bounded)
-             from grown in PixelExtent.Validated(target.Extent.Width + reach, target.Extent.Height + reach).Bind(TexturePool.Bounded)
-             select unit)
-         from squares in target.Scratch
-         from squared in IO.lift(() => target.Scope.Encoder.MpsKernels.Multiply(target.Scope.Buffer, target.Source, target.Source, squares))
-         from means in Box(target, reach)
-         from spreads in Box(target with { Source = squares }, reach)
-         from chosen in target.Dispatch(Parameters.Of(new Kuwahara_quadrants_parameters { reach = reach }).Called(ShaderCalls.Named(quadrants)), [means, spreads])
+         let width = target.Extent.Width + (long)reach
+         let height = target.Extent.Height + (long)reach
+         from room in IO.lift(Fault.Unless(long.Max(width, height) <= TexturePool.MaximumExtent, MetalReason.Oversize, (width, height)))
+         from wide in IO.lift(PixelExtent.Validated((int)width, target.Extent.Height))
+         from grown in IO.lift(PixelExtent.Validated((int)width, (int)height))
+         from rowMeans in target.Scope.Temporary(wide, 1, 4)
+         from rowSquares in target.Scope.Temporary(wide, 1, 4)
+         from means in target.Scope.Temporary(grown, 1, 4)
+         from squares in target.Scope.Temporary(grown, 1, 4)
+         from rows in target.Scope.Dispatch(
+             Parameters.Of(new Box_moments_parameters { reach = reach, across = 1, square_values = 1 }).Called("box_moments") with { WorkUnits = reach + 1L },
+             rowMeans, [target.Source, target.Source], additionalDestinations: [rowSquares])
+         from columns in target.Scope.Dispatch(
+             Parameters.Of(new Box_moments_parameters { reach = reach, down = 1 }).Called("box_moments") with { WorkUnits = 2L * (reach + 1L) },
+             means, [rowMeans, rowSquares], additionalDestinations: [squares])
+         from chosen in target.Dispatch(Parameters.Of(new Kuwahara_quadrants_parameters { reach = reach }).Called(ShaderCalls.Named(quadrants)), [means, squares])
          select chosen).Bracket();
-
-    private static IO<MPSTemporaryImage> Box(Target target, int reach) =>
-        from wide in IO.lift(PixelExtent.Validated(target.Extent.Width + reach, target.Extent.Height))
-        from grown in IO.lift(PixelExtent.Validated(target.Extent.Width + reach, target.Extent.Height + reach))
-        let weights = Enumerable.Repeat(1f / (reach + 1), reach + 1).ToArray()
-        let window = new Convolution { width = (uint)weights.Length, height = 1, origin_x = -reach, across = WrapMode.Clamp.Code, down = WrapMode.Clamp.Code }
-        from row in target.Scope.Scratch(wide)
-        from mean in target.Scope.Scratch(grown)
-        from swept in Convolve(target with { Destination = row }, window, weights)
-        from climbed in Convolve(target with { Source = row, Destination = mean }, window with { width = 1, height = window.width, origin_x = 0, origin_y = window.origin_x }, weights)
-        select mean;
 
     private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
         EdgeOperator scharr = EdgeOperator.Scharr;

@@ -54,7 +54,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 gaussian_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
@@ -74,22 +74,25 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 dual_kawase_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
-    const bool flat = (uniforms.flags & rasm_blur_flags_no_karis) != 0U;
+    const bool flat = (uniforms.flags & shader_blur_flags_no_karis) != 0U;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
     const auto shared = [=](const half4 color, const float share) __attribute__((always_inline)) { return weighed(color, share * metal::select(karis_weight(float4(color)), 1.0F, flat)); };
     const auto ring = [&](const float2 corner, const float) { return shared(tap(corner), 2.0F) + shared(tap(corner + float2(-corner.y, corner.x)), 1.0F); };
-    const auto pyramid = [&](const auto& self, const float stage, const metal::float2x4 sum) -> metal::float2x4 {
-        const float footprint = radius * metal::exp2(1.0F - stage);
-        return stage <= uniforms.params0.y ? self(self, stage + 1.0F, radial_sum(sum, float2(0.45F * footprint), M_PI_2_F, 4.0F, ring)) : sum;
+    const auto pyramid = [&](const auto& self, const float stage, const metal::float2x4 sum) -> half4 {
+        if (stage <= uniforms.params0.y) {
+            const float footprint = radius * metal::exp2(1.0F - stage);
+            [[clang::musttail]] return self(self, stage + 1.0F, radial_sum(sum, float2(0.45F * footprint), M_PI_2_F, 4.0F, ring));
+        }
+        return averaged(sum);
     };
-    return radius >= 0.25F ? averaged(pyramid(pyramid, 1.0F, shared(center, 4.0F))) : center;
+    return radius >= 0.25F ? pyramid(pyramid, 1.0F, shared(center, 4.0F)) : center;
 }
 
 [[stitchable]] half4 variable_mask_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float2 local = position - bounds.xy - uniforms.params0.yz * bounds.zw;
     const float feather = metal::max(uniforms.params1.w * metal::min(bounds.z, bounds.w), 1.0F);
     const float distance = sdf_continuous_squircle(local, metal::max(uniforms.params1.xy, 0.05F) * bounds.zw, uniforms.params1.z) / feather;
@@ -109,7 +112,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 backdrop_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float radius = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
@@ -123,7 +126,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 directional_radial_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float strength = uniforms.params0.x;
     const float2 local = position - bounds.xy - uniforms.params0.yz * bounds.zw;
     const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
@@ -139,7 +142,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 spectral_rainbow_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float spread = uniforms.params0.x;
     const float2 axis = spread * bearing(uniforms.params0.y);
     const auto tap = tapped(layer, position, bounds);
@@ -148,7 +151,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 optical_bokeh_dof(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float confusion = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
@@ -170,7 +173,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 velocity_motion_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float2 velocity = uniforms.params0.xy;
     const float jitter = ign_dither(position) - 0.5F;
     const auto tap = tapped(layer, position, bounds);
@@ -181,7 +184,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 anisotropic_kuwahara(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
@@ -205,7 +208,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 adaptive_sharpen(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float2 reach = float2(uniforms.params0.y, 0.0F);
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
@@ -223,7 +226,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 non_local_means_denoise(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float sigma = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
@@ -238,7 +241,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 diffraction_psf(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
     const float blades = uniforms.params0.y;
     const auto tap = tapped(layer, position, bounds);
@@ -256,7 +259,7 @@ static inline auto spiral_blur(const Tap tap, const metal::float2x4 center, cons
 }
 
 [[stitchable]] half4 chromatic_fringe(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float separation = uniforms.params0.x;
     const float2 radial = swiftui_normalized_uv(position, bounds) * 2.0F - 1.0F;
     const float2 shift = separation * metal::select(bearing(uniforms.params0.y), radial, bool2(uniforms.mode == 0U));

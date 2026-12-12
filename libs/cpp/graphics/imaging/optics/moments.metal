@@ -1,3 +1,4 @@
+#include "graphics/imaging/optics/moments.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
@@ -7,11 +8,13 @@
     metal::texture2d<float, metal::access::write> square [[texture(1)]],
     metal::texture2d<float, metal::access::read> values [[texture(2)]],
     metal::texture2d<float, metal::access::read> squares [[texture(3)]],
-    constant int4& window [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
-    const int reach = window.x;
-    const int2 axis = window.yz;
-    const bool raw = window.w != 0;
+    constant Box_moments_parameters& window [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
+    const int reach = window.reach;
+    const int2 axis(window.across, window.down);
+    const bool raw = window.square_values != 0U;
     const int2 first = int2(position) - reach * axis;
     const auto write = [&](const float4 total, const float4 squared) __attribute__((always_inline)) {
         mean.write(total / float(reach + 1), position);

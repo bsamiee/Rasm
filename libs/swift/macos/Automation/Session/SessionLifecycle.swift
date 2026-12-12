@@ -111,6 +111,7 @@ extension ApplicationSession {
         case nil: relinquish()
         }
         observer?[case: \.success]?.invalidate()
+        axWorkers.shutdown()
         observer = nil
         observations = []
         _ = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }

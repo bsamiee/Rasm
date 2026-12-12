@@ -98,8 +98,9 @@ inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_tab
     const int2 beside = cell + metal::select(int2(1), int2(-1), before <= after);
     const int4 cells = int4(cell, metal::select(int2(int(metal::floor(course(beside.y).x)), beside.y), int2(beside.x, cell.y), bool2(gap.x <= gap.y)));
     const float side = metal::min(gap.x, gap.y);
-    const float2 drawn = parameters.pattern == grid_pattern_code_brick ? float2(unit_draws(int4(cells.xy, 0, 0), seeded(parameters.seed)).x, unit_draws(int4(cells.zw, 0, 0), seeded(parameters.seed)).x)
-                                                                       : float2((cells.xz ^ cells.yw) & 1);
+    const float2 drawn = parameters.pattern == grid_pattern_code_brick
+                             ? float2(unit_draws(int4(cells.xy, 0, 0), seeded(parameters.seed)).x, unit_draws(int4(cells.zw, 0, 0), seeded(parameters.seed)).x)
+                             : float2((cells.xz ^ cells.yw) & 1);
     const float3 fill = metal::mix(colors.read(uint2(1U, 0U)).rgb, colors.read(uint2(2U, 0U)).rgb, metal::mix(drawn.x, drawn.y, field_coverage(side, parameters.band)));
     return metal::mix(
         parameters.pattern == grid_pattern_code_lines ? float4(0.0F) : float4(fill, 1.0F), float4(colors.read(uint2(0U, 0U)).rgb, 1.0F), field_stroke(side, parameters.mortar_size, parameters.band));
@@ -108,29 +109,29 @@ inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_tab
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void ramp_bins(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                          metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                          constant Ramp_bins& parameters [[buffer(0)]],
-                          const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    constant Ramp_bins& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float at = (float(position.y * output.get_width() + position.x) + 0.5F) / float(output.get_width() * output.get_height());
     const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, wave_level(parameters.profile, at));
     output.write(color * float4(color.aaa, 1.0F), position);
 }
 
 [[kernel]] void ramp_totals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                            metal::texture2d<float, metal::access::read> bins [[texture(1)]],
-                            metal::texture2d<float, metal::access::read> within [[texture(2)]],
-                            const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> bins [[texture(1)]],
+    metal::texture2d<float, metal::access::read> within [[texture(2)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const uint2 last = uint2(bins.get_width() - 1U, position.y * output.get_width() + position.x);
     output.write(within.read(last) + bins.read(last), position);
 }
 
 [[kernel]] void ramp_gradient(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                              metal::texture2d<float, metal::access::read> bins [[texture(1)]],
-                              metal::texture2d<float, metal::access::read> within [[texture(2)]],
-                              metal::texture2d<float, metal::access::read> totals [[texture(3)]],
-                              metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-                              constant Ramp_gradient& parameters [[buffer(0)]],
-                              const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> bins [[texture(1)]],
+    metal::texture2d<float, metal::access::read> within [[texture(2)]],
+    metal::texture2d<float, metal::access::read> totals [[texture(3)]],
+    metal::texture2d<float, metal::access::read> groups [[texture(4)]],
+    constant Ramp_gradient& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const auto [at, slope] = gradient_parameter(parameters.kind, transform(parameters.frame) * float3(float2(position), 1.0F), float2(parameters.extent));
     const float footprint = slope / float(metal::min(output.get_width(), output.get_height()));
     const auto segment = ramp_segment(bins, within, totals, groups);
@@ -138,32 +139,30 @@ inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_tab
 }
 
 [[kernel]] void stripe_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                             metal::texture2d<float, metal::access::read> bins [[texture(1)]],
-                             metal::texture2d<float, metal::access::read> within [[texture(2)]],
-                             metal::texture2d<float, metal::access::read> totals [[texture(3)]],
-                             metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-                             constant Stripe_layer& parameters [[buffer(0)]],
-                             const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> bins [[texture(1)]],
+    metal::texture2d<float, metal::access::read> within [[texture(2)]],
+    metal::texture2d<float, metal::access::read> totals [[texture(3)]],
+    metal::texture2d<float, metal::access::read> groups [[texture(4)]],
+    constant Stripe_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
     const float travel = metal::dot(float2(point.y, metal::abs(point.x)), float2(parameters.bend));
     const float at = metal::fmod(travel, parameters.wavelength) / parameters.wavelength + parameters.start;
     output.write(ramp_periodic_mean(bins, ramp_segment(bins, within, totals, groups), at, 1.0F / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
 }
 
-[[kernel]] void corner_colors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                              metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                              const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void corner_colors(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     const float down = smootherstep(0.0F, float(output.get_height()), float(position.y) + 0.5F);
-    const auto edge = [=, across = smootherstep(0.0F, float(output.get_width()), float(position.x) + 0.5F)](const uint left, const uint right) {
-        return metal::mix(colors.read(uint2(left, 0U)).rgb, colors.read(uint2(right, 0U)).rgb, across);
-    };
+    const auto edge = [=, across = smootherstep(0.0F, float(output.get_width()), float(position.x) + 0.5F)](
+                          const uint left, const uint right) { return metal::mix(colors.read(uint2(left, 0U)).rgb, colors.read(uint2(right, 0U)).rgb, across); };
     output.write(float4(metal::mix(edge(0U, 1U), edge(3U, 2U), down), 1.0F), position);
 }
 
 [[kernel]] void grid_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                           metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                           constant Grid_layer& parameters [[buffer(0)]],
-                           const uint2 position [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    constant Grid_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const Grid_layer local = parameters;
     output.write(grid_shade(local, colors, transform(local.frame) * float3(float2(position), 1.0F)), position);
 }

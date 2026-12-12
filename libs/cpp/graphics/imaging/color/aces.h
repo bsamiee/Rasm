@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
+#include "../../shading/primitives.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -58,8 +58,8 @@ typedef struct Aces_parameters {
     uint32_t inverted;
 } Aces_parameters;
 
-static_assert(sizeof(Aces_rendering) == 380U, "Aces_rendering size must be 380 bytes");
-static_assert(sizeof(Aces_parameters) == 392U, "Aces_parameters size must be 392 bytes");
+static_assert(sizeof(Aces_rendering) == 380U, "Aces_rendering size");
+static_assert(sizeof(Aces_parameters) == 392U, "Aces_parameters size");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,8 +92,8 @@ inline auto aces_aab(const Aces_rendering parameters, const float2 jm, const flo
 }
 
 inline auto aces_lightness(const Aces_rendering parameters, const float luminance) -> float {
-    return metal::copysign(aces_reference_luminance * metal::powr(aces_compressed(metal::abs(luminance) * parameters.adaptation / aces_reference_luminance) / parameters.white, parameters.gamma),
-                           luminance);
+    return metal::copysign(
+        aces_reference_luminance * metal::powr(aces_compressed(metal::abs(luminance) * parameters.adaptation / aces_reference_luminance) / parameters.white, parameters.gamma), luminance);
 }
 
 inline auto aces_luminance(const Aces_rendering parameters, const float lightness) -> float {
@@ -106,9 +106,9 @@ inline auto aces_toned(const Aces_rendering parameters, const float lightness) -
     const float z = metal::max(0.0F, metal::min(parameters.inverse_limit, linear));
     const float response = parameters.m2 * metal::powr(metal::max(0.0F, linear) / (linear + parameters.s2), aces_tonescale_contrast);
     return aces_lightness(parameters,
-                          (Inverse ? parameters.s2 / (metal::powr(parameters.m2 / ((z + metal::sqrt(z * (4.0F * aces_tonescale_flare + z))) / 2.0F), 1.0F / aces_tonescale_contrast) - 1.0F)
-                                   : metal::max(0.0F, response * response / (response + aces_tonescale_flare)))
-                              * aces_reference_luminance);
+        (Inverse ? parameters.s2 / (metal::powr(parameters.m2 / ((z + metal::sqrt(z * (4.0F * aces_tonescale_flare + z))) / 2.0F), 1.0F / aces_tonescale_contrast) - 1.0F)
+                 : metal::max(0.0F, response * response / (response + aces_tonescale_flare)))
+            * aces_reference_luminance);
 }
 
 inline auto aces_direction(const float hue) -> float2 {

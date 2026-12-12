@@ -9,7 +9,7 @@ public struct ScratchSlice: Equatable, Sendable {
     public let offset: Int
     public let byteCount: Int
 
-    public var binding: BufferBinding { .buffer(buffer, offset: offset) }
+    public var binding: BufferBinding { byteCount == 0 ? .address(0) : .buffer(buffer, offset: offset) }
 
     public var gpuAddress: MTLGPUAddress { byteCount == 0 ? 0 : buffer.gpuAddress + UInt64(offset) }
 
@@ -30,7 +30,7 @@ private struct ScratchSlab: Sendable {
             }
         buffer.label = "\(String(reflecting: Self.self)).\(index)"
         self.buffer = buffer
-        self.length = length
+        self.length = buffer.length
         self.gpuAddress = buffer.gpuAddress
         self.lastUsedFrame = frame
     }
@@ -46,8 +46,7 @@ private struct ScratchSlab: Sendable {
 public struct ScratchArena: ~Copyable, Sendable {
     // --- [CONSTANTS]
 
-    private static let minimumAlignment = 16
-    private static let defaultInitialCapacity = 4_096
+    private static let minimumConstantBufferAlignment = MemoryLayout<UInt32>.alignment
 
     // --- [STATE]
 
@@ -55,26 +54,22 @@ public struct ScratchArena: ~Copyable, Sendable {
     private let initialCapacity: Int
     private let maximumCapacity: Int
     private var slabs: [ScratchSlab] = []
-    private var slabBuffers: [any MTLBuffer] = []
     private var registeredSlabCount = 0
     private var frameSequence: UInt64 = 0
     private var activeIndex = 0
     private var activeOffset = 0
-    private var highWaterCapacity: Int
     private var modelHeap: (any MTLHeap)?
 
     public init(device: any MTLDevice, initialCapacity: Int = 4_096) {
         self.device = device
         let maximumCapacity = device.maxBufferLength
         self.maximumCapacity = maximumCapacity
-        let capacity = min(max(initialCapacity, Self.defaultInitialCapacity), maximumCapacity)
-        self.initialCapacity = capacity
-        self.highWaterCapacity = capacity
+        self.initialCapacity = min(max(initialCapacity, 1), maximumCapacity)
     }
 
     // --- [ALLOCATION]
 
-    public var buffers: [any MTLBuffer] { slabBuffers }
+    public var buffers: [any MTLBuffer] { slabs.map(\.buffer) }
 
     mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(DomainError<MetalPipelineReason>) -> any MTLHeap {
         let requested = max(pipeline.intermediatesHeapSize, 1)
@@ -95,22 +90,18 @@ public struct ScratchArena: ~Copyable, Sendable {
     }
 
     public mutating func consumeUnregisteredBuffers() -> ArraySlice<any MTLBuffer> {
-        let registered = exchange(&registeredSlabCount, with: slabBuffers.count)
-        return registered == slabBuffers.count ? [] : slabBuffers[registered...]
+        let registered = exchange(&registeredSlabCount, with: slabs.count)
+        return slabs[registered...].map(\.buffer)[...]
     }
 
     public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
-        let slice = try reserve(byteCount: MemoryLayout<T>.stride, alignment: alignment)
+        let slice = try reserve(byteCount: MemoryLayout<T>.stride, alignment: max(alignment, MemoryLayout<T>.alignment))
         withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
         return slice
     }
 
     public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
-        let (byteCount, overflow) = values.count.multipliedReportingOverflow(by: MemoryLayout<T>.stride)
-        guard !overflow else { throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch span byte count overflow")) }
-        let slice = try reserve(byteCount: byteCount, alignment: alignment)
-        values.withUnsafeBytes { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
-        return slice
+        try allocate(bytes: unsafe values.bytes, alignment: max(alignment, MemoryLayout<T>.alignment))
     }
 
     package mutating func allocate(bytes: RawSpan, alignment: Int) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
@@ -128,28 +119,27 @@ public struct ScratchArena: ~Copyable, Sendable {
     public mutating func trimUnusedSlabs(afterIdleFrames idleFrames: Int) -> [any MTLBuffer] {
         let threshold = UInt64(max(idleFrames, 1))
         let expired = slabs.indices { slab in frameSequence &- slab.lastUsedFrame >= threshold }
-        guard !expired.isEmpty else { return [] }
-        let evicted = Array(slabBuffers[expired])
-        let evictedRegisteredCount = expired.ranges.reduce(0) { count, range in count + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound) }
-        let evictedBeforeActive = expired.ranges.reduce(0) { count, range in count + max(0, min(range.upperBound, activeIndex) - range.lowerBound) }
-        registeredSlabCount -= evictedRegisteredCount
-        activeIndex -= evictedBeforeActive
-        slabs.removeSubranges(expired)
-        slabBuffers.removeSubranges(expired)
-        highWaterCapacity = slabs.last.map { slab in grownCapacity(after: slab.length) } ?? initialCapacity
-        return evicted
-    }
-
-    private func grownCapacity(after capacity: Int) -> Int {
-        let (doubled, overflow) = capacity.multipliedReportingOverflow(by: 2)
-        return overflow ? maximumCapacity : min(doubled, maximumCapacity)
+        switch expired.ranges.count {
+        case 0: return []
+        default:
+            let evicted = slabs[expired].map(\.buffer)
+            let (registered, beforeActive) = expired.ranges.reduce((0, 0)) { counts, range in
+                (counts.0 + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound), counts.1 + max(0, min(range.upperBound, activeIndex) - range.lowerBound))
+            }
+            registeredSlabCount -= registered
+            activeIndex -= beforeActive
+            slabs.removeSubranges(expired)
+            return evicted
+        }
     }
 
     private mutating func reserve(byteCount: Int, alignment: Int) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
         let alignedSize = max(byteCount, 1)
-        guard alignedSize <= maximumCapacity, let effectiveAlignment = nextPowerOfTwo(max(alignment, Self.minimumAlignment)), effectiveAlignment <= maximumCapacity else {
-            throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation exceeds supported buffer size or alignment"))
-        }
+        let effectiveAlignment =
+            switch nextPowerOfTwo(max(alignment, Self.minimumConstantBufferAlignment)) {
+            case let rounded? where max(alignedSize, rounded) <= maximumCapacity: rounded
+            default: throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation exceeds supported buffer size or alignment"))
+            }
         let available = slabs.indices.dropFirst(activeIndex).firstNonNil { index -> (Int, Int)? in
             let start = index == activeIndex ? activeOffset : 0
             return slabs[index].offset(forByteCount: alignedSize, alignment: effectiveAlignment, startingAt: start).map { (index, $0) }
@@ -158,17 +148,21 @@ public struct ScratchArena: ~Copyable, Sendable {
         switch available {
         case let location?: (index, offset) = location
         case nil:
-            let (requiredCapacity, overflow) = alignedSize.addingReportingOverflow(effectiveAlignment - 1)
-            let capacity = overflow ? maximumCapacity : min(max(highWaterCapacity, requiredCapacity), maximumCapacity)
+            let requiredCapacity = alignedSize + min(effectiveAlignment - 1, maximumCapacity - alignedSize)
+            let nextCapacity =
+                slabs.last.map { slab in
+                    let length = slab.length
+                    return length > maximumCapacity / 2 ? maximumCapacity : length * 2
+                } ?? initialCapacity
+            let capacity = max(nextCapacity, requiredCapacity)
             index = slabs.count
             let slab = try ScratchSlab(device: device, length: capacity, index: index, frame: frameSequence)
-            guard let start = slab.offset(forByteCount: alignedSize, alignment: effectiveAlignment, startingAt: 0) else {
-                throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation cannot fit an aligned buffer"))
-            }
-            offset = start
-            highWaterCapacity = grownCapacity(after: capacity)
+            offset =
+                switch slab.offset(forByteCount: alignedSize, alignment: effectiveAlignment, startingAt: 0) {
+                case let start?: start
+                case nil: throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation cannot fit an aligned buffer"))
+                }
             slabs.append(slab)
-            slabBuffers.append(slab.buffer)
         }
         slabs[index].lastUsedFrame = frameSequence
         activeIndex = index
@@ -180,7 +174,8 @@ public struct ScratchArena: ~Copyable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @unsafe internal func copySharedBytes(_ source: UnsafeRawBufferPointer, into buffer: any MTLBuffer, at offset: Int = 0) {
-    if let base = source.baseAddress, unsafe !source.isEmpty { unsafe buffer.contents().advanced(by: offset).copyMemory(from: base, byteCount: source.count) }
+    let destination = unsafe UnsafeMutableRawBufferPointer(start: buffer.contents().advanced(by: offset), count: source.count)
+    unsafe destination.copyMemory(from: source)
 }
 
 private func nextPowerOfTwo(_ value: Int) -> Int? {

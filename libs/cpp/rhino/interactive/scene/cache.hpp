@@ -11,6 +11,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "rhino/core/status.hpp"
@@ -295,17 +296,25 @@ struct Hit {
 
 struct Pick_sample {
     double distance{};
-    double depth{};
+    double selection_depth{};
     std::optional<ON_3dPoint> point{};
-
-    auto precedes(const Pick_sample& other) const noexcept -> bool { return distance < other.distance || (!(other.distance < distance) && depth > other.depth); }
 };
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
+inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return std::pair{pick.distance, -pick.selection_depth}; };
+
+inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
+
+auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
+    auto candidates = std::views::transform(elements, std::move(sample));
+    return std::ranges::fold_left(candidates, std::ranges::range_value_t<decltype(candidates)>{}, nearer);
+}
+
 inline auto accepted_labels(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive) {
-    return reader.evaluation().candidates
-           | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::label && held.primitive == primitive && held.verdict == Verdict::accepted; });
+    return reader.evaluation().candidates | std::views::filter([part = reader.part(), primitive](const Candidate& held) {
+        return held.claim == Claim::label && held.part == part && held.primitive == primitive && held.verdict == Verdict::accepted;
+    });
 }
 
 inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
@@ -402,8 +411,6 @@ auto object_of(std::optional<const CRhinoDoc&> document, const rasm_rhino_uuid& 
 auto snaps_of(const rasm_rhino_shape& shape) noexcept -> eRhSnapGeom;
 
 auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
-
-auto places_of(const Reader& reader, rasm_rhino_range places) -> ON_3dPointArray;
 
 auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
 

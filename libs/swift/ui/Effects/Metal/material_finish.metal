@@ -4,8 +4,8 @@
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
-static inline auto finish_inline(
-    const float2 position, const half4 current, const float4 bounds, const device float* const values, const int count, const uint encoding, const float coverage) -> half4 {
+static inline auto finish_inline(const float2 position, const half4 current, const float4 bounds, const device float* const values, const int count, const uint encoding, const float coverage)
+    -> half4 {
     const Surface_words words{values};
     const float2 dx = metal::dfdx(position);
     const float2 dy = metal::dfdy(position);
@@ -49,9 +49,16 @@ static inline auto finish_inline(
     return finish_inline(position, current, bounds, values, count, swiftui_display_encoding(gray, red), analytic_coverage(position, bounds, shape, control));
 }
 
-[[stitchable]] half4 image_material_finish(
-    const float2 position, const half4 current, const float4 bounds, const device float* const values, const int count, const half4 gray, const half4 red,
-    const float4, const float4 control, const metal::texture2d<half> image) {
+[[stitchable]] half4 image_material_finish(const float2 position,
+    const half4 current,
+    const float4 bounds,
+    const device float* const values,
+    const int count,
+    const half4 gray,
+    const half4 red,
+    const float4,
+    const float4 control,
+    const metal::texture2d<half> image) {
     return finish_inline(position, current, bounds, values, count, swiftui_display_encoding(gray, red), texture_coverage(swiftui_normalized_uv(position, bounds), bounds.zw, control, image));
 }
 

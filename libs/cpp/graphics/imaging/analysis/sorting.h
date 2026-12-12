@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/imaging/color/grading.h"
-#include "graphics/shading/primitives.h"
+#include "../../shading/primitives.h"
+#include "../color/grading.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

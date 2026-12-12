@@ -14,7 +14,7 @@ extension DesktopState {
         case .execute(let command, let target, let shiftHeld): cancelStripSwipe() + execute(command, on: target, shiftHeld: shiftHeld)
         case .input(let input): reduce(input)
         case .windowServer(let serverEvent): observe(serverEvent) + refreshSwitcher()
-        case .windowObserved(let snapshot): observe(snapshot) + refreshSwitcher()
+        case .windowObserved(let snapshot, let confirmed): observe(snapshot, nativeMembershipConfirmed: confirmed) + refreshSwitcher()
         case .applicationsObserved(let applications): (exchange(&self.applications, with: applications) == applications ? [] : refreshSwitcher())
         case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]
         case .frontmostChanged(let pid): exchange(&frontmostPID, with: pid) == pid ? [] : refreshSwitcher()
@@ -26,6 +26,7 @@ extension DesktopState {
         case .switcherInteraction(let session, let action): switcherInteraction(action, in: session)
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
         case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
+        case .workspaceSelected(let key): activateWorkspace(key)
         case .tabSelected(let key, let member): selectTab(member, in: key)
         case .zoneEditUpdate(let layout, let selectedIndices): updateZoneEditing(layout: layout, selectedIndices: selectedIndices)
         case .zoneEditCommit: commitZoneEditing()

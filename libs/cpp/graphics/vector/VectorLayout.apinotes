@@ -1,0 +1,55 @@
+---
+Name: VectorLayout
+Tags:
+- Name: rasm_vector_fill_rule
+  SwiftName: VectorFillRule
+  EnumKind: CFClosedEnum
+- Name: rasm_vector_tile_uniforms
+  SwiftName: VectorTileUniforms
+  Fields:
+  - Name: background_color
+    SwiftName: backgroundColor
+  - Name: viewport_width
+    SwiftName: viewportWidth
+  - Name: viewport_height
+    SwiftName: viewportHeight
+  - Name: tile_size
+    SwiftName: tileSize
+  - Name: primitive_count
+    SwiftName: primitiveCount
+- Name: rasm_vector_primitive
+  SwiftName: VectorPrimitive
+  Fields:
+  - Name: fill_color
+    SwiftName: fillColor
+  - Name: stroke_color
+    SwiftName: strokeColor
+  - Name: molecule_offset
+    SwiftName: moleculeOffset
+  - Name: quad_count
+    SwiftName: quadCount
+  - Name: stroke_width
+    SwiftName: strokeWidth
+  - Name: fill_rule
+    SwiftName: fillRule
+  - Name: blend_mode
+    SwiftName: blendMode
+- Name: rasm_vector_clip
+  SwiftName: VectorClipRecord
+  Fields:
+  - Name: molecule_offset
+    SwiftName: moleculeOffset
+  - Name: quad_count
+    SwiftName: quadCount
+  - Name: fill_rule
+    SwiftName: fillRule
+- Name: rasm_vector_clip_span
+  SwiftName: VectorClipSpan
+- Name: rasm_vector_tile_bin
+  SwiftName: VectorTileBin
+
+Enumerators:
+- Name: rasm_vector_fill_rule_non_zero
+  SwiftName: nonZero
+- Name: rasm_vector_fill_rule_even_odd
+  SwiftName: evenOdd

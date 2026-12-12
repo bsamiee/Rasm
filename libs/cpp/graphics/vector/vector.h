@@ -3,8 +3,8 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "../shading/fields.h"
 #include "bezier.h"
-#include "graphics/shading/fields.h"
 #else
 #if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
 #include <assert.h>
@@ -46,7 +46,7 @@ typedef struct rasm_vector_clip {
     simd_float4 bounds;
     uint32_t molecule_offset;
     uint32_t quad_count;
-    uint32_t fill_rule;
+    rasm_vector_fill_rule fill_rule;
     float opacity;
 } rasm_vector_clip;
 
@@ -60,15 +60,15 @@ typedef struct rasm_vector_tile_bin {
     uint32_t count;
 } rasm_vector_tile_bin;
 
-static_assert(sizeof(rasm_vector_tile_uniforms) == 32U, "rasm_vector_tile_uniforms sizeof");
-static_assert(alignof(rasm_vector_tile_uniforms) == 16U, "rasm_vector_tile_uniforms alignof");
+static_assert(sizeof(rasm_vector_tile_uniforms) == 32U, "rasm_vector_tile_uniforms size");
+static_assert(alignof(rasm_vector_tile_uniforms) == 16U, "rasm_vector_tile_uniforms alignment");
 static_assert(__builtin_offsetof(rasm_vector_tile_uniforms, background_color) == 0U, "rasm_vector_tile_uniforms.background_color offset");
 static_assert(__builtin_offsetof(rasm_vector_tile_uniforms, viewport_width) == 16U, "rasm_vector_tile_uniforms.viewport_width offset");
 static_assert(__builtin_offsetof(rasm_vector_tile_uniforms, viewport_height) == 20U, "rasm_vector_tile_uniforms.viewport_height offset");
 static_assert(__builtin_offsetof(rasm_vector_tile_uniforms, tile_size) == 24U, "rasm_vector_tile_uniforms.tile_size offset");
 static_assert(__builtin_offsetof(rasm_vector_tile_uniforms, primitive_count) == 28U, "rasm_vector_tile_uniforms.primitive_count offset");
-static_assert(sizeof(rasm_vector_primitive) == 64U, "rasm_vector_primitive sizeof");
-static_assert(alignof(rasm_vector_primitive) == 16U, "rasm_vector_primitive alignof");
+static_assert(sizeof(rasm_vector_primitive) == 64U, "rasm_vector_primitive size");
+static_assert(alignof(rasm_vector_primitive) == 16U, "rasm_vector_primitive alignment");
 static_assert(__builtin_offsetof(rasm_vector_primitive, bounds) == 0U, "rasm_vector_primitive.bounds offset");
 static_assert(__builtin_offsetof(rasm_vector_primitive, fill_color) == 16U, "rasm_vector_primitive.fill_color offset");
 static_assert(__builtin_offsetof(rasm_vector_primitive, stroke_color) == 32U, "rasm_vector_primitive.stroke_color offset");
@@ -77,19 +77,19 @@ static_assert(__builtin_offsetof(rasm_vector_primitive, quad_count) == 52U, "ras
 static_assert(__builtin_offsetof(rasm_vector_primitive, stroke_width) == 56U, "rasm_vector_primitive.stroke_width offset");
 static_assert(__builtin_offsetof(rasm_vector_primitive, fill_rule) == 60U, "rasm_vector_primitive.fill_rule offset");
 static_assert(__builtin_offsetof(rasm_vector_primitive, blend_mode) == 62U, "rasm_vector_primitive.blend_mode offset");
-static_assert(sizeof(rasm_vector_clip) == 32U, "rasm_vector_clip sizeof");
-static_assert(alignof(rasm_vector_clip) == 16U, "rasm_vector_clip alignof");
+static_assert(sizeof(rasm_vector_clip) == 32U, "rasm_vector_clip size");
+static_assert(alignof(rasm_vector_clip) == 16U, "rasm_vector_clip alignment");
 static_assert(__builtin_offsetof(rasm_vector_clip, bounds) == 0U, "rasm_vector_clip.bounds offset");
 static_assert(__builtin_offsetof(rasm_vector_clip, molecule_offset) == 16U, "rasm_vector_clip.molecule_offset offset");
 static_assert(__builtin_offsetof(rasm_vector_clip, quad_count) == 20U, "rasm_vector_clip.quad_count offset");
 static_assert(__builtin_offsetof(rasm_vector_clip, fill_rule) == 24U, "rasm_vector_clip.fill_rule offset");
 static_assert(__builtin_offsetof(rasm_vector_clip, opacity) == 28U, "rasm_vector_clip.opacity offset");
-static_assert(sizeof(rasm_vector_clip_span) == 8U, "rasm_vector_clip_span sizeof");
-static_assert(alignof(rasm_vector_clip_span) == 4U, "rasm_vector_clip_span alignof");
+static_assert(sizeof(rasm_vector_clip_span) == 8U, "rasm_vector_clip_span size");
+static_assert(alignof(rasm_vector_clip_span) == 4U, "rasm_vector_clip_span alignment");
 static_assert(__builtin_offsetof(rasm_vector_clip_span, offset) == 0U, "rasm_vector_clip_span.offset offset");
 static_assert(__builtin_offsetof(rasm_vector_clip_span, count) == 4U, "rasm_vector_clip_span.count offset");
-static_assert(sizeof(rasm_vector_tile_bin) == 8U, "rasm_vector_tile_bin sizeof");
-static_assert(alignof(rasm_vector_tile_bin) == 4U, "rasm_vector_tile_bin alignof");
+static_assert(sizeof(rasm_vector_tile_bin) == 8U, "rasm_vector_tile_bin size");
+static_assert(alignof(rasm_vector_tile_bin) == 4U, "rasm_vector_tile_bin alignment");
 static_assert(__builtin_offsetof(rasm_vector_tile_bin, offset) == 0U, "rasm_vector_tile_bin.offset offset");
 static_assert(__builtin_offsetof(rasm_vector_tile_bin, count) == 4U, "rasm_vector_tile_bin.count offset");
 

@@ -1,14 +1,15 @@
-#include <metal_stdlib>
-
 #include <interface_effects.h>
-
 #include <pair.h>
+
+#include <metal_stdlib>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void interface_selection_ants_kernel(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float> distance [[texture(1)]],
-    const metal::texture2d<float> source [[texture(2)]], constant InterfaceEffectUniforms& uniforms [[buffer(0)]], const uint2 at [[thread_position_in_grid]]) {
+[[kernel]] void interface_selection_ants_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float> distance [[texture(1)]],
+    const metal::texture2d<float> source [[texture(2)]],
+    constant shader_interface_effect_uniforms& uniforms [[buffer(0)]],
+    const uint2 at [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 point = float2(at) + 0.5F;

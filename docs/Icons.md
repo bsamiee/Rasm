@@ -19,7 +19,7 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 ## [02]-[BUILDS]
 
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
-- `resvg` rasterizes and `usvg` writes themed SVG, CLIs mise installs from `linebender/resvg` release archives
+- `resvg` rasterizes and `usvg` writes themed SVG. Use the flake’s .NET environment or the Windows SDK action for both CLIs
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
 - `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, and renders `@rasm/color/image/raster` via `ResvgRenderer`
 - `@rasm/iconography` writes `Ico`, `Icns`, `IconFont` (`containers/*`), and `SpriteSheet` (`sprite/sheet`)
@@ -27,7 +27,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - `WebIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `@rasm/web-hosting/vite/site-assets.node` passes favicon 48, touch 180, any 64/192/512, maskable 512, and monochrome 512
-- `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS
+- `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, using Forge’s package or the Windows SDK action’s pinned archive
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
 
 Each host form, its build owner, and files it writes:

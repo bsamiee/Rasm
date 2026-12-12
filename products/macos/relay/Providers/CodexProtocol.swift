@@ -44,50 +44,88 @@ nonisolated enum CodexProtocol {
     // --- [MESSAGES]
 
     struct RateLimitWindow: Decodable, Sendable {
+        private enum CodingKeys: CodingKey { case usedPercent, windowDurationMins, resetsAt }
+
         let usedPercent: Double
         let windowDurationMins: Int?
         let resetsAt: Int?
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            usedPercent = try fields.decode(Double.self, forKey: .usedPercent)
+            windowDurationMins = (try? fields.decodeIfPresent(Int.self, forKey: .windowDurationMins)).flatMap { $0 > 0 ? $0 : nil }
+            resetsAt = try? fields.decodeIfPresent(Int.self, forKey: .resetsAt)
+        }
     }
 
     struct RateLimitSnapshot: Decodable, Sendable {
         static let codexLimitID: String = "codex"
 
         let limitId: String?
-        let limitName: String?
-        let primary: RateLimitWindow?
-        let secondary: RateLimitWindow?
+        let limitName: AccountUsage.Reported<String>?
+        let primary: AccountUsage.Reported<RateLimitWindow>?
+        let secondary: AccountUsage.Reported<RateLimitWindow>?
 
-        var windows: [(kind: RateLimitKind, window: RateLimitWindow)] {
-            let available = [primary, secondary].compactMap(\.self)
-            let weekly = available.filter { ($0.windowDurationMins ?? 0) >= 7 * 24 * 60 }
-            return switch weekly.first {
-            case let first?: weekly.map { ($0.windowDurationMins == first.windowDurationMins ? .weekly : .secondaryWeekly, $0) }
-            case nil: available.map { (.interval(minutes: $0.windowDurationMins), $0) }
-            }
-        }
+        var windows: [RateLimitWindow] { [primary?.value, secondary?.value].compactMap(\.self).filter { Relay.RateLimitWindow.validPercent.contains($0.usedPercent) } }
     }
 
     struct AccountRateLimits: Decodable, Sendable {
         let accountId: String?
         let ordinaryUsageAllowed: Bool?
-        let rateLimits: RateLimitSnapshot?
-        let rateLimitsByLimitId: [String: RateLimitSnapshot]?
+        let rateLimits: AccountUsage.Reported<RateLimitSnapshot>?
+        let rateLimitsByLimitId: AccountUsage.Reported<[String: AccountUsage.Reported<RateLimitSnapshot>]>?
 
         func usage(identity: AccountIdentity, observedAt: Date) throws(DomainError<AccountReason>) -> AccountUsage {
-            let codex = RateLimitSnapshot.codexLimitID
-            let buckets = rateLimitsByLimitId ?? [:]
-            let windows = [buckets[codex], rateLimits].lazy.compactMap(\.self).filter { $0.limitId == nil || $0.limitId == codex }
-                .map(\.windows).first { !$0.isEmpty } ?? buckets.sorted { $0.key < $1.key }.flatMap { id, limits in
-                    limits.windows.map { (RateLimitKind.model([limits.limitName ?? id, $0.kind.name].joined(separator: " ")), $0.window) }
-                }
-            return switch accountId {
+            switch accountId {
             case let account? where account != identity.organizationID: throw .init(.openAI, .signInRequired(.otherAccount))
-            case _ where windows.isEmpty: throw .init(.openAI, .usageUnavailable)
             default:
-                try AccountUsage(windows: windows, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) {
-                    entry throws(DomainError<AccountReason>) in
-                    try Relay.RateLimitWindow(kind: entry.kind, percent: entry.window.usedPercent, resetsAt: entry.window.resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+                let windows = self.windows
+                switch windows.count {
+                case 0: throw .init(.openAI, .usageUnavailable)
+                default:
+                    return try AccountUsage(windows: windows, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) {
+                        entry throws(DomainError<AccountReason>) in
+                        try Relay.RateLimitWindow(kind: entry.kind, percent: entry.window.usedPercent, resetsAt: entry.window.resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+                    }
                 }
+            }
+        }
+
+        private var windows: [(kind: RateLimitKind, window: RateLimitWindow)] {
+            let codex = RateLimitSnapshot.codexLimitID
+            let legacy = rateLimits?.value
+            let legacyID = legacy?.limitId ?? codex
+            let buckets = rateLimitsByLimitId?.value?.compactMapValues(\.value).filter { id, snapshot in (snapshot.limitId ?? id) == id } ?? [:]
+            let account = Self.windows(preferred: buckets[codex], fallback: legacyID == codex ? legacy : nil)
+            switch account.count {
+            case 0:
+                let ids = Set(buckets.keys).union(legacy == nil ? [] : [legacyID]).sorted()
+                let entries = ids.flatMap { id -> [(id: String, label: String, window: RateLimitWindow)] in
+                    let fallback = id == legacyID ? legacy : nil
+                    let preferred = buckets[id]
+                    let label = [preferred?.limitName?.value, fallback?.limitName?.value].lazy.compactMap(\.self).first { !$0.isEmpty } ?? id
+                    return Self.windows(preferred: preferred, fallback: fallback).map { (id, "\(label) \($0.kind.name)", $0.window) }
+                }
+                let idsByLabel = Dictionary(grouping: entries, by: \.label).mapValues { Set($0.map(\.id)) }
+                return entries.map { entry in (.model((idsByLabel[entry.label]?.count ?? 0) > 1 ? "\(entry.label) (\(entry.id))" : entry.label), entry.window) }
+            default: return account
+            }
+        }
+
+        private static func windows(preferred: RateLimitSnapshot?, fallback: RateLimitSnapshot?) -> [(kind: RateLimitKind, window: RateLimitWindow)] {
+            let preferredByDuration = Dictionary(grouping: preferred?.windows ?? [], by: \.windowDurationMins)
+            let fallbackByDuration = Dictionary(grouping: fallback?.windows ?? [], by: \.windowDurationMins)
+            let byDuration = preferredByDuration.merging(fallbackByDuration) { preferred, _ in preferred }
+            let durations = byDuration.keys.sorted { ($0 ?? 0) < ($1 ?? 0) }
+            let weekly = durations.filter { ($0 ?? 0) >= 7 * 24 * 60 }
+            return (weekly.isEmpty ? durations : weekly).flatMap { duration in
+                let kind: RateLimitKind =
+                    switch weekly.firstIndex(of: duration) {
+                    case 0?: .weekly
+                    case 1?: .secondaryWeekly
+                    default: .interval(minutes: duration)
+                    }
+                return (byDuration[duration] ?? []).map { (kind, $0) }
             }
         }
     }

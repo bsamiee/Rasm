@@ -12,32 +12,65 @@ package enum FrameMotionPolicy: Hashable, Sendable {
 
     @MainActor package static func system(_ policy: Self = .eased()) -> Self { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .instant : policy }
 
-    fileprivate func value(at fraction: Double) -> Double {
+    private var cadence: (curve: UnitCurve, duration: Duration, step: Duration)? {
         switch self {
-        case .instant: 1
-        case .eased(let curve, _, _): curve.value(at: min(max(0, fraction), 1))
+        case .eased(let curve, let duration, let step) where duration > .zero && step > .zero: (curve, duration, step)
+        case .instant, .eased: nil
         }
     }
 
-    package func progress(clock: some Clock<Duration> = ContinuousClock()) -> AsyncStream<Double> {
+    fileprivate func value(at fraction: Double) -> Double {
+        let progress = min(max(0, fraction), 1)
+        return progress < 1 ? cadence.map { $0.curve.value(at: progress) } ?? 1 : 1
+    }
+
+    package func schedule() -> some Sequence<(stepDelay: Duration, timing: FrameTiming)> {
+        sequence(state: Duration?.some(.zero)) { elapsed in
+            switch (elapsed, cadence) {
+            case (nil, _): return nil
+            case (.some, nil):
+                elapsed = nil
+                return (.zero, FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1))
+            case (let last?, let cadence?):
+                let delay = min(cadence.step, cadence.duration - last)
+                let reached = last + delay
+                elapsed = reached < cadence.duration ? reached : nil
+                return (delay, FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration)))
+            }
+        }
+    }
+
+    package func timings(clock: some Clock<Duration> = ContinuousClock()) -> AsyncStream<FrameTiming> {
         let started = clock.now
         let elapsed = Mutex<Duration?>(.zero)
-        return AsyncStream(unfolding: { () async -> Double? in
-            switch (self, Task.isCancelled ? nil : elapsed.withLock { state in state.take() }) {
+        return AsyncStream(unfolding: { () async -> FrameTiming? in
+            switch (cadence, Task.isCancelled ? nil : elapsed.withLock { state in state.take() }) {
             case (_, nil): nil
-            case (.eased(_, let duration, let step), let last?) where duration > .zero && step > .zero:
-                (try? await clock.sleep(until: started.advanced(by: min(last + step, duration)), tolerance: nil)).map { (_: Void) -> Double in
-                    let reached = started.duration(to: clock.now)
-                    elapsed.withLock { state in state = reached < duration ? reached : nil }
-                    return value(at: reached / duration)
+            case (let cadence?, let last?):
+                (try? await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil)).flatMap { _ -> FrameTiming? in
+                    let reached = min(started.duration(to: clock.now), cadence.duration)
+                    let timing = FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration))
+                    elapsed.withLock { state in state = timing.isFinal ? nil : reached }
+                    return Task.isCancelled ? nil : timing
                 }
-            case (.instant, _?), (.eased, _?): 1
+            case (nil, _?): FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1)
             }
         })
     }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+package struct FrameTiming: Equatable, Sendable {
+    package let elapsed: Duration
+    package let easedProgress: Double
+    private let duration: Duration
+
+    package var isFinal: Bool { elapsed >= duration }
+    package var progress: Double { isFinal ? 1 : elapsed / duration }
+
+    fileprivate init(elapsed: Duration, duration: Duration, easedProgress: Double) { (self.elapsed, self.duration, self.easedProgress) = (elapsed, duration, easedProgress) }
+}
 
 package struct FrameMotion: Equatable, Sendable {
     // --- [PROPERTIES]
@@ -58,7 +91,7 @@ package struct FrameMotion: Equatable, Sendable {
     }
 
     package func frames(clock: some Clock<Duration> = ContinuousClock()) -> some AsyncSequence<CGRect, Never> & Sendable {
-        policy.progress(clock: clock).map(interpolated)
+        policy.timings(clock: clock).map { timing in timing.isFinal ? to : interpolated(at: timing.easedProgress) }
     }
 }
 

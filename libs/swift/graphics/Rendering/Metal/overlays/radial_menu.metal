@@ -12,17 +12,17 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto radial_menu_morph(const thread rasm_radial_menu_uniforms& uniforms) -> float2 {
+static inline auto radial_menu_morph(const thread shader_radial_menu_uniforms& uniforms) -> float2 {
     const float entry_scale = metal::mix(metal::saturate(uniforms.entry_scale), 1.0F, metal::saturate(uniforms.progress));
-    const float scale = metal::select(entry_scale, 1.0F, (uniforms.flags & rasm_radial_menu_flags_reduce_motion) != 0U);
+    const float scale = metal::select(entry_scale, 1.0F, (uniforms.flags & shader_radial_menu_flags_reduce_motion) != 0U);
     return float2(scale, metal::smoothstep(uniforms.outer_radius * 0.5F, uniforms.outer_radius, uniforms.corner_radius));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[vertex]] auto radial_menu_vertex(const uint vertex_id [[vertex_id]], constant rasm_radial_menu_uniforms& uniforms [[buffer(0)]]) -> Overlay_vertex_out {
-    const bool fill_center = (uniforms.flags & (rasm_radial_menu_flags_fill_ring | rasm_radial_menu_flags_center_selected)) != 0U;
-    const rasm_radial_menu_uniforms pass = uniforms;
+[[vertex]] auto radial_menu_vertex(const uint vertex_id [[vertex_id]], constant shader_radial_menu_uniforms& uniforms [[buffer(0)]]) -> Overlay_vertex_out {
+    const bool fill_center = (uniforms.flags & (shader_radial_menu_flags_fill_ring | shader_radial_menu_flags_center_selected)) != 0U;
+    const shader_radial_menu_uniforms pass = uniforms;
     const auto [scale, circle_blend] = radial_menu_morph(pass);
     const float aa_pad = 2.0F * uniforms.viewport.inv_pixel_scale + uniforms.border_width;
     const float outer_r = uniforms.outer_radius;
@@ -42,14 +42,14 @@ static inline auto radial_menu_morph(const thread rasm_radial_menu_uniforms& uni
     };
 }
 
-[[fragment]] auto radial_menu_fragment(const Overlay_vertex_out in [[stage_in]], constant rasm_radial_menu_uniforms& uniforms [[buffer(0)]]) -> half4 {
-    const bool reduce_motion = (uniforms.flags & rasm_radial_menu_flags_reduce_motion) != 0U;
-    const bool reduce_transparency = (uniforms.flags & rasm_radial_menu_flags_reduce_transparency) != 0U;
-    const bool has_selection = (uniforms.flags & rasm_radial_menu_flags_has_selection) != 0U;
-    const bool fill_ring = (uniforms.flags & rasm_radial_menu_flags_fill_ring) != 0U;
-    const bool center_selected = (uniforms.flags & rasm_radial_menu_flags_center_selected) != 0U;
+[[fragment]] auto radial_menu_fragment(const Overlay_vertex_out in [[stage_in]], constant shader_radial_menu_uniforms& uniforms [[buffer(0)]]) -> half4 {
+    const bool reduce_motion = (uniforms.flags & shader_radial_menu_flags_reduce_motion) != 0U;
+    const bool reduce_transparency = (uniforms.flags & shader_radial_menu_flags_reduce_transparency) != 0U;
+    const bool has_selection = (uniforms.flags & shader_radial_menu_flags_has_selection) != 0U;
+    const bool fill_ring = (uniforms.flags & shader_radial_menu_flags_fill_ring) != 0U;
+    const bool center_selected = (uniforms.flags & shader_radial_menu_flags_center_selected) != 0U;
 
-    const rasm_radial_menu_uniforms pass = uniforms;
+    const shader_radial_menu_uniforms pass = uniforms;
     const auto [scale, circle_blend] = radial_menu_morph(pass);
     const float inv_scale = 1.0F / metal::max(scale, 1e-4F);
     const float2 offset = (in.pixel - uniforms.center) * inv_scale;

@@ -3,6 +3,7 @@ internal import CustomDump
 internal import Foundation
 internal import IdentifiedCollections
 @testable internal import Interface
+internal import Search
 internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI

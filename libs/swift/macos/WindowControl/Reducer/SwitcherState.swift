@@ -156,9 +156,10 @@ struct SwitcherState: Equatable, Sendable {
 
         func successor(in groups: [Self]) -> Int? {
             groups.firstIndex { group in group.members.contains(representative.target) } ?? groups.firstIndex { group in group.key == key }
-                ?? groups.indices.map { index in (index, members.intersection(groups[index].members).count) }.max { lhs, rhs in (lhs.1, -lhs.0) < (rhs.1, -rhs.0) }.flatMap { index, overlap in
-                    overlap == 0 ? nil : index
-                }
+                ?? groups.enumerated().lazy.compactMap { index, group -> (index: Int, overlap: Int)? in
+                    let overlap = members.intersection(group.members).count
+                    return overlap > 0 ? (index, overlap) : nil
+                }.max { lhs, rhs in lhs.overlap < rhs.overlap }?.index
         }
     }
 
@@ -166,7 +167,7 @@ struct SwitcherState: Equatable, Sendable {
 
     // --- [PROPERTIES]
 
-    var input: Input
+    private(set) var input: Input
     let displayID: DisplayFrame.ID?
     let profile: SwitcherProfile
     let query: String
@@ -182,15 +183,13 @@ struct SwitcherState: Equatable, Sendable {
 
     // --- [NAVIGATION]
 
+    consuming func searching() -> Self {
+        input = Input(session: id, focus: .search)
+        return self
+    }
+
     consuming func navigating(_ step: SwitcherNavigation) -> Self {
-        let count = max(1, groups.count)
-        selectedIndex =
-            switch step {
-            case .next, .right, .down: (selectedIndex + 1) % count
-            case .previous, .left, .up: (selectedIndex + count - 1) % count
-            case .first: 0
-            case .last: count - 1
-            }
+        selectedIndex = step.destination(from: selectedIndex, count: groups.count)
         choice = .deliberate
         return self
     }
@@ -252,12 +251,7 @@ struct SwitcherState: Equatable, Sendable {
         }
         let first = direction == .previous ? max(0, groups.count - 1) : 0
         (self.input, self.displayID, self.profile, self.query, self.groups, matches) = (input, displayID, profile, query, groups, ranked)
-        selectedIndex = initial ?? surviving ?? first
-        choice = previous?.choice ?? .initial
-        switch (initial, direction) {
-        case (.some, let step?): self = navigating(step)
-        case (nil, _), (.some, nil): break
-        }
+        selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count) ?? index } ?? surviving ?? first
         choice = previous?.choice ?? .initial
     }
 }

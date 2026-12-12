@@ -340,29 +340,33 @@ auto settings_of(const scene::Reader& reader, std::span<const Rail_path> rails, 
 
 namespace {
 
-auto configure(const Settings& settings, auto& getter) -> std::expected<void, Refusal> {
+auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> void {
     const auto flag = [mask = settings.flags](rasm_rhino_drag_flags bit) { return magic_enum::enum_flags_test(mask, bit); };
+    const auto permit = [&flag](rasm_rhino_drag_flags bit) { return static_cast<BOOL32>(flag(bit)); };
+    std::ranges::for_each(settings.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
+    const auto excluded = settings.excluded.or_else([&] -> std::optional<CRhinoObjRef> { return settings.previews.size() == 1U ? std::optional{settings.previews.front()} : std::nullopt; });
+    std::ranges::for_each(excluded, [&](const CRhinoObjRef& object) { getter.ProhibitObjectSnap(object.Object()); });
+    std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
+    std::ranges::for_each(settings.draw_bounds, [&](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });
+    getter.SetDrawsShadedMeshes(flag(rasm_rhino_drag_flags_shaded_meshes));
+    getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
+    std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
+    getter.PermitObjectSnap(permit(rasm_rhino_drag_flags_object_snap));
+    getter.PermitOrthoSnap(permit(rasm_rhino_drag_flags_ortho));
+    std::ranges::for_each(
+        settings.base | std::views::filter([&flag](const ON_3dPoint&) { return flag(rasm_rhino_drag_flags_tracking_line); }), [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
+    getter.PermitFromOption(permit(rasm_rhino_drag_flags_from));
+    getter.PermitTabMode(flag(rasm_rhino_drag_flags_tab));
+    const auto curve_marks = permit(rasm_rhino_drag_flags_curve_marks);
+    getter.EnableCurveSnapTangentBar(curve_marks);
+    getter.EnableCurveSnapPerpBar(curve_marks);
+    getter.EnableCurveSnapArrow(curve_marks);
+    getter.PermitElevatorMode(settings.elevator);
+}
+
+auto configure(const Settings& settings, auto& getter) -> std::expected<void, Refusal> {
     std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
-    return apply_constraint(settings, getter).transform([&] {
-        std::ranges::for_each(settings.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
-        const auto excluded = settings.excluded.or_else([&] -> std::optional<CRhinoObjRef> { return settings.previews.size() == 1U ? std::optional{settings.previews.front()} : std::nullopt; });
-        std::ranges::for_each(excluded, [&](const CRhinoObjRef& object) { getter.ProhibitObjectSnap(object.Object()); });
-        std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
-        std::ranges::for_each(settings.draw_bounds, [&](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });
-        getter.SetDrawsShadedMeshes(flag(rasm_rhino_drag_flags_shaded_meshes));
-        getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
-        std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
-        getter.PermitObjectSnap(flag(rasm_rhino_drag_flags_object_snap));
-        getter.PermitOrthoSnap(flag(rasm_rhino_drag_flags_ortho));
-        std::ranges::for_each(settings.base | std::views::filter([&flag](const ON_3dPoint&) { return flag(rasm_rhino_drag_flags_tracking_line); }),
-            [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
-        getter.PermitFromOption(flag(rasm_rhino_drag_flags_from));
-        getter.PermitTabMode(flag(rasm_rhino_drag_flags_tab));
-        getter.EnableCurveSnapTangentBar(flag(rasm_rhino_drag_flags_curve_marks));
-        getter.EnableCurveSnapPerpBar(flag(rasm_rhino_drag_flags_curve_marks));
-        getter.EnableCurveSnapArrow(flag(rasm_rhino_drag_flags_curve_marks));
-        getter.PermitElevatorMode(settings.elevator);
-    });
+    return apply_constraint(settings, getter).transform([&] { configure_point_aids(settings, getter); });
 }
 
 auto settings_of(const rasm_rhino_point_guide& guide) -> std::expected<Settings, Refusal> {
@@ -396,6 +400,14 @@ auto settings_of(const rasm_rhino_point_guide& guide) -> std::expected<Settings,
         require(guide.elevator >= 0 && guide.elevator <= 2, Refusal::out_of_range).transform([&guide] { return guide.elevator; }));
 }
 
+}
+
+Defined_drag::Defined_drag(Subject& subject)
+    : subject_{subject} {
+    AcceptNumber(true);
+    ConstrainDistanceFromBasePoint(0.0);
+    configure_point_aids(Settings{}, *this);
+    SetCommandPrompt(subject.prompt());
 }
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, Refusal> { return configure(settings, getter); }

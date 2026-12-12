@@ -5,6 +5,28 @@ public import System
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public enum UnixSocket: Sendable {
+    public static func withClient(
+        at path: FilePath, receiveTimeout: Duration = .zero, serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void,
+        _ body: (FileDescriptor) async throws -> Void
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { servers in
+            let (readiness, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
+            servers.addTask {
+                defer { signal.finish() }
+                try await serve { signal.yield() }
+            }
+            let outcome = await Result { () async throws in
+                guard await readiness.first(where: { _ in true }) != nil else { throw Errno.socketNotConnected }
+                let client = try connect(to: path, receiveTimeout: receiveTimeout)
+                defer { _ = Darwin.close(client.rawValue) }
+                try await body(client)
+            }
+            servers.cancelAll()
+            try await servers.waitForAll()
+            try outcome.get()
+        }
+    }
+
     public static func connect(to path: FilePath, receiveTimeout: Duration = .zero) throws(Errno) -> FileDescriptor {
         try unsafe open(at: path, receiveTimeout: receiveTimeout) { socket, address, length in unsafe Darwin.connect(socket, address, length) }
     }

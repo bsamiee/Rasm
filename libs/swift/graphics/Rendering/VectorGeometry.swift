@@ -4,52 +4,15 @@ internal import Dispatch
 public import Encoding
 internal import Foundation
 @unsafe @preconcurrency public import Metal
-internal import ShaderLayout
+public import ShadingLayout
+public import VectorLayout
 internal import Synchronization
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum VectorFillRule: UInt16, Sendable {
-    case nonZero = 0
-    case evenOdd = 1
-
-    var abiRule: ShaderVectorFillRule {
-        switch self {
-        case .nonZero: .nonZero
-        case .evenOdd: .evenOdd
-        }
-    }
-}
-
-public enum ShaderBlendMode: UInt16, CaseIterable, Sendable {
-    case normal = 0
-    case multiply
-    case screen
-    case overlay
-    case darken
-    case lighten
-    case colorDodge
-    case colorBurn
-    case hardLight
-    case softLight
-    case difference
-    case exclusion
-    case hue
-    case saturation
-    case color
-    case luminosity
-    case add
-    case subtract
-    case divide
-    case linearLight
-    case dissolve
-    case linearBurn
-    case darkerColor
-    case lighterColor
-    case vividLight
-    case pinLight
-    case hardMix
+extension ShaderBlendMode: @retroactive CaseIterable {
+    public static let allCases = Array(sequence(first: Self.normal) { mode in Self(rawValue: mode.rawValue + 1) })
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -101,7 +64,7 @@ fileprivate struct VectorClipDescriptor: Hashable, Sendable {
     let fillRule: VectorFillRule
     let opacity: Float
 
-    var abiClip: ShaderLayout::VectorClip { ShaderLayout::VectorClip(bounds: bounds, moleculeOffset: moleculeOffset, quadCount: quadCount, fillRule: UInt32(fillRule.rawValue), opacity: opacity) }
+    var abiClip: VectorClipRecord { VectorClipRecord(bounds: bounds, moleculeOffset: moleculeOffset, quadCount: quadCount, fillRule: fillRule, opacity: opacity) }
 }
 
 public struct VectorPath: Equatable, Sendable {
@@ -215,15 +178,15 @@ public struct VectorSceneData: Hashable, Sendable {
         let abiPrimitives = primitives.map { descriptor in
             VectorPrimitive(
                 bounds: descriptor.bounds, fillColor: descriptor.fillColor, strokeColor: descriptor.strokeColor, moleculeOffset: descriptor.moleculeOffset, quadCount: descriptor.quadCount,
-                strokeWidth: descriptor.strokeWidth, fillRule: descriptor.fillRule.abiRule, blendMode: descriptor.blendMode.rawValue)
+                strokeWidth: descriptor.strokeWidth, fillRule: descriptor.fillRule, blendMode: UInt16(descriptor.blendMode.rawValue))
         }
         let clipCount = primitives.reduce(0) { total, primitive in total + primitive.clips.count }
         switch clipCount {
-        case 0...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<ShaderLayout::VectorClip>.stride): ()
+        case 0...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<VectorClipRecord>.stride): ()
         default: throw .init(subject: "VectorSceneData", reason: .invalidPassUsage("Vector clip count exceeds GPU addressable capacity"))
         }
         var spans: [VectorClipSpan] = []
-        var clips: [ShaderLayout::VectorClip] = []
+        var clips: [VectorClipRecord] = []
         spans.reserveCapacity(primitives.count)
         clips.reserveCapacity(clipCount)
         primitives.forEach { primitive in
@@ -599,9 +562,9 @@ public enum VectorGeometry: Sendable {
     }
 
     static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, array: [T], label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
-        try array.span.withUnsafeBytes { source throws(DomainError<MetalPipelineReason>) in
+        guard !array.isEmpty else { return try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label) }
+        return try array.span.withUnsafeBytes { source throws(DomainError<MetalPipelineReason>) in
             switch source.count {
-            case 0: return try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
             case let length where length <= device.maxBufferLength:
                 switch unsafe source.baseAddress.flatMap({ unsafe device.makeBuffer(bytes: $0, length: length, options: .storageModeShared) }) {
                 case let buffer?:

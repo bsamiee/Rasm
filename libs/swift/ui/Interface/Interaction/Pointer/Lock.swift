@@ -85,10 +85,23 @@ public struct LockDriver: Sendable {
 @MainActor @Observable public final class Lock {
     // --- [STATE]
 
-    private final class Session {
+    @MainActor private final class Session {
+        private struct Attachment {
+            weak var view: NSView?
+            weak var window: NSWindow?
+        }
+
         let onDelta: @MainActor (LockDelta) -> Void
         let onRelease: (@MainActor (LockReleaseReason) -> Void)?
-        let isDetached: @MainActor () -> Bool
+        private let attachment: Attachment?
+
+        var detachment: LockReleaseReason? {
+            switch attachment {
+            case nil: nil
+            case let scope? where scope.window != nil && (unsafe scope.view?.window) === scope.window: nil
+            case .some: .viewDetached
+            }
+        }
 
         var mouseMoves: MouseMoveDelivery?
         var pacer: FramePacer?
@@ -99,13 +112,12 @@ public struct LockDriver: Sendable {
         var accumulatedDelta = CGVector.zero
 
         init(view: NSView?, window: NSWindow?, onDelta: @escaping @MainActor (LockDelta) -> Void, onRelease: (@MainActor (LockReleaseReason) -> Void)?) {
-            let requiresView = view != nil
             self.onDelta = onDelta
             self.onRelease = onRelease
-            isDetached = { [weak view, weak window] in requiresView && (view == nil || (unsafe view?.window) !== window) }
+            attachment = view.map { Attachment(view: $0, window: window) }
         }
 
-        @MainActor func stop() {
+        func stop() {
             pacer.take()?.stop()
             localMonitor.take()?.cancel()
             windowObservation = nil
@@ -164,7 +176,7 @@ public struct LockDriver: Sendable {
                 let motionWindow = driver.readDelta == nil ? targetWindow ?? NSApp?.keyWindow : nil
                 active.mouseMoves = motionWindow.map(MouseMoveDelivery.acquire)
                 installMonitors(for: targetWindow, session: active)
-                active.availabilityTask = watchSessionAvailability()
+                active.availabilityTask = watchSessionAvailability(for: active)
                 let pointer = NSEvent.mouseLocation
                 let screen = targetWindow?.screen ?? NSScreen.screens.first { screen in screen.frame.contains(pointer) } ?? NSScreen.main
                 active.pacer = makeFramePacer(view: view ?? targetWindow?.contentView, screen: screen, activity: activity, session: active)
@@ -220,18 +232,18 @@ public struct LockDriver: Sendable {
     }
 
     private func stepFrame(_ active: Session, timestamp: TimeInterval, duration: TimeInterval) {
-        if active.isDetached() {
-            unlock(reason: .viewDetached)
-        } else {
+        switch active.detachment {
+        case let reason?: unlock(reason: reason)
+        case nil:
+            let accumulated = exchange(&active.accumulatedDelta, with: .zero)
             let delta =
                 driver.readDelta.map { read in
                     let motion = read()
                     return CGVector(dx: CGFloat(motion.x), dy: CGFloat(motion.y))
-                } ?? active.accumulatedDelta
-            active.accumulatedDelta = .zero
-            switch delta {
-            case .zero: break
-            default: active.onDelta(LockDelta(delta: delta, timestamp: timestamp, frameDuration: duration))
+                } ?? accumulated
+            switch session {
+            case let current? where current === active && delta != .zero: active.onDelta(LockDelta(delta: delta, timestamp: timestamp, frameDuration: duration))
+            default: break
             }
         }
     }
@@ -267,12 +279,12 @@ public struct LockDriver: Sendable {
         }
     }
 
-    private func watchSessionAvailability() -> Task<Void, Never> {
+    private func watchSessionAvailability(for active: Session) -> Task<Void, Never> {
         let changes = driver.sessionAvailabilityChanges
-        return Task { [weak self] in
+        return Task { [weak self, weak active] in
             let unavailable = await changes().first { @Sendable available in !available }
-            switch (unavailable, Task.isCancelled) {
-            case (false?, false): self?.unlock(reason: .sessionUnavailable)
+            switch (unavailable, active) {
+            case (.some, let active?) where !Task.isCancelled && self?.session === active: self?.unlock(reason: .sessionUnavailable)
             default: break
             }
         }
@@ -364,11 +376,11 @@ private struct PointerLockModifier: ViewModifier {
     override func hitTest(_: NSPoint) -> NSView? { nil }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch newWindow === (unsafe window) {
-        case false:
+        switch observation {
+        case .some where newWindow !== (unsafe window):
             observation = nil
             lock?.unlock(reason: .viewDetached)
-        case true: break
+        default: break
         }
         super.viewWillMove(toWindow: newWindow)
     }

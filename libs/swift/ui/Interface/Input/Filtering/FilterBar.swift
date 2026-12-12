@@ -47,10 +47,12 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
                 }
             }
 
-            if !query.criteria.isEmpty {
+            switch query.criteria.first {
+            case .some:
                 FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
                     ForEach(query.criteria) { criterion in criterionPill(criterion: criterion, descriptor: fields[id: criterion.fieldID]) }
                 }
+            case nil: EmptyView()
             }
         }.onChange(of: query.criteria.map(\.id)) { _, ids in editingCriterionID = editingCriterionID.flatMap { ids.contains($0) ? $0 : nil } }.motionAnimation(.micro, value: query.criteria.map(\.id))
     }

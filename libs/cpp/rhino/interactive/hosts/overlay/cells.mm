@@ -273,31 +273,24 @@ private:
         Typed_entry::OnTextCommitted();
         const Protected_region region;
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        const std::optional<CRhinoMouseEventArgs> mouse = overlay == nullptr ? std::nullopt : mouse_at(*overlay, this->DocumentRuntimeSerialNumber());
+        const auto mouse = overlay == nullptr ? std::nullopt : mouse_at(*overlay, this->DocumentRuntimeSerialNumber());
         if (!mouse) {
             return;
         }
+        const auto& event = *mouse;
         overlay->last_at = now;
         commit_.visit(Overloaded{
-            [&](const Cell& cell) {
-                if (const auto found = cell_row_of(overlay, cell)) {
-                    raise(*overlay, *mouse, cell.list, found->row.get().edit, Text(), now);
-                }
-            },
+            [&](const Cell& cell) { std::ranges::for_each(cell_row_of(overlay, cell), [&](const Cell_row& found) { raise(*overlay, event, cell.list, found.row.get().edit, Text(), now); }); },
             [&](const Part& part) {
                 const auto list = part_row_of(overlay, part);
-                const CRhinoDoc* const document = mouse->Document();
-                refused_ = false;
-                if (list && document != nullptr) {
+                const auto entered = [&](const CRhinoDoc& document) {
                     const auto rows = list->rows;
                     const std::uint32_t component = rows->parts[part.part].step.first;
-                    const auto parsed = scene::parse(*rows, rows->formats[rows->components[component].format], Text(), *document);
-                    if (!parsed) {
-                        refused_ = true;
-                        return;
-                    }
-                    commit(*overlay, *mouse, part.list, part.part, component, *parsed, now);
-                }
+                    const auto value = scene::parse(*rows, rows->formats[rows->components[component].format], Text(), document);
+                    return value && commit(*overlay, event, part.list, part.part, component, *value, now);
+                };
+                const auto outcome = list == nullptr ? std::nullopt : borrowed(event.Document()).transform(entered);
+                refused_ = !outcome.value_or(true);
                 if (!refused_) {
                     end(*overlay);
                 }
@@ -372,7 +365,9 @@ public:
             const bool changed = !syncing_ && found && mouse && selected >= 0;
             std::ranges::for_each(changed ? found : std::nullopt, [&](const Cell_row& picked) {
                 overlay->last_at = now;
-                commit(*overlay, *mouse, cell_.list, std::nullopt, picked.row.get().component, selected, now);
+                if (!commit(*overlay, *mouse, cell_.list, std::nullopt, picked.row.get().component, selected, now)) {
+                    scene::redraw(*picked.list);
+                }
             });
         });
     }

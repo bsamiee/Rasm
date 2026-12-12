@@ -7,6 +7,8 @@ internal import Desktop
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
+    // --- [CONSTANTS]
+
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Window Command")
     public static let defaultQuery = WindowCommandEntityQuery()
 
@@ -35,11 +37,17 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
             Self(id: "switcher-open", title: "Open Window Switcher", command: .switcherOpen(slot: 1))
         ]
 
+    // --- [PROPERTIES]
+
     public let id: String
     public let title: String
     public let command: WindowCommand
 
     public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
+
+    // --- [INITIALIZATION]
+
+    public init(id: String, title: String, command: WindowCommand) { (self.id, self.title, self.command) = (id, title, command) }
 }
 
 public struct WindowCommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {

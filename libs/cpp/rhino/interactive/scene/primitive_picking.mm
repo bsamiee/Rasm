@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -31,88 +32,128 @@ namespace {
 
 // --- [PICKING]
 
-auto nearer(std::optional<Pick_sample> left, std::optional<Pick_sample> right) noexcept -> std::optional<Pick_sample> { return right && (!left || right->precedes(*left)) ? right : left; }
-
-auto nearest_of(std::ranges::input_range auto&& elements, auto sample) -> std::optional<Pick_sample> {
-    return std::ranges::fold_left(elements, std::optional<Pick_sample>{}, [&](std::optional<Pick_sample> nearest, const auto& element) { return nearer(nearest, sample(element)); });
+auto pick_sequence(std::ranges::forward_range auto&& elements, const CRhinoPickContext& context, auto sample) -> std::optional<Pick_sample> {
+    const auto hit = [&](const auto& element) { return sample(element).has_value(); };
+    switch (context.m_pick_style) {
+    case CRhinoPickContext::no_pick:
+        return std::nullopt;
+    case CRhinoPickContext::point_pick:
+        return nearest_of(elements, sample);
+    case CRhinoPickContext::window_pick:
+        return !std::ranges::empty(elements) && std::ranges::all_of(elements, hit) ? std::optional{Pick_sample{}} : std::nullopt;
+    case CRhinoPickContext::crossing_pick:
+        return std::ranges::any_of(elements, hit) ? std::optional{Pick_sample{}} : std::nullopt;
+    }
+    unreachable_enumerator();
 }
 
 auto curve_hit(const CRhinoPickContext& context, const ON_NurbsCurve& curve) -> std::optional<Pick_sample> {
     Pick_sample hit;
-    double parameter = 0.0;
-    return context.PickNurbsCurve(curve, &parameter, &hit.depth, &hit.distance) ? std::optional{Pick_sample{.distance = hit.distance, .depth = hit.depth, .point = curve.PointAt(parameter)}}
-                                                                                : std::nullopt;
+    double parameter = ON_UNSET_VALUE;
+    const bool found = context.PickNurbsCurve(curve, &parameter, &hit.selection_depth, &hit.distance);
+    const bool located = found && context.m_pick_style == CRhinoPickContext::point_pick && ON_IsValid(parameter);
+    hit.point = located ? std::optional{curve.PointAt(parameter)} : std::nullopt;
+    return found ? std::optional{hit} : std::nullopt;
 }
 
 auto point_hit(const CRhinoPickContext& context, const ON_3dPoint& point) -> std::optional<Pick_sample> {
     Pick_sample hit{.point = point};
-    return context.PickPoint(point, &hit.depth, &hit.distance) ? std::optional{hit} : std::nullopt;
+    return context.PickPoint(point, &hit.selection_depth, &hit.distance) ? std::optional{hit} : std::nullopt;
 }
 
 auto fill_hit(const CRhinoPickContext& context, const Primitive_cache& built) -> std::optional<Pick_sample> {
-    double along = 0.0;
-    const auto inside_fill = [&] {
-        const ON_3dPoint point = context.m_pick_line.PointAt(along);
-        const auto inside = [&](const Stroke& stroke) { return RhinoPointInPlanarClosedCurve(point, *stroke.curve, built.fill->Plane(), ON_ZERO_TOLERANCE) == 1; };
-        return inside(built.strokes.front()) && std::ranges::none_of(built.strokes | std::views::drop(1), inside) ? point_hit(context, point) : std::nullopt;
+    const auto inside_fill = [&](const ON_Hatch& hatch) -> std::optional<Pick_sample> {
+        const ON_Plane& plane = hatch.Plane();
+        double along = 0.0;
+        const auto point = ON_Intersect(context.m_pick_line, plane, &along) && ON_Interval::ZeroToOne.Includes(along) ? std::optional{context.m_pick_line.PointAt(along)} : std::nullopt;
+        return point.and_then([&](const ON_3dPoint& plane_point) {
+            ON_3dPoint local{0.0, 0.0, 0.0};
+            const auto covers = [&](int winding, int index) {
+                const ON_HatchLoop* const loop = hatch.Loop(index);
+                const ON_Curve* const curve = loop == nullptr ? nullptr : loop->Curve();
+                const int contains = curve == nullptr ? 0 : RhinoPointInPlanarClosedCurve(local, *curve, ON_xy_plane, ON_ZERO_TOLERANCE);
+                return contains > 0 ? winding + (loop->Type() == ON_HatchLoop::ltOuter ? 1 : -1) : winding;
+            };
+            return plane.ClosestPointTo(plane_point, &local.x, &local.y) && std::ranges::fold_left(std::views::indices(hatch.LoopCount()), 0, covers) > 0 ? point_hit(context, plane_point)
+                                                                                                                                                          : std::nullopt;
+        });
     };
-    return built.fill && !built.strokes.empty() && context.m_pick_style != CRhinoPickContext::window_pick && ON_Intersect(context.m_pick_line, built.fill->Plane(), &along) ? inside_fill()
-                                                                                                                                                                            : std::nullopt;
+    return context.m_pick_style == CRhinoPickContext::window_pick ? std::nullopt : built.fill.and_then(inside_fill);
 }
 
 auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry, const Primitive_cache& built) -> std::optional<Pick_sample> {
     Pick_sample hit;
     const auto picked = [&hit](bool held) { return held ? std::optional{hit} : std::nullopt; };
-    return built.form ? nearest_of(built.edges, [&context](const ON_NurbsCurve& edge) { return curve_hit(context, edge); })
+    const bool window = context.m_pick_style == CRhinoPickContext::window_pick;
+    const auto edge_hit = [&context](const ON_NurbsCurve& edge) { return curve_hit(context, edge); };
+    return built.form ? pick_sequence(built.edges, context, edge_hit)
                       : geometry.visit(Overloaded{
                             [&](const std::shared_ptr<const ON_PointCloud>& cloud) -> std::optional<Pick_sample> {
                                 int index = -1;
-                                const bool found = context.PickPointCloud(cloud->m_P.Count(), cloud->m_P.Array(), &index, &hit.depth, &hit.distance);
+                                const bool found = context.PickPointCloud(cloud->m_P.Count(), cloud->m_P.Array(), &index, &hit.selection_depth, &hit.distance);
                                 hit.point = index >= 0 && index < cloud->m_P.Count() ? std::optional{cloud->m_P[index]} : std::nullopt;
                                 return picked(found);
                             },
                             [&](const std::shared_ptr<const ON_Mesh>& mesh) {
                                 ON_3dPoint point = ON_3dPoint::UnsetPoint;
-                                const bool found = context.PickMesh(mesh.get(), 1, &point, nullptr, nullptr, &hit.depth, &hit.distance, nullptr, nullptr);
+                                const bool found = context.PickMesh(mesh.get(), 1, &point, nullptr, nullptr, &hit.selection_depth, &hit.distance, nullptr, nullptr);
                                 hit.point = point.IsValid() ? std::optional{point} : std::nullopt;
                                 return picked(found);
                             },
                             [&](const std::shared_ptr<const ON_SubD>& subd) {
                                 ON_SimpleArray<ON_SubDComponentPoint> points;
-                                context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, CRhinoSubDPickSettings::Defaults, points);
-                                return nearest_of(points, [](const ON_SubDComponentPoint& point) {
+                                const auto settings = window ? CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(*subd, true, true, ON::subd_object, 0U) : CRhinoSubDPickSettings::Defaults;
+                                const bool found = context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, settings, points) > 0;
+                                return context.m_pick_style != CRhinoPickContext::point_pick ? picked(found) : nearest_of(points, [](const ON_SubDComponentPoint& point) {
                                     const ON_PickPoint& pick = point.m_pick_point;
-                                    return pick.IsSet() ? std::optional{Pick_sample{.distance = pick.m_distance, .depth = pick.m_depth, .point = pick.m_point}} : std::nullopt;
+                                    return pick.IsSet() ? std::optional{Pick_sample{.distance = pick.m_distance, .selection_depth = pick.m_depth, .point = pick.m_point}} : std::nullopt;
                                 });
                             },
-                            [&](const std::shared_ptr<const ON_Annotation>& annotation) { return picked(context.PickBox(annotation->BoundingBox())); },
+                            [&](const std::shared_ptr<const ON_Annotation>& annotation) -> std::optional<Pick_sample> {
+                                const ON_BoundingBox box = annotation->BoundingBox();
+                                const auto closest = [&] {
+                                    ON_3dPoint point;
+                                    double near = 0.0;
+                                    double far = 0.0;
+                                    return box.GetClosestPoint(context.m_pick_line, point, &near, &far) > 0 ? point_hit(context, point) : std::nullopt;
+                                };
+                                bool inside = false;
+                                const bool found = context.PickBox(box, &inside);
+                                return context.m_pick_style == CRhinoPickContext::point_pick ? (found ? closest() : std::nullopt) : picked(found && (!window || inside));
+                            },
                             [&](const std::shared_ptr<const ON_TextDot>& dot) { return point_hit(context, dot->CenterPoint()); },
                             [&](const std::shared_ptr<const ON_Light>& light) {
                                 ON_3dPoint point = ON_3dPoint::UnsetPoint;
-                                const bool found = context.PickLight(*light, point, &hit.depth, &hit.distance);
+                                const bool found = context.PickLight(*light, point, &hit.selection_depth, &hit.distance);
                                 hit.point = point.IsValid() ? std::optional{point} : std::nullopt;
                                 return picked(found);
                             },
                             [&](const std::shared_ptr<const ON_NurbsCage>& cage) {
                                 const std::array counts{cage->CVCount(0), cage->CVCount(1), cage->CVCount(2)};
-                                const auto vertex = [&cage](const std::array<int, 3>& index) {
+                                const auto vertex = [&cage](const std::array<int, 3>& index) -> std::optional<ON_3dPoint> {
                                     ON_3dPoint point;
-                                    return cage->GetCV(index[0], index[1], index[2], point) ? point : ON_3dPoint::UnsetPoint;
+                                    return cage->GetCV(index[0], index[1], index[2], point) && point.IsValid() ? std::optional{point} : std::nullopt;
                                 };
-                                return nearest_of(std::views::indices(cage->CVCount() * 3), [&](int edge) {
-                                    const int at = edge / 3;
-                                    const auto axis = static_cast<std::size_t>(edge % 3);
-                                    const std::array from{at / (counts[1] * counts[2]), (at / counts[2]) % counts[1], at % counts[2]};
-                                    std::array<int, 3> to = from;
-                                    to[axis] += 1;
-                                    const auto line_hit = [&] {
-                                        const ON_Line line{vertex(from), vertex(to)};
+                                const auto index_at = [&](int at) { return std::array{at / counts[2] / counts[1], (at / counts[2]) % counts[1], at % counts[2]}; };
+                                const auto count = std::ranges::min(counts) > 0 ? static_cast<std::size_t>(std::max(0, cage->CVCount())) : 0U;
+                                auto edges = std::views::indices(count * counts.size()) | std::views::filter([&](std::size_t edge) {
+                                    const std::size_t axis = edge % counts.size();
+                                    return index_at(static_cast<int>(edge / counts.size()))[axis] + 1 < counts[axis];
+                                });
+                                return pick_sequence(edges, context, [&](std::size_t edge) -> std::optional<Pick_sample> {
+                                    const auto from = index_at(static_cast<int>(edge / counts.size()));
+                                    auto to = from;
+                                    ++to[edge % counts.size()];
+                                    const auto start = vertex(from);
+                                    const auto end = vertex(to);
+                                    const auto line_hit = [&] -> std::optional<Pick_sample> {
+                                        const ON_Line line{*start, *end};
                                         double parameter = 0.0;
-                                        const bool found = context.PickLine(line, &parameter, &hit.depth, &hit.distance);
-                                        hit.point = line.PointAt(parameter);
-                                        return picked(found);
+                                        return context.PickLine(line, &parameter, &hit.selection_depth, &hit.distance)
+                                                   ? std::optional{Pick_sample{.distance = hit.distance, .selection_depth = hit.selection_depth, .point = line.PointAt(parameter)}}
+                                                   : std::nullopt;
                                     };
-                                    return to[axis] < counts[axis] ? line_hit() : std::nullopt;
+                                    return start && end ? line_hit() : std::nullopt;
                                 });
                             },
                             [](const auto&) { return std::optional<Pick_sample>{}; },
@@ -172,7 +213,11 @@ auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoO
                 return (local.m_snap_mode & CRhinoAppSettings::os_point) != 0U && local.SnapToPoint(at, local.m_bCheckVisibility)
                        && event.CompareAndUpdate(snap_event_at(object, local, at, CRhinoAppSettings::os_point));
             },
-            [&](const rasm_rhino_shape& shape) { return RhCheckObjectSnapPoints(snaps_of(shape), local, event, std::bit_cast<ON_Xform>(shape.unit)); },
+            [&](const rasm_rhino_shape& shape) {
+                CRhinoSnapEvent candidate;
+                candidate.m_objref = CRhinoObjRef{&object};
+                return RhCheckObjectSnapPoints(snaps_of(shape), local, candidate, std::bit_cast<ON_Xform>(shape.unit)) && event.CompareAndUpdate(candidate);
+            },
             [](const auto&) { return false; },
         });
     };
@@ -217,12 +262,12 @@ auto pick_sample(const Reader& reader,
     double pick_radius) -> std::optional<Pick_sample> {
     const Primitive_cache& built = reader.cache(primitive);
     const auto traced = [&] {
-        const auto strokes = nearest_of(built.strokes, [&](const Stroke& stroke) { return stroke.nurbs.and_then([&](const ON_NurbsCurve& curve) { return curve_hit(context, curve); }); });
-        return nearer(fill_hit(context, built), strokes);
+        const auto stroke_hit = [&](const Stroke& stroke) { return stroke.nurbs.and_then([&](const ON_NurbsCurve& curve) { return curve_hit(context, curve); }); };
+        return nearer(fill_hit(context, built), pick_sequence(built.strokes, context, stroke_hit));
     };
     const auto reached = [&](const ON_BoundingBox& box) -> std::optional<Pick_sample> {
-        const double distance = box.MinimumDistanceTo(ON_3dPoint{*pointer});
-        return box.IsValid() && distance <= pick_radius ? std::optional{Pick_sample{.distance = distance / pick_radius}} : std::nullopt;
+        const double distance = box.IsValid() ? box.MinimumDistanceTo(ON_3dPoint{*pointer}) : std::numeric_limits<double>::infinity();
+        return distance <= pick_radius ? std::optional{Pick_sample{.distance = distance / pick_radius}} : std::nullopt;
     };
     return reader.rows().primitives[primitive].shape.visit(Overloaded{
         [&](const rasm_rhino_geometry_primitive& geometry) { return nearer(traced(), pick_geometry(context, reader.rows().geometries[geometry.geometry], built)); },
@@ -232,15 +277,15 @@ auto pick_sample(const Reader& reader,
         [&](const rasm_rhino_uuid& item) {
             CRhinoObjRefArray hits;
             return object_of(document_of(reader.evaluation()), item).and_then([&](const CRhinoObject& object) {
-                const bool found = object.Pick(context, hits) > 0;
-                return found ? nearest_of(hits,
-                                   [](const CRhinoObjRef& reference) {
-                                       ON_3dPoint point;
-                                       const bool has_point = reference.SelectionPoint(point);
-                                       return std::optional{
-                                           Pick_sample{.distance = reference.SelectionDistance(), .depth = reference.SelectionDepth(), .point = has_point ? std::optional{point} : std::nullopt}};
-                                   })
-                             : std::nullopt;
+                const auto sample = [](const CRhinoObjRef& reference) -> std::optional<Pick_sample> {
+                    ON_3dPoint point;
+                    return Pick_sample{
+                        .distance = reference.SelectionDistance(),
+                        .selection_depth = reference.SelectionDepth(),
+                        .point = reference.SelectionPoint(point) ? std::optional{point} : std::nullopt,
+                    };
+                };
+                return object.Pick(context, hits) > 0 ? nearest_of(hits, sample) : std::nullopt;
             });
         },
         [&](const auto&) { return traced(); },

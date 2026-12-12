@@ -1,5 +1,6 @@
 public import Encoding
 public import ImagingLayout
+internal import ShadingLayout
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -65,7 +65,7 @@ public struct MarkdownView: View {
     public var body: some View {
         MarkdownNodesView(nodes: nodes, spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight).font(
             theme.typography.body
-        ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: source) {
+        ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
             let parsed = await MarkdownNode.parse(source)
             if !Task.isCancelled { nodes = parsed }
         }

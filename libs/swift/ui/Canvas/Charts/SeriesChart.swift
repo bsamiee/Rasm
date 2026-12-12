@@ -304,13 +304,11 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             let trailing = positions.last.flatMap { proxy.position(forX: $0) }
             switch (leading, trailing) {
             case let (leading?, trailing?) where leading.isFinite && trailing.isFinite:
-                let index = positions.partitioningIndex { position in
+                return model.nearest { position in
                     proxy.position(forX: position).map { candidate in leading <= trailing ? candidate >= coordinate : candidate <= coordinate } ?? false
+                } distance: { position in
+                    proxy.position(forX: position).flatMap { candidate in viewport.contains(candidate) ? abs(candidate - coordinate) : nil }
                 }
-                let choices = positions[max(positions.startIndex, index - 1)..<min(positions.endIndex, index + 1)]
-                return choices.lazy.compactMap { position -> (position: Position.PrimitivePlottable, distance: CGFloat)? in
-                    proxy.position(forX: position).flatMap { candidate in viewport.contains(candidate) ? (position, abs(candidate - coordinate)) : nil }
-                }.min { lhs, rhs in lhs.distance < rhs.distance }?.position
             default: return nil
             }
         }
@@ -324,15 +322,11 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     }
 
     private func nearestPosition(to raw: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
-        let keys = model.readings.keys
         switch model.readings[raw] {
-        case .some: return raw
+        case .some: raw
         case nil where model.categories.isEmpty:
-            let index = keys.partitioningIndex { $0 >= raw }
-            return keys[max(keys.startIndex, index - 1)..<min(keys.endIndex, index + 1)].compactMap { candidate in
-                SeriesChartModel<Position>.distance(from: raw, to: candidate).map { (position: candidate, distance: abs($0)) }
-            }.min { first, second in first.distance < second.distance }?.position
-        case nil: return nil
+            model.nearest(partitioningAt: { $0 >= raw }) { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) }
+        case nil: nil
         }
     }
 

@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Applications
 internal import CoreGraphics
+@unsafe @preconcurrency internal import CoreImage
 internal import Encoding
 internal import Foundation
 internal import Rendering
@@ -17,12 +18,13 @@ struct CapturePlan: Sendable {
 
     enum Content: Sendable {
         case backingStore(CGWindowID)
-        case regions([(filter: SCContentFilter, frame: CGRect)])
+        case regions([(filter: SCContentFilter, frame: CGRect)], fallbackDisplays: [SCDisplay] = [])
     }
 
     // --- [PROPERTIES]
 
     static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in try? ImagingQueue(device: device, pressurePolicy: .automatic) }
+    static let imageContext = imagingQueue?.ciContext ?? CIContext(options: [.cacheIntermediates: false])
 
     let content: Content
     let frame: CGRect
@@ -63,8 +65,8 @@ struct CapturePlan: Sendable {
                     }
                     return (captured.image, captured.bounds, false)
                 }
-            case .regions(let parts):
-                do throws(DomainError<WindowServerReason>) { return (try await native.capture(parts, in: frame, longestSide: side, subject: subject), frame, false) } catch
+            case .regions(let parts, let displays):
+                do throws(DomainError<WindowServerReason>) { return (try await native.capture(parts, in: frame, longestSide: side, fallbackDisplays: displays, subject: subject), frame, false) } catch
                     where error.reason.canRetryBackingStore && backingStoreWindow != nil && !Task.isCancelled
                 {
                     let captured = try await DomainError<WindowServerReason>.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) {
@@ -137,7 +139,7 @@ extension ApplicationSession {
                     let (chosen, frame, shown, retry): (CapturePlan.Content, CGRect, [CGWindowID], CGWindowID?) =
                         switch (bounds.isFiniteNonEmpty ? bounds : nil, target.row, named, joined.first, displays.first) {
                         case (nil, _, _, _, _), (.some, nil, _, _, nil): throw .init(subject: target.subject, reason: .absent)
-                        case (.some, .some, let window?, nil, .some): (.regions([(SCContentFilter(desktopIndependentWindow: window), area)]), area, [window.windowID], window.windowID)
+                        case (.some, .some, let window?, nil, .some): (.regions([(SCContentFilter(desktopIndependentWindow: window), area)], fallbackDisplays: displays), area, [window.windowID], window.windowID)
                         case (.some, nil, _, _, .some) where windows.isEmpty: throw .init(subject: target.subject, reason: .absent)
                         case (.some, nil, _, _, .some), (.some, .some, .some, .some, .some):
                             (

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
+#include "primitives.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,13 +13,13 @@ typedef struct rasm_metal_iris_parameters {
     float circumradius;
 } rasm_metal_iris_parameters;
 
-static_assert(sizeof(rasm_metal_iris_parameters) == 24U);
-static_assert(alignof(rasm_metal_iris_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, rotation) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, roundness) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, obstruction) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, squeeze) == 16U);
-static_assert(__builtin_offsetof(rasm_metal_iris_parameters, circumradius) == 20U);
+static_assert(sizeof(rasm_metal_iris_parameters) == 24U, "rasm_metal_iris_parameters size");
+static_assert(alignof(rasm_metal_iris_parameters) == 4U, "rasm_metal_iris_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, rotation) == 4U, "rasm_metal_iris_parameters.rotation offset");
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, roundness) == 8U, "rasm_metal_iris_parameters.roundness offset");
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, obstruction) == 12U, "rasm_metal_iris_parameters.obstruction offset");
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, squeeze) == 16U, "rasm_metal_iris_parameters.squeeze offset");
+static_assert(__builtin_offsetof(rasm_metal_iris_parameters, circumradius) == 20U, "rasm_metal_iris_parameters.circumradius offset");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

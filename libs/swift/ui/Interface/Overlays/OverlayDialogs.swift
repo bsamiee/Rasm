@@ -6,30 +6,28 @@ internal import SwiftUI
 struct OverlayEntryHostView: View {
     @Environment(\.windowState) private var windowState
     @Environment(\.renderActivity) private var renderActivity
+    @State private var isHovered = false
 
     let entry: OverlayEntry
     weak var controller: OverlayController?
     let generation: UUID
 
     var body: some View {
-        let interactive = entry.interaction.acceptsInput && entry.context.phase.isLive
+        let isVisible = windowState.isVisible && !windowState.isOccluded
+        let interactive = isVisible && entry.interaction.acceptsInput && entry.context.phase.isLive
         let canDismiss = interactive && entry.allowsInteractiveDismissal
-        let exposure: OverlayPanelExposure = windowState.isVisible && !windowState.isOccluded ? .visible(acceptsInput: entry.interaction.acceptsInput, activity: renderActivity) : .hidden
+        let exposure: OverlayPanelExposure = isVisible ? .visible(acceptsInput: entry.interaction.acceptsInput, activity: renderActivity) : .hidden
         entry.renderedContent.modifier(OverlayEscapeCue(context: entry.context)).environment(\.overlayContext, entry.context).modifier(
             OverlayGestureModifier(gesture: entry.gesture, isEnabled: canDismiss) { entry.context.dismiss(reason: .gesture) }
-        ).accessibilityAction(.escape) {
-            switch canDismiss {
-            case true: controller?.handlePanelEscape(id: entry.id)
-            case false: break
-            }
-        }.onChange(of: windowState.isKey) { _, isKey in
-            switch !isKey && entry.context.isEscapeArmed {
-            case true: entry.context.disarmEscape()
-            case false: break
-            }
-        }.onChange(of: exposure, initial: true) { _, next in controller?.panelExposure(next, for: entry.id, generation: generation) }.onHoverIntent { hovered in
-            controller.map { owner in owner.mountID.map { mount in owner.hover(interactive && hovered, over: entry, mountID: mount) } }
-        }
+        ).frame(maxWidth: entry.layout.maxWidth, maxHeight: entry.layout.maxHeight).disabled(entry.interaction.acceptsInput && !entry.context.phase.isLive).accessibilityHidden(!isVisible)
+            .accessibilityAction(.escape) { controller?.handlePanelEscape(id: entry.id) }.onWindowEvent { event, _ in
+                switch event {
+                case .resignedKey: entry.context.disarmEscape()
+                default: break
+                }
+            }.onChange(of: exposure, initial: true) { _, next in controller?.panelExposure(next, for: entry.id, generation: generation) }.onHoverIntent { isHovered = $0 }.suppressesPointerHover(
+                !interactive
+            ).onChange(of: interactive && isHovered) { _, hovering in controller?.panelHover(hovering, over: entry, generation: generation) }
     }
 }
 
@@ -51,22 +49,25 @@ struct OverlayGestureModifier: ViewModifier {
                 }
             }
         case .wheelDismiss(let dismiss):
-            content.onWheelScroll { event, _ in
-                let sample = isEnabled ? WheelSample(event, axis: dismiss.axis) : nil
-                return sample.flatMap { dismiss.evaluating(sample: $0, sequence: wheel, accumulated: wheel.pendingPosition ?? 0) }.map { result in
-                    wheel = result.sequence
-                    switch result.shouldDismiss {
-                    case true: onDismiss()
-                    case false: break
+            content.onRoutedWheel { delivery in
+                switch delivery {
+                case .packet(let packet, _, _, let onset) where isEnabled:
+                    let sample = WheelSample(packet, axis: dismiss.axis, startsSequence: onset != nil)
+                    switch dismiss.step(for: sample, sequence: wheel, accumulated: wheel.pendingPosition ?? 0) {
+                    case .tracking(let next, _, let consumed):
+                        wheel = next
+                        return consumed
+                    case .dismiss:
+                        wheel = .idle
+                        onDismiss()
+                        return true
+                    case nil: return false
                     }
-                    return result.consumed
-                } ?? false
-            }.onChange(of: isEnabled) { _, enabled in
-                switch enabled {
-                case false: wheel = .idle
-                case true: break
+                case .interrupted, .packet:
+                    wheel = .idle
+                    return false
                 }
-            }.onDisappear { wheel = .idle }
+            }.onChange(of: isEnabled) { wheel = .idle }.onDisappear { wheel = .idle }
         case nil: content
         }
     }
@@ -78,13 +79,9 @@ struct OverlayEscapeCue: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            switch context.isEscapeArmed {
-            case true:
-                Text("Press Escape again to dismiss", bundle: .module).font(theme.typography.caption).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
-                    .panel, in: Capsule()
-                ).padding(.bottom, theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.opacity)
-            case false: EmptyView()
-            }
+            Text("Press Escape again to dismiss", bundle: .module).font(theme.typography.caption).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
+                .panel, in: Capsule()
+            ).padding(.bottom, theme.spacing.sm).opacity(context.isEscapeArmed ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 }

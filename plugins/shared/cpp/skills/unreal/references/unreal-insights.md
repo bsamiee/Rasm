@@ -1,18 +1,16 @@
 # [UNREAL_INSIGHTS]
 
-Covers trace recording and reading with no window. Traces answer when and how long, and replace breakpoints where a stop changes timing.
-
 ## [01]-[RECORDING]
 
-Engines record from start through command-line flags, or from a console command in a running one:
+To capture startup or a timing-sensitive reproduction, launch with an explicit channel list and trace file:
 
 ```bash
-"<engine>/Binaries/Mac/UnrealEditor-Cmd" "<uproject>" <arguments> -trace=<channels> -tracefile=<file.utrace>
+"<engine>/Binaries/Mac/UnrealEditor-Cmd" "<uproject>" -trace=cpu,frame,bookmark -tracefile="<file.utrace>"
 ```
 
-- Running engines take console `Trace.File <file.utrace> <channels>`, then `Trace.Stop`, sent through Python remote execution of `SKILL.md`
-- `Trace.File` answers `Enabled channels: <list>`, which can hold more channels than asked, as some are on by default
-- Memory channels start at launch alone, as engines wrap their allocator only when the command line asks, so a memory trace takes `-trace=memory`
+In the editor console, start with `Trace.File <file.utrace> <channels>`, check active channels with `Trace.Status`, and finish with `Trace.Stop`.
+
+Start allocation tracing at launch so Unreal can instrument its allocator. Use `memory` when the analysis needs allocation call stacks.
 
 `-trace` takes channel names or these presets:
 
@@ -24,13 +22,16 @@ Engines record from start through command-line flags, or from a console command 
 
 ## [02]-[READING]
 
-Timing tables export as CSV with no window through the executable inside `UnrealInsights.app`, as the loose `UnrealInsights` binary ends at launch on a missing library:
+Use the executable inside `UnrealInsights.app` for a headless export:
 
 ```bash
-"<engine>/Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights" -OpenTraceFile=<file.utrace> -AutoQuit -NoUI -nullrhi -unattended -ABSLOG=<file.log> -ExecOnAnalysisCompleteCmd="TimingInsights.ExportTimerStatistics <file.csv>"
+"<engine>/Binaries/Mac/UnrealInsights.app/Contents/MacOS/UnrealInsights" \
+    -OpenTraceFile="<file.utrace>" -AutoQuit -NoUI -ABSLOG="<file.log>" \
+    -ExecOnAnalysisCompleteCmd="TimingInsights.ExportTimerStatistics \"<file.csv>\""
 ```
 
-- `TimingInsights.ExportTimerStatistics` writes one row per timer: `Name`, `Count`, and inclusive and exclusive time columns
-- `TimingInsights.ExportTimingEvents`, `ExportTimerCallees`, `ExportThreads`, `ExportCounters`, and `ExportCounterValues` export other tables
-- `<engine>/Binaries/Mac/zen trace inspect <file.utrace>` prints a recording's build, command line, and event, thread, and type counts
-- `zen trace analyze <file.utrace> --html-report <file.html>` reports live allocations and churn of a memory trace by call stack
+`TimingInsights.ExportTimerStatistics` reports count, inclusive time, and exclusive time per timer. Filter with `-threads=`, `-timers=`, or `-startTime=` and `-endTime=`.
+
+Prefix `ExportTimingEvents`, `ExportTimerCallees`, `ExportThreads`, `ExportCounters`, and `ExportCounterValues` with `TimingInsights.` to export other tables.
+
+Use `<engine>/Binaries/Mac/zen trace inspect <file.utrace>` for the recorded build, command line, and event, thread, and type counts. For a memory trace, `zen trace analyze <file.utrace> --html-report <file.html>` reports live allocations and allocation churn by call stack.

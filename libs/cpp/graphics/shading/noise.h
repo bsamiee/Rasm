@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
+#include "hash.h"
+#include "primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/gradient_noise.h"
+#include "gradient_noise.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -88,38 +88,38 @@ typedef struct rasm_metal_tiled_parameters {
     rasm_metal_seed_parameters seed;
 } rasm_metal_tiled_parameters;
 
-static_assert(sizeof(rasm_metal_octaves_parameters) == 12U);
-static_assert(alignof(rasm_metal_octaves_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, roughness) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, lacunarity) == 8U);
-static_assert(sizeof(rasm_metal_noise_source_parameters) == 64U);
-static_assert(alignof(rasm_metal_noise_source_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, scale_y) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_x) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_y) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, evolution) == 16U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, octaves) == 20U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, distortion) == 32U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, first) == 36U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, second) == 40U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, third) == 44U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, basis) == 48U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, dimensions) == 52U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, variant) == 56U);
-static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, profile) == 60U);
-static_assert(sizeof(rasm_metal_noise_parameters) == 100U);
-static_assert(alignof(rasm_metal_noise_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_noise_parameters, frame) == 64U);
-static_assert(__builtin_offsetof(rasm_metal_noise_parameters, seed) == 88U);
-static_assert(sizeof(rasm_metal_normals_parameters) == 20U);
-static_assert(alignof(rasm_metal_normals_parameters) == 4U);
-static_assert(__builtin_offsetof(rasm_metal_normals_parameters, has_lines) == 12U);
-static_assert(__builtin_offsetof(rasm_metal_normals_parameters, lines) == 16U);
-static_assert(sizeof(rasm_metal_tiled_parameters) == 48U);
-static_assert(alignof(rasm_metal_tiled_parameters) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, frame) == 8U);
-static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, has_seed) == 32U);
-static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, seed) == 36U);
+static_assert(sizeof(rasm_metal_octaves_parameters) == 12U, "rasm_metal_octaves_parameters size");
+static_assert(alignof(rasm_metal_octaves_parameters) == 4U, "rasm_metal_octaves_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, roughness) == 4U, "rasm_metal_octaves_parameters.roughness offset");
+static_assert(__builtin_offsetof(rasm_metal_octaves_parameters, lacunarity) == 8U, "rasm_metal_octaves_parameters.lacunarity offset");
+static_assert(sizeof(rasm_metal_noise_source_parameters) == 64U, "rasm_metal_noise_source_parameters size");
+static_assert(alignof(rasm_metal_noise_source_parameters) == 4U, "rasm_metal_noise_source_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, scale_y) == 4U, "rasm_metal_noise_source_parameters.scale_y offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_x) == 8U, "rasm_metal_noise_source_parameters.drift_x offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, drift_y) == 12U, "rasm_metal_noise_source_parameters.drift_y offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, evolution) == 16U, "rasm_metal_noise_source_parameters.evolution offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, octaves) == 20U, "rasm_metal_noise_source_parameters.octaves offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, distortion) == 32U, "rasm_metal_noise_source_parameters.distortion offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, first) == 36U, "rasm_metal_noise_source_parameters.first offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, second) == 40U, "rasm_metal_noise_source_parameters.second offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, third) == 44U, "rasm_metal_noise_source_parameters.third offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, basis) == 48U, "rasm_metal_noise_source_parameters.basis offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, dimensions) == 52U, "rasm_metal_noise_source_parameters.dimensions offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, variant) == 56U, "rasm_metal_noise_source_parameters.variant offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_source_parameters, profile) == 60U, "rasm_metal_noise_source_parameters.profile offset");
+static_assert(sizeof(rasm_metal_noise_parameters) == 100U, "rasm_metal_noise_parameters size");
+static_assert(alignof(rasm_metal_noise_parameters) == 4U, "rasm_metal_noise_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_noise_parameters, frame) == 64U, "rasm_metal_noise_parameters.frame offset");
+static_assert(__builtin_offsetof(rasm_metal_noise_parameters, seed) == 88U, "rasm_metal_noise_parameters.seed offset");
+static_assert(sizeof(rasm_metal_normals_parameters) == 20U, "rasm_metal_normals_parameters size");
+static_assert(alignof(rasm_metal_normals_parameters) == 4U, "rasm_metal_normals_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_normals_parameters, has_lines) == 12U, "rasm_metal_normals_parameters.has_lines offset");
+static_assert(__builtin_offsetof(rasm_metal_normals_parameters, lines) == 16U, "rasm_metal_normals_parameters.lines offset");
+static_assert(sizeof(rasm_metal_tiled_parameters) == 48U, "rasm_metal_tiled_parameters size");
+static_assert(alignof(rasm_metal_tiled_parameters) == 8U, "rasm_metal_tiled_parameters alignment");
+static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, frame) == 8U, "rasm_metal_tiled_parameters.frame offset");
+static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, has_seed) == 32U, "rasm_metal_tiled_parameters.has_seed offset");
+static_assert(__builtin_offsetof(rasm_metal_tiled_parameters, seed) == 36U, "rasm_metal_tiled_parameters.seed offset");
 
 #ifdef __METAL_VERSION__
 struct Noise_sample {
@@ -446,8 +446,8 @@ static inline auto edge_folded(const int rank, const float4 point, const rasm_me
     return octave_fold(metal::float2x4(float4(8.0F, float3(limit)), float4(0.0F)), 1.0F, octaves, nearer, bounded);
 }
 
-static inline auto
-cell_averaged(const int rank, const float4 point, const rasm_metal_octaves_parameters octaves, const float exponent, const float randomness, const float smoothness, const int span, const uint field)
+static inline auto cell_averaged(
+    const int rank, const float4 point, const rasm_metal_octaves_parameters octaves, const float exponent, const float randomness, const float smoothness, const int span, const uint field)
     -> Noise_sample {
     const float limit = float(span) * (0.5F + 0.5F * randomness);
     const bool logarithmic = rank > 1 && exponent != 1.0F && exponent != 2.0F && exponent != INFINITY;
@@ -475,13 +475,13 @@ cell_averaged(const int rank, const float4 point, const rasm_metal_octaves_param
 }
 
 static inline auto voronoi_sample(const rasm_metal_voronoi_feature_code feature,
-                                  const int rank,
-                                  const float4 point,
-                                  const rasm_metal_octaves_parameters octaves,
-                                  const float exponent,
-                                  const float randomness,
-                                  const float smoothness,
-                                  const uint field) -> Noise_sample {
+    const int rank,
+    const float4 point,
+    const rasm_metal_octaves_parameters octaves,
+    const float exponent,
+    const float randomness,
+    const float smoothness,
+    const uint field) -> Noise_sample {
     const bool second = feature == rasm_metal_voronoi_feature_code_f2;
     return feature == rasm_metal_voronoi_feature_code_distance_to_edge  ? edge_folded(rank, point, octaves, randomness, field)
            : feature == rasm_metal_voronoi_feature_code_n_sphere_radius ? sphere_radius(rank, point, randomness, field)

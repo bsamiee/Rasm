@@ -16,19 +16,13 @@ private struct WorkError: Error, Equatable {}
 @Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct LockfileTests {
     @Test func heartbeatFailureStillReleasesTheLocksItUpdated() async throws {
         let folder = try #require(TemporaryDirectory.current)
-        let clock = TestClock()
         let (kept, lost) = (folder.appending(component: "kept.lock"), folder.appending(component: "lost.lock"))
-        let task = Task { () async -> Result<(outcome: Result<Void, WorkError>, released: AggregateError<DomainError<FileReason>>?), AggregateError<DomainError<FileReason>>> in
-            await Result { () async throws(AggregateError<DomainError<FileReason>>) in
-                try await Lockfile.withLocks([Lockfile(kept, stale: .seconds(2)), Lockfile(lost, stale: .seconds(2))], clock: clock, wallClock: { .testEpoch }) { () async throws(WorkError) in
-                    do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
-                    _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
-                }
+        let outcome = await Result { () async throws(AggregateError<DomainError<FileReason>>) in
+            try await Lockfile.withLocks([Lockfile(kept, stale: .seconds(2)), Lockfile(lost, stale: .seconds(2))]) { () async throws(WorkError) in
+                do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
+                _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
             }
         }
-        await Task.yield()
-        await clock.advance(by: .seconds(1))
-        let outcome = await task.value
         guard case .failure(let aggregate) = outcome, case .lockLost = aggregate.first.reason else {
             Issue.record("withLocks ended with \(outcome)")
             return

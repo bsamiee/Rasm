@@ -1,25 +1,23 @@
 ---
 name: build
-description: "Use when configuring, building, packaging, or checking C, C++, or Objective-C++ under CMake, covering workspace layout, presets, toolchain files, vcpkg manifests and triplets, package export, clang-tidy, clang-format, clangd, sanitizer builds, and diagnosis of configure, link, and stale-tree failures"
+description: "Use when configuring, building, packaging, or checking C, C++, Objective-C++, or mixed Swift targets with CMake, vcpkg, and SwiftPM, covering presets, toolchains, package export, compiler diagnostics, and clang tooling"
 ---
 
 # [BUILD]
-
-Covers CMake workspaces of C23, C++26, Objective-C++26, mixed Swift-C++ targets, SwiftPM C/C++/Metal targets, and the vcpkg packages they build.
 
 [REFERENCES]:
 - [01]-[PACKAGES](references/packages.md): Manifests, triplets, and caches of vcpkg, Common Package Specification, and SBOM export
 - [02]-[CHECKS](references/checks.md): Warnings, custom `clang-tidy` checks, `clang-format`, `clangd`, and bounds-safety checks
 
-Use `cpp:testing` for test registration and runners, `cpp:debugging` for runtime defects, `cpp:interoperability` for C23 interfaces and language bindings, and `cpp:metal` for MSL compiler flags and validation layers.
+Use `cpp:testing` for test registration and runners, `cpp:debugging` for runtime defects, `cpp:interoperability` for language boundaries, and `cpp:metal` for shader builds.
 
 ## [01]-[WORKSPACE]
 
-One root configures flat category packages in one tree, and each member declares its own `project()`:
+Use a root project to set shared defaults and add members in dependency order. Give independently configurable members their own `project()`.
 
 ```cmake
-cmake_minimum_required(VERSION 4.5)
-project(<workspace> LANGUAGES C CXX SPDX_LICENSE <license> HOMEPAGE_URL <url>)
+cmake_minimum_required(VERSION <minimum>)
+project(<workspace> LANGUAGES C CXX)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 set(CMAKE_LINK_WARNING_AS_ERROR ON)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -27,173 +25,161 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
-set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/member.cmake")
-enable_testing()
-file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "packages/*/*/CMakeLists.txt" "tests/*/*/CMakeLists.txt")
-foreach(member IN LISTS members)
-    cmake_path(GET member PARENT_PATH folder)
-    add_subdirectory("${folder}")
-endforeach()
+add_subdirectory(core)
+add_subdirectory(app)
 ```
 
-Each setting has one owning layer:
+Keep each setting in the layer that controls it.
 
-| [INDEX] | [LAYER]                 | [OWNS]                                                                      |
-| :-----: | :---------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | Preset                  | Generator, tree folder, build type, language standard, toolchain, features  |
-|  [02]   | Toolchain file          | Compilers, standard library, and flags every target and every package takes |
-|  [03]   | Triplet                 | Architecture, linkage, and toolchain of packages vcpkg builds               |
-|  [04]   | Root `CMakeLists.txt`   | Defaults every member reads, member discovery list                          |
-|  [05]   | `CMAKE_PROJECT_INCLUDE` | Warnings, export, and metadata every member's `project()` would repeat      |
-|  [06]   | Member `CMakeLists.txt` | Targets, sources, file sets, and links                                      |
+| [INDEX] | [LAYER]                 | [OWNS]                                                           |
+| :-----: | :---------------------- | :--------------------------------------------------------------- |
+|  [01]   | Preset                  | Generator, binary directory, configuration, toolchain, features  |
+|  [02]   | Toolchain file          | Compilers, sysroot, standard library, flags shared across builds |
+|  [03]   | Triplet                 | Architecture, linkage, and toolchain of packages vcpkg builds    |
+|  [04]   | Root `CMakeLists.txt`   | Target defaults and member order                                 |
+|  [05]   | `CMAKE_PROJECT_INCLUDE` | Shared project configuration and deferred target processing      |
+|  [06]   | Member `CMakeLists.txt` | Targets, sources, file sets, usage requirements                  |
 
-- `CMAKE_PROJECT_INCLUDE` runs after each `project()`, and `cmake_language(DEFER CALL <fn>)` runs after the member declares its targets
-- Members gate on a vcpkg feature before `project()`, as `CMAKE_DISABLE_FIND_PACKAGE_<Package>` skips non-`REQUIRED` packages alone
-- Members holding a header-only target every tree reads declare it after `project()`, then gate remaining targets and languages
-- `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` accepts Apple framework paths from `find_library` or imported framework targets
-- CMake drops repeated options, so `-Xclang <a> -Xclang <b>` becomes `-Xclang <a> <b>`; wrap pairs with `"SHELL:-Xclang <a>"`
-- C++20 and later targets scan sources per flag set, which `CMAKE_CXX_SCAN_FOR_MODULES` set to `OFF` ends in workspaces without modules
+- `CMAKE_PROJECT_INCLUDE` runs as the last step of each `project()` call. Use `cmake_language(DEFER CALL <fn>)` to inspect targets at directory end
+- Gate optional members before enabling languages or finding dependencies. Declare targets needed by every configuration before the gate
+- With `CMAKE_LINK_LIBRARIES_ONLY_TARGETS`, link frameworks through an imported target or the absolute path returned by `find_library`
+- Group repeated driver options as `"SHELL:-Xclang <a>" "SHELL:-Xclang <b>"` to preserve the argument pairs through option deduplication
+- Disable automatic module scanning with `CMAKE_CXX_SCAN_FOR_MODULES=OFF` for trees without named modules
 
 ### [01.1]-[FILE_SETS]
 
-Members export headers as `FILE_SET HEADERS`, which installs them and gives each consumer the base directory as an include root:
+Declare public include roots with a `HEADERS` file set. Declare required language features on the target so consumers inherit them.
 
 ```cmake
-if(NOT <feature> IN_LIST VCPKG_MANIFEST_FEATURES)
-    return()
-endif()
-project(<member> VERSION <version> LANGUAGES C CXX)
-add_library(<member> SHARED <member>.cpp)
+add_library(core SHARED core.cpp)
+target_compile_features(core PUBLIC cxx_std_26)
 target_sources(
-    <member>
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES <member>.h
-    PRIVATE FILE_SET private_headers TYPE HEADERS FILES <member>.hpp
+    core
+    PUBLIC FILE_SET HEADERS BASE_DIRS include FILES include/core/engine.hpp
+    PRIVATE FILE_SET private_headers TYPE HEADERS FILES detail.hpp
 )
-install(TARGETS <member> EXPORT <member> FILE_SET HEADERS)
+install(TARGETS core EXPORT core FILE_SET HEADERS)
 ```
 
-- `$<TARGET_PROPERTY:<member>,HEADER_SET>` lists headers for extract-API or generator commands with `COMMAND_EXPAND_LISTS`
-- `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS` enable include checks via target `all_verify_header_sets`
-- For main-file diagnostics, add headers to `FILE_SET <set> TYPE SOURCES` and set its `LANGUAGE` and `COMPILE_OPTIONS`
-- C header sets take `-xc-header`, C++ takes `-xc++-header`, Objective-C++ takes `-xobjective-c++-header`, and each takes `SHELL:-Xclang -emit-obj`
-- Interface libraries compile no source, so main-file checks use an object library linking each interface and compiling its headers as `SOURCES`
-- Pure-MSL headers stay in `FILE_SET msl_headers TYPE HEADERS` and take Metal compiler checks, outside C and C++ lint sets
+- List headers in generator commands with `$<TARGET_PROPERTY:<target>,HEADER_SET_<set>>` and `COMMAND_EXPAND_LISTS`. Use `HEADER_SET` for `HEADERS`
+- For self-contained include checks, enable `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS` in a development preset
+- Build `all_verify_header_sets` to check each header by itself in its usage contexts. Set a header's `LANGUAGE` when inference picks the wrong one
 
 ### [01.2]-[SWIFT_AND_MIXED_TARGETS]
 
-Swift imports C++ through Clang modules. Link targets, make their module maps discoverable, and enable C++ interoperability:
+Swift imports C++ through Clang modules. Link the native target and match its language mode in Swift's Clang importer:
 
 ```cmake
 project(<mixed_pkg> LANGUAGES CXX Swift)
 add_library(core_cxx STATIC core.cpp)
-target_sources(core_cxx PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES engine.hpp)
+target_sources(core_cxx PUBLIC FILE_SET HEADERS FILES engine.hpp)
 target_compile_features(core_cxx PUBLIC cxx_std_26)
+set_target_properties(core_cxx PROPERTIES CXX_EXTENSIONS OFF)
 
 add_library(swift_bridge STATIC bridge.swift)
-target_include_directories(swift_bridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-cxx-interoperability-mode=default>")
 target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c++26>")
 target_link_libraries(swift_bridge PRIVATE core_cxx)
 ```
 
-Place `module.modulemap` beside `engine.hpp` with module `core_cxx` exporting the header. Use Apple's toolchain for mixed-language targets, as `swiftc` refuses Clang's `--ld-path` option.
+Place `module.modulemap` beside `engine.hpp` with module `core_cxx` exporting the header. Scope CMake link options to the driver with `LINK_LANGUAGE` when drivers take different flags.
 
-SwiftPM packages take C23 from the manifest and C++26 from compiler flags where the manifest lacks a corresponding standard:
+In SwiftPM, use the manifest's language standard settings where available. Otherwise, set the Clang and Swift importer flags together.
 
 ```swift
-let package = Package(
-    name: "Platform",
-    targets: [
-        .target(name: "PlatformBridge", cxxSettings: [.unsafeFlags(["-std=c++26"])], linkerSettings: [.linkedFramework("AppKit")]),
-        .target(name: "Platform", dependencies: ["PlatformBridge"], swiftSettings: [.unsafeFlags(["-Xcc", "-std=c23"])]),
-    ],
-    cLanguageStandard: .c2x
-)
+.target(name: "Core", cxxSettings: [.unsafeFlags(["-std=c++26"])]),
+.target(
+    name: "Bridge",
+    dependencies: ["Core"],
+    swiftSettings: [.interoperabilityMode(.Cxx), .unsafeFlags(["-Xcc", "-std=c++26"])]
+),
 ```
 
-- `cLanguageStandard: .c2x` compiles C targets as C23, and Swift targets take `-Xcc -std=c23` to import headers holding C23 keywords
-- Use `.interoperabilityMode(.Cxx)` for SwiftPM targets importing C++, with importer flags matching the C++ target
-- SwiftPM compiles Objective-C++ under ARC, and CMake targets take `"$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"`
-- `internal import` prevents public signatures and inlinable code from referring to implementation-only imports
-- `-warn-soft-deprecated` goes on targets without resources or plugins, as generated accessors call `URL(fileURLWithPath:)`
-- Swift Build and Xcode process Metal resources into `default.metallib`; a `BuildToolPlugin` compiles shaders needing their own flags
-- Plugins list each `.metal` file and each header under its `-I` roots in `inputFiles`
+- When C headers require `cLanguageStandard: .c2x`, pass `-Xcc -std=c23` to their Swift importer
+- Build a separate consumer. Importer flags can stay local to the target, while unsafe linker flags can affect the client’s final link
+- For CMake targets requiring ARC, set `"$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"`
+- Declare frameworks through `.linkedFramework` in the package manifest
+- Use a SwiftPM `BuildToolPlugin` to compile Metal with custom flags. Declare transitive shader headers as command inputs
 
 ### [01.3]-[FILE_API]
 
-External tools read configured trees through File API replies:
-- Empty files `codemodel-v2`, `cache-v2`, `toolchains-v1`, or `cmakeFiles-v1` in `<tree>/.cmake/api/v1/query/client-<id>/` request replies
-- User-wide queries go in `api/v1/query` under `CMAKE_CONFIG_DIR`, and replies appear in `<tree>/.cmake/api/v1/reply/`
+- Create empty query files under `<tree>/.cmake/api/v1/query/client-<id>/` before configure
+- Name stateless queries `<kind>-v<major>` (`codemodel-v2`, `cache-v2`, `toolchains-v1`, or `cmakeFiles-v1`)
+- Store user-wide queries in `api/v1/query` under `CMAKE_CONFIG_DIR`
+- Follow references in `index-*.json` under `<tree>/.cmake/api/v1/reply/` to read the current reply objects
 
 ## [02]-[PRESETS]
 
-Hidden bases hold what presets share, and visible presets select build type, manifest features, and sanitizers:
+Put shared inputs in hidden presets. Use visible presets to select configurations and their task entry points.
 
 ```json
 {
     "version": 13,
     "configurePresets": [
-        { "name": "tree", "hidden": true, "generator": "Ninja", "binaryDir": "${sourceDir}/build/${presetName}",
+        { "name": "native", "hidden": true, "generator": "Ninja", "binaryDir": "${sourceDir}/build/${presetName}",
           "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-          "errors": { "author": true, "unusedCli": true, "nonTargetDirective": true },
-          "cacheVariables": { "CMAKE_C_STANDARD": "23", "CMAKE_CXX_STANDARD": "26", "CMAKE_CXX_SCAN_FOR_MODULES": false, "CMAKE_EXPORT_COMPILE_COMMANDS": true } },
-        { "name": "llvm", "hidden": true, "inherits": "tree",
-          "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_INSTALLED_DIR": "${sourceDir}/build/llvm/vcpkg_installed", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/llvm.cmake" } },
-        { "name": "tidy", "hidden": true,
-          "environment": { "CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*" },
-          "cacheVariables": { "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_OBJCXX_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_DISABLE_PRECOMPILE_HEADERS": true } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "VCPKG_TARGET_TRIPLET": "llvm-asan", "VCPKG_INSTALLED_DIR": "${sourceDir}/build/llvm-asan/vcpkg_installed", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/asan.cmake" } },
-        { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
+          "errors": { "nonTargetDirective": true },
+          "cacheVariables": { "CMAKE_C_STANDARD": "23", "CMAKE_CXX_STANDARD": "26", "CMAKE_EXPORT_COMPILE_COMMANDS": true } },
+        { "name": "debug", "inherits": "native",
+          "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VCPKG_TARGET_TRIPLET": "llvm",
+                              "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/llvm.cmake" } },
+        { "name": "asan", "inherits": "native",
+          "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "VCPKG_TARGET_TRIPLET": "llvm-asan",
+                              "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/asan.cmake" } }
+    ],
+    "buildPresets": [
+        { "name": "asan", "configurePreset": "asan" }
+    ],
+    "testPresets": [
+        { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true },
+          "execution": { "noTestsAction": "error" } }
     ]
 }
 ```
 
-```json
-"testPresets": [
-    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } }
-]
-```
-
-- `inherits` resolves left-to-right; first base defining a field wins
-- `cmake --build` reconfigures after `CMakeLists.txt` edits, `CMakePresets.json` edits take `cmake --preset <name>`
-- `$env{VAR}` reads preset environment variables before configure, while `$penv{VAR}` reads caller environment variables (`$penv{ASAN_OPTIONS}`)
-- `errors.nonTargetDirective` refuses folder-wide commands (`add_compile_options`), which keeps each option on a target
-- Presets of one triplet share one feature set, benchmark packages included, so each triplet builds one package tree
+- Explicit fields override inherited fields. When parents define the same field, the first parent in `inherits` takes precedence
+- Set an inherited cache variable to `null` to omit it from a configure preset
+- Rerun `cmake --preset <name>` after editing configure presets. Build regeneration reads CMake inputs with the existing configure cache
+- `$env{VAR}` reads the preset environment with fallback to the process. `$penv{VAR}` reads the process value even when the preset sets it
+- `errors.nonTargetDirective` catches directory-wide build directives such as `add_compile_options`
 
 ## [03]-[TOOLCHAINS]
 
-CMake reads toolchain files during compiler detection and can reread them when enabling languages or running `try_compile()`:
+CMake loads a toolchain before enabling languages and again for compiler probes. In a native Clang toolchain, resolve the C compiler through the selected C++ driver.
 
 ```cmake
 include_guard(GLOBAL)
-cmake_policy(VERSION 4.5)
 find_program(CMAKE_CXX_COMPILER clang++ REQUIRED)
-execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang OUTPUT_VARIABLE clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-find_program(CMAKE_C_COMPILER "${clang}" REQUIRED)
+if(NOT CMAKE_C_COMPILER)
+    execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-prog-name=clang
+        OUTPUT_VARIABLE clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    find_program(CMAKE_C_COMPILER NAMES "${clang}" REQUIRED)
+endif()
 set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
 foreach(language IN ITEMS C CXX OBJCXX)
-    string(APPEND CMAKE_${language}_FLAGS_INIT " -fstack-protector-strong -fstrict-flex-arrays=3 -ffp-contract=off -ftrap-function=abort -ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
+    string(APPEND CMAKE_${language}_FLAGS_INIT " -fstack-protector-strong -fstrict-flex-arrays=3")
     string(APPEND CMAKE_${language}_FLAGS_DEBUG_INIT " -ftrivial-auto-var-init=pattern")
-    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO)
+    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO MINSIZEREL)
         string(APPEND CMAKE_${language}_FLAGS_${configuration}_INIT " -ftrivial-auto-var-init=zero")
     endforeach()
 endforeach()
 foreach(language IN ITEMS CXX OBJCXX)
+    string(APPEND CMAKE_${language}_FLAGS_INIT " -stdlib=libc++")
     string(APPEND CMAKE_${language}_FLAGS_DEBUG_INIT " -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG")
-    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO)
+    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO MINSIZEREL)
         string(APPEND CMAKE_${language}_FLAGS_${configuration}_INIT " -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE")
     endforeach()
 endforeach()
 ```
 
-- `_INIT` variables seed first configure alone; toolchain changes reach an existing tree through `cmake --fresh --preset <name>`
-- `vcpkg.cmake` runs chained toolchains under older policies unless the file opens with `cmake_policy(VERSION 4.5)`
-- `-ftrap-function=abort` lowers compiler traps to calls to `abort`, giving `SIGABRT`
-- Objective-C++ reads `CMAKE_OBJCXX_*_INIT` alone, so loops name `OBJCXX` beside `CXX`
-- `SDKROOT` seeds `CMAKE_OSX_SYSROOT` and `MACOSX_DEPLOYMENT_TARGET` seeds `CMAKE_OSX_DEPLOYMENT_TARGET` at a tree's first configure alone
-- Set environment variable `CMAKE_SYSTEM_ENVIRONMENT_ID` from SDK and deployment target, and `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH`
-- `-ffile-prefix-map=<source>=.` strips absolute workspace paths from `__FILE__` and debug info for reproducible build outputs
+- Use `CMAKE_CURRENT_LIST_DIR` for paths to toolchain inputs. `try_compile()` uses its own source and binary directories
+- List custom toolchain inputs in `CMAKE_TRY_COMPILE_PLATFORM_VARIABLES` so probe projects use the selected settings
+- `_INIT` variables seed cache entries. Use `cmake --fresh --preset <name>` to reseed them after a toolchain change
+- Set required CMake policies in a chainloaded toolchain. vcpkg sets its own policy scope before including it
+- `SDKROOT` and `MACOSX_DEPLOYMENT_TARGET` seed `CMAKE_OSX_SYSROOT` and `CMAKE_OSX_DEPLOYMENT_TARGET` respectively
+- Set environment variable `CMAKE_SYSTEM_ENVIRONMENT_ID` from toolchain and SDK inputs. `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` resets a stale cache
+- Pair `-ffile-prefix-map=<source>=.` with `-ffile-compilation-dir=.` to normalize source paths and compilation directories in debug records
 
 ### [03.1]-[STANDARD_LIBRARY]
 
@@ -202,6 +188,9 @@ LLVM toolchains on macOS can use Apple's `ld` and a static `libc++.a` to avoid d
 ```cmake
 execute_process(COMMAND xcrun --find ld OUTPUT_VARIABLE linker OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libc++.a OUTPUT_VARIABLE libcxx OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+if(NOT IS_ABSOLUTE "${libcxx}" OR NOT EXISTS "${libcxx}")
+    message(FATAL_ERROR "Clang did not locate a libc++ archive")
+endif()
 foreach(kind IN ITEMS EXE SHARED MODULE)
     string(APPEND CMAKE_${kind}_LINKER_FLAGS_INIT " \"--ld-path=${linker}\"")
 endforeach()
@@ -210,43 +199,30 @@ foreach(language IN ITEMS CXX OBJCXX)
 endforeach()
 ```
 
-- `-load_hidden` hides loaded archive definitions, and C++ objects and exceptions must stay within one compatible C++ ABI
+- Apply `--ld-path` to Clang link drivers
+- `-load_hidden` hides archive symbols. Use a shared, compatible C++ runtime when C++ library objects or exceptions cross library boundaries
+- For features selected by `-fexperimental-library`, include `libc++experimental` when explicit runtime selection disables automatic linkage
 
 ### [03.2]-[HARDENING_AND_SANITIZERS]
 
-One toolchain file per sanitizer set extends the base, and preset and triplet both chain it, so members and packages compile under the same instrumentation:
+Give each sanitizer configuration a toolchain that extends its base. Select it for both the application and its vcpkg ports.
 
 ```cmake
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/llvm.cmake")
 foreach(language IN ITEMS C CXX OBJCXX)
-    string(APPEND CMAKE_${language}_FLAGS_INIT " -fsanitize=address,undefined,integer -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-optimize-sibling-calls")
-    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO)
-        set(CMAKE_${language}_FLAGS_${configuration}_INIT "${CMAKE_${language}_FLAGS_DEBUG_INIT}")
-    endforeach()
+    string(APPEND CMAKE_${language}_FLAGS_INIT " -fsanitize=address,undefined -fno-omit-frame-pointer -fno-optimize-sibling-calls")
 endforeach()
 ```
 
-- `_LIBCPP_HARDENING_MODE` checks the units it compiles, so ports take it from the chained toolchain
-- Optimized sanitizer builds take `_DEBUG_INIT`, which gives release-only packages debug hardening
-- Compile fuzzing targets with `-fsanitize=fuzzer-no-link` and link `-fsanitize=fuzzer` on harnesses; compile harnesses as object libraries for lint
+- Pass sanitizer selection through the final executable's compiler driver so it links the runtime, including when dependencies are static archives
+- Select libc++ hardening on the translation units to check, including release-only ports. Hardening and sanitizer instrumentation are independent
+- Compile fuzzing targets with `-fsanitize=fuzzer-no-link` and link `-fsanitize=fuzzer` on harnesses
 
-## [04]-[STEPS]
+## [04]-[DIAGNOSIS]
 
-Build artifacts state what a tree does:
-1. Inspect actual flags applied to a file: `jq -r '.[] | select(.file | endswith("<source>")).command' <tree>/compile_commands.json`
-2. Add a vcpkg port to `"features"` in `vcpkg.json`, enable it in `VCPKG_MANIFEST_FEATURES`, and read `<port>/usage` for `find_package` targets
-3. Run custom `.clang-tidy` rules by building the lint preset of each toolchain
-4. Diagnose configure failures in `<tree>/CMakeFiles/CMakeConfigureLog.yaml`, or trace with `--trace-expand --trace-source=<file>`
-5. Inspect link failures via `cmake --build --preset <name> --verbose`, `dyld_info -imports`, `nm -gjU`, `vtool -show-build`, and `ninja -d explain`
-6. Read flags SwiftPM passes each target in `swift build -v`
-
-## [05]-[ANTI_PATTERNS]
-
-| [INDEX] | [WRONG_FORM]                                        | [CORRECT_FORM]                                                    |
-| :-----: | :-------------------------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `add_compile_options` in the root `CMakeLists.txt`  | Target options set by the function `CMAKE_PROJECT_INCLUDE` defers |
-|  [02]   | Sanitizer preset over packages of the plain triplet | Triplet chaining the same sanitizer toolchain                     |
-|  [03]   | Xcode path in preset JSON                           | `xcrun --show-sdk-path`                                           |
-|  [04]   | `ld64.lld` or `llvm-ar` on Apple targets            | `ld`, `ar`, and `strip` from `xcrun --find`                       |
-|  [05]   | `link framework` in `module.modulemap`              | `.linkedFramework` and `-weak_framework` in the manifest          |
+1. Inspect compiler and feature probes in `<tree>/CMakeFiles/CMakeConfigureLog.yaml`. Trace configure with `--trace-expand --trace-source=<file>`
+2. Compare the working directory, compiler, SDK, and flags in `compile_commands.json` or `swift build -v`
+3. Read the link invocation with `cmake --build --preset <name> --verbose`
+4. Inspect linked imports, exports, and deployment metadata on macOS with `dyld_info -imports`, `nm -gjU`, and `vtool -show-build`
+5. Explain stale or unexpectedly rebuilt outputs with `ninja -C <tree> -d explain -n <target>`

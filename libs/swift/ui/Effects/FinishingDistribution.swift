@@ -83,7 +83,7 @@ public struct FinishingStipple: Equatable, Sendable {
         let height = source.height
         let pixels = width * height
         try FinishingPass.require(dotCount <= pixels && pixels <= Int(UInt32.max) && session.device === source.device, "Stipple")
-        let allocation = try session.resources(of: Self.self, for: (width, height, dotCount, seed), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+        let allocation = try session.resources(of: Self.self, for: (width, height, dotCount, seed), on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
             SeedStorage(
                 positions: try session.makeBuffer(length: dotCount * MemoryLayout<SIMD2<Float>>.stride, options: .storageModePrivate, label: "Finishing.StippleSeeds"),
                 marker: try session.initializationMarker(label: "Finishing.StippleInitialized"))

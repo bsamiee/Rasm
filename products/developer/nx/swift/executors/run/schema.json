@@ -29,7 +29,7 @@
         "sdk": {
             "type": "string",
             "minLength": 1,
-            "description": "Apple SDK name resolved via xcrun --sdk <sdk> --show-sdk-path and passed as -isysroot after -- on clang-tidy invocations"
+            "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations"
         },
         "outputs": {
             "type": "array",

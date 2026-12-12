@@ -5,6 +5,7 @@ public enum CycleTransition: String, Codable, Sendable {
     case reverse
     case selectCurrent
     case resumeCurrent
+    case retainCurrent
     case restart
 }
 
@@ -47,13 +48,17 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
             switch transition {
             case .restart: 0
             case .selectCurrent: continuing ?? 0
-            case .resumeCurrent: current ?? 0
-            case .advance: continuing.map { ($0 + 1) % steps.count } ?? 0
-            case .reverse: continuing.map { ($0 + last) % steps.count } ?? last
+            case .resumeCurrent, .retainCurrent: current ?? 0
+            case .advance: continuing.map { $0 == last ? 0 : $0 + 1 } ?? 0
+            case .reverse: continuing.map { $0 == 0 ? last : $0 - 1 } ?? last
             }
         }
-        cursors[key] = index.map { Cursor(step: steps[$0], index: $0, origin: origin ?? cursor?.origin) }
-        origins[key.windowID] = index.flatMap { _ in origin } ?? origins[key.windowID]
+        switch transition {
+        case .retainCurrent: break
+        case .advance, .reverse, .selectCurrent, .resumeCurrent, .restart:
+            cursors[key] = index.map { Cursor(step: steps[$0], index: $0, origin: origin ?? cursor?.origin) }
+            origins[key.windowID] = index.flatMap { _ in origin } ?? origins[key.windowID]
+        }
         return (self, index.map { steps[$0] })
     }
 

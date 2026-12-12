@@ -119,13 +119,13 @@ describe('inferred projects', () => {
 
     it.for([
         {
-            case: 'workflow preset whose displayName cmake pads to longer name',
+            case: 'standalone configure preset beside a workflow with a padded display name',
             files: {
                 'CMakePresets.json': presets(
                     { default: {}, examples: { FIXTURE_EXAMPLES: true } },
                     {
                         workflowPresets: [
-                            { name: 'examples', displayName: 'Examples', steps: [{ type: 'configure', name: 'examples' }] },
+                            { name: 'verify', displayName: 'Verify', steps: [{ type: 'configure', name: 'default' }] },
                             { name: 'default-workflow', steps: [{ type: 'configure', name: 'default' }] },
                         ],
                     },

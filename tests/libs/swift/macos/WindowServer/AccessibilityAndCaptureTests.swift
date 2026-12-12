@@ -149,7 +149,7 @@ private final class TestCaptureState: Sendable {
         let sequence = Mutex<[String]>([])
         let driver = FocusDriver(
             serial: { pid in pid == 99 ? ProcessSerial(number: 0x99) : nil }, postHandoff: { serial in sequence.withLock { list in list.append("handoff:\(serial.number)") } },
-            focusKeyWindow: { serial, windowID in sequence.withLock { list in list.append("focus:\(serial.number):\(windowID)") } })
+            focusKeyWindow: { serial, windowID, _ in sequence.withLock { list in list.append("focus:\(serial.number):\(windowID)") } })
         let focusTask = Task { try await FrameWriter(accessor: accessor).focus(windowID: 11, pid: 99, handoff: .milliseconds(12), driver: driver, clock: clock) }
         await clock.advance(by: .milliseconds(12))
         try await focusTask.value

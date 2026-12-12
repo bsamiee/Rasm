@@ -47,12 +47,6 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
         return unit;
     }
 
-    internal Unit Multiply(MPSCommandBuffer buffer, MPSImage primary, MPSImage secondary, MPSImage destination) {
-        lock (_gate)
-            Get(MPSImageEdgeMode.Zero, static d => new MPSImageMultiply(d)).EncodeToCommandBuffer(buffer, primary, secondary, destination);
-        return unit;
-    }
-
     public void Dispose() {
         lock (_gate) {
             foreach (MPSKernel kernel in _kernels.Values)

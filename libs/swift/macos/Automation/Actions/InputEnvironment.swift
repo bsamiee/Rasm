@@ -26,11 +26,11 @@ extension ActionStep {
         }
 
         func timeline(
-            for inputs: [Input], clickState: Int64, using held: Input.Source?
-        ) async throws(DomainError<AutomationReason>) -> (source: Input.Source, events: [Input.TimedEvent], partials: [(index: Int, edge: ActionStep.Edge, clickState: Int64)]) {
+            for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?
+        ) async throws(DomainError<AutomationReason>) -> sending Input.Timeline {
             try LoginSession.require("posting input")
-            let source: Input.Source =
-                switch held ?? Input.Source() {
+            let source: CGEventSource =
+                switch CGEventSource(stateID: held ?? .privateState) {
                 case let source?: source
                 case nil: throw .init(subject: "private event source", reason: .refused)
                 }
@@ -65,11 +65,9 @@ extension ActionStep {
             let chunks = try inputs.map { input throws(DomainError<AutomationReason>) in
                 (
                     input: input,
-                    events: try source.withSource { native throws(DomainError<AutomationReason>) in
-                        try input.timeline(
+                    events: try input.timeline(
                             doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(DomainError<AutomationReason>) in try frame(at: at, intervals: host.frames) },
-                            layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, source: native, using: &generator)
-                    }
+                            layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, source: source, using: &generator)
                 )
             }
             let shifts = chunks.reductions(Duration.zero) { shift, chunk in shift + (chunk.events.last?.offset ?? .zero) }
@@ -83,11 +81,8 @@ extension ActionStep {
                 }
                 return (input.edges.count == 1 && !events.isEmpty ? input.edges.first : nil).map { edge in (index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState) }
             }
-            return (
-                source,
-                zip(chunks, shifts).flatMap { chunk, shift in chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) } },
-                partials
-            )
+            let events = zip(chunks, shifts).flatMap { chunk, shift in chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) } }
+            return Input.Timeline(source: source, events: events, partials: partials)
         }
 
         private func frame(at sample: SIMD2<Double>?, intervals: [CGDirectDisplayID: Duration]) throws(DomainError<AutomationReason>) -> Duration {

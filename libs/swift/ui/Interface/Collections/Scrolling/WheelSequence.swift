@@ -22,7 +22,7 @@ public struct WheelSample: Equatable, Sendable {
         self.delta = delta
         self.isPrecise = isPrecise
         self.isOnAxis = isOnAxis
-        timing = WheelTiming(direct: isMomentum ? [] : phase, momentum: isMomentum ? phase : [], timestamp: timestamp)
+        timing = WheelTiming(direct: isMomentum ? [] : phase, timestamp: timestamp, momentum: isMomentum ? phase : [])
         startsSequence = timing.startsSequence
     }
 

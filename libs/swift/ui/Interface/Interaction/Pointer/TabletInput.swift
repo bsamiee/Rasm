@@ -222,12 +222,15 @@ public struct TabletSample: Equatable, Sendable {
 @MainActor public final class TabletInputView: NSView {
     // --- [STATE]
 
+    private enum Delivery { case observed, handled }
+    private enum Ingress { case monitor, responder }
+
     public var isInputEnabled = true { didSet { reconcileInput() } }
     public var isTransparentToHitTesting = false {
         didSet {
-            switch oldValue != isTransparentToHitTesting {
-            case true: cancelActiveStroke()
-            case false: break
+            switch lastSample {
+            case .some where oldValue != isTransparentToHitTesting: cancelActiveStroke()
+            default: break
             }
         }
     }
@@ -247,7 +250,7 @@ public struct TabletSample: Equatable, Sendable {
     private var proximityTracker = TabletProximityTracker()
     private var tabletContacts: [Int: (timestamp: TimeInterval, isContacting: Bool)] = [:]
     private var lastSample: TabletSample?
-    private var routedTabletEvent: (event: NSEvent, handled: Bool)?
+    private var routedTabletEvent: (event: NSEvent, delivery: Delivery)?
     private var observation: WindowObservation?
     private var monitor: EventMonitor?
     private var hoverArea: NSTrackingArea?
@@ -273,14 +276,14 @@ public struct TabletSample: Equatable, Sendable {
     // --- [LIFECYCLE]
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        switch newWindow === (unsafe window) {
-        case true: break
-        case false:
+        switch monitor {
+        case .some where newWindow !== (unsafe window):
             observation = nil
             monitor = nil
             routedTabletEvent = nil
             mouseMoves = nil
             resetProximity()
+        default: break
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -359,18 +362,18 @@ public struct TabletSample: Equatable, Sendable {
     private func route(_ event: NSEvent, in window: NSWindow) {
         switch (event.pointerSubtype, event.type) {
         case (.tabletProximity, _): TabletProximity(event: event).map { receiveProximity($0, report: window === (event.window ?? NSApp.keyWindow)) }
-        case (.tabletPoint, _): routedTabletEvent = (event, receiveTabletPoint(event, in: window) && !isTransparentToHitTesting)
+        case (.tabletPoint, _): routedTabletEvent = (event, receiveTabletPoint(event, in: window))
         case (_, .mouseCancelled) where event.window === window: cancelActiveStroke()
-        case (_, .mouseCancelled): break
-        default: if isTransparentToHitTesting { _ = receiveMouse(event) }
+        case (.mouseEvent, _), (.touch, _), (nil, .pressure): _ = receiveMouse(event, via: .monitor)
+        default: break
         }
     }
 
-    private func consumeTabletPoint(_ event: NSEvent) -> Bool {
-        switch (event.pointerSubtype, routedTabletEvent, unsafe window) {
-        case (.tabletPoint, let routed?, _) where routed.event === event: return routed.handled
-        case (.tabletPoint, _, let window?) where !isTransparentToHitTesting: return receiveTabletPoint(event, in: window)
-        default: return false
+    private func consumeTabletPoint(_ event: NSEvent) -> Delivery {
+        switch (routedTabletEvent, unsafe window) {
+        case (let routed?, _) where routed.event === event: return routed.delivery
+        case (_, let window?) where !isTransparentToHitTesting: return receiveTabletPoint(event, in: window)
+        default: return .observed
         }
     }
 
@@ -386,10 +389,18 @@ public struct TabletSample: Equatable, Sendable {
     public override func tabletPoint(with event: NSEvent) { dispatch(event, otherwise: super.tabletPoint(with:)) }
     public override func pressureChange(with event: NSEvent) { dispatch(event, otherwise: super.pressureChange(with:)) }
 
-    private func dispatch(_ event: NSEvent, otherwise forward: (NSEvent) -> Void) { if !consumeTabletPoint(event), !receiveMouse(event) { forward(event) } }
+    private func dispatch(_ event: NSEvent, otherwise forward: (NSEvent) -> Void) {
+        switch event.pointerSubtype == .tabletPoint ? consumeTabletPoint(event) : receiveMouse(event, via: .responder) {
+        case .handled: break
+        case .observed: forward(event)
+        }
+    }
 
     public override func mouseMoved(with event: NSEvent) {
-        _ = consumeTabletPoint(event)
+        switch event.pointerSubtype {
+        case .tabletPoint: _ = consumeTabletPoint(event)
+        default: break
+        }
         super.mouseMoved(with: event)
     }
 
@@ -407,9 +418,9 @@ public struct TabletSample: Equatable, Sendable {
 
     // --- [MOUSE]
 
-    private func receiveMouse(_ event: NSEvent) -> Bool {
+    private func receiveMouse(_ event: NSEvent, via ingress: Ingress) -> Delivery {
         switch unsafe window {
-        case let window? where isInputEnabled && !isHiddenOrHasHiddenAncestor && event.window === window:
+        case let window? where (ingress == .responder || isTransparentToHitTesting) && isInputEnabled && !isHiddenOrHasHiddenAncestor && event.window === window:
             let previous = lastSample
             let source: TabletPointerSource
             switch (event.pointerSubtype, event.type) {
@@ -418,7 +429,7 @@ public struct TabletSample: Equatable, Sendable {
             case (.mouseEvent, .leftMouseDragged), (.mouseEvent, .leftMouseUp), (.touch, .leftMouseDragged), (.touch, .leftMouseUp):
                 source = previous?.source == .forceTouch ? .forceTouch : .primaryMouse
             case (_, .pressure) where event.stage == 1 && previous?.source == .forceTouch: source = .forceTouch
-            default: return false
+            default: return .observed
             }
             let sample = TabletSample(event: event, in: self, source: source, lastSample: previous)
             switch (event.type, previous, sample) {
@@ -431,10 +442,10 @@ public struct TabletSample: Equatable, Sendable {
             case (.leftMouseDragged, let previous?, _) where source == previous.source && event.timestamp >= previous.timestamp,
                 (.pressure, let previous?, _) where event.timestamp >= previous.timestamp:
                 sample.map { updateStroke(from: previous, to: $0) }
-            default: return false
+            default: return .observed
             }
-            return true
-        default: return false
+            return .handled
+        default: return .observed
         }
     }
 
@@ -446,30 +457,29 @@ public struct TabletSample: Equatable, Sendable {
         let current = proximityTracker.observations[proximity.deviceID]
         switch current {
         case let observation? where observation == proximity && observation != previous:
-            let replacingTool = previous?.tool.matches(observation.tool) != true || previous?.tool.deviceType != observation.tool.deviceType
-            switch !observation.isEntering || replacingTool || !allowed {
-            case true:
+            switch previous {
+            case let prior? where observation.isEntering && allowed && prior.tool.deviceType == observation.tool.deviceType && prior.tool.matches(observation.tool): break
+            default:
                 tabletContacts.removeValue(forKey: observation.deviceID)
                 switch lastSample?.source {
                 case .tablet(let device) where device == observation.deviceID: cancelActiveStroke()
                 default: break
                 }
-            case false: break
             }
             (report ? onProximity : nil)?(observation)
         default: break
         }
     }
 
-    private func receiveTabletPoint(_ event: NSEvent, in window: NSWindow) -> Bool {
+    private func receiveTabletPoint(_ event: NSEvent, in window: NSWindow) -> Delivery {
         let device = event.deviceID
         let source = TabletPointerSource.tablet(deviceID: device)
         let observation = proximityTracker.observations[device]
         let contact = tabletContacts[device]
         let previous = lastSample
         switch observation {
-        case let prior? where !prior.isEntering || event.timestamp < prior.timestamp: return false
-        case _ where !event.timestamp.isFinite || event.timestamp < (contact?.timestamp ?? 0): return false
+        case let prior? where !prior.isEntering || event.timestamp < prior.timestamp: return .observed
+        case _ where !event.timestamp.isFinite || event.timestamp < (contact?.timestamp ?? 0): return .observed
         default: break
         }
         let tool = observation?.tool
@@ -484,23 +494,24 @@ public struct TabletSample: Equatable, Sendable {
             }
         tabletContacts[device] = (event.timestamp, isContacting)
         let belongsHere = window === (event.window ?? NSApp.keyWindow)
+        let delivery: Delivery = belongsHere && !isTransparentToHitTesting ? .handled : .observed
         let sample = belongsHere ? TabletSample(event: event, in: self, source: source, tool: tool, lastSample: previous) : nil
         switch (isInputEnabled && !isHiddenOrHasHiddenAncestor && proximityTracker.isAllowed(source), previous, isContacting, sample) {
         case (true, nil, true, let sample?) where contact?.isContacting != true && onSample != nil && window.isKeyWindow && containsInput(at: sample.location, in: window):
             lastSample = sample
             onSample?(.began, sample)
-            return true
+            return delivery
         case (true, let previous?, false, _) where previous.source == source && event.timestamp >= previous.timestamp:
             lastSample = nil
             onSample?(.ended, sample)
-            return belongsHere
+            return delivery
         case (true, let previous?, true, _) where previous.source == source && event.timestamp >= previous.timestamp:
             sample.map { updateStroke(from: previous, to: $0) }
-            return belongsHere
+            return delivery
         case (true, _, false, let sample?) where onHover != nil && containsInput(at: sample.location, in: window):
             onHover?(sample)
-            return false
-        default: return false
+            return .observed
+        default: return .observed
         }
     }
 

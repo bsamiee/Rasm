@@ -26,7 +26,7 @@ static inline auto material_channels(const Surface_location location, const Surf
         const float3 color = uint(words[0].x) == uint(Finish_kind::film) ? film_color(surface, words, float4(film.x, words[1].z, 0.0F, 0.0F)) : finish_color(surface, normal, variance, words);
         return premultiply(float4(display_encoded(color, encoding), opacity));
     };
-    return output == 1U ? float4(surface.height, surface.roughness, surface.metalness, opacity)
+    return output == 1U   ? float4(surface.height, surface.roughness, surface.metalness, opacity)
            : output == 2U ? real_normal()
            : output == 3U ? float4(display_encoded(surface.color.rgb, encoding), opacity)
                           : shade();

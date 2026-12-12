@@ -43,6 +43,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
         }).pipe(Schema.fromJsonString),
         dumped: Schema.Struct({
+            ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
             dependencies: Schema.Array(
                 Schema.Struct({
                     fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),

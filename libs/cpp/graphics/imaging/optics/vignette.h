@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/shading/fields.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "../../shading/fields.h"
+#include "../../shading/primitives.h"
+#include "../../shading/projections.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

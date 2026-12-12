@@ -14,10 +14,10 @@ constant float crest_share = 0.9F;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void video_sync(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                           metal::texture2d<float, metal::access::read> taps [[texture(1)]],
-                           constant Video_sync& parameters [[buffer(0)]],
-                           constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                           const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> taps [[texture(1)]],
+    constant Video_sync& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const uint field = seeded(parameters.seed);
     const float height = float(output.get_height());

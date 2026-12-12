@@ -4,20 +4,15 @@ uv workspace layout, typing, testing, benchmarking, and packaging of Python proj
 
 ## [01]-[WORKSPACE]
 
-Build backends and uv roots across the repository:
-- Setuptools maps project-root sources to dotted `rasm.*` import names
-- `uv_build` builds test support packages and Hatchling generates OpenColorIO stubs
-- Siblings resolve through editable installs exposing import names their wheels expose
-
 uv roots and the Python version each resolves:
 
-| [INDEX] | [ROOT]                                          | [PYTHON]        | [HOLDS]                                               |
-| :-----: | :---------------------------------------------- | :-------------- | :---------------------------------------------------- |
-|  [01]   | `pyproject.toml`                                | 3.15            | Shared libraries, Foundry, Refurb, and their tests    |
-|  [02]   | `libs/python/blender/pyproject.toml`            | 3.13            | Blender libraries, stubs, Darkroom, and Blender suites |
+| [INDEX] | [ROOT]                               | [PYTHON] | [HOLDS]                                                |
+| :-----: | :----------------------------------- | :------- | :----------------------------------------------------- |
+|  [01]   | `pyproject.toml`                     | 3.15     | Shared libraries, Foundry, Refurb, and their tests     |
+|  [02]   | `libs/python/blender/pyproject.toml` | 3.13     | Blender libraries, stubs, Darkroom, and Blender suites |
 
 Rules each uv root follows:
-- Roots state Python version in `requires-python` alone, and no root holds `.python-version` or `.python-versions`
+- Each root declares its interpreter constraint in `requires-python` and resolves dependencies in its own `uv.lock`
 - Blender workspace members include external directories for Darkroom, hosted suites, and standalone imaging benchmarks
 - Blender resolves shared Python 3.13 libraries through `{ workspace = "../../.." }`
 - Darkroom is a virtual member with `package = false`. Blender installs its extension ZIP
@@ -26,7 +21,7 @@ Rules each uv root follows:
 
 ## [02]-[MANIFESTS]
 
-Library projects keep their package files beside `pyproject.toml`. Setuptools maps each project to a distinct import package.
+Library projects keep their source files beside `pyproject.toml`. Hatchling maps the flat source directory to the import path declared in PEP 794 metadata.
 
 ```toml
 [project]
@@ -35,56 +30,53 @@ version = "0.1.0"
 description = "<description>"
 license = "MIT"
 requires-python = ">=<python>"
-dependencies = ["<dependency>"]
+import-names = ["rasm.<name>"]
+import-namespaces = ["rasm"]
 
 [build-system]
-requires = ["setuptools>=84.2.1,<85"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.33"]
+build-backend = "hatchling.build"
 
-[tool.setuptools]
-packages = ["rasm.<name>"]
-package-dir = { "rasm.<name>" = "." }
-include-package-data = false
-
-[tool.setuptools.package-data]
-"rasm.<name>" = ["py.typed"]
+[tool.hatch.build]
+dev-mode-dirs = ["<relative-path>/.config/python/rasm-<name>"]
+exclude = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources = { "." = "rasm/<name>" }
 ```
 
-- List each importable subpackage in `packages` and keep its sources under the mapped project root
-- Wheels join the implicit `rasm` namespace. The `rasm-extension` wheel owns `rasm.blender`
-- Setuptools 84.2.1 leaves PEP 794 import metadata unsupported. Blender packing verifies the declared package mapping against the wheel's files
-- Imaging, rendering, and typography expose their domains through modules under their import packages
-- Entry point values use installed import paths, for example `rasm = "rasm.refurb"`
-- Stub distributions use `<package>-stubs`. Refurb declares `readme` and `license-files` for its distribution
-- uv enables Setuptools strict editable mode for project-root package mappings. Its `.pth` files expose generated package links to Python and the editor
-- Run `uv sync --reinstall-package <name>` after adding files to an existing package
+- Each distribution owns its declared leaf in the implicit `rasm` namespace. The `rasm-extension` wheel owns `rasm.blender`
+- Commit the directory symlink `.config/python/<distribution>/rasm/<leaf>` to the project folder. Hatchling adds its projection root to a `.pth` file
+- Enable Git symlinks before checking out on Windows. `.gitattributes` marks the editable projections as directory links
+- Editable installs see new and deleted modules through the symlink. Run workspace setup again after moving the checkout
+- Entry points use installed names, for example `rasm = "rasm.refurb"`. Stub distributions map to the target name with suffix `-stubs`
+- Keep a regular `LICENSE` in each distribution. Hatchling includes the notice in the source archive and wheel metadata
 
 Blender extension bundling:
 - Blender installs wheels of every enabled extension into `extensions/.local/lib/python<version>/site-packages`, ahead of bundled packages
-- `@rasm/nx-blender` verifies the lock agrees with the owning workspace's host versions, then packs the other registry wheels by platform
-- `vendored.py` stages local wheel portions declared by wheel metadata or the project package map and rewrites their imports relative to the extension
+- `@rasm/nx-blender` verifies versions in dependency group `blender` against the lock and omits their wheels from each platform archive
+- `vendored.py` checks the wheel’s declared import paths and stages local portions under the extension, rewriting their imports to match
 - Blender loads extension roots as package `bl_ext.<repository>.<id>`, and extension modules import each other relatively
 - Hosted tests enable installed release extensions before adding test dependencies and verify the origins of their vendored imports
-- Blender bundles MaterialX, OpenEXR, `pxr`, `opentimelineio`, `openvdb`, `oslquery`, and Imath without dist-info, so PyPI copies shadow them
+- `nx pack rasm-darkroom --platform=macos-arm64` builds one declared platform archive. Omitting the option builds every declared platform
 
 ## [03]-[ENVIRONMENTS]
 
-Environments and tool sources for Python tasks:
-- The flake supplies CPython 3.15, CPython 3.13 for Blender packaging and test tools, and the native build libraries
-- Blender's embedded interpreter loads and exercises the installed add-on
-- `@rasm/nx-python` runs root `check--python` (`uv lock --check` and `ty check`) with `uv run --locked`
-- `@rasm/nx-python` runs member `check` (`mypy`, `refurb`, `vulture`) with `uv run --frozen`, and `test` and `bench` with `uv run --locked`
-- Option `environmentPath` of `nx.json` places one environment per member and dependency group at `.cache/uv-environments/<member>/<group>`
-- Nx stores checker and pytest caches beside the task environment
-- `uv run --isolated` builds a temporary environment per run where `environmentPath` is absent
-- Root tasks pass `--all-packages` and member tasks pass `--package <member>`
-- Every task `uv run` passes `--no-default-groups` so task environments hold only required extras and tool groups
-- Locked tasks fail when a manifest and its lock disagree, and Nx hashes workspace manifests into those task inputs
-- `ruff` and `tombi` come from mise `[tools]` because hk invokes them over changed files
-- Each workspace's `.venv` serves the editor and manual `uv run` commands
-- Manual `uv run --exact --package <member>` without `UV_PROJECT_ENVIRONMENT` strips other packages from that workspace's `.venv`. The corresponding Nix shell setup restores the editor environment
-- The Nix shell selects the workspace's CPython minor and uses uv with `UV_PYTHON_DOWNLOADS = "never"` and `UV_PYTHON_PREFERENCE = "only-system"`
-- `RUFF_CACHE_DIR` and `UV_CACHE_DIR` keep caches inside `.cache/`
+Run the setup from the checkout root to create each workspace’s editor environment.
+
+```sh
+nix run .#setup -- uv
+nix run .#blender-setup -- blender
+```
+
+- Each setup runs locked uv sync for all workspace members and installs the `dev` and `test` default groups into that workspace’s `.venv`
+- Enter `nix develop .#blender` for manual Blender commands from the checkout root. Forge shells route Blender member directories through `flakenv`
+- Nix supplies the matching CPython, uv, and native libraries. The default shell supplies Ruff, ty, and Tombi
+- Nix-backed uv uses `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`. Blender loads the extension with its embedded CPython
+- Nx runs Python tools in temporary environments with `uv run --isolated --no-default-groups`, selecting the task’s member, extras, and tool group
+- `@rasm/nx-python` checks lock consistency and runs ty at each workspace root
+- Member checks use frozen resolution. Tests and benchmarks use locked resolution
+- Keep exact manual syncs scoped to a separate `UV_PROJECT_ENVIRONMENT` if the workspace `.venv` needs to retain its editor packages
+- `RUFF_CACHE_DIR` and `UV_CACHE_DIR` put tool caches inside `.cache/`
 
 ## [04]-[TYPING]
 
@@ -107,8 +99,7 @@ Checker ownership and marker rules:
 mypy and refurb configuration:
 - `warn_unreachable`, `disallow_any_explicit`, `disallow_any_unimported`, and `strict_equality_for_none` sit beside `--strict`
 - `disable_error_code` names `import-not-found` rather than parent `import`, leaving `import-untyped` active
-- `@rasm/nx-python` runs mypy and refurb from each member root, or its parent when the root holds `__init__.py`
-- `@rasm/nx-python` passes `--cache-dir <environmentPath>/.mypy_cache` to mypy and `-- --cache-dir <environmentPath>/.refurb_cache` to refurb
+- `@rasm/nx-python` checks a physical package from its parent so mypy and refurb resolve its package root
 - `refurb` passes `--explicit-package-bases --namespace-packages` and runs mypy in fine-grained mode without reading prior cache
 - `MYPY_NUM_WORKERS` and `[tool.mypy] num_workers` stay unset because refurb's option parser drops findings and crashes under parallel mypy workers
 - `@rasm/nx-python` passes mypy and refurb the lowest Python minor each member's `requires-python` admits
@@ -122,13 +113,13 @@ ty, ruff, and stubs:
 - `ruff` reads `src` roots as first party, enforces `import-private-name` across siblings, and derives `target-version` from nearest `requires-python`
 - Members add `[tool.ruff]` extending parent config only when `requires-python` or a rule differs, and hk passes `--force-exclude`
 - Stubs install as PEP 561 packages with no `mypy_path`, `extra-paths`, or `stubPath`
-- `rasm-opencolorio-stubs` generates `PyOpenColorIO-stubs` through `pybind11-stubgen` in `hatch_build.py`
+- `pyopencolorio-stubs` generates `PyOpenColorIO-stubs` through `pybind11-stubgen` in `hatch_build.py`
 
 ## [05]-[TESTING]
 
 pytest suites, support plugins, and Blender host suites:
 - Test projects are virtual uv members under `tests/` matching source paths, never built or published
-- Support packages under `tests/support/python/` join PEP 420 namespace `rasm` (`import-namespaces = ["rasm"]`, `module-root = ""`)
+- Support packages under `tests/support/python/` join the PEP 420 namespace `rasm` using the same Hatchling mapping as libraries
 - One root `[tool.pytest]` table configures every suite, as pytest reads only the first config above its path arguments
 - Root `addopts` sets `--disable-plugin-autoload` and `-p` for `rasm_testing`, `hypothesispytest`, `pytester`, `randomly`, `pytest_socket`, `timeout`
 - `strict = true` enables every strictness option; `markers` declares `blender_ui`, `blender_subprocess`, `limit_memory`, and `limit_leaks`
@@ -167,21 +158,19 @@ Python benchmark suites sit under `tests/benchmarks/python/{libraries,imaging,bl
 Build, archive contents, versioning, and upload rules:
 - Every packaged member is a release project carrying `license = "MIT"`, and classifier `Private :: Do Not Upload` disables PyPI uploads
 - `nx build <project>` runs `uv build --no-sources`, building wheels from source distributions by default
-- `license-files` supplies notices for wheels and source distributions
-- Standalone distributions of MIT archives require the [repository license](../LICENSE)
+- Copy the [repository license](../LICENSE) into each standalone distribution as `LICENSE`
 
 Archive contents:
 
-| [INDEX] | [CONTENT]                     | [WHEEL] | [SDIST] | [REASON]                                       |
-| :-----: | :---------------------------- | :------ | :------ | :--------------------------------------------- |
-|  [01]   | Import package modules        | Yes     | Yes     | Build backend maps declared package files      |
-|  [02]   | `py.typed`                    | Yes     | Yes     | Sits in module folder                          |
-|  [03]   | License files                 | If set  | If set  | `license-files`                                |
-|  [04]   | Readme file                   | No      | If set  | `readme` supplies metadata long description    |
-|  [05]   | `pyproject.toml`              | No      | Yes     | Defines the source distribution build |
-|  [06]   | Tests, `uv.lock`, other files | No      | No      | Outside module folder                          |
+| [INDEX] | [CONTENT]                     | [WHEEL] | [SDIST] | [REASON]                                    |
+| :-----: | :---------------------------- | :------ | :------ | :------------------------------------------ |
+|  [01]   | Import package modules        | Yes     | Yes     | Build backend maps declared package files   |
+|  [02]   | `py.typed`                    | Yes     | Yes     | Sits in module folder                       |
+|  [03]   | License notice                | Yes     | Yes     | `LICENSE` discovery                         |
+|  [04]   | Readme file                   | No      | If set  | `readme` supplies metadata long description |
+|  [05]   | `pyproject.toml`              | No      | Yes     | Defines the source distribution build       |
+|  [06]   | Tests, `uv.lock`, other files | No      | No      | Outside module folder                       |
 
-- `tool.setuptools.package-data` lists data files needed by the installed package
 - `@rasm/nx-python` versions Python packages in `pyproject.toml`, and `@rasm/nx-blender` versions Darkroom in `blender_manifest.toml`
 - `uv publish` authenticates through OIDC trusted publishing under `id-token: write` to PyPI or the first `[[tool.uv.index]]` `publish-url`
 - First PyPI releases register a pending trusted publisher under the project name, and `--dry-run` verifies everything except upload

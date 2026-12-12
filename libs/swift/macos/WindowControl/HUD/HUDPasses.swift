@@ -3,7 +3,9 @@ internal import Interface
 internal import CoreGraphics
 internal import Effects
 internal import Encoding
+internal import Foundation
 @unsafe @preconcurrency internal import Metal
+internal import Observation
 internal import Rendering
 internal import QuartzCore
 internal import ShaderLayout
@@ -254,8 +256,8 @@ enum HUDPass {
     case windowProxies(WindowProxyPassInput, texture: (any MTLTexture)? = nil)
 
     fileprivate func encoding(
-        in viewport: HUDOverlayViewport, scratch: inout ScratchArena
-    ) throws(DomainError<MetalPipelineReason>) -> (shader: HUDShaderPass, buffers: [BufferBinding], texture: (any MTLTexture)?, vertices: Int, instances: Int) {
+        in viewport: HUDOverlayViewport, device: any MTLDevice, scratch: inout ScratchArena
+    ) throws(DomainError<MetalPipelineReason>) -> (shader: HUDShaderPass, buffers: [BufferBinding], texture: (any MTLTexture)?, vertices: Int, instances: Int)? {
         switch self {
         case .radialMenu(let uniforms): (.radialMenu, try scratch.bind(uniforms, [] as [UInt32]), nil, (Int(max(uniforms.segmentCount, 3)) + 1) * 2, 1)
         case .zoneQuads(let input): (.zoneQuad(appearance: input.appearance), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
@@ -270,68 +272,132 @@ enum HUDPass {
                 .focusBorder(style: input.style, glowEnabled: input.instances.uniformValue { instance in instance.glowRadius > 0 }), try scratch.bind(input.abi(in: viewport), input.instances), nil,
                 10, input.instances.count
             )
-        case .windowProxies(let input, let texture): (.windowProxy(mode: input.mode), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), texture, 4, input.instances.count)
+        case .windowProxies(let input, nil) where input.mode == .edgePeek:
+            (.windowProxy(mode: .edgePeek), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
+        case .windowProxies(let input, let texture?)
+        where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)):
+            (.windowProxy(mode: input.mode == .edgePeek ? nil : input.mode), try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), texture, 4, input.instances.count)
+        case .windowProxies(_, nil): nil
+        case .windowProxies(_, .some): throw .init(subject: "WindowHUD", reason: .invalidPassUsage("A proxy requires a sampleable 2D texture from the render device"))
         }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor final class HUDPipelineRegistry {
+@MainActor @Observable final class HUDPipelineRegistry {
     private enum Entry {
-        case compiling(Task<Void, Never>)
-        case compiled(Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>)
+        case compiling(Task<Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>, Never>)
+        case ready(any MTLRenderPipelineState)
+        case rejected(DomainError<MetalPipelineReason>)
+        case coolingDown(DomainError<MetalPipelineReason>, attempts: Int, until: ContinuousClock.Instant)
     }
 
     private struct Key: Hashable {
         let device: ObjectIdentifier
         let shader: HUDShaderPass
-        let pixelFormat: UInt
+        let pixelFormat: MTLPixelFormat
         let reflection: UInt
     }
 
     static let shared = HUDPipelineRegistry()
 
-    private var libraries: [ObjectIdentifier: Result<PipelineLibrary, DomainError<MetalPipelineReason>>] = [:]
-    private var entries: [Key: Entry] = [:]
+    @ObservationIgnored private var libraries: [ObjectIdentifier: PipelineLibrary] = [:]
+    @ObservationIgnored private var entries: [Key: Entry] = [:]
+    private(set) var revision = 0
 
     func pipeline(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> (any MTLRenderPipelineState)? {
-        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat.rawValue, reflection: 0)
-        let entry = entries[key] ?? .compiling(Task { _ = await prewarm(shader, pixelFormat: pixelFormat, device: device) })
-        entries[key] = entry
-        return switch entry {
-        case .compiling: nil
-        case .compiled(let result): try result.get()
+        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflection: 0)
+        return switch entry(for: key, device: device) {
+        case .compiling, .coolingDown: nil
+        case .ready(let pipeline): pipeline
+        case .rejected(let error): throw error
         }
     }
 
     @discardableResult func prewarm(
         _ shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []
     ) async -> Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>> {
-        let id = ObjectIdentifier(device)
-        let library = libraries[id] ?? Result { () throws(DomainError<MetalPipelineReason>) in try PipelineLibrary(device: device) }
-        libraries[id] = library
-        let result: Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>> =
-            switch library {
-            case .success(let pipelines):
-                await Result { () async throws(DomainError<MetalPipelineReason>) in
-                    try await pipelines.renderPipeline(
-                        vertexFunction: shader.entryPoints.vertex, fragmentFunction: shader.entryPoints.fragment, colorPixelFormats: [pixelFormat], blendModes: [.premultipliedAlpha],
-                        functionConstants: shader.functionConstants, reflection: reflection)
+        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflection: reflection.rawValue)
+        return switch entry(for: key, device: device) {
+        case .compiling(let task): await task.value
+        case .ready(let pipeline): .success(pipeline)
+        case .rejected(let error), .coolingDown(let error, _, _): .failure(error)
+        }
+    }
+
+    private func entry(for key: Key, device: any MTLDevice) -> Entry {
+        switch entries[key] {
+        case .coolingDown(_, let failures, let deadline) where ContinuousClock.now >= deadline: compile(key, device: device, failedAttempts: failures)
+        case let entry?: entry
+        case nil: compile(key, device: device, failedAttempts: 0)
+        }
+    }
+
+    private func compile(_ key: Key, device: any MTLDevice, failedAttempts: Int) -> Entry {
+        let entry = Entry.compiling(
+            Task {
+                let result = await Result { () async throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState in
+                    let library =
+                        switch libraries[key.device] {
+                        case let cached?: cached
+                        case nil: try PipelineLibrary(device: device)
+                        }
+                    libraries[key.device] = library
+                    return try await library.renderPipeline(
+                        vertexFunction: key.shader.entryPoints.vertex, fragmentFunction: key.shader.entryPoints.fragment, colorPixelFormats: [key.pixelFormat], blendModes: [.premultipliedAlpha],
+                        functionConstants: key.shader.functionConstants, reflection: MTL4ShaderReflection(rawValue: key.reflection))
                 }
-            case .failure(let error): .failure(error)
+                switch result {
+                case .success(let pipeline): entries[key] = .ready(pipeline)
+                case .failure(let error) where error.reason.isRetryableHUDCompilationFailure:
+                    let failures = min(failedAttempts + 1, 6)
+                    let deadline = ContinuousClock.now.advanced(by: .milliseconds(125 << failures))
+                    entries[key] = .coolingDown(error, attempts: failures, until: deadline)
+                    retainRetry(at: deadline)
+                case .failure(let error): entries[key] = .rejected(error)
+                }
+                revision &+= 1
+                return result
+            })
+        entries[key] = entry
+        return entry
+    }
+
+    private func retainRetry(at deadline: ContinuousClock.Instant) {
+        Task { [weak self] in
+            switch await Result(catching: { try await ContinuousClock().sleep(until: deadline) }) {
+            case .success: self?.revision &+= 1
+            case .failure: break
             }
-        entries[Key(device: id, shader: shader, pixelFormat: pixelFormat.rawValue, reflection: reflection.rawValue)] = .compiled(result)
-        return result
+        }
+    }
+}
+
+private extension MetalPipelineReason {
+    var isRetryableHUDCompilationFailure: Bool {
+        switch self {
+        case .resourceCreationFailed, .libraryNotFound, .cancelled: true
+        case .pipelineCompilationFailed(_, let error):
+            switch (error as? MTLLibraryError)?.code {
+            case .unsupported, .compileFailure, .compileWarning, .functionNotFound: false
+            default: true
+            }
+        default: false
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    @MainActor mutating func hudPass(_ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear) throws(DomainError<MetalPipelineReason>) {
-        let encodings = try passes.map { pass throws(DomainError<MetalPipelineReason>) in try pass.encoding(in: viewport, scratch: &scratch) }
-        let draws = try encodings.filter { encoding in encoding.instances > 0 }.map { encoding throws(DomainError<MetalPipelineReason>) in
+    @MainActor mutating func hudPass(
+        _ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear, onEncoded: () -> Void = {}
+    ) throws(DomainError<MetalPipelineReason>) {
+        let encodings = try passes.map { pass throws(DomainError<MetalPipelineReason>) in try pass.encoding(in: viewport, device: target.device, scratch: &scratch) }.compactMap(\.self).filter {
+            encoding in encoding.instances > 0
+        }
+        let draws = try encodings.map { encoding throws(DomainError<MetalPipelineReason>) in
             try HUDPipelineRegistry.shared.pipeline(for: encoding.shader, pixelFormat: target.pixelFormat, device: target.device).map { pipeline throws(DomainError<MetalPipelineReason>) in
                 (pipeline: pipeline, table: try argumentTable(buffers: encoding.buffers, textures: [encoding.texture]), encoding: encoding)
             }
@@ -353,12 +419,16 @@ extension PassGraph {
                 scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: draw.encoding.vertices, instanceCount: draw.encoding.instances)
             }
         }
+        switch draws.count {
+        case encodings.count where !draws.isEmpty: onEncoded()
+        default: break
+        }
     }
 }
 
 extension PanelProfile {
     static func hudOverlay(level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: SurfaceCornerPolicy? = nil, interactive: Bool = false) -> Self {
-        var profile = PanelProfile.hud
+        var profile = Self.hud
         profile.level = level
         profile.constrainToVisibleFrame = false
         profile.ignoresMouseEvents = !interactive
@@ -390,15 +460,29 @@ extension BezelRadii { var overlayRadii: SIMD4<Float> { SIMD4(Float(topLeading),
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct HUDMetalCanvas: View {
-    var configuration = MetalSurfaceConfiguration()
+    static let defaultConfiguration = MetalSurfaceConfiguration(
+        preferredMinimumFrameRate: 80, preferredMaximumFrameRate: 120, preferredFrameRate: 120, frameBudgetSeconds: 0.008, drawableAccess: .renderAttachment)
+
+    var configuration = Self.defaultConfiguration
     var renderActivity = RenderActivity.active
     var accent: AdaptiveColor?
+    var onPresentation: (@MainActor @Sendable () -> Void)?
     let passes: @MainActor @Sendable (HUDOverlayViewport, EffectContext, EffectBudget) -> [HUDPass]
 
     var body: some View {
-        MetalSurface(configuration: configuration) { graph, drawable, drawableSize, _, context, budget throws(DomainError<MetalPipelineReason>) in
+        _ = HUDPipelineRegistry.shared.revision
+        return MetalSurface(configuration: configuration) { graph, drawable, drawableSize, _, context, budget throws(DomainError<MetalPipelineReason>) in
             let viewport = HUDOverlayViewport(size: drawableSize.applying(CGAffineTransform(scaleX: context.pixelLength, y: context.pixelLength)), pixelScale: Float(1 / context.pixelLength))
-            try graph.hudPass(passes(viewport, context, budget), viewport: viewport, target: drawable.texture)
+            try graph.hudPass(passes(viewport, context, budget), viewport: viewport, target: drawable.texture) {
+                _ = onPresentation.map { notify in
+                    drawable.addPresentedHandler { presented in
+                        switch presented.presentedTime {
+                        case let time where time.isFinite && time > 0: Task { @MainActor in notify() }
+                        default: break
+                        }
+                    }
+                }
+            }
         }.environment(\.themeAccent, accent ?? inheritedAccent).renderActivity(renderActivity)
     }
 

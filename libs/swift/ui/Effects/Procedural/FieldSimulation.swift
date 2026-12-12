@@ -160,7 +160,7 @@ public enum FieldSimulation: Sendable {
     ) throws(DomainError<MetalPipelineReason>) -> PersistentField {
         let width = texture.width
         let height = texture.height
-        return try session.resources(of: identity, for: (width, height), by: ==, on: queue) { () throws(DomainError<MetalPipelineReason>) in
+        return try session.resources(of: identity, for: (width, height), on: queue) { () throws(DomainError<MetalPipelineReason>) in
             let label = String(describing: identity)
             let marker = try session.initializationMarker(label: label)
             let textures = try formats.map { format throws(DomainError<MetalPipelineReason>) in try session.makeTexture(width: width, height: height, pixelFormat: format, label: label) }

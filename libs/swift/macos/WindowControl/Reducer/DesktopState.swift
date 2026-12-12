@@ -7,7 +7,7 @@ public import Desktop
 public import Keyboard
 public import Tagged
 internal import WindowServer
-internal import Interface
+public import Interface
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ enum DesktopEvent: Equatable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget = .focused, shiftHeld: Bool = false)
     case input(InputEvent)
     case windowServer(WindowServerEvent)
-    case windowObserved(WindowSnapshot)
+    case windowObserved(WindowSnapshot, nativeMembershipConfirmed: Bool = true)
     case applicationsObserved([SwitcherApplication])
     case keyboardLayoutChanged
     case frontmostChanged(pid_t?)
@@ -81,6 +81,7 @@ enum DesktopEvent: Equatable, Sendable {
     case switcherInteraction(session: UInt64, action: SwitcherInteraction)
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
     case stripCentered(workspace: LogicalWorkspaceKey, columnID: UUID)
+    case workspaceSelected(workspace: LogicalWorkspaceKey)
     case tabSelected(workspace: LogicalWorkspaceKey, member: WindowSnapshot)
     case zoneEditUpdate(layout: ZoneLayout, selectedIndices: Set<Int>)
     case zoneEditCommit
@@ -294,6 +295,7 @@ struct DesktopState: Equatable, Sendable {
     var layoutWorkspaces: [LogicalWorkspaceKey: LogicalWorkspace] = [:]
     var activeWorkspaceSlots: [ZoneSurfaceKey: Tagged<VirtualWorkspace, Int>] = [:]
     var windowMembership: [WindowSnapshot.ID: LogicalWorkspaceKey] = [:]
+    var windowsWithoutNativeMembership: Set<WindowSnapshot.ID> = []
     var layoutParkedWindows: Set<WindowSnapshot.ID> = []
     var ledger = WindowLedger<WindowSnapshot.ID>()
     var cycles = CycleProgressStore<WindowSnapshot.ID, String, WindowCommand, UUID>()

@@ -120,6 +120,11 @@ struct Rail_path {
     std::optional<double> length;
 };
 
+struct Located_ruler {
+    std::uint32_t primitive;
+    std::reference_wrapper<const rasm_rhino_ruler> row;
+};
+
 struct Sample {
     ON_3dPoint pointer;
     ON_3dPoint start;
@@ -181,6 +186,7 @@ struct Drag {
     ON_3dPoint sampled;
     ON_3dPoint geared;
     std::uint32_t part;
+    std::uint32_t primary;
     bool clamped{};
 };
 
@@ -203,10 +209,9 @@ class Gestures {
 public:
     Gestures(std::weak_ptr<scene::List> list,
         std::uint32_t document,
-        std::function<bool(std::uint32_t part, CRhinoDoc& document)> entered,
+        std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered,
         std::function<void(Hold held, scene::Clock::time_point now)> ended,
-        scene::Clock::time_point now,
-        double uptime_seconds);
+        scene::Clock::time_point boot);
     Gestures(Gestures&&) = delete("one event monitor serves one owner");
     auto operator=(Gestures&&) -> Gestures& = delete("one event monitor serves one owner");
     ~Gestures();
@@ -289,7 +294,11 @@ auto settings_of(const scene::Reader& reader, std::span<const Rail_path> rails, 
 
 // --- [SOLVING]
 
-inline auto signed_turn(const ON_3dVector& from, const ON_3dVector& to, const ON_3dVector& axis) noexcept -> double { return std::atan2(ON_CrossProduct(from, to) * axis, from * to); }
+inline auto signed_turn(const ON_3dVector& from, const ON_3dVector& to, const ON_3dVector& axis) noexcept -> double {
+    const ON_3dVector start = from.UnitVector();
+    const ON_3dVector end = to.UnitVector();
+    return std::atan2(ON_CrossProduct(start, end) * axis, start * end);
+}
 
 inline auto stepped(double value, double increment) noexcept -> double {
     const double snapped = increment > 0.0 ? std::round(value / increment) * increment : value;
@@ -300,16 +309,14 @@ auto placement_of(const scene::Reader& reader, std::span<const double> values) -
 
 auto outer_of(const scene::Reader& reader, std::span<const double> values) -> ON_Xform;
 
-inline auto ruler_at(const scene::Rows& rows, std::uint32_t primitive) noexcept -> std::optional<const rasm_rhino_ruler&> { return scene::as<rasm_rhino_ruler>(rows.primitives[primitive]); }
-
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
     return scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions) | std::views::filter([component](const rasm_rhino_motion& motion) {
         return motion.kind == rasm_rhino_motion_kind_along && scene::contains(motion.components, component);
     }) | std::views::transform([&rows](const rasm_rhino_motion& motion) {
-        return scene::indices_of(rows.primitives) | std::views::filter([&rows, rail = motion.rail](std::uint32_t primitive) {
-            const std::optional<const rasm_rhino_ruler&> ruler = ruler_at(rows, primitive);
-            return ruler && ruler->rail == rail;
-        });
+        return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
+            const auto ruler = scene::as<rasm_rhino_ruler>(rows.primitives[primitive]);
+            return Located_ruler{.primitive = primitive, .row = std::cref(*ruler)};
+        }) | std::views::filter([rail = motion.rail](const Located_ruler& ruler) { return ruler.row.get().rail == rail; });
     }) | std::views::join;
 }
 

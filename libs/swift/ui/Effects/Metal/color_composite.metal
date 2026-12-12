@@ -28,7 +28,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 wide_gamut_color_space(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const float3 input = float3(rgb);
         const float3 graded = metal::copysign(metal::fast::powr(metal::abs(input), uniforms.params0.x), input) * uniforms.primary.rgb;
@@ -42,7 +42,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 primary_cdl_grade(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const float3 graded = metal::fast::powr(metal::max(float3(rgb) * uniforms.primary.rgb + uniforms.secondary.rgb, 0.0F), uniforms.params0.rgb);
         return metal::mix(float3(rec709_luma(graded)), graded, uniforms.params0.w);
@@ -50,7 +50,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 perceptual_color_mixer(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     return map_straight(color, [&](const half3 source) {
         const auto [target_hue, saturation, luminance, tint] = uniforms.params0;
@@ -67,7 +67,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 parametric_curves_lut(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const auto [shadow_lift, gamma, gain, hue_kept] = uniforms.params0;
         const float3 level = metal::saturate(float3(rgb));
@@ -78,7 +78,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 hdr_tone_map(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto mapped = [&](const float3 light) -> float3 {
         constexpr Tone_curve_parameters channelwise = {.preserve_hue = 0.0F};
         constexpr float white_nits = 203.0F;
@@ -105,7 +105,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 local_tone_clarity(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
     const auto clarified = [&](const auto... axis) {
@@ -118,7 +118,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 w3c_composite_blend(const float2 position, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 source = float4(primary.rgb, metal::saturate(primary.a));
     const float coverage = uniforms.mode == blending_mode_code_dissolve ? float(cell_draws(position, uniforms.seed).x < source.a) : source.a;
@@ -126,7 +126,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 false_color_thermal(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         constexpr metal::float4x3 palette = metal::float4x3(float3(0.05F, 0.08F, 0.35F), float3(0.10F, 0.55F, 0.78F), float3(0.95F, 0.62F, 0.12F), float3(1.00F, 0.96F, 0.85F));
         const float3 reach = metal::saturate((float(rec709_luma(rgb)) - float3(0.0F, 0.33F, 0.66F)) / float3(0.33F, 0.33F, 0.34F));
@@ -135,21 +135,21 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 }
 
 [[stitchable]] half4 chroma_key_matte(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto [tolerance, softness] = uniforms.params0.xy;
     return color * half(metal::smoothstep(tolerance, tolerance + softness, metal::fast::distance(float3(unpremultiply(color).rgb), primary.rgb)));
 }
 
 [[stitchable]] half4 lens_vignette(const float2 position, const half4 color, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [strength, roundness] = uniforms.params0.xy;
     const float spread = 1.0F + 2.2F * metal::length_squared((swiftui_normalized_uv(position, bounds) - 0.5F) * float2(1.0F, roundness));
     return half4(color.rgb * half(metal::mix(1.0F, 1.0F / (spread * spread), strength)), color.a);
 }
 
 [[stitchable]] half4 threshold_edge_matte(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [threshold, softness] = uniforms.params0.xy;

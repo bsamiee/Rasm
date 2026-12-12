@@ -195,16 +195,21 @@ jobs:
     deliver:
         name: Deliver
         needs: version
-        if: ${{ needs.version.outputs.commit != '' && (fromJSON(needs.version.outputs.plan).deliver.attach != '' || fromJSON(needs.version.outputs.plan).deliver.publish != '') }}
+        if: ${{ needs.version.outputs.commit != '' && (fromJSON(needs.version.outputs.plan).deliver.attach != '' || fromJSON(needs.version.outputs.plan).deliver.publish != '' || fromJSON(needs.version.outputs.plan).deliver.signed.projects != '') }}
         runs-on: xcode-27
         timeout-minutes: 120
         environment: *release
         permissions:
             contents: write # uploads release assets
+            actions: read # recovers signed packages from an earlier attempt of this run
             id-token: write # exchanges for registry credentials
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.plan).deliver.attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.publish }}
+            SIGNED_PACK: ${{ fromJSON(needs.version.outputs.plan).deliver.signed.projects }}
+            SIGNED_ATTACH: ${{ fromJSON(needs.version.outputs.plan).deliver.signed.attach }}
+            SIGNED_PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.signed.publish }}
+            SIGNED_ARTIFACT: signed-release-${{ needs.version.outputs.commit }}
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
         steps:
             - *checkout
@@ -219,29 +224,72 @@ jobs:
             - name: Configure Xcode CMake presets
               if: ${{ fromJSON(needs.version.outputs.plan).deliver.cmake }}
               run: pnpm exec nx run-many --targets=configure --configuration=xcode
+            - id: signed
+              name: Recover the signed packages for this release
+              if: ${{ env.SIGNED_PACK != '' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  status="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${SIGNED_ARTIFACT}" |
+                      jq -er '.artifacts | if type != "array" then error("Missing artifact list")
+                          elif length == 0 then "new"
+                          elif length == 1 and .[0].expired == false then "held"
+                          else error("Expected one retained signed release")
+                          end')"
+                  if [[ "${status}" == 'held' ]]; then
+                      gh run download "${GITHUB_RUN_ID}" --name "${SIGNED_ARTIFACT}" --dir "${RUNNER_TEMP}"
+                  fi
+                  printf 'status=%s\n' "${status}" >> "${GITHUB_OUTPUT}"
             - id: development
               name: Import Apple Development certificate
-              if: ${{ fromJSON(needs.version.outputs.plan).deliver.codesign }}
+              if: &needs-signing ${{ fromJSON(needs.version.outputs.plan).deliver.codesign && (env.ATTACH != '' || env.PUBLISH != '' || steps.signed.outputs.status == 'new') }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
                   p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
             - name: Import Developer ID certificate
-              if: ${{ fromJSON(needs.version.outputs.plan).deliver.codesign }}
+              if: *needs-signing
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
                   create-keychain: false
                   keychain-password: ${{ steps.development.outputs.keychain-password }}
                   p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
                   p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
-            - name: Attach signed release files to GitHub releases
-              if: ${{ env.ATTACH != '' }}
+            - name: Build and seal signed packages
+              if: ${{ steps.signed.outputs.status == 'new' }}
               env:
-                  GH_TOKEN: ${{ github.token }}
                   ASC_API_KEY_P8: &notary-key ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_KEY_P8, '') }}
                   ASC_API_KEY_ID: &notary-id ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_KEY_ID, '') }}
                   ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_ISSUER_ID, '') }}
+                  PACK_OUTPUTS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.signed.outputs) }}
+              run: |
+                  : "${ASC_API_KEY_P8:?Missing notarization key}" "${ASC_API_KEY_ID:?Missing notarization key ID}" "${ASC_API_ISSUER_ID:?Missing notarization issuer ID}"
+                  pnpm exec nx run-many --targets=pack --configuration=release --projects="${SIGNED_PACK}"
+                  node .github/release.ts stage-signed
+            - name: Retain signed packages before publication
+              if: ${{ steps.signed.outputs.status == 'new' }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ env.SIGNED_ARTIFACT }}
+                  path: ${{ runner.temp }}/signed-release.tar
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 30
+            - name: Attach release files to GitHub releases
+              if: ${{ env.ATTACH != '' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ASC_API_KEY_P8: *notary-key
+                  ASC_API_KEY_ID: *notary-id
+                  ASC_API_ISSUER_ID: *notary-issuer
               run: *attach-target
+            - name: Attach sealed signed packages
+              if: ${{ env.SIGNED_ATTACH != '' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  tar -xf "${RUNNER_TEMP}/signed-release.tar"
+                  pnpm exec nx run-many --targets=attach --configuration=release --projects="${SIGNED_ATTACH}" --excludeTaskDependencies
             - id: nuget
               name: Exchange OIDC token for NuGet API key
               if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'dotnet') }}
@@ -255,7 +303,7 @@ jobs:
               uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
             - name: Publish packages and Sparkle feeds
-              if: ${{ env.PUBLISH != '' }}
+              if: ${{ env.PUBLISH != '' || env.SIGNED_PUBLISH != '' }}
               env:
                   ASC_API_KEY_P8: *notary-key
                   ASC_API_KEY_ID: *notary-id
@@ -272,7 +320,13 @@ jobs:
                   CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.credentials) }}
               run: |
                   jq -en 'env as $env | [($env.CREDENTIALS | fromjson)[] | select(($env[.] // "") == "")] | if length > 0 then error("Publishing requires " + join(", ")) else true end' > /dev/null
-                  pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
+                  if [[ -n "${PUBLISH}" ]]; then
+                      pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
+                  fi
+                  if [[ -n "${SIGNED_PUBLISH}" ]]; then
+                      tar -xf "${RUNNER_TEMP}/signed-release.tar"
+                      pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${SIGNED_PUBLISH}" --excludeTaskDependencies
+                  fi
             - *reports
 
     # --- [UNREAL]
@@ -357,15 +411,18 @@ jobs:
                       commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${object}" --jq '.object | select(.type == "commit").sha')"
                       [[ "${commit}" == "${RELEASE_COMMIT}" ]] || { echo '::error::Release tag does not identify the built commit'; exit 1; }
                       gh release view "${tag}" --json databaseId,tagName,isDraft,url |
-                          jq -er --arg tag "${tag}" 'select(.tagName == $tag) | [.databaseId, .tagName, .isDraft, .url] | @tsv'
+                          jq -er --arg tag "${tag}" '
+                              select(.tagName == $tag and (.databaseId | type == "number" and . > 0) and
+                                  (.isDraft | type == "boolean") and (.url | type == "string" and length > 0)) |
+                              [.databaseId, .tagName, .isDraft, .url] | @tsv'
                   done > "${RUNNER_TEMP}/release-ids"
                   while IFS=$'\t' read -r id tag _; do
                       gh api --paginate --slurp "${endpoint}/${id}/assets?per_page=100" |
-                          jq -r --arg tag "${tag}" --argjson expected "${ASSET_TAGS}" '
-                              add | if length == 0 and IN($tag; $expected[]) then error("No uploaded assets for \($tag)") else .[] end |
-                              if .state != "uploaded" or ((.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then error("Missing digest for \(.name)")
-                              else "\(.digest | ltrimstr("sha256:"))  \($tag)/\(.name)"
-                              end'
+                          jq -jes --arg tag "${tag}" --argjson expected "${ASSET_TAGS}" '
+                              if length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "array")) then .[0] | add else error("Missing release asset pages for \($tag)") end |
+                              if length == 0 and IN($tag; $expected[]) then error("No uploaded assets for \($tag)") else . end |
+                              map(if .state != "uploaded" or ((.name // "") | test("^[^\r\n]+$") | not) or ((.digest // "") | test("^sha256:[0-9a-f]{64}$") | not)
+                                  then error("Incomplete uploaded asset for \($tag): \(.name)") else "\(.digest | ltrimstr("sha256:"))  \($tag)/\(.name)\n" end) | join("")'
                   done < "${RUNNER_TEMP}/release-ids" > "${RUNNER_TEMP}/checksums.txt"
                   if [[ -s "${RUNNER_TEMP}/checksums.txt" ]]; then printf 'present=true\n' >> "${GITHUB_OUTPUT}"; fi
             - name: Attest release assets

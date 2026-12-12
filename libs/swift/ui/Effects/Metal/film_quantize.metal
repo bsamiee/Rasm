@@ -19,7 +19,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 // --- [MEDIA]
 
 [[stitchable]] half4 photographic_film_grain(const float2 position, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const auto [amount, grain_size, chromatic] = uniforms.params0.xyz;
         const int frame = int(uniforms.seed + uint(uniforms.time * 24.0F));
@@ -31,7 +31,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 film_damage_flicker(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [weave, flicker, scratches] = uniforms.params0.xyz;
     const uint frame = uint(uniforms.time * 18.0F) + uniforms.seed;
     const float3 jolt = unit_draws(pcg(uint3(frame, 19U, 73U))) - 0.5F;
@@ -43,7 +43,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 crt_raster_phosphor(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float curvature = uniforms.params0.x;
     const float scanline = uniforms.params0.y;
     const float mask = uniforms.params0.z;
@@ -60,7 +60,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 analog_vhs_static(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [tracking, chroma_bleed, snow] = uniforms.params0.xyz;
     const auto tap = tapped(layer, position, bounds);
     const float row = swiftui_normalized_uv(position, bounds).y;
@@ -74,7 +74,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 digital_block_glitch(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [block, displacement, density] = uniforms.params0.xyz;
     const float3 draw = cell_draws(position / block, uint(uniforms.time * 12.0F) + uniforms.seed);
     const float shift = draw.x > 1.0F - density ? (2.0F * draw.y - 1.0F) * displacement : 0.0F;
@@ -86,7 +86,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 jpeg_codec_degrade(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float quality = uniforms.params0.x;
     const auto block_center = [&](const float block) { return bounds.xy + cell_center((position - bounds.xy) / block, block); };
     const half4 source = swiftui_sample_inside(layer, position, bounds);
@@ -102,7 +102,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 // --- [SCREENS]
 
 [[stitchable]] half4 dither_quantize(const float2 position, const half4 color, const float4, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const auto [levels, spread] = uniforms.params0.xy;
         const uint2 cell = as_type<uint2>(int2(metal::floor(position)));
@@ -113,7 +113,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 halftone_screen(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [pitch, angle] = uniforms.params0.xy;
     const metal::float2x2 turn = rotation(angle);
@@ -126,7 +126,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 }
 
 [[stitchable]] half4 mosaic_pixelate(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [block, bevel] = uniforms.params0.xy;
     const float2 cell = (position - bounds.xy) / block;
     const half4 color = swiftui_sample_clamped(layer, bounds.xy + cell_center(cell, block), bounds);
@@ -136,7 +136,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
 
 [[stitchable]] half4 ascii_glyph_mosaic(
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
-    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const float pitch = uniforms.params0.x;

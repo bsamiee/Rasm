@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <mdspan>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -127,20 +126,16 @@ public:
 
 // --- [VALUES]
 
-auto samples_of(const Reader& reader, const rasm_rhino_path& path) -> ON_3dPointArray {
+auto samples_of(const Reader& reader, const rasm_rhino_path& path) {
     const std::span<const rasm_rhino_scalar> samples = slice(reader.rows().scalars, path.samples);
     const std::span<const rasm_rhino_scalar> spans = slice(reader.rows().scalars, path.spans);
     const auto value = [&](const rasm_rhino_scalar& scalar) noexcept { return evaluate(reader, scalar); };
     const ON_Interval abscissa{value(spans[0]), value(spans[1])};
     const ON_Interval ordinate{value(spans[2]), value(spans[3])};
     const auto last = static_cast<double>(samples.size() - 1U);
-    ON_3dPointArray points;
-    const bool assigned = assign_range(
-        points, std::views::iota(0UZ, samples.size()), [&](std::size_t at) { return ON_3dPoint{abscissa.ParameterAt(static_cast<double>(at) / last), ordinate.ParameterAt(value(samples[at])), 0.0}; });
-    if (!assigned) {
-        points.Destroy();
-    }
-    return points;
+    return std::views::indices(samples.size()) | std::views::transform([&reader, samples, abscissa, ordinate, last](std::size_t index) {
+        return ON_3dPoint{abscissa.ParameterAt(static_cast<double>(index) / last), ordinate.ParameterAt(evaluate(reader, samples[index])), 0.0};
+    });
 }
 
 // --- [DIGESTS]
@@ -199,9 +194,10 @@ auto cache_digest_of(const Reader& reader, std::uint32_t primitive) -> ON_SHA1_H
 
 // --- [CURVES]
 
-auto curve_through(ON_3dPointArray points, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> {
+auto curve_through(const std::ranges::sized_range auto& source, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> {
     const bool closed = magic_enum::enum_flags_test(flags, rasm_rhino_path_flags_closed);
-    const int count = points.Count();
+    ON_3dPointArray points;
+    const int count = assign_range(points, source) ? points.Count() : 0;
     const auto linear = [&] -> std::unique_ptr<ON_Curve> {
         const auto finish = [&] {
             points.Append(points[0]);
@@ -379,9 +375,8 @@ auto build_sector(const Reader& reader, const rasm_rhino_sector& sector, rasm_rh
 }
 
 auto build_path(const Reader& reader, const rasm_rhino_path& path, rasm_rhino_range fill) -> Primitive_cache {
-    return outlined(reader,
-        fill,
-        stroke_of(curve_through(path.places.count > 0U ? places_of(reader, path.places) : samples_of(reader, path), path.degree, path.flags), heads_of(path.start_arrow, path.end_arrow)));
+    auto curve = path.places.count > 0U ? curve_of(reader, path.places, path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
+    return outlined(reader, fill, stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
 }
 
 auto build_label(const Reader& reader, const rasm_rhino_label& label) -> Primitive_cache {
@@ -439,18 +434,6 @@ auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_
     const ON_2dPoint at{screen * place_of(reader, image.at)};
     const ON_2dVector half = 0.5 * reader.evaluation().dpi * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)};
     return ON_BoundingBox{at - half, at + half};
-}
-
-auto places_of(const Reader& reader, rasm_rhino_range places) -> ON_3dPointArray {
-    const std::span<const rasm_rhino_scalar> scalars = slice(reader.rows().scalars, places);
-    const std::mdspan<const rasm_rhino_scalar, std::extents<std::size_t, std::dynamic_extent, coordinates>> placed{scalars.data(), scalars.size() / coordinates};
-    ON_3dPointArray points;
-    const bool assigned =
-        assign_range(points, std::views::iota(0UZ, placed.extent(0)), [&](std::size_t at) { return place_of(reader, rasm_rhino_place{.x = placed[at, 0], .y = placed[at, 1], .z = placed[at, 2]}); });
-    if (!assigned) {
-        points.Destroy();
-    }
-    return points;
 }
 
 auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }

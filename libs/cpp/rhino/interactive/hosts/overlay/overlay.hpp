@@ -165,7 +165,7 @@ public:
 
 class Attachment final : public scene::Host {
 public:
-    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, scene::Clock::time_point now, double uptime_seconds);
+    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, scene::Clock::time_point boot);
     ~Attachment() noexcept override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
@@ -187,7 +187,7 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 
 auto retire(CRhinoUserInterfaceObject& object) -> void;
 
-auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now, double uptime_seconds)
+auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now, scene::Clock::time_point boot)
     -> std::expected<rasm_rhino_handle, Refusal>;
 
 auto focus_ui_object(scene::State& scene_state, State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, Refusal>;

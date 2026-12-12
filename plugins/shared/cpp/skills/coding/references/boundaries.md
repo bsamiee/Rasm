@@ -1,33 +1,36 @@
 # [BOUNDARIES]
 
-Boundary layers decode external text formats once into validated domain types, serialize domain values without intermediate DOM trees, and format diagnostics once at program entry points.
-
 ## [01]-[TEXT_CODECS]
 
-Use `glaze` for compile-time reflected JSON, TOML, YAML, and CSV serialization without exceptions:
+Use Glaze for reflected JSON, TOML, YAML, and CSV codecs. Check local parse status before constructing the domain value:
 
 ```cpp
-struct Shader_manifest {
-    std::string entry_point{};
-    std::uint32_t threadgroup_width{};
-    std::vector<std::string> defines{};
+struct Manifest {
+    std::string entry{};
+    std::vector<std::string> arguments{};
 };
 
-auto decode_manifest(std::string_view text) -> std::expected<Shader_manifest, glz::error_ctx> {
-    Shader_manifest manifest;
-    const auto refusal = glz::read<glz::opts{.null_terminated = false, .error_on_missing_keys = true}>(manifest, text);
-    return require(!refusal, refusal).transform([&] { return std::move(manifest); });
+struct Manifest_options : glz::opts {
+    bool validate_trailing_whitespace = true;
+};
+
+auto read_manifest(std::string_view text) -> std::expected<Manifest, glz::error_ctx> {
+    constexpr auto options = Manifest_options{{.null_terminated = false, .error_on_missing_keys = true}};
+    Manifest manifest;
+    const auto status = glz::read<options>(manifest, text);
+    return status ? std::expected<Manifest, glz::error_ctx>{std::unexpect, status} : std::move(manifest);
 }
 ```
 
-- `null_terminated = false` accepts bounded `std::string_view`, and `error_on_missing_keys = true` requires non-nullable keys
+- Set `null_terminated = false` for an unterminated view. Enable `validate_trailing_whitespace` to reject extra data after a JSON value
+- Set `error_on_missing_keys` to require non-nullable keys. Also set `skip_null_members = false` to require nullable keys
 - `glz::write_json(value)` returns `glz::expected<std::string, glz::error_ctx>`, and `glz::format_error(refusal, text)` reports its location
 - Aggregate structs reflect automatically; specialize `glz::meta<T>` where wire metadata differs from declarations
-- Validate domain invariants immediately after `glz::read` into refined domain types so raw wire structs stay at the boundary
+- Decode application constraints from the parsed fields before passing values to domain operations
 
 ## [02]-[TEXT_PARSING]
 
-Select parsing tools by grammar complexity, omitting `<regex>` and `<sstream>`:
+Select parsing tools by grammar complexity:
 
 | [INDEX] | [INPUT_KIND]                     | [TOOL]                                       |
 | :-----: | :------------------------------- | :------------------------------------------- |
@@ -65,11 +68,16 @@ auto parse_version_core(std::string_view input) {
 }
 ```
 
-`parse_version_core` accepts bounded numeric SemVer components without prerelease or build metadata. Check the match before reading captures, then let `validate` join conversion refusals.
+`parse_version_core` accepts bounded numeric SemVer components. Check the match before reading captures. `require` converts the match status to `std::expected<void, Error>`, and `validate` joins independent conversion errors before constructing the result.
 
 For structured grammars with nested delimiters, operator precedence, or syntax diagnostics, declare a `lexy` grammar producing values directly:
 
 ```cpp
+struct Setting_entry {
+    std::string key;
+    std::uint32_t number;
+};
+
 struct Setting_rule {
     static constexpr auto rule =
         lexy::dsl::identifier(lexy::dsl::ascii::alpha) + lexy::dsl::lit_c<'='> + lexy::dsl::integer<std::uint32_t> + lexy::dsl::eof;
@@ -78,12 +86,13 @@ struct Setting_rule {
 };
 
 auto parse_setting(std::string_view line, auto errors) {
-    auto parsed = lexy::parse<Setting_rule>(lexy::string_input{line}, errors);
-    return require(parsed.is_success(), std::move(parsed).errors()).transform([&] { return std::move(parsed).value(); });
+    auto parsed = lexy::parse<Setting_rule>(lexy::string_input{line}, std::move(errors));
+    using Result = std::expected<Setting_entry, typename decltype(parsed)::error_type>;
+    return parsed.is_success() ? Result{std::move(parsed).value()} : Result{std::unexpect, std::move(parsed).errors()};
 }
 ```
 
-`errors` collects owned typed diagnostics through lexy's error callback. `is_success()` refuses recovered errors even when parsing produces a value, and `dsl::eof` refuses trailing input.
+`Setting_entry` owns the parsed key and number. Supply an error callback whose result owns its diagnostics. `is_success()` refuses recovered errors, and `dsl::eof` refuses trailing input.
 
 ## [03]-[FORMATTING_AND_OUTPUT]
 
@@ -98,7 +107,7 @@ struct std::formatter<Version_core> : std::formatter<std::string> {
 };
 ```
 
-- Derive `std::formatter<T>` from the formatter of its rendered text, which supplies `parse` and applies width, fill, and alignment
+- Derive `std::formatter<T>` from the formatter of its rendered text when callers need width, fill, and alignment for the whole value
 - Format numbers into pre-sized character spans via `std::to_chars` on zero-allocation telemetry paths
-- Write program diagnostics through `std::println(stderr, ...)` inside executable entry points alone
-- Call `std::observable_checkpoint()` after diagnostic flushes before foreign calls to preserve preceding output in case of later undefined behavior
+- Write program diagnostics through `std::println(stderr, ...)` at the reporting boundary
+- Before a possible undefined operation, flush the diagnostic stream, check success, then call `std::observable_checkpoint()`

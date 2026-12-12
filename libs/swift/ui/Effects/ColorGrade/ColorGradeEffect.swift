@@ -1,7 +1,7 @@
 internal import simd
 internal import Interface
 public import CoreGraphics
-public import Rendering
+public import ShadingLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -42,7 +42,7 @@ public enum ColorGradeEffect: InlineSurfaceEffect {
         case .clarity(let radius, let clarity):
             EffectShaderID.localToneClarity.pass(SIMD4(max(2, min(radius, 24) * budget.sampleScale), simd_clamp(clarity, -1, 2), 0, 0), reach: { parameters in SIMD2(repeating: parameters.x) })
         case .blend(let color, let opacity, let mode, let seed):
-            EffectShaderID.w3cCompositeBlend.pass(primary: context.resolveColor(color, fallback: \.accent, opacity: simd_clamp(opacity, 0, 1)), mode: UInt32(mode.rawValue), seed: seed)
+            EffectShaderID.w3cCompositeBlend.pass(primary: context.resolveColor(color, fallback: \.accent, opacity: simd_clamp(opacity, 0, 1)), mode: mode.rawValue, seed: seed)
         case .falseColorThermal(let mixAmount): EffectShaderID.falseColorThermal.pass(SIMD4(simd_clamp(mixAmount, 0, 1), 0, 0, 0))
         case .chromaKey(let keyColor, let tolerance, let softness):
             EffectShaderID.chromaKeyMatte.pass(SIMD4(max(0.02, tolerance), max(0.02, softness), 0, 0), primary: context.resolveRGBA(keyColor ?? Color(.sRGB, red: 0, green: 1, blue: 0)))

@@ -5,7 +5,7 @@ internal import Foundation
 package struct DecelerationCurve: Equatable, Sendable {
     package static let defaultRate = 0.998
 
-    package let decayConstant: Double
+    private let decayConstant: Double
 
     package init(rate: Double = Self.defaultRate) {
         let accepted = rate.isFinite && (0..<1).contains(rate) && rate != 0 ? rate : Self.defaultRate
@@ -20,6 +20,6 @@ package struct DecelerationCurve: Equatable, Sendable {
 
     package func duration(initialVelocity: Double, stopThreshold: Double) -> Double {
         let speed = abs(initialVelocity)
-        return speed.isFinite && stopThreshold.isFinite && stopThreshold > 0 && speed > stopThreshold ? (log(speed) - log(stopThreshold)) / decayConstant : 0
+        return speed.isFinite && stopThreshold >= 0 && speed > stopThreshold ? (log(speed) - log(stopThreshold)) / decayConstant : 0
     }
 }

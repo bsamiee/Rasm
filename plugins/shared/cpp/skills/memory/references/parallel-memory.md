@@ -1,51 +1,54 @@
 # [PARALLEL_MEMORY]
 
-Parallel memory throughput depends on eliminating cache-line coherence ping-pong, partitioning mutable outputs into cache-aligned bands, and isolating producer and consumer state in lock-free rings.
-
 ## [01]-[CACHE_LINES_AND_FALSE_SHARING]
 
 Cache-line widths and interference distances vary by CPU, including among ARM64 cores:
-- Align private per-thread state to `std::hardware_destructive_interference_size`, a compile-time recommendation for the selected target
+- Align private per-thread state to `std::hardware_destructive_interference_size` where available. The library reports a compile-time recommendation
+- Measure spacing when one binary runs across different cache geometries
 - Keep target-dependent padding out of public ABI headers whose consumers compile with different CPU flags
 - Group hot shared structs into per-thread write lines, one shared read-mostly line, and cold metadata
 
 ## [02]-[BANDED_PASSES]
 
-Accumulating passes give each worker its own row of counts and merge rows once, as a shared atomic counter moves its line between cores even under `std::memory_order::relaxed`:
+Give each work band a private row of counts and merge after the pass joins. A shared atomic counter still moves its cache line between cores under `std::memory_order::relaxed`.
 
 ```cpp
-auto histogram(std::span<const std::uint32_t> samples, std::size_t bins, std::size_t bands) -> ex::sender auto {
-    constexpr auto line = std::hardware_destructive_interference_size / sizeof(std::uint64_t);
-    const auto table = [=](auto& counts) { return std::mdspan{counts.data(), bands, bins + line}; };
+auto histogram(std::span<const std::uint32_t> samples, std::size_t bins, std::size_t bands) -> stdexec::sender auto {
+    constexpr auto padding = (std::hardware_destructive_interference_size - 1U) / sizeof(std::uint64_t) + 1U;
+    const auto stride = bins + padding;
     const auto cut = [=](std::size_t band) { return samples.size() / bands * band + std::min(samples.size() % bands, band); };
-    const auto tally = [=](std::size_t band, auto& counts) {
-        std::ranges::for_each(samples.subspan(cut(band), cut(band + 1U) - cut(band)),
-                              [=, own = table(counts)](std::uint32_t bin) { ++own[band, bin]; });
+    const auto tally = [=](std::size_t band, std::vector<std::uint64_t>& counts) noexcept {
+        const auto row = std::span{counts}.subspan(band * stride, bins);
+        std::ranges::for_each(samples.subspan(cut(band), cut(band + 1U) - cut(band)), [row](std::uint32_t bin) { ++row[bin]; });
     };
-    const auto merge = [=](const auto& counts) {
-        const auto total = [=, all = table(counts)](std::size_t bin) {
-            return std::ranges::fold_left(
-                std::views::indices(bands) | std::views::transform([=](std::size_t band) { return all[band, bin]; }), std::uint64_t{}, std::plus{});
-        };
-        return std::views::indices(bins) | std::views::transform(total) | std::ranges::to<std::vector>();
+    const auto merge = [=](const std::vector<std::uint64_t>& counts) {
+        std::vector<std::uint64_t> totals(bins);
+        std::ranges::for_each(std::views::indices(bands), [&](std::size_t band) {
+            const auto row = std::span{counts}.subspan(band * stride, bins);
+            std::ranges::transform(totals, row, totals.begin(), std::plus{});
+        });
+        return totals;
     };
-    return ex::just() | ex::then([=] { return std::vector<std::uint64_t>(bands * (bins + line)); })
-           | ex::bulk(ex::par, bands, tally) | ex::then(merge);
+    return stdexec::just() | stdexec::then([=] { return std::vector<std::uint64_t>(bands * stride); }) | stdexec::bulk(stdexec::par, bands, tally) | stdexec::then(merge);
 }
 ```
 
-`ex` aliases `stdexec`. Callers prove `bands > 0`, each sample is below `bins`, and the padded table size fits before constructing the sender. The sample storage stays alive until completion. `ex::starts_on(pool.get_scheduler(), histogram(...))` places the pass, and one spare line per row separates neighboring bands at any base alignment.
+Callers prove `bands > 0`, each sample is below `bins`, and both the padded stride and table size fit. The sample storage stays alive through completion. `stdexec::starts_on(pool.get_scheduler(), histogram(...))` places the pass. A full interference distance between active rows isolates their writes regardless of allocation alignment.
 
 - Parallelize at one outer level alone and cap inner BLAS or library pools (`VECLIB_MAXIMUM_THREADS=1`, `openblas_set_num_threads(1)`)
-- Cut `[0, N)` into ranges through `bulk_chunked` when workers write disjoint outputs and need no band index
+- When `bulk_chunked` workers write contiguous disjoint ranges, partition in aligned cache-line units and handle partial end lines separately
 
 ## [03]-[LOCK_FREE_RINGS]
 
-Use `rigtorp::SPSCQueue` for bounded single-producer single-consumer channels (`try_push` and `try_emplace` return on full, the blocking forms spin). `moodycamel::ConcurrentQueue` supports MPMC work with producer and consumer tokens and preserves each producer's order, not a global FIFO order. Specialized rings follow these rules:
-- Hold each end's position and its last sight of the opposite end on one line, and reload that sight when it reports full or empty
-- Pad backing ring buffers with leading and trailing cache-line margins so adjacent heap objects never false-share with ring endpoints
-- Tag stream-layout changes with a generation published together with the payload; do not reuse a layout still referenced by queued elements
-- Publish construction with a release store and acquire before reading; release slot reuse after the consumer destroys the element
+Use `rigtorp::SPSCQueue` for bounded single-producer single-consumer channels. `try_push` and `try_emplace` report a full queue immediately. The waiting forms spin. `moodycamel::ConcurrentQueue` supports token-based bulk operations for MPMC use. Ordering is local to each producer, and `try_enqueue` can fail when preallocated space is unavailable.
+
+- Separate the producer's and consumer's frequently written state
+- Cache reads of the opposite cursor locally and reload it with acquire when the cache indicates full or empty
+- Isolate both ends of the backing storage from unrelated writers with alignment or padding
+- Publish a stream layout's generation with its payload and retain that layout until its last queued element is consumed
+- Publish constructed slots with a release store and acquire before reading
+- Release the consumed slot after destroying its element and acquire that cursor before reusing the slot
 - Check `std::atomic_ref<T>::is_always_lock_free` or `is_lock_free()` when lock freedom is required
-- Meet `required_alignment` for each referenced element and access it through atomic references while any exist
-- Use explicit circular indices, or unsigned sequence differences with a power-of-2 capacity so slot addressing remains correct on counter wrap
+- Meet `std::atomic_ref<T>::required_alignment` for each referenced element and access it through atomic references while any exist
+- For wrapping unsigned counters keep `write - read` within capacity. Use a capacity of `2^k` so `sequence % capacity` survives wraparound
+- With circular indices, reserve a slot or track occupancy separately to distinguish full from empty

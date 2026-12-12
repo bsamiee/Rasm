@@ -10,6 +10,7 @@ internal import Observation
 internal import Processes
 internal import ServiceLifecycle
 internal import Subprocess
+internal import SwiftUI
 internal import Hosting
 internal import Interface
 

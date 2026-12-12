@@ -1,63 +1,57 @@
 ---
 name: testing
-description: "Use when writing, running, or reviewing C++26, Objective-C++26, or Metal tests, covering Catch2, CTest, typed outcomes, generators, compile-time checks, ABI and ARC contracts, GPU readback, sanitizers, and benchmarks"
+description: "Use when writing, running, or reviewing C++, Objective-C++, or Metal tests, covering Catch2, CTest, typed outcomes, generators, compile-time checks, ABI and ARC contracts, GPU readback, sanitizers, and benchmarks"
 ---
 
 # [CPP_TESTING]
 
-Use `code:test` for behavior selection, oracles, test design, and fault injection. Use `cpp:coding` for expression-oriented test code and `cpp:debugging` for runtime diagnosis.
-
-| [INDEX] | [CONCERN]             | [TOOL]                                 |
-| :-----: | :-------------------- | :------------------------------------- |
-|  [01]   | Runner                | CTest, Catch2                          |
-|  [02]   | Tables and types      | Catch2 generators and template tests   |
-|  [03]   | Generated inputs      | Catch2 generators, RapidCheck          |
-|  [04]   | Compile-time behavior | `static_assert`, compile-failure cases |
-|  [05]   | ABI and lifetime      | C23 clients, ARC, sanitizer builds     |
-|  [06]   | GPU output            | Metal 4, CPU reference, GPU validation |
-|  [07]   | Benchmarks            | Google Benchmark, Metal counter heaps  |
+Use `code:test` for test design and fault injection.
 
 ## [01]-[REGISTRATION_AND_RUNS]
 
-Register cases from the linked test executable rather than parsing source macros:
+Enable CTest with `include(CTest)` at the project root and define test targets under `BUILD_TESTING`. Discover cases from the linked Catch2 executable.
 
 ```cmake
-find_package(Catch2 3.8 CONFIG REQUIRED)
+find_package(Catch2 CONFIG REQUIRED)
 add_executable(item_tests item_tests.cpp)
 target_link_libraries(item_tests PRIVATE item Catch2::Catch2WithMain)
 include(Catch)
 catch_discover_tests(item_tests
     ADD_TAGS_AS_LABELS
-    SKIP_IS_FAILURE
     EXTRA_ARGS --warn=NoAssertions
 )
 ```
 
-- Root enables CTest, and test targets take compiler, standard library, ABI, and sanitizer settings from the configuration under test
+- Build test targets with the compiler, standard library, ABI, and sanitizer settings of the configuration under test
 - Link `Catch2::Catch2` alone for an executable with its own `main` (host initialization or an Objective-C++ autorelease pool)
-- `DISCOVERY_MODE PRE_TEST` defers discovery until CTest runs, with the executable and required runtime dependencies present
-- Keep `EXTRA_ARGS` to one token (`--warn=NoAssertions`), as `CatchAddTests.cmake` quotes it into one argument; set extra flags in `Catch::Session`
-- Catch2 runs the test body per generated row, but CTest registers only the test case
-- Keep host-dependent tests in a separate target and label, and require every declared host capability in its dedicated run
+- Use `DISCOVERY_MODE PRE_TEST` when discovery depends on runtime setup, including signing after Xcode's post-build step
+- Check CTest's generated `command` array if flags fail to parse. `CatchAddTests.cmake` can emit the entire `EXTRA_ARGS` list as one argument
+- Configure runner-wide defaults through `Catch::Session` in a custom `main`
+- CTest launches the executable once per discovered case. Catch2 iterates generated rows within that process
+- Use `TEST_PREFIX` to distinguish matching case names from different executables
+- Select host-dependent cases with `ctest -L` and use `SKIP_IS_FAILURE` for required cases
+- Serialize cases requiring exclusive access to a host or device with CTest's `RESOURCE_LOCK`
 
-| [INDEX] | [COMMAND]                                                                 | [READING]                   |
+| [INDEX] | [COMMAND]                                                                 | [PURPOSE]                   |
 | :-----: | :------------------------------------------------------------------------ | :-------------------------- |
 |  [01]   | `ctest --preset <name> --show-only=json-v1`                               | Registered cases            |
 |  [02]   | `ctest --preset <name> -R '<regex>' --no-tests=error --output-on-failure` | Focused verdict             |
-|  [03]   | `<test-executable> '<case>' --rng-seed <seed>`                            | Replay generated inputs     |
+|  [03]   | `<test-executable> '<spec>' --rng-seed <seed> --warn=UnmatchedTestSpec`   | Replay generated inputs     |
 |  [04]   | `ctest --preset <name> --repeat until-fail:<count>`                       | First intermittent failure  |
 |  [05]   | `<test-executable> --order rand --rng-seed <seed>`                        | In-process order dependence |
 
-Run CTest over each supported configuration with `--no-tests=error`, and compare the discovered cases with the expected suite. Run random-order tests in one process as well, since CTest's individually discovered cases each launch a new process.
+Run each supported configuration with `--no-tests=error` and compare discovered cases with the expected suite. Replay with the original test selection, order, and seed.
 
 ## [02]-[VALUES_AND_CASES]
 
-Catch2 decomposes comparisons and prints operands. Required values bind after `REQUIRE` establishes their presence; absence uses an empty optional and failures compare their typed reason.
+Use `REQUIRE` for conditions later assertions depend on and `CHECK` for independent comparisons. Compare an absent optional with `std::nullopt`.
 
 ```cpp
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <string_view>
+
+#include "quantity.hpp"
 
 TEST_CASE("decimal text yields its quantity") {
     using Catch::Generators::table;
@@ -69,74 +63,82 @@ TEST_CASE("decimal text yields its quantity") {
 }
 ```
 
-Assume `parse_quantity` returns `std::expected<int, Parse_error>`; refusal cases use a separate table of text and `Parse_error`, then `REQUIRE_FALSE(got.has_value())` and `CHECK(got.error() == want)`.
+`parse_quantity` returns `std::expected<int, Parse_error>`. Test refusals in a separate table and compare with `std::unexpected{reason}` or use `REQUIRE_FALSE(got.has_value())` before reading `got.error()`.
 
-| [INDEX] | [SUBJECT]             | [PRIMITIVE]                                   |
-| :-----: | :-------------------- | :-------------------------------------------- |
-|  [01]   | Comparable closed sum | `CHECK(got == Sum{Expected{value}})`          |
-|  [02]   | Exact ordered range   | `CHECK_THAT(got, RangeEquals(want))`          |
-|  [03]   | Unordered multiset    | `CHECK_THAT(got, UnorderedRangeEquals(want))` |
-|  [04]   | Float near zero       | `WithinAbs(want, tolerance)`                  |
-|  [05]   | Relative float error  | `WithinRel(want, tolerance)`                  |
-|  [06]   | Representation error  | `WithinULP(want, ulps)`                       |
-|  [07]   | Foreign exception     | `REQUIRE_THROWS_AS`, `CHECK_THROWS_MATCHES`   |
+| [INDEX] | [SUBJECT]            | [PRIMITIVE]                                   |
+| :-----: | :------------------- | :-------------------------------------------- |
+|  [01]   | Comparable variant   | `CHECK(got == want)`                          |
+|  [02]   | Exact ordered range  | `CHECK_THAT(got, RangeEquals(want))`          |
+|  [03]   | Unordered multiset   | `CHECK_THAT(got, UnorderedRangeEquals(want))` |
+|  [04]   | Absolute float error | `WithinAbs(want, tolerance)`                  |
+|  [05]   | Relative float error | `WithinRel(want, tolerance)`                  |
+|  [06]   | ULP distance         | `WithinULP(want, ulps)`                       |
+|  [07]   | Foreign exception    | `REQUIRE_THROWS_AS`, `CHECK_THROWS_MATCHES`   |
 
-- Include each matcher header and use `Catch::Matchers`; combine absolute and relative tolerances when the numerical contract permits both
+- Include each matcher header and use `Catch::Matchers`. Join `WithinAbs` and `WithinRel` with `||` when either bound is sufficient
+- Match ULPs in the result's floating-point type. Check NaN and signed infinity explicitly when the numerical contract allows either
 - Define `Catch::StringMaker<T>` for domain values lacking useful diagnostics, including typed error records
 - Use `TEMPLATE_TEST_CASE` for the same law across scalar types and `TEMPLATE_PRODUCT_TEST_CASE` for template and type combinations
-- Use `GENERATE` over literal rows, `GENERATE_COPY` for captured values, and `GENERATE_REF` only for references outliving generator use
-- Use Catch2's `take(n, random(lo, hi))` for sampling and `REQUIRE(rc::check("unique property name", property))` for shrinking with RapidCheck
-- Record the seed and failing input; RapidCheck replays through `RC_PARAMS="seed=<seed>"` or `RC_PARAMS="reproduce=<token>"`
-- Keep RapidCheck property names unique and stable, as replay looks up failures by property name
-- For native fuzz checks of data contracts, register a separate libFuzzer harness with `LLVMFuzzerTestOneInput` and `FuzzedDataProvider`
-- Keep a corpus of representative valid inputs, bound each corpus run, and replay a failing input as a named regression case
+- Use `GENERATE` for literal rows, `GENERATE_COPY` to capture local values, and `GENERATE_REF` to capture by reference
+- Objects a generator reads while iterating must outlive that iteration, including objects reached through copied views
+- Use `take(n, random(lo, hi))` for bounded Catch2 sampling and `REQUIRE(rc::check("property name", property))` for RapidCheck shrinking
+- Use `RC_ASSERT` inside RapidCheck properties to report failures to the shrinker. Give each property a stable, unique name
+- Record the seed and failing input. Set `RC_PARAMS="seed=<seed>"` to repeat a run or `RC_PARAMS="reproduce=<token>"` to replay a shrunk failure
+- Build a separate libFuzzer target with `LLVMFuzzerTestOneInput`, using `FuzzedDataProvider` when bytes feed structured arguments
+- Seed the corpus with representative accepted and rejected inputs. Bound runs with `-runs` or `-max_total_time` and replay artifacts by file path
+
+Use `cpp:build` for fuzzer instrumentation and linking.
 
 ## [03]-[COMPILE_TIME_AND_CONCURRENCY]
 
 - Check constexpr behavior with constant inputs and `static_assert`, then exercise the same operation at run time over nonconstant inputs
 - Test overload rejection with dependent `requires` expressions and consteval rejection with separate failing translation units
-- Use CMake `try_compile` with `OUTPUT_VARIABLE` to check a diagnostic, beside a valid control with identical flags and headers
-- Run contract violations and fatal invariants in child processes under the enforcement mode being tested, and assert their exact termination reason
-- CTest `WILL_FAIL` inverts ordinary nonzero exit codes, not every crash or signal; a parent process must interpret child termination
-- Assert sender completion channels and values separately; `sync_wait` maps stopped to absence and error to a thrown exception
-- Drive competing operations through `std::latch`, `std::barrier`, or a scheduler under test, then join work before asserting its observable outcome
-- Run address/undefined and thread sanitizer configurations separately; use `cpp:build` for instrumentation and `cpp:debugging` for reports
+- Use `try_compile` with `CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY` for compile-only probes. Check `OUTPUT_VARIABLE` for the expected diagnostic
+- Compile a valid control with the same headers and flags so a broken test environment cannot count as a successful rejection
+- Run fatal paths in a child process. Check its termination status and available diagnostics from the parent
+- CTest `WILL_FAIL` inverts ordinary exit codes. Check a crash's signal or platform exception status in the parent
+- Record `set_value`, `set_error`, and `set_stopped` with a receiver to inspect completion channels and payloads
+- `std::this_thread::sync_wait` takes a single value completion signature, throws on error, and returns an empty optional on stop
+- Coordinate competing operations with `std::latch`, `std::barrier`, or a controlled scheduler
+- Collect observations from workers and callbacks, then assert on the Catch2 test thread after completion
+- Run ThreadSanitizer separately from AddressSanitizer. Use `cpp:debugging` for sanitizer reports
 
 ## [04]-[ABI_AND_HOSTS]
 
-- Compile a C23 client of each public C ABI and link against the delivered library, checking typed status, output state, ownership, and release
-- Compare `sizeof`, `alignof`, and member offsets against ABI contract values, and verify field encodings across languages
-- Exercise callbacks and borrowed views at their documented lifetime limits; force teardown and assert observable release before ending the case
-- Run Objective-C++ tests as `.mm` with ARC, and use an explicit `@autoreleasepool` around actions relying on autorelease lifetime
-- Drain pools before checking weak references or release observations; retaining assertion locals, blocks, or fixtures changes the lifetime under test
+- Build and run a C client against the public header and delivered library. Check status, output state on failure, and ownership across the ABI
+- Compare `sizeof`, `alignof`, and `offsetof` with ABI contract values, and verify field encodings across languages
+- Exercise callbacks and borrowed views at their documented lifetime limits. Trigger teardown and assert observable release within the case
+- Compile Objective-C++ tests with the ownership mode under test. Use `@autoreleasepool` where a case depends on its drain
+- Observe ARC release through a weak reference after draining the pool and releasing strong references in fixtures, assertions, and callbacks
 - Use `cpp:interoperability` for allocation-failure harnesses and `cpp:unreal` for engine-owned automation runs
 
 ## [05]-[METAL_ORACLES]
 
-Objective-C++ tests load the production MSL 4.1 library, specialize actual function constants, and dispatch through the selected Metal pipeline. Use `cpp:metal` for validation flags, encoding, and resource synchronization.
+Load the production shader library, specialize its function constants, and dispatch through the production pipeline configuration. Use `cpp:metal` for validation and synchronization.
 
-- Require device family, pipeline and resource creation, and successful completion before comparing output; absence of a GPU is no kernel verdict
+- Require the GPU capabilities under test, successful pipeline and resource creation, and completed GPU work before comparing output
 - Initialize output to distinguishable sentinel values and verify all elements and untouched padding
 - Test nonzero offsets and unequal strides
-- Derive lane and threadgroup sizes from the pipeline, and test sizes below, at, and above each boundary, including partial groups
-- Run each specialization changing a binding or formula under every production math mode
-- Classify NaN and infinity separately from finite tolerances
-- Keep private-resource readback copies and required barriers in the submitted work; map shared storage after completion, not after encoding
-- Require timely completion of Metal 4 commit feedback and an absent `MTL4CommitFeedback.error`; report error domain and code on failure
+- Test grid sizes below, at, and above `threadExecutionWidth` and the encoded threadgroup extent, including partial groups where supported
+- Exercise each specialization that changes bindings or formulas under the math modes that use it in production
+- Encode copies from private resources into CPU-visible storage and complete any readback synchronization before reading on the CPU
+- Bound the wait for `MTL4CommitFeedback` and keep callback state alive across timeouts
+- Require a nil `error` before readback and report its domain and code on failure
 - Compare readback to independently derived CPU values, with mismatches reporting coordinate, binding or variant, expected value, and actual value
 - Test dependent passes and consecutive resource reuse to detect missing barriers and stale data
 
 ## [06]-[BENCHMARKS]
 
-Use Google Benchmark for repeated measurements of CPU kernels and Metal workload timing. Keep functional cases separate and validate the measured operation outside its timing interval; `State::SkipWithError` reports invalid results.
+Use Google Benchmark to measure CPU and GPU workloads repeatedly. Validate results outside the timed interval and report invalid samples with `State::SkipWithError`. Exit the ranged-for loop on error.
 
 - Build optimized targets and measure without sanitizers, GPU validation, or debugger attachment
-- Parameterize independent sizes with `Arg`, `Args`, or `Range`, and report bytes, items, or complexity size through `benchmark::State`
-- Place fixture construction outside measured iterations; include allocation and pipeline compilation only in benchmarks naming those costs
-- Pass a materialized result to `benchmark::DoNotOptimize`; the compiler can still fold its computation or move invariant work out of the loop
-- Use `benchmark::ClobberMemory` for observed writes to escaped storage, and vary runtime input to prevent constant evaluation
-- Use separate benchmarks for queue submission, GPU execution, and end-to-end latency; never label submission time as GPU time
-- Use commit feedback for workload timing or counter heaps for individual pass intervals, as in `cpp:metal`
-- Feed GPU seconds to `SetIterationTime` once per iteration with `UseManualTime`
-- Report repetitions, variation, and machine configuration with JSON output; compare matching inputs, compiler flags, and measured intervals
-- Inspect JSON for skipped or failed samples before comparing timing results
+- Parameterize sizes with `Arg`, `Args`, or `Range`. Report work with `SetBytesProcessed`, `SetItemsProcessed`, or `SetComplexityN`
+- Keep fixture construction outside measured iterations. Measure allocation and pipeline compilation in cases naming those costs
+- Pass a non-const local result to `benchmark::DoNotOptimize`. Vary inputs at run time to keep pure work inside the loop
+- Escape a local pointer with `benchmark::DoNotOptimize` before writing through it, then call `benchmark::ClobberMemory` to preserve the writes
+- Measure queue submission, GPU execution, and end-to-end latency in separate cases
+- Measure completed GPU workloads with `GPUEndTime - GPUStartTime`, or use resolved pass timestamps converted to seconds
+- Register GPU timing cases with `UseManualTime()` and pass elapsed GPU seconds to `SetIterationTime()` once per measured iteration
+- Record repetitions and machine configuration with `--benchmark_repetitions=<count>` and `--benchmark_out=<path>`
+- Compare variation across matching inputs, compiler flags, and measured intervals
+- Reject comparisons with missing, skipped, or failed samples

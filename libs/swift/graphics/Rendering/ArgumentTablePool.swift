@@ -18,11 +18,17 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         var generation: UInt64 = 0
 
         mutating func acquire(in frame: UInt64, _ makeTable: () throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
-            next = generation == frame ? next : 0
+            let index = generation == frame ? next : 0
+            let table: any MTL4ArgumentTable
+            switch index {
+            case tables.endIndex:
+                table = try makeTable()
+                tables.append(table)
+            default: table = tables[index]
+            }
             generation = frame
-            if next == tables.count { tables.append(try makeTable()) }
-            defer { next += 1 }
-            return tables[next]
+            next = index + 1
+            return table
         }
     }
 
@@ -43,7 +49,10 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
                 }
             }.map { "Invalid Metal buffer or offset at slot \($0)" } ?? textures.firstIndex { $0.map { $0.device !== device } == true }.map { "Texture at slot \($0) belongs to another Metal device" }
             ?? samplers.firstIndex { $0.map { $0.device !== device } == true }.map { "Sampler at slot \($0) belongs to another Metal device" }
-        if let invalidBinding { throw .init(subject: "ArgumentTablePool", reason: .invalidPassUsage(invalidBinding)) }
+        switch invalidBinding {
+        case let failure?: throw .init(subject: "ArgumentTablePool", reason: .invalidPassUsage(failure))
+        case nil: ()
+        }
         let slots = SIMD3(buffers.count, textures.count, samplers.count)
         let device = self.device
         let table = try buckets[slots, default: Bucket()].acquire(in: generation) { () throws(DomainError<MetalPipelineReason>) in
@@ -66,8 +75,12 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
             }
         }
         textures.enumerated().forEach { index, texture in
-            if let texture { residency.retain(texture) }
-            table.setTexture(texture?.gpuResourceID ?? MTLResourceID(), index: index)
+            switch texture {
+            case let texture?:
+                residency.retain(texture)
+                table.setTexture(texture.gpuResourceID, index: index)
+            case nil: table.setTexture(MTLResourceID(), index: index)
+            }
         }
         samplers.enumerated().forEach { index, sampler in
             switch sampler {

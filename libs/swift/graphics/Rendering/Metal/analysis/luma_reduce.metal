@@ -15,7 +15,7 @@ constexpr constant uint luma_max_simdgroups = 32U;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void surface_luma_reduce(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
-    device rasm_luma_reduce_result& result [[buffer(0)]],
+    device shader_luma_reduce_result& result [[buffer(0)]],
     constant uint4& controls [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]],

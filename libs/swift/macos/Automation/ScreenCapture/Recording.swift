@@ -6,7 +6,7 @@ internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import CoreMedia
-internal import CoreVideo
+@unsafe @preconcurrency internal import CoreImage
 internal import Desktop
 public import Encoding
 public import Foundation
@@ -14,7 +14,6 @@ internal import Processes
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
 internal import UniformTypeIdentifiers
-@unsafe @preconcurrency internal import VideoToolbox
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,10 +83,9 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     // --- [TYPES]
 
     struct Sample: Sendable {
-        let buffer: CVReadOnlyPixelBuffer
+        let image: CIImage
         let at: Date
         let bounds: CGRect
-        let pixels: CGRect
         var changed: CGRect
     }
 
@@ -114,8 +112,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     private let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let stopped = AsyncStream<DomainError<AutomationReason>>.makeStream(bufferingPolicy: .bufferingOldest(1))
     private let state = Mutex(State())
-    private let area: CGRect
-    private let followsWindow: Bool
+    private let receiver: StreamedWindowFrame.Receiver
     private let subject: String
 
     var arrivals: some AsyncSequence<Arrival, Never> { updates.stream.compactMap { [self] _ in state.withLock { held in held.arrival.take() } } }
@@ -133,9 +130,8 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
 
     // --- [LIFETIME]
 
-    init(showing area: CGRect, followsWindow: Bool, subject: String) {
-        self.area = area
-        self.followsWindow = followsWindow
+    init(scope: StreamedWindowFrame.Scope, subject: String) {
+        receiver = StreamedWindowFrame.Receiver(scope: scope)
         self.subject = subject
     }
 
@@ -172,13 +168,9 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         switch (type, ScreenFrameInfo(sample)) {
         case (.screen, let info?) where info.status == .complete || info.status == .started:
-            let ready = sample.isValid && sample.dataReadiness == .ready && sample.imageBuffer != nil
-            switch (ready, followsWindow ? info.screenRect : area) {
-            case (true, let bounds?):
-                let frame = CMReadySampleBuffer<CVReadOnlyPixelBuffer>(unsafeWithPixelBuffer: sample)
-                publish(frame.content, info: info, in: bounds)
-            case (false, _), (true, nil): finishFrames(failing: .init(subject: subject, reason: .absent))
-            }
+            do throws(DomainError<WindowServerReason>) {
+                publish(try receiver.frame(sample, info: info))
+            } catch { finishFrames(failing: DomainError(error)) }
         case (.screen, let info?) where info.status == .idle || info.status == .blank || info.status == .suspended:
             state.withLock { held in
                 switch held.phase {
@@ -210,22 +202,16 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
         recordingDone.continuation.finish()
     }
 
-    private func publish(_ buffer: CVReadOnlyPixelBuffer, info: ScreenFrameInfo, in bounds: CGRect) {
-        let elapsed = info.displayTime.map { displayed in (CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed)).seconds } ?? 0
+    private func publish(_ frame: StreamedWindowFrame) {
+        let elapsed = frame.info?.displayTime.map { displayed in (CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed)).seconds } ?? 0
         let at = Date(timeIntervalSinceNow: elapsed.isFinite ? -elapsed : 0)
-        let density = info.scaleFactor ?? 1
-        let raster = buffer.withUnsafeBuffer { pixels in CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels)) }
-        let scaled = info.contentRect.map { $0.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(raster) }
-        let visible = scaled.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? raster
-        let placing = CGAffineTransform(translationX: bounds.minX, y: bounds.minY).scaledBy(x: bounds.width / visible.width, y: bounds.height / visible.height).translatedBy(
-            x: -visible.minX, y: -visible.minY)
-        let dirty = info.dirtyRects.map { $0.applying(placing).intersection(bounds) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
+        let dirty = frame.dirtyBounds ?? frame.bounds
         state.withLock { held in
             switch held.phase {
             case .capturing:
                 let previous = held.arrival?.sample
-                let changed = (dirty.isEmpty ? bounds : dirty).union(previous?.changed ?? .null)
-                held.arrival = Arrival(sample: Sample(buffer: buffer, at: at, bounds: bounds, pixels: visible, changed: changed), settled: held.arrival?.settled ?? false)
+                let changed = dirty.union(previous?.changed ?? .null)
+                held.arrival = Arrival(sample: Sample(image: frame.image, at: at, bounds: frame.bounds, changed: changed), settled: held.arrival?.settled ?? false)
                 updates.continuation.yield(())
             case .ended: break
             }
@@ -242,26 +228,8 @@ private struct RecordedFrame: Sendable {
     let changed: CGRect?
 
     init(_ sample: CaptureStreamDelegate.Sample, subject: String) throws(DomainError<AutomationReason>) {
-        let rendered = sample.buffer.withUnsafeBuffer { pixels -> CGImage? in
-            var image: CGImage?
-            return unsafe VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr ? image : nil
-        }
-        let cropped = rendered.flatMap { image in
-            let entire = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-            return sample.pixels == entire ? image : image.cropping(to: sample.pixels)
-        }
-        let image = cropped.flatMap { image -> CGImage? in
-            let nativeColor = image.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil }
-            let color = nativeColor ?? CGColorSpace(name: CGColorSpace.sRGB)
-            return color.flatMap { space in
-                unsafe CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
-            }.flatMap { canvas in
-                canvas.setBlendMode(.copy)
-                canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-                return canvas.makeImage()
-            }
-        }
-        switch image {
+        let space = sample.image.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
+        switch CapturePlan.imageContext.createCGImage(sample.image, from: sample.image.extent, format: .RGBA8, colorSpace: space, deferred: false) {
         case let image?:
             self.image = image
             at = sample.at
@@ -332,7 +300,7 @@ private struct Selection: Sendable {
 
 extension ApplicationSession {
     public func record<Value: Sendable>(
-        _ options: Recording.Options, unrecorded: Recording.Unrecorded = .skip, run: @Sendable (@escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) -> Value
+        _ options: Recording.Options, unrecorded: Recording.Unrecorded = .skip, run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) -> Value
     ) async -> (value: Result<Value, DomainError<AutomationReason>>, frames: Result<[Recording.KeyFrame], DomainError<AutomationReason>>, restored: DomainError<AutomationReason>?) {
         let ran = Mutex<Result<Value, DomainError<AutomationReason>>?>(nil)
         let pid = instance.process.pid
@@ -351,14 +319,16 @@ extension ApplicationSession {
                         let wanted = Set(windows)
                         let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == pid }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
-                        let (filter, shown, origin): (SCContentFilter, CGRect, CGPoint?) =
+                        let (filter, scope, origin): (SCContentFilter, StreamedWindowFrame.Scope, CGPoint?) =
                             switch (selected.first, selected.count == wanted.count, options.source[case: \.windows] != nil && plans.count == 1 && wanted.count == 1, displays.first, displays.count) {
                             case (nil, _, _, _, _), (_, false, _, _, _): throw .init(subject: subject, reason: .absent)
-                            case (let window?, true, true, _, _): (SCContentFilter(desktopIndependentWindow: window), window.frame, nil)
+                            case (let window?, true, true, _, _): (SCContentFilter(desktopIndependentWindow: window), .window(window.windowID, initialBounds: window.frame), nil)
                             case (_, true, false, nil, _): throw .init(subject: subject, reason: .outsideDisplays)
-                            case (_, true, false, let display?, 1): (SCContentFilter(display: display, including: selected), area.intersection(display.frame), display.frame.origin)
+                            case (_, true, false, let display?, 1):
+                                (SCContentFilter(display: display, including: selected), .region(area.intersection(display.frame)), display.frame.origin)
                             case (_, true, false, .some, _): throw .init(subject: subject, reason: .spansDisplays)
                             }
+                        let shown = scope.bounds(for: nil)
                         let size = fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: options.longestSide?.rawValue)
                         let configuration = SCStreamConfiguration()
                         configuration.width = size.width
@@ -371,7 +341,7 @@ extension ApplicationSession {
                             configuration.ignoreShadowsDisplay = true
                         case nil: configuration.ignoreShadowsSingleWindow = true
                         }
-                        let output = CaptureStreamDelegate(showing: shown, followsWindow: origin == nil, subject: subject)
+                        let output = CaptureStreamDelegate(scope: scope, subject: subject)
                         let recorder = try options.movie.map { url throws(DomainError<AutomationReason>) in
                             let file = SCRecordingOutputConfiguration()
                             let type = UTType(filenameExtension: url.pathExtension)
