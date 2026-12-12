@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/bench-stylelint",
+    "private": true,
+    "description": "Tinybench cold-start and per-rule latency benchmarks for @rasm/stylelint",
+    "type": "module",
+    "devDependencies": {
+        "@rasm/stylelint": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "stylelint": "catalog:",
+        "tinybench": "catalog:"
+    }
+}

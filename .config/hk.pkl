@@ -311,7 +311,7 @@ steps {
     diagnostic_format = "gcc"
   }
   ["stylelint-config"] = (everyFileCheck("stylelint")) {
-    glob = List(typescript.stylelintConfig, "tools/stylelint/**/*.ts")
+    glob = List(typescript.stylelintConfig, "products/developer/stylelint/**/*.ts")
   }
   ["tombi"] = (Builtins.tombi) {
     check {

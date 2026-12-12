@@ -1,9 +1,13 @@
 {
     "name": "@rasm/test-stylelint",
     "private": true,
-    "description": "Tests custom Stylelint rules and Chrome 158 syntax configuration",
+    "description": "Stylelint 18 rule, preset, and theme reference loader test suites",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
+        "@morev/stylelint-testing-library": "catalog:",
         "@projectwallace/stylelint-plugin": "catalog:",
         "@rasm/stylelint": "workspace:*",
         "@types/node": "catalog:",

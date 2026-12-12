@@ -577,9 +577,14 @@ catalog:
     # --- [LINTING]
 
     '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests of `@rasm/oxlint`
+    '@csstools/cascade-layer-name-parser': 3.0.3 # Spec-compliant CSS Cascade 5 layer name parser for nested @layer chains
+    '@csstools/css-color-parser': 4.2.8 # Spec-compliant CSS Color 4/5 parser for color literal and relative color analysis
     '@csstools/css-parser-algorithms': 4.0.3 # Spec-compliant CSS component value parser handling Chrome 158 syntax without css-tree crashes
     '@csstools/css-syntax-patches-for-csstree': 1.1.17 # Grammar Stylelint reads over css-tree, read by the Stylelint config for the same value lists
     '@csstools/css-tokenizer': 4.0.3 # Spec-compliant CSS tokenizer for custom Stylelint rules
+    '@csstools/custom-function-parser': 2.0.0 # Spec-compliant CSS Functions 1 parser for @function signatures and arguments
+    '@csstools/media-query-list-parser': 5.0.3 # Spec-compliant CSS Media Queries parser for @media, @custom-media, and if(media(...))
+    '@csstools/selector-resolve-nested': 4.0.2 # Spec-compliant CSS Nesting selector resolution
     '@double-great/stylelint-a11y': 3.8.4 # Stylelint accessibility rules for focus, reduced motion, and readable typography
     '@oxlint/plugins': 1.97.0
     '@projectwallace/stylelint-plugin': 1.1.1
@@ -587,6 +592,7 @@ catalog:
     knip: 6.55.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxfmt: 0.82.0
     oxlint: 1.97.0
+    postcss-selector-parser: 7.2.1 # Spec-compliant CSS selector AST parser for Shadow DOM, :nth-child, and variant selectors
     publint: 0.3.25 # Published package layout checked over the tarball its package manager packs
     stylelint: 18.2.0
     stylelint-config-recess-order: 7.10.2
@@ -622,6 +628,7 @@ catalog:
     '@cloudflare/vitest-plugin': 1.11.1
     '@effect/doctest': 4.2.1
     '@effect/vitest': 4.2.1
+    '@morev/stylelint-testing-library': 1.2.0 # Vitest-native Stylelint 18 rule and option testing library with computeEditInfo and referenceFiles
     '@octokit/webhooks-methods': 6.0.0 # GitHub reference sign and verify a webhook suite exchanges signatures with
     '@playwright/test': 1.66.0-alpha-2026-12-10
     '@testcontainers/clickhouse': 12.2.2
@@ -726,7 +733,9 @@ catalogs:
         oxlint: ^1.97.0
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.66.0-0
+        postcss: ^8.5.0
         ppu-paddle-ocr: ^6.9.0
+        stylelint: ^18.0.0
         three: ^0.187.0
         tinybench: '>=6.2.5'
         vite: ^8.0.0

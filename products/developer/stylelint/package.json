@@ -1,0 +1,87 @@
+{
+    "name": "@rasm/stylelint",
+    "version": "0.1.0",
+    "description": "Stylelint 18 rules, presets, and dynamic reference loader for modern CSS, design tokens, and Shadow DOM",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "products/developer/stylelint"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./configs/modern": "./configs/modern.ts",
+        "./configs/recommended": "./configs/recommended.ts",
+        "./rules/blink-compositor-traps": "./rules/blink-compositor-traps.ts",
+        "./rules/grid-minmax": "./rules/grid-minmax.ts",
+        "./rules/no-attribute-variant-ladder": "./rules/no-attribute-variant-ladder.ts",
+        "./rules/no-nth-child-ladder": "./rules/no-nth-child-ladder.ts",
+        "./rules/no-raw-token-literals": "./rules/no-raw-token-literals.ts",
+        "./rules/no-unknown-custom-media": "./rules/no-unknown-custom-media.ts",
+        "./rules/no-unknown-custom-properties": "./rules/no-unknown-custom-properties.ts",
+        "./rules/no-unknown-functions": "./rules/no-unknown-functions.ts",
+        "./rules/prefer-light-dark": "./rules/prefer-light-dark.ts",
+        "./rules/require-layer": "./rules/require-layer.ts",
+        "./rules/require-typed-property": "./rules/require-typed-property.ts",
+        "./rules/shadow-dom-units": "./rules/shadow-dom-units.ts",
+        "./theme-loader": "./theme-loader.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            ".": "./dist/plugin.js",
+            "./configs/modern": "./dist/configs/modern.js",
+            "./configs/recommended": "./dist/configs/recommended.js",
+            "./rules/blink-compositor-traps": "./dist/rules/blink-compositor-traps.js",
+            "./rules/grid-minmax": "./dist/rules/grid-minmax.js",
+            "./rules/no-attribute-variant-ladder": "./dist/rules/no-attribute-variant-ladder.js",
+            "./rules/no-nth-child-ladder": "./dist/rules/no-nth-child-ladder.js",
+            "./rules/no-raw-token-literals": "./dist/rules/no-raw-token-literals.js",
+            "./rules/no-unknown-custom-media": "./dist/rules/no-unknown-custom-media.js",
+            "./rules/no-unknown-custom-properties": "./dist/rules/no-unknown-custom-properties.js",
+            "./rules/no-unknown-functions": "./dist/rules/no-unknown-functions.js",
+            "./rules/prefer-light-dark": "./dist/rules/prefer-light-dark.js",
+            "./rules/require-layer": "./dist/rules/require-layer.js",
+            "./rules/require-typed-property": "./dist/rules/require-typed-property.js",
+            "./rules/shadow-dom-units": "./dist/rules/shadow-dom-units.js",
+            "./theme-loader": "./dist/theme-loader.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@csstools/cascade-layer-name-parser": "catalog:",
+        "@csstools/css-color-parser": "catalog:",
+        "@csstools/css-parser-algorithms": "catalog:",
+        "@csstools/css-tokenizer": "catalog:",
+        "@csstools/custom-function-parser": "catalog:",
+        "@csstools/media-query-list-parser": "catalog:",
+        "@csstools/selector-resolve-nested": "catalog:",
+        "effect": "catalog:",
+        "postcss-selector-parser": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "postcss": "catalog:",
+        "stylelint": "catalog:"
+    },
+    "peerDependencies": {
+        "postcss": "catalog:peers",
+        "stylelint": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}

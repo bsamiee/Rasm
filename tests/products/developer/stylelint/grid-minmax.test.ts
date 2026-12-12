@@ -1,0 +1,136 @@
+import { harness } from '#/harness';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const RULE_NAME = 'rasm/grid-minmax';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const testRule = harness.createTestRule({ ruleName: RULE_NAME, computeEditInfo: true });
+const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
+
+testRuleConfig({
+    description: 'validates options schema',
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { axes: ['columns'] }] }, { config: [true, { axes: ['columns', 'rows'], ignoreSelectors: ['.legacy', String.raw`/^\.raw-/`] }] }],
+    reject: [{ config: false }, { config: 'always' }, { config: [true, 'not-an-object'] }, { config: [true, { axes: ['diagonal'] }] }, { config: [true, { ignoreSelectors: ['/[unclosed/'] }] }, { config: [true, { unknownOption: true }] }],
+});
+
+testRule({
+    description: 'enforces minmax() around flex tracks and bounded auto-repeat',
+    config: true,
+    accept: [
+        { description: 'bounded minmax and fit-content', code: '.grid { grid-template-columns: minmax(0, 1fr) fit-content(1fr); }' },
+        { description: 'named grid line containing fr', code: '.grid { grid-template-columns: [col-1fr] minmax(0, 1fr); }' },
+        { description: 'auto-fit with min(100%, ...)', code: '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }' },
+        { description: 'subgrid value', code: '.grid { grid-template-columns: subgrid; }' },
+    ],
+    reject: [
+        {
+            description: 'bare 1fr track with computeEditInfo',
+            code: '.grid { grid-template-columns: 1fr; }',
+            fixed: '.grid { grid-template-columns: minmax(0, 1fr); }',
+            message: `Unexpected track size "1fr" outside minmax(). Use "minmax(0, 1fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+            line: 1,
+            column: 32,
+            endLine: 1,
+            endColumn: 35,
+            fix: { range: [31, 34], text: 'minmax(0, 1fr)' },
+        },
+        {
+            description: 'multiple bare fr tracks produce exact per-warning EditInfo spans',
+            code: '.grid { grid-template-columns: 1fr 2fr; }',
+            fixed: '.grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }',
+            warnings: [
+                {
+                    message: `Unexpected track size "1fr" outside minmax(). Use "minmax(0, 1fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+                    line: 1,
+                    column: 32,
+                    endLine: 1,
+                    endColumn: 35,
+                    fix: { range: [31, 34], text: 'minmax(0, 1fr)' },
+                },
+                {
+                    message: `Unexpected track size "2fr" outside minmax(). Use "minmax(0, 2fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+                    line: 1,
+                    column: 36,
+                    endLine: 1,
+                    endColumn: 39,
+                },
+            ],
+        },
+        {
+            description: 'bare fr inside repeat() and Chrome 158 if()',
+            code: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, 1fr); else: minmax(0, 1fr)); }',
+            fixed: '.grid { grid-template-columns: if(style(--dense: 1): repeat(2, minmax(0, 1fr)); else: minmax(0, 1fr)); }',
+            message: `Unexpected track size "1fr" outside minmax(). Use "minmax(0, 1fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+            line: 1,
+            column: 64,
+            endLine: 1,
+            endColumn: 67,
+            fix: { range: [63, 66], text: 'minmax(0, 1fr)' },
+        },
+        {
+            description: 'bare fr in grid-template shorthand',
+            code: '.grid { grid-template: 1fr / minmax(0, 1fr); }',
+            fixed: '.grid { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }',
+            message: `Unexpected track size "1fr" outside minmax(). Use "minmax(0, 1fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+            line: 1,
+            column: 24,
+            endLine: 1,
+            endColumn: 27,
+            fix: { range: [23, 26], text: 'minmax(0, 1fr)' },
+        },
+        {
+            description: 'unbounded fixed minimum inside auto-fill repeat',
+            code: '.grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }',
+            message: `Unexpected fixed minimum in "minmax(240px, 1fr)" inside auto-fill/auto-fit repeat(). Wrap minimum in min(100%, ...) to prevent narrow-container overflow (${RULE_NAME})`,
+            line: 1,
+            column: 50,
+            endLine: 1,
+            endColumn: 68,
+        },
+        {
+            description: 'unbounded fixed minimum inside auto-fit repeat',
+            code: '.grid { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }',
+            message: `Unexpected fixed minimum in "minmax(20rem, 1fr)" inside auto-fill/auto-fit repeat(). Wrap minimum in min(100%, ...) to prevent narrow-container overflow (${RULE_NAME})`,
+            line: 1,
+            column: 49,
+            endLine: 1,
+            endColumn: 67,
+        },
+    ],
+});
+
+testRule({
+    description: 'respects axes and ignoreSelectors options including grid-template shorthand',
+    config: [true, { axes: ['columns'], ignoreSelectors: ['.legacy'] }],
+    accept: [
+        { description: 'row track ignored when axes only includes columns', code: '.grid { grid-auto-rows: 1fr; }' },
+        { description: 'grid-template row track before slash ignored when axes only includes columns', code: '.grid { grid-template: 1fr / minmax(0, 1fr); }' },
+        { description: 'selector matched by ignoreSelectors', code: '.legacy { grid-template-columns: 1fr; }' },
+    ],
+    reject: [
+        {
+            description: 'column track still flagged',
+            code: '.grid { grid-template-columns: 1fr; }',
+            fixed: '.grid { grid-template-columns: minmax(0, 1fr); }',
+            message: `Unexpected track size "1fr" outside minmax(). Use "minmax(0, 1fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+            line: 1,
+            column: 32,
+            endLine: 1,
+            endColumn: 35,
+            fix: { range: [31, 34], text: 'minmax(0, 1fr)' },
+        },
+        {
+            description: 'grid-template column track after slash still flagged',
+            code: '.grid { grid-template: 1fr / 2fr; }',
+            fixed: '.grid { grid-template: 1fr / minmax(0, 2fr); }',
+            message: `Unexpected track size "2fr" outside minmax(). Use "minmax(0, 2fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+            line: 1,
+            column: 30,
+            endLine: 1,
+            endColumn: 33,
+            fix: { range: [29, 32], text: 'minmax(0, 2fr)' },
+        },
+    ],
+});

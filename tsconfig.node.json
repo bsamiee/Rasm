@@ -17,7 +17,7 @@
             "path": "./products/developer/oxlint"
         },
         {
-            "path": "./tools/stylelint"
+            "path": "./products/developer/stylelint"
         }
     ]
 }

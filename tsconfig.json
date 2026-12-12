@@ -63,7 +63,7 @@
             "path": "./products/developer/oxlint"
         },
         {
-            "path": "./tools/stylelint"
+            "path": "./products/developer/stylelint"
         },
         {
             "path": "./tests/libs/typescript/data/object-storage"
@@ -87,7 +87,10 @@
             "path": "./tests/products/developer/oxlint"
         },
         {
-            "path": "./tests/tools/stylelint"
+            "path": "./tests/products/developer/stylelint"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/stylelint"
         },
         {
             "path": "./tests/e2e/portfolio"

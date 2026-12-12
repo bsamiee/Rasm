@@ -282,7 +282,7 @@ export default defineConfig({
 
     overrides: [
         {
-            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/oxlint/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js'],
+            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/plugin.ts', '**/stylelint/configs/*.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js'],
             rules: { 'import/no-default-export': 'off' },
         },
         {
