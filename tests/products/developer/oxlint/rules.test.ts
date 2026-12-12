@@ -1,0 +1,342 @@
+import plugin from '@rasm/oxlint';
+import { Record } from 'effect';
+import { RuleTester } from 'oxlint/plugins-dev';
+import { describe, it } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly output?: string }[] }> = {
+    'no-aliased-binding': {
+        valid: [
+            `import { delete as remove } from 'x'; const { 'data-id': id } = node; export { remove, id };`,
+            `import { join } from 'a'; import { join as joinText } from 'b'; export { join, joinText };`,
+            `const { a: omitted, ...rest } = source; export { rest };`,
+            `const read = (a) => { const { a: own } = other; return a === own; };`,
+        ],
+        invalid: [
+            {
+                code: `import { a as b } from 'x';\nconst { left: first } = pair;\nconst c = b;\nexport { c as d };`,
+                errors: [
+                    ['aliased', 1],
+                    ['aliased', 2],
+                    ['aliased', 3],
+                    ['aliased', 4],
+                ],
+            },
+        ],
+    },
+    'no-packed-binding': {
+        valid: [`const [head, ...tail] = list;`, `const [a, b] = [...left, ...right];`, `const [a, b] = yield$(run);`],
+        invalid: [{ code: `const [a, b] = [1, two()] as const;`, errors: [['packed', 1]], output: `const a = 1;\nconst b = two();` }],
+    },
+    'no-single-use-declaration': {
+        valid: [
+            `const LIMIT = 3; export const a = LIMIT; export const b = LIMIT;`,
+            `const list = <A>(a: A) => [a]; export const b = list(1);`,
+            `const pattern = /x/u; export const test = (text: string) => pattern.test(text);`,
+            `interface Tree { readonly next: Tree } export const a = 1;`,
+            `interface OfValue extends Lambda { readonly Out: this['In'] } export const a = f<OfValue>();`,
+            `function get(key: string): string; function get(key: unknown) { return key; } export const a = get('x');`,
+            `const LIMIT = 3; export const a = (n: number) => n > LIMIT;`,
+        ],
+        invalid: [
+            {
+                code: `const LABEL = 'x';\nconst twice = (n: number) => n * 2;\ntype Size = { readonly width: number };\nexport const a = (size: Size) => twice(size.width) + LABEL;`,
+                errors: [
+                    ['singleUse', 1],
+                    ['singleUse', 2],
+                    ['singleUse', 3],
+                ],
+            },
+        ],
+    },
+    'no-dedupe-by-index-of': {
+        valid: [`list.filter((each) => other.indexOf(each) === -1);`, `list.filter((each, index) => index === 0);`],
+        invalid: [{ code: `list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1]] }],
+    },
+    'no-extremum-by-sort': {
+        valid: [`import { Array } from 'effect'; const a = Array.take(Array.sort(list, order), 2); const b = list.toSorted()[index];`],
+        invalid: [
+            {
+                code: `import { Array, pipe } from 'effect';\nArray.head(Array.sort(list, order));\npipe(list, Array.sortBy(order), Array.last);\nlist.toSorted(order)[0];\nlist.toSorted(order).at(-1);`,
+                errors: [
+                    ['sorted', 2],
+                    ['sorted', 3],
+                    ['sorted', 4],
+                    ['sorted', 5],
+                ],
+            },
+        ],
+    },
+    'no-joined-key': {
+        valid: [`const id = \`\\0virtual:\${name}\`; const row = \`\${a}/\${b}\`; text.split('\\0');`],
+        invalid: [
+            {
+                code: `const key = \`\${a}\\0\${b}\`;\n[a, b].join('\\0');`,
+                errors: [
+                    ['joined', 1],
+                    ['joined', 2],
+                ],
+            },
+        ],
+    },
+    'no-range-by-last-index': {
+        valid: [`import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`],
+        invalid: [{ code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] }],
+    },
+    'no-immediately-invoked-function': {
+        valid: [`const a = (function* () { yield 1; })();`, `run(() => 1);`],
+        invalid: [{ code: `const a = (() => 1)();`, errors: [['invoked', 1]] }],
+    },
+    'no-imperative': {
+        valid: [`const f = (x: number) => { if (x > 1) { return 1; } return 2; };`],
+        invalid: [
+            {
+                code: `let a = 1;\nfor (const b of c) d(b);\nwhile (e) f();\nif (a) { b(); } else { c(); }`,
+                errors: [
+                    ['binding', 1],
+                    ['loop', 2],
+                    ['loop', 3],
+                    ['branch', 4],
+                ],
+            },
+        ],
+    },
+    'no-lifted-condition': {
+        valid: [
+            `import { Effect, Option } from 'effect'; export const a = Effect.when(run, isReady); export const b = Option.liftPredicate(value, (each) => each > 1);`,
+            `import { Option } from 'effect'; export const a = option.pipe(Option.filter(() => ready));`,
+            `import { Result } from 'effect'; export const a = Result.flatMap(Result.liftPredicate(isReady, () => fallback));`,
+        ],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nfunction* f() {\n    yield* Effect.when(fail, Effect.succeed(a > 1));\n    yield* fail.pipe(Effect.when(Effect.succeed(b)));\n}`,
+                errors: [
+                    ['effect', 3],
+                    ['effect', 4],
+                ],
+                output: `import { Effect } from 'effect';\nfunction* f() {\n    if (a > 1) {\n    yield* fail;\n}\n    if (b) {\n    yield* fail;\n}\n}`,
+            },
+            { code: `import { Option } from 'effect';\nconst a = Option.liftPredicate(value, () => ready);`, errors: [['ignored', 2]], output: `import { Option } from 'effect';\nconst a = (ready ? Option.some(value) : Option.none());` },
+        ],
+    },
+    'prefer-if-statement': {
+        valid: [`import { Array, Option } from 'effect'; const a = Option.map(x, act); Option.match(x, { onNone: () => skip(), onSome: act }); const run = () => Option.match(x, { onNone: () => undefined, onSome: read }); Array.match(xs, { onEmpty: () => 0, onNonEmpty: sum });`],
+        invalid: [
+            {
+                code: `import { Array, Function, Option, UndefinedOr } from 'effect';\nOption.map(x, act);\nx.pipe(Option.filter(test), Option.tap(act));\nOption.match(x, { onNone: () => undefined, onSome: act });\nconst run = () => UndefinedOr.match(x, { onUndefined: Function.constVoid, onDefined: act });\nArray.match(xs, { onEmpty: () => {}, onNonEmpty: act });`,
+                errors: [
+                    ['statement', 2],
+                    ['statement', 3],
+                    ['statement', 4],
+                    ['statement', 5],
+                    ['statement', 6],
+                ],
+            },
+        ],
+    },
+    'prefer-undefined-or': {
+        valid: [`import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));`],
+        invalid: [{ code: `import { Option } from 'effect';\nconst a = Option.match(Option.fromUndefinedOr(x), { onNone, onSome });`, errors: [['wrapped', 2]] }],
+    },
+    'max-nested-callbacks': {
+        valid: [`describe('a', () => { it('b', () => { c(() => { d(() => { e(); }); }); }); });`],
+        invalid: [{ code: `a(() => { b(() => { c(() => {\n d(() => { e(); }); }); }); });`, errors: [['nested', 2]] }],
+    },
+    'max-params': {
+        valid: [`const f = (a: A, b: B, c: C) => a; host((a, b, c, d) => a); class X extends Y { override f(a: A, b: B, c: C, d: D) {} }`],
+        invalid: [{ code: `const f = (a: A, b: B, c: C, d: D) => a;`, errors: [['excess', 1]] }],
+    },
+    'single-export': {
+        valid: [`export type A = string; export const b = 1;`, `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {} export class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`],
+        invalid: [{ code: `const a = 1;\nexport const b = 2;\nexport { a };`, errors: [['second', 3]] }],
+    },
+    'no-reexport': {
+        valid: [`import { a } from 'x'; const b = a(); export { b };`],
+        invalid: [
+            {
+                code: `import { a } from 'x';\nexport { a };\nexport { b } from 'y';\nexport * from 'z';`,
+                errors: [
+                    ['reexport', 2],
+                    ['reexport', 3],
+                    ['reexport', 4],
+                ],
+            },
+        ],
+    },
+    'no-forwarded-member': {
+        valid: [`const a = (n: number): number => (n > 0 ? a(n - 1) : 0); const X = { a, b: Owner.b } as const; export { X };`, `const a = 1; const X = { a, twice: a * 2 } as const; export { X };`, `const { A, B } = make(); const c: Set<number> = new Set(); const X = { A, B, c }; export { X };`],
+        invalid: [
+            {
+                code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
+                errors: [
+                    ['local', 4],
+                    ['imported', 5],
+                    ['forwarded', 6],
+                ],
+                output: `import { b, Owner } from 'x';\n\nconst X = {\n    a: () => 1,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
+            },
+        ],
+    },
+    'no-dropped-tracer-logger': {
+        valid: [`import { Logger } from 'effect'; Logger.layer([Logger.consoleJson]);`, `import { Logger } from 'effect'; import { NodeSdk } from '@effect/opentelemetry'; NodeSdk.layer(f); Logger.layer([Logger.consoleJson, Logger.tracerLogger]); Logger.layer([a], { mergeWithExisting: true });`],
+        invalid: [{ code: `import { Logger } from 'effect';\nimport { NodeSdk } from '@effect/opentelemetry';\nNodeSdk.layer(f);\nLogger.layer([Logger.consoleJson]);`, errors: [['dropped', 4]] }],
+    },
+    'no-field-in-log-message': {
+        valid: [`import { Effect } from 'effect'; Effect.logInfo('started', cause);`],
+        invalid: [{ code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] }],
+    },
+    'no-fold-over-run-collect': {
+        valid: [`import { Effect, Stream } from 'effect'; Effect.map(Stream.runCollect(s), (rows) => rows.map(read));`],
+        invalid: [
+            {
+                code: `import { Array, Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return [...(yield* Stream.runCollect(s))]; }`,
+                errors: [
+                    ['folded', 2],
+                    ['folded', 3],
+                    ['copied', 4],
+                ],
+            },
+        ],
+    },
+    'no-ignored-exit-code': {
+        valid: [`import { ChildProcessSpawner } from 'effect/process'; function* f() { const spawner = yield* ChildProcessSpawner.ChildProcessSpawner; yield* spawner.exitCode(command); }`],
+        invalid: [
+            {
+                code: `import { ChildProcessSpawner } from 'effect/process';\nfunction* f() { const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;\nyield* spawner.string(command); }\nconst a = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>\nspawner.lines(command));\nfunction* g() {\nconst { string } = yield* ChildProcessSpawner.ChildProcessSpawner; }`,
+                errors: [
+                    ['ignored', 3],
+                    ['ignored', 5],
+                    ['ignored', 7],
+                ],
+            },
+        ],
+    },
+    'no-joined-path': {
+        valid: ['const a = `${import.meta.dirname}/**/*.ts`; const b = join(import.meta.dirname, "x"); const c = `https://${host}/x`;'],
+        invalid: [
+            {
+                code: 'const a = `${import.meta.dirname}/x`;\nconst b = import.meta.dirname + "/x";\nconst root = import.meta.dirname;\nconst c = [root, "x"].join("/");\nconst d = `file://${path}`;',
+                errors: [
+                    ['path', 1],
+                    ['path', 2],
+                    ['path', 4],
+                    ['url', 5],
+                ],
+            },
+        ],
+    },
+    'no-nested-run': {
+        valid: [`import { Effect } from 'effect'; host.on('x', () => Effect.runFork(run)); Effect.runPromise(Effect.gen(function* () { yield* run; }));`],
+        invalid: [
+            {
+                code: `import { Effect, Stream } from 'effect';\nEffect.map(a, () => Effect.runSync(b));\nEffect.tryPromise({ try: () => Effect.runPromise(b), catch: f });\nStream.map(s, () => Effect.runFork(b));`,
+                errors: [
+                    ['nested', 2],
+                    ['nested', 3],
+                    ['nested', 4],
+                ],
+            },
+        ],
+    },
+    'no-piped-uninterruptible-fork': {
+        valid: [`import { Effect } from 'effect'; Effect.forkChild(run, { uninterruptible: true }); Effect.uninterruptible(run).pipe(Effect.map(f));`],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nEffect.forkChild(Effect.uninterruptible(run));\nrun.pipe(Effect.uninterruptible, Effect.forkDetach);`,
+                errors: [
+                    ['late', 2],
+                    ['late', 3],
+                ],
+            },
+        ],
+    },
+    'no-promise-in-callback': {
+        valid: [`import { Effect } from 'effect'; Effect.callback((resume) => { host.once('x', () => resume(Effect.void)); });`],
+        invalid: [{ code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n))); });`, errors: [['settled', 3]] }],
+    },
+    'no-run-outside-program': {
+        valid: [`import { NodeRuntime } from '@effect/platform-node'; NodeRuntime.runMain(program);`, `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`],
+        invalid: [
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const start = () => NodeRuntime.runMain(program);`, errors: [['outside', 2]] },
+            { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const a = 1;\nNodeRuntime.runMain(a);`, errors: [['outside', 3]] },
+        ],
+    },
+    'no-untraced-trailing-step': {
+        valid: [`import { Effect } from 'effect'; Effect.fn('a')(function* () {}, Effect.scoped);`],
+        invalid: [{ code: `import { Effect, Stream } from 'effect';\nEffect.fn('a')(function* () {}, Stream.unwrap);`, errors: [['untraced', 2]] }],
+    },
+    'error-class-name': {
+        valid: [`import { Schema } from 'effect'; class ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}`],
+        invalid: [{ code: `import { Schema } from 'effect';\nclass Missing extends Schema.TaggedError<Missing>()('Missing', {}) {}`, errors: [['suffix', 2]] }],
+    },
+    'no-catch-all-before-union-member': {
+        valid: [`import { Schema } from 'effect'; Schema.Union([Schema.String, Schema.Unknown]);`],
+        invalid: [{ code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, Schema.String]);`, errors: [['shadowed', 2]] }],
+    },
+    'no-function-scoped-schema': {
+        valid: [`import { Schema } from 'effect'; const of = <A>(item: A) => Schema.Struct({ item }); const Tree = Schema.Struct({ next: Schema.suspend(() => Schema.Array(Tree)) }); const Derived = Tree.mapFields((fields) => ({ ...fields, at: Schema.Array(Schema.String) }));`],
+        invalid: [{ code: `import { Schema } from 'effect';\nconst read = (raw) => {\nconst Row = Schema.Struct({ rows: Schema.Array(Schema.String) });\nreturn Row; };`, errors: [['rebuilt', 3]] }],
+    },
+    'prefer-schema-opaque': {
+        valid: [`import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const read = (row: Row) => row;`, `import { Schema } from 'effect'; const Port = Schema.Int.pipe(Schema.brand('Port')); type Port = typeof Port.Type;`],
+        invalid: [
+            {
+                code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;\nclass Owner { static readonly Item = Schema.Struct({}); }\nconst read = (item: typeof Owner.Item.Type) => item;`,
+                errors: [
+                    ['paired', 3],
+                    ['paired', 5],
+                ],
+            },
+        ],
+    },
+    'no-asserted-row-type': {
+        valid: [`sql.unsafe('select 1');`],
+        invalid: [{ code: `sql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 1]] }],
+    },
+    'no-readonly-wrapper': {
+        valid: [`type A = Readonly<Record<string, number>>;`],
+        invalid: [{ code: `type A = Readonly<{ a: string; readonly b: number }>;`, errors: [['wrapped', 1]], output: `type A = { readonly a: string; readonly b: number };` }],
+    },
+    'no-unchecked-type-predicate': {
+        valid: [`const is = <K extends keyof Table>(key: K, value: unknown): value is Table[K] => test(key, value);`],
+        invalid: [{ code: `const is = <A>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] }],
+    },
+    'no-eval-worker': {
+        valid: [`new Worker(new URL('./worker.ts', import.meta.url), { name: 'x' });`],
+        invalid: [{ code: `new Worker(source, { eval: true });`, errors: [['evaluated', 1]] }],
+    },
+    'no-undetached-listener': {
+        valid: [`const a = () => { process.on('exit', stop); return () => process.off('exit', stop); }; const b = (signal) => { window.addEventListener('x', run, { signal }); }; process.on('exit', stop);`],
+        invalid: [
+            {
+                code: `const a = () => {\nprocess.on('exit', stop); };\nemitter.off('x', () => stop());`,
+                errors: [
+                    ['attached', 2],
+                    ['unmatched', 3],
+                ],
+            },
+        ],
+    },
+    'pure-ui-callback': {
+        valid: [`import { Html } from 'effect/ui'; Html.component('a').make({ update: (model) => model, view: (model) => h.div(model) }); document.title;`],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nimport { Html, Mount } from 'effect/ui';\nHtml.component('a').make({\nupdate: () => Effect.runSync(run),\nview: () => document.title,\nhead: () => Mount.make(f) });`,
+                errors: [
+                    ['run', 4],
+                    ['global', 5],
+                    ['definition', 6],
+                ],
+            },
+        ],
+    },
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+Object.assign(RuleTester, { describe, it });
+const tester = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
+Record.toEntries(Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({ rule, valid: [...valid], invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line]) => ({ messageId, line })) })) }))).forEach(([name, { rule, ...cases }]) =>
+    tester.run(name, rule, cases),
+);

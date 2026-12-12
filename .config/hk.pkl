@@ -102,9 +102,10 @@ steps {
     }
   }
   local fileApps =
-    #"rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} | xargs -0 -r -n 1"#
+    #"{ rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} || [ "$?" -eq 1 ]; } | xargs -0 -r -n 1"#
   ["dotnet-file-apps"] {
     glob = "**/*.cs"
+    shell = "bash -o errexit -o pipefail -c"
     check = new CommandSpec {
       command = "\(fileApps) dotnet build --tl:off"
       effect = "write"
@@ -112,7 +113,8 @@ steps {
   }
   ["dotnet-file-app-style"] {
     glob = "**/*.cs"
-    depends = List("dotnet-file-apps")
+    depends = "dotnet-file-apps"
+    shell = "bash -o errexit -o pipefail -c"
     check = new CommandSpec {
       command = "\(fileApps) dotnet format style --verify-no-changes"
       effect = "read"
@@ -163,14 +165,20 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  ["lib-folders"] {
-    glob = "libs/**/*"
+  local function refusedPath(message: String): Step = new Step {
     check = new CommandSpec {
-      command =
-        "for file in {{files}}; do case \"/$file/\" in */utils/*|*/helpers/*|*/common/*|*/misc/*|*/drivers/*|*/types/*|*/testing/*) printf '%s:1:1: error: banned catch-all folder under libs/, rename for its domain concept\\n' \"$file\"; failed=1 ;; esac; done; [ -z \"${failed:-}\" ]"
+      command = "printf '%s:1:1: error: \(message)\\n' {{files}}; exit 1"
       effect = "read"
     }
     diagnostic_format = "gcc"
+  }
+  ["lib-folders"] = (refusedPath("catch-all folder, rename it for its domain concept")) {
+    glob = "libs/**/{utils,helpers,common,misc,drivers,types,testing}/**/*"
+  }
+  ["typescript-paths"] = (
+    refusedPath("path states no concept, rename the file or folder (errors.ts for errors)")
+  ) {
+    glob = List("**/{src,internal}/**/*.{ts,tsx,js}", "**/{index,error,failure,failures}.ts")
   }
   ["gersemi"] {
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
@@ -256,6 +264,9 @@ steps {
     output_summary = "combined"
     diagnostic_format = "gcc"
   }
+  ["oxlint-config"] = (everyFileCheck("oxlint")) {
+    glob = List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts")
+  }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
   ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
@@ -310,55 +321,10 @@ steps {
   ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
   ["tsc"] {
     glob = "**/*.{ts,tsx,mts,cts}"
-    local build =
-      #"""
-      import { spawnSync } from "node:child_process";
-      import { readdirSync } from "node:fs";
-      import { dirname, join, normalize, resolve } from "node:path";
-      import { fileURLToPath } from "node:url";
-      const [compiler, ...files] = process.argv.slice(1);
-      const root = normalize(process.cwd());
-      const targets = [...new Set(files.map((file) => normalize(resolve(root, file))))];
-      const candidates = new Set();
-      for (const target of targets) {
-        let dir = dirname(target);
-        while (dir === root || dir.startsWith(`${root}/`)) {
-          for (const name of readdirSync(dir)) {
-            if (/^tsconfig(?:\..+)?\.json$/u.test(name) && name !== "tsconfig.base.json") {
-              candidates.add(join(dir, name));
-            }
-          }
-          if (dir === root) break;
-          dir = dirname(dir);
-        }
-      }
-      const { API } = await import(`${compiler}/sync`);
-      const api = new API({ cwd: root });
-      const owners = [];
-      const targetSet = new Set(targets);
-      for (const configPath of candidates) {
-        const { fileNames } = api.parseConfigFile(configPath);
-        if (fileNames.length > 0 && fileNames.some((fileName) => targetSet.has(normalize(fileName)))) {
-          owners.push(configPath);
-        }
-      }
-      api.close();
-      const manifest = import.meta.resolve(`${compiler}/package.json`);
-      const { bin } = (await import(manifest, { with: { type: "json" } })).default;
-      process.exitCode = owners.length === 0 ? 0 : (spawnSync(process.execPath, [fileURLToPath(new URL(bin.tsc, manifest)), "--build", ...owners], { stdio: "inherit" }).status ?? 1);
-      """#
+    shell = "bash -o errexit -o pipefail -c"
     check = new CommandSpec {
-      command = new Command {
-        argv =
-          List(
-            "node",
-            "--input-type=module",
-            "--eval",
-            build,
-            typescript.compiler,
-            "{{files}}",
-          )
-      }
+      command =
+        #"for d in {{files}}; do d="./$d"; until [ -f "$d/tsconfig.json" ]; do d="${d%/*}"; done; echo "$d"; done | sort -u | xargs tsc --build"#
       effect = "write"
     }
     diagnostic_format = "tsc"
@@ -394,6 +360,7 @@ steps {
   ["ty-scripts"] {
     glob = List("**/*.py", "**/*.py.lock")
     depends = "ruff-format"
+    shell = "bash -o errexit -o pipefail -c"
     check = new CommandSpec {
       command =
         #"""

@@ -576,7 +576,7 @@ catalog:
 
     # --- [LINTING]
 
-    '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests the rasm oxlint plugin reads
+    '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests of `@rasm/oxlint`
     '@csstools/css-parser-algorithms': 4.0.3 # Spec-compliant CSS component value parser handling Chrome 158 syntax without css-tree crashes
     '@csstools/css-syntax-patches-for-csstree': 1.1.17 # Grammar Stylelint reads over css-tree, read by the Stylelint config for the same value lists
     '@csstools/css-tokenizer': 4.0.3 # Spec-compliant CSS tokenizer for custom Stylelint rules
@@ -723,6 +723,7 @@ catalogs:
         nx: '~24.2.0-0'
         onnxruntime-node: ^1.33.0-0
         onnxruntime-web: ^1.33.0-0
+        oxlint: ^1.97.0
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.66.0-0
         ppu-paddle-ocr: ^6.9.0

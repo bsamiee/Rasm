@@ -60,6 +60,9 @@
             "path": "./tools/conformance"
         },
         {
+            "path": "./products/developer/oxlint"
+        },
+        {
             "path": "./tools/stylelint"
         },
         {
@@ -79,6 +82,9 @@
         },
         {
             "path": "./tests/tools/conformance"
+        },
+        {
+            "path": "./tests/products/developer/oxlint"
         },
         {
             "path": "./tests/tools/stylelint"

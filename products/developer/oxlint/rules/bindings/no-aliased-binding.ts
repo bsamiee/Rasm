@@ -1,0 +1,61 @@
+import { isIdentifierName, isKeyword, isStrictBindReservedWord } from '@babel/helper-validator-identifier';
+import { defineRule, type ESTree } from '@oxlint/plugins';
+import { Exports } from '#/ast/exports';
+import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const VALUE = /^[a-z][a-zA-Z\d]*$/u;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const noAliasedBinding = defineRule({
+    meta: {
+        type: 'suggestion',
+        messages: { aliased: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself' },
+    },
+    create: (context) => ({
+        ImportSpecifier: (node) => {
+            const name = Exports.name(node.imported);
+            const alias = node.local.name;
+            if (name !== alias && isBindable(name) && !Scopes.binds(context.sourceCode.getScope(node), name)) {
+                context.report({ node, messageId: 'aliased', data: { name, alias } });
+            }
+        },
+        ExportSpecifier: (node) => {
+            const name = Exports.name(node.local);
+            const alias = Exports.name(node.exported);
+            if (name !== alias && isBindable(alias)) {
+                context.report({ node, messageId: 'aliased', data: { name, alias } });
+            }
+        },
+        'ObjectPattern > Property[computed=false][shorthand=false]': (node: ESTree.BindingProperty & { readonly parent: ESTree.ObjectPattern }) => {
+            const name = Nodes.key(node) ?? '';
+            const local = node.value.type === 'AssignmentPattern' ? node.value.left : node.value;
+            if (local.type !== 'Identifier' || local.name === name || !isBindable(name) || (VALUE.test(local.name) && !VALUE.test(name))) {
+                return;
+            }
+            const scope = context.sourceCode.getScope(node);
+            const isOmitted = node.parent.properties.at(-1)?.type === 'RestElement' && scope.set.get(local.name)?.references.every((reference) => !reference.isRead()) === true;
+            if (!isOmitted && !Scopes.binds(scope, name) && !scope.through.some(({ identifier }) => identifier.name === name)) {
+                context.report({ node, messageId: 'aliased', data: { name, alias: local.name } });
+            }
+        },
+        'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }) => {
+            const { id, init } = node;
+            const isConstant = Scopes.resolve(context.sourceCode, init)?.references.every((reference) => reference.init || !reference.isWrite()) ?? init.name !== 'undefined';
+            if (id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isConstant) {
+                context.report({ node, messageId: 'aliased', data: { name: init.name, alias: id.name } });
+            }
+        },
+    }),
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { noAliasedBinding };

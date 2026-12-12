@@ -1,10 +1,12 @@
+import recommended from '@rasm/oxlint/configs/recommended.config';
 import { defineConfig } from 'oxlint';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
-    jsPlugins: ['@adobe/eslint-plugin-premierepro', '../tools/oxlint/plugin.ts'],
+    jsPlugins: ['@adobe/eslint-plugin-premierepro'],
+    extends: [recommended],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
 
@@ -39,11 +41,9 @@ export default defineConfig({
         // --- [ESLINT]
 
         'class-methods-use-this': ['error', { ignoreOverrideMethods: true }],
-        complexity: ['error', { max: 30 }],
+        complexity: 'off',
         'func-names': ['error', 'as-needed', { generators: 'never' }],
-        'guard-for-in': 'off',
         'id-length': 'off',
-        'init-declarations': 'off',
         'max-classes-per-file': 'off',
         'max-depth': ['error', { max: 3 }],
         'max-lines': 'off',
@@ -52,13 +52,10 @@ export default defineConfig({
         'max-params': 'off',
         'max-statements': 'off',
         'new-cap': ['error', { capIsNew: false }],
-        'no-await-in-loop': 'off',
         'no-bitwise': 'off',
         'no-magic-numbers': 'off',
-        'no-else-return': 'off',
         'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }],
-        'no-lonely-if': 'off',
-        'no-loop-func': 'off',
+        'no-negated-condition': 'off',
         'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }],
         'no-redeclare': 'off',
         'no-template-curly-in-string': 'off',
@@ -128,7 +125,9 @@ export default defineConfig({
                     { name: 'ms', message: 'Represent and format durations through `Duration` from `effect`' },
                     { name: 'nanoid', message: 'Generate identifiers through `SecureRandom` from `effect/crypto`' },
                     { name: 'netmask', message: 'Parse and inspect IP CIDR blocks through `NetAddress` from `effect/net`' },
+                    { name: 'node:crypto', importNames: ['getRandomValues', 'randomBytes', 'randomInt', 'randomUUID'], message: 'Generate identifiers and bytes through `SecureRandom` from `effect/crypto`' },
                     { name: 'node:perf_hooks', message: 'Read monotonic time through `Clock` from `effect`' },
+                    { name: 'node:process', importNames: ['hrtime', 'nextTick'], message: 'Read monotonic time through `Clock`, and yield through `Effect.yieldNow`' },
                     { name: 'node:timers', message: 'Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`' },
                     { name: 'node:timers/promises', message: 'Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`' },
                     { name: 'papaparse', message: 'Parse CSV through `Csv` from `effect/encoding`' },
@@ -162,15 +161,20 @@ export default defineConfig({
                 ],
             },
         ],
+        'no-restricted-properties': [
+            'error',
+            { object: 'AbortSignal', property: 'timeout', message: 'Limit an effect through `Effect.timeout`, which reads `Clock`' },
+            { object: 'Boolean', property: 'match', message: 'Choose between two values with a ternary' },
+            { object: 'process', property: 'nextTick', message: 'Schedule cooperative yields through `Effect.yieldNow`' },
+        ],
         'no-ternary': 'off',
         'no-undef': 'off',
         'no-undefined': 'off',
         'no-underscore-dangle': ['error', { allow: ['__error', '__unparsed__', '_meta', '_path', '_tag'] }],
-        'no-unreachable-loop': 'off',
         'no-unused-vars': ['error', { args: 'all', argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
         'no-use-before-define': ['error', { functions: false, classes: false, variables: false }],
+        'no-warning-comments': ['error', { terms: ['@ts-expect-error', '@ts-ignore', '@ts-nocheck', 'eslint-disable', 'oxlint-disable'], location: 'start' }],
         'one-var': ['error', 'never'],
-        'prefer-const': 'off',
         'sort-imports': 'off',
         'sort-keys': 'off',
 
@@ -194,7 +198,6 @@ export default defineConfig({
         ],
         'import/max-dependencies': 'off',
         'import/no-commonjs': 'off',
-        'import/no-mutable-exports': 'off',
         'import/no-named-export': 'off',
         'import/no-nodejs-modules': 'off',
         'import/no-unassigned-import': ['error', { allow: ['**/*.css', 'core-js/modules/*', 'sh-syntax/vendors/wasm_exec', 'effect/schema/SchemaJITCompiler/enable'] }],
@@ -220,20 +223,6 @@ export default defineConfig({
         'promise/prefer-await-to-then': 'off',
         'promise/valid-params': 'off',
 
-        // --- [RASM]
-
-        'rasm/max-nested-callbacks': 'error',
-        'rasm/max-params': 'error',
-        'rasm/no-aliased-binding': 'error',
-        'rasm/no-eval-worker': 'error',
-        'rasm/no-forwarded-member': 'error',
-        'rasm/no-imperative': 'error',
-        'rasm/no-readonly-type-literal-wrapper': 'error',
-        'rasm/no-single-use-declaration': 'error',
-        'rasm/no-trivial-const-alias': 'error',
-        'rasm/prefer-schema-opaque': 'error',
-        'rasm/single-export': 'error',
-
         // --- [TYPESCRIPT]
 
         'typescript/ban-types': 'off',
@@ -257,7 +246,6 @@ export default defineConfig({
         'typescript/no-unnecessary-type-parameters': 'off',
         'typescript/no-unsafe-class-instance-assignment': 'off',
         'typescript/no-unsafe-enum-assignment': 'off',
-        'typescript/prefer-for-of': 'off',
         'typescript/prefer-readonly-parameter-types': 'off',
         'typescript/promise-function-async': 'off',
         'typescript/strict-boolean-expressions': 'off',
@@ -265,9 +253,10 @@ export default defineConfig({
 
         // --- [UNICORN]
 
-        'unicorn/import-style': ['error', { styles: { 'node:path': { named: true, default: false } }, checkDynamicImport: false }],
         'unicorn/consistent-function-scoping': 'off',
+        'unicorn/import-style': ['error', { styles: { 'node:path': { named: true, default: false } }, checkDynamicImport: false }],
         'unicorn/explicit-length-check': 'off',
+        'unicorn/filename-case': ['error', { case: 'kebabCase' }],
         'unicorn/max-nested-calls': 'off',
         'unicorn/no-array-callback-reference': 'off',
         'unicorn/no-array-for-each': 'off',
@@ -276,6 +265,7 @@ export default defineConfig({
         'unicorn/no-array-reverse': 'off',
         'unicorn/no-array-sort': 'off',
         'unicorn/no-instanceof-builtins': ['error', { useErrorIsError: true }],
+        'unicorn/no-nested-ternary': 'off',
         'unicorn/no-null': 'off',
         'unicorn/no-useless-undefined': ['error', { checkArguments: false, checkArrowFunctionBody: false }],
         'unicorn/number-literal-case': 'off',
@@ -283,29 +273,16 @@ export default defineConfig({
         'unicorn/prefer-number-coercion': 'off',
         'unicorn/prefer-query-selector': 'off',
         'unicorn/prefer-spread': 'off',
-        'unicorn/prefer-ternary': 'off',
         'unicorn/relative-url-style': 'off',
         'unicorn/text-encoding-identifier-case': ['error', { withDash: true }],
         'unicorn/throw-new-error': 'off',
-
-        // --- [STAGED]
-
-        'unicorn/filename-case': ['error', { case: 'kebabCase' }],
-        'rasm/no-forbidden-layout': 'error',
-        'rasm/no-reexport-barrel': 'error',
-        'rasm/no-disable-directive': 'error',
-        'rasm/error-naming': 'error',
-        'rasm/no-error-reporter-field': 'error',
-        'rasm/schema-issue-expected': 'error',
-        'rasm/no-forbidden-encoding-prose': 'error',
-        'rasm/seeded-property': 'error',
     },
 
     // --- [OVERRIDES]
 
     overrides: [
         {
-            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tools/oxlint/plugin.ts'],
+            files: ['**/*.config.ts', '**/server/main.ts', '**/nx/*/plugin.ts', '**/oxlint/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js'],
             rules: { 'import/no-default-export': 'off' },
         },
         {
@@ -325,7 +302,6 @@ export default defineConfig({
                 'typescript/no-unsafe-type-assertion': 'off',
                 'typescript/only-throw-error': 'off',
                 'typescript/prefer-string-starts-ends-with': 'off',
-                'unicorn/no-nested-ternary': 'off',
                 'unicorn/prefer-at': 'off',
                 'unicorn/prefer-number-properties': 'off',
                 'unicorn/prefer-string-replace-all': 'off',
@@ -334,7 +310,8 @@ export default defineConfig({
         { files: ['**/version-actions.ts'], rules: { 'rasm/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/documents/pdf/worker/runner.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off' } },
-        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off' } },
+        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'rasm/no-reexport': 'off' } },
+        { files: ['**/*.test-d.ts'], rules: { 'no-warning-comments': 'off' } },
         {
             files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'],
             rules: {
@@ -353,7 +330,7 @@ export default defineConfig({
         },
         {
             files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'],
-            rules: { 'effecttsgo/async-function': 'off' },
+            rules: { 'effecttsgo/async-function': 'off', 'rasm/no-function-scoped-schema': 'off', 'rasm/no-ignored-exit-code': 'off' },
         },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
@@ -392,6 +369,7 @@ export default defineConfig({
                 'typescript/no-unsafe-call': 'off',
                 'typescript/no-unsafe-member-access': 'off',
                 'typescript/no-unsafe-return': 'off',
+                'typescript/prefer-nullish-coalescing': 'off',
             },
         },
         {

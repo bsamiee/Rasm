@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-oxlint",
+    "private": true,
+    "description": "Oxlint rule and preset test suites",
+    "type": "module",
+    "devDependencies": {
+        "@rasm/oxlint": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "oxlint": "catalog:",
+        "vitest": "catalog:"
+    }
+}

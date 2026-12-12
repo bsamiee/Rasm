@@ -8,7 +8,7 @@ def triggers: {
         "^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml)",
         "^\\.config/(mise/(config\\.((macos|linux|windows)\\.)?toml|mise\\.lock)|miserc\\.toml|hk\\.pkl|c-family\\.json)",
         "^\\.github/(actions/|(ci|format)\\.jq$|workflows/ci\\.yml$)",
-        "^(libs/typescript/developer/nx|products/developer/nx/workspace|tools/(conformance|ast-grep|oxlint))/"
+        "^(libs/typescript/developer/nx|products/developer/nx/workspace|tools/(conformance|ast-grep))/"
     ],
     any: [""],
     ts_test: ["^(vitest\\.config\\.|tests/support/typescript/)"],
@@ -80,9 +80,9 @@ def selectors: {
 def rows: [
     {name: "Lint", when: "lint", runner: "ubuntu-26.04", mise: "ci-lint", hk: "--skip-step"},
     {name: "Lint Java", when: "java", runner: "ubuntu-26.04", mise: "ci-java", hk: "--step", steps: ["javac", "pmd", "google-java-format"]},
-    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, steps: ["oxlint", "tsc"]},
+    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, steps: ["oxlint", "oxlint-config", "tsc"]},
     {name: "Linux Python", when: "python", runner: "ubuntu-26.04", mise: "ci-python", group: "python", targets: "check,test,build,pack", root_targets: "check--python", uv_cache: true, hk: "--step", steps: ["ruff", "ruff-format", "ty-scripts", "vulture"]},
-    {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", mise: "ci-dotnet", group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: "--step", steps: ["dotnet-format", "dotnet-file-apps", "file-names"]},
+    {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", mise: "ci-dotnet", group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: "--step", steps: ["dotnet-format", "dotnet-file-apps", "dotnet-file-app-style", "file-names"]},
     {name: "Linux C++", when: "cpp", runner: "ubuntu-26.04", mise: "ci-cpp", group: "cpp-linux", targets: "check,test,build", root_targets: "check--cpp", cmake: "llvm", presets: true, hk: "--step", steps: ["clang-format", "clang-format-config", "clang-tidy-config", "cmake-presets", "gersemi", "vcpkg"]},
     {name: "Rust check", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "check", root_targets: "check--rust", cargo: "check", hk: "--step", steps: ["rustfmt"]},
     {name: "Rust test", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "test,build", cargo: "test"},
