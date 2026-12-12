@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: cpp
+severity: error
+rule:
+    kind: alias_declaration
+    has: { field: name, kind: type_identifier, pattern: $ALIAS }
+    not:
+        inside:
+            stopBy: { kind: 'class_specifier, struct_specifier, translation_unit, compound_statement' }
+            kind: class_specifier, struct_specifier
+message: '`using $ALIAS` names a type that has a name, write the type at each use or derive a struct from it'
+note: 'Member aliases a standard or SDK trait reads (`value_type`, `iterator_category`) stay in their class'

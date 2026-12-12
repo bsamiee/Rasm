@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: cpp
+severity: error
+rule:
+    any:
+        - kind: if_statement, for_statement, for_range_loop, while_statement, do_statement
+        - kind: conditional_expression
+          has: { regex: '^(?:void\(\)|\(void\)0)$' }
+message: 'statement control flow: visit a variant, continue through `expected` or `optional`, traverse with a ranges algorithm, select a value'
+note: 'A ternary ending in `void()` hides the same branch: change the type that made the question'

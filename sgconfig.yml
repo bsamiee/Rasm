@@ -47,6 +47,9 @@ customLanguages:
         extensions: [ts, tsx, mts, cts, js, jsx, mjs, cjs]
         outlineRules: tools/ast-grep/outline/typescript.yml
 
+languageGlobs:
+    cpp: ['*.mm', '*.metal', '*.h']
+
 # --- [INJECTIONS] -----------------------------------------------------------------------
 
 languageInjections:

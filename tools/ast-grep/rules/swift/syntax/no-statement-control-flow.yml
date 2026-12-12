@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    any:
+        - kind: if_statement, guard_statement, for_statement, while_statement, repeat_while_statement
+        - kind: switch_statement
+          has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
+        - kind: ternary_expression
+          has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' }
+message: 'statement control flow: decide with a `switch` over a type that names the states, continue with `map` or `flatMap`, traverse with a named algorithm'
+note: 'A `switch` over a `Bool` and a ternary ending in `()` hide the same branch: change the type that made the question'
