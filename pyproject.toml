@@ -467,8 +467,7 @@ warn_required_dynamic_aliases = true
 disable    = [
     # --- [RUFF_CODES]
 
-    "FURB101",    # Ruff runs FURB101
-    "FURB103",    # Ruff runs FURB103
+    "#pathlib",   # Ruff owns pathlib modernization. Refurb's suffix and touch rewrites can change results
     "FURB105",    # Ruff runs FURB105
     "FURB110",    # Ruff runs FURB110
     "FURB116",    # Ruff runs FURB116
@@ -487,7 +486,6 @@ disable    = [
     "FURB168",    # Ruff runs FURB168
     "FURB169",    # Ruff runs FURB169
     "FURB171",    # Ruff runs FURB171
-    "FURB177",    # Ruff runs FURB177
     "FURB180",    # Ruff runs FURB180
     "FURB188",    # Ruff runs FURB188
     "FURB189",    # Ruff runs FURB189
@@ -495,12 +493,10 @@ disable    = [
 
     # --- [RUFF_EQUIVALENTS]
 
-    "FURB104",    # Ruff PTH109 reports the form
     "FURB108",    # Ruff PLR1714 reports the form
     "FURB111",    # Ruff PLW0108 reports the form
     "FURB112",    # Ruff C408 reports the form
     "FURB114",    # Ruff SIM208 reports the form
-    "FURB117",    # Ruff PTH123 reports the form
     "FURB119",    # Ruff RUF010 reports the form
     "FURB121",    # Ruff SIM101 reports the form
     "FURB125",    # Ruff PLR1711 reports the form
@@ -510,13 +506,6 @@ disable    = [
     "FURB135",    # Ruff PERF102 reports the form
     "FURB137",    # Ruff C400, C401, C409, and C419 report the form
     "FURB138",    # Ruff PERF401 reports the form
-    "FURB141",    # Ruff PTH110 reports the form
-    "FURB144",    # Ruff PTH107 and PTH108 report the form
-    "FURB146",    # Ruff PTH112, PTH113, PTH114, and PTH117 report the form
-    "FURB147",    # Ruff PTH118 reports the form, FURB147 rejects `posixpath.join` on archive and URL paths
-    "FURB150",    # Ruff PTH102 and PTH103 report the form
-    "FURB153",    # Ruff PTH201 reports the form
-    "FURB155",    # Ruff PTH116 and PTH202 through PTH205 report the form
     "FURB160",    # Ruff PLW0127 reports the form
     "FURB176",    # Ruff DTZ003 and DTZ004 report the form
 
@@ -531,10 +520,7 @@ disable    = [
 
     # --- [CHANGED_RESULTS]
 
-    "FURB100",    # Arbitrary slices of `str(path)` need not remove its suffix, `Path.with_suffix` changes the result
     "FURB106",    # `expandtabs` differs from its replacement unless tabs lead the string
-    "FURB151",    # `Path.touch` keeps an existing file's content, the replaced `open` truncates it
-    "FURB172",    # `Path.suffix` differs from `endswith` for multi-part extensions and dotfiles
     "FURB183",    # `str(value)` calls `__str__`, formatting calls `__format__`
     "FURB184",    # Matches names with no type or binding check, chaining drops annotations and reused bindings
     "FURB186",    # In-place sorting changes list identity and aliases, functional code retains `sorted`
