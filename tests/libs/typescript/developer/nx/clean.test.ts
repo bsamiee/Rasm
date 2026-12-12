@@ -185,23 +185,25 @@ describe('clean executor', () => {
                 'tools/record.mjs': lib['tools/record.mjs'],
                 'lib/project.json': Formatter.formatJson({ name: 'lib' }),
                 'lib/a.tmp': 'temp',
-                'ext-cache/entry.bin': 'data',
+                'ext-cache/drivers/entry.bin': 'data',
+                'ext-cache/other.bin': 'kept',
             })
             .graph({});
         vi.stubEnv('CLEAN_CACHE_DIR', join(workspace.root, 'ext-cache'));
         const cacheOptions = {
             cacheCommands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cached.txt', 'purged']],
-            cacheFolders: [{ variable: 'CLEAN_CACHE_DIR' }],
+            cacheFolders: [{ variable: 'CLEAN_CACHE_DIR', directory: 'drivers' }],
             cachePatterns: ['lib/*.tmp'],
         };
 
         await clean({ ...cacheOptions, cache: false }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
-        expect([existsSync(join(workspace.root, 'cached.txt')), existsSync(join(workspace.root, 'lib/a.tmp')), existsSync(join(workspace.root, 'ext-cache/entry.bin'))]).toStrictEqual([false, true, true]);
+        expect([existsSync(join(workspace.root, 'cached.txt')), existsSync(join(workspace.root, 'lib/a.tmp')), existsSync(join(workspace.root, 'ext-cache/drivers/entry.bin'))]).toStrictEqual([false, true, true]);
 
         await clean({ ...cacheOptions, cache: true }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
-        expect([readFileSync(join(workspace.root, 'cached.txt'), 'utf-8'), existsSync(join(workspace.root, 'lib/a.tmp')), existsSync(join(workspace.root, 'ext-cache/entry.bin'))]).toStrictEqual(['purged', false, false]);
+        expect([readFileSync(join(workspace.root, 'cached.txt'), 'utf-8'), existsSync(join(workspace.root, 'lib/a.tmp')), existsSync(join(workspace.root, 'ext-cache/drivers/entry.bin'))]).toStrictEqual(['purged', false, false]);
+        expect(readFileSync(join(workspace.root, 'ext-cache/other.bin'), 'utf-8')).toBe('kept');
     });
 
     it("stops at the first of the tool's own clean commands that fails, before any removal", async ({ workspace }) => {

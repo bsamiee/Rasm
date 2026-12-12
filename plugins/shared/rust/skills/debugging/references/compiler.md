@@ -15,7 +15,7 @@ Launches take that program, its arguments, and the line's variables as `env`. Se
 
 Dylint lint libraries load into `dylint-driver`, a `rustc` wrapper built for the library's toolchain:
 1. `cargo dylint --lib-path <library> -- -vv` prints the `Running` line naming `<driver> <sysroot>/bin/rustc <arguments>`
-2. Drivers sit under `~/.dylint_drivers/<toolchain>/`, or where `DYLINT_DRIVER_PATH` names
+2. Dylint builds each driver in `$DYLINT_HOME/drivers/<toolchain>/` when configured and `~/.dylint_drivers/<toolchain>/` otherwise
 3. Launch the driver with the line's arguments, `env` adding `DYLINT_LIBS` `["<library>"]` and `RUSTUP_TOOLCHAIN` `<toolchain>`
 4. Function breakpoint `register_lints` stops where the library registers its passes, as library breakpoints bind once it loads
 5. `DYLINT_LIST` `1` with arguments `rustc -W help` lists the library's lints and compiles no crate

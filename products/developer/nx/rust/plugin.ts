@@ -286,7 +286,7 @@ const plugin = Plugin({
                         cwd,
                         commands: [['cargo', 'clean'] as const],
                         ...(collected && { cacheCommands: [['cargo', 'clean', 'gc', '--max-download-age=0 seconds'] as const] }),
-                        ...(libraries.length > 0 && { cacheFolders: [{ variable: 'DYLINT_DRIVER_PATH', home: '.dylint_drivers' }] }),
+                        ...(libraries.length > 0 && { cacheFolders: [{ variable: 'DYLINT_HOME', directory: 'drivers', home: '.dylint_drivers' }] }),
                         parallelism: false,
                         metadata: {
                             description: `Removes the build folder of the workspace${collected ? ', and under configuration cache every registry and git download of CARGO_HOME' : ''}`,

@@ -109,7 +109,7 @@ describe('inferred projects', () => {
             'bump--cargo': { executor: '@rasm/nx-rust:upgrade', options: { cwd: '.', dylint: true } },
             clean: {
                 executor: '@rasm/nx:clean',
-                options: { cacheFolders: [{ variable: 'DYLINT_DRIVER_PATH', home: '.dylint_drivers' }] },
+                options: { cacheFolders: [{ variable: 'DYLINT_HOME', directory: 'drivers', home: '.dylint_drivers' }] },
                 configurations: { cache: { cache: true } },
             },
         });

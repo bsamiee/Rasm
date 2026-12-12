@@ -12,6 +12,7 @@ import { NxWorkspace } from '#/workspace';
 
 const FolderEntry = Schema.Struct({
     variable: Schema.String,
+    directory: Schema.optionalKey(Schema.String),
     home: Schema.optionalKey(Schema.String),
 });
 
@@ -25,7 +26,7 @@ const clean = executor(
     Schema.Struct({
         commands: executor.defaulted(Schema.Array(executor.Command.Entry), [], 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env'),
         cwd: executor.defaulted(Schema.String, '.', 'Default folder commands run in, relative to the workspace root'),
-        folders: executor.defaulted(Schema.Array(FolderEntry), [], 'Folders emptied except for the entry holding Nx workspace data, each named by an environment variable or by home under the user home directory while unset'),
+        folders: executor.defaulted(Schema.Array(FolderEntry), [], 'Folders emptied except for the entry holding Nx workspace data, each directory relative to its variable or, when unset, the fallback under the user home directory'),
         patterns: executor.defaulted(Schema.Array(Schema.String), [], 'Globs removed beside declared target outputs, relative to the workspace root'),
         cache: executor.defaulted(Schema.Boolean, false, 'Includes cacheCommands, cacheFolders, and cachePatterns when true'),
         cacheCommands: executor.defaulted(Schema.Array(executor.Command.Entry), [], 'Additional commands run when cache is true'),
@@ -60,7 +61,16 @@ const clean = executor(
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));
         const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((output) => expandOutputs(root, [output, ...negated]))), ...activePatterns.flatMap((pattern) => expandOutputs(root, [pattern]))]);
         const removed = Array.dedupe(matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at)));
-        const named = yield* Effect.forEach(cache ? [...folders, ...cacheFolders] : folders, ({ variable, home }) => Config.option(home === undefined ? Config.NonEmptyString(variable) : Config.withDefault(Config.NonEmptyString(variable), path.join(homedir(), home))));
+        const named = yield* Effect.forEach(cache ? [...folders, ...cacheFolders] : folders, ({ variable, directory = '.', home }) =>
+            Config.option(Config.NonEmptyString(variable)).pipe(
+                Config.map(
+                    Option.match({
+                        onSome: (base) => path.resolveWithin(base, directory),
+                        onNone: () => Option.flatMap(Option.fromUndefinedOr(home), (relative) => path.resolveWithin(homedir(), relative)),
+                    }),
+                ),
+            ),
+        );
         const workspaceData = NxWorkspace.dataDirectory(root);
         const [emptied, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))), { concurrency: 'unbounded' });
         const cached = emptied.flat().filter((entry) => Option.isNone(path.resolveWithin(entry, path.relative(entry, workspaceData))));

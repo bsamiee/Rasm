@@ -64,6 +64,9 @@
                     "variable": {
                         "type": "string"
                     },
+                    "directory": {
+                        "type": "string"
+                    },
                     "home": {
                         "type": "string"
                     }
@@ -137,6 +140,9 @@
                 "type": "object",
                 "properties": {
                     "variable": {
+                        "type": "string"
+                    },
+                    "directory": {
                         "type": "string"
                     },
                     "home": {
