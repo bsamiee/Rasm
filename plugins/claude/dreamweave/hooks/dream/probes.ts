@@ -1,5 +1,5 @@
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, type Record, Result, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, Record, Result, Struct } from 'effect';
 import { Memories } from '#/hooks/state/memories';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -134,14 +134,16 @@ const DreamProbes = {
     format: (report: Effect.Success<ReturnType<typeof analyze>>): string =>
         [
             `Corpus: ${report.fileCount} topic files (${report.totalBytes} B), MEMORY.md ${report.indexLines}/200 lines, ${report.indexChars}/25000 UTF-16 chars`,
-            ...(Array.isReadonlyArrayNonEmpty(report.oversized) ? [`Oversized (>4096 B): ${report.oversized.map(({ stem, bytes }) => `${stem} (${bytes} B)`).join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.brokenLinks) ? [`Broken/illegal wikilinks: ${report.brokenLinks.map(({ stem, link }) => `${stem}:[[${link}]]`).join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.deadPaths) ? [`Dead sourced paths: ${report.deadPaths.map(({ stem, target }) => `${stem}:${target}`).join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.missingMetadata) ? [`Missing harness metadata: ${report.missingMetadata.join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.retiredTriggers) ? [`Retired triggers key: ${report.retiredTriggers.join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.topLevelType) ? [`Top-level type key: ${report.topLevelType.join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.staleTried) ? [`Stale (tried >60d): ${report.staleTried.map(({ stem, date }) => `${stem} (${date})`).join(', ')}`] : []),
-            ...(Array.isReadonlyArrayNonEmpty(report.unrecalledStems) ? [`Unrecalled stems (0 recalls): ${report.unrecalledStems.join(', ')}`] : []),
+            ...Record.toEntries({
+                'Oversized (>4096 B)': report.oversized.map(({ stem, bytes }) => `${stem} (${bytes} B)`),
+                'Broken/illegal wikilinks': report.brokenLinks.map(({ stem, link }) => `${stem}:[[${link}]]`),
+                'Dead sourced paths': report.deadPaths.map(({ stem, target }) => `${stem}:${target}`),
+                'Missing harness metadata': report.missingMetadata,
+                'Retired triggers key': report.retiredTriggers,
+                'Top-level type key': report.topLevelType,
+                'Stale (tried >60d)': report.staleTried.map(({ stem, date }) => `${stem} (${date})`),
+                'Unrecalled stems (0 recalls)': report.unrecalledStems,
+            }).flatMap(([title, found]) => (Array.isReadonlyArrayNonEmpty(found) ? [`${title}: ${found.join(', ')}`] : [])),
         ].join('\n'),
 };
 

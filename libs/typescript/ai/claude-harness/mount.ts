@@ -193,7 +193,7 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
                 const early = new Map<string, AgentOutcome>();
                 const inFlightSpawns = MutableRef.make(0);
                 const ui = yield* makeUi($, {
-                    ...(state.render === undefined ? {} : { render: state.render }),
+                    ...Struct.pick(state, ['render']),
                     ...Option.match(Option.all([Option.fromUndefinedOr(state.band), bandRows]), { onNone: () => ({}), onSome: ([band, rows]) => ({ band: { ...band, rows } }) }),
                     observedTheme: state.observedTheme,
                     run: (effect) => startRuntime($, state).runtime.runPromise(effect),

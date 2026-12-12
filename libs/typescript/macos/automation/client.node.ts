@@ -188,8 +188,7 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
                                     ? head
                                     : AutomationError.of(head.reason, head.subject, {
                                           values: [...head.values, ...rest.map(Struct.get('message'))],
-                                          ...(head.recoverySuggestion === undefined ? {} : { recoverySuggestion: head.recoverySuggestion }),
-                                          ...(head.cause === undefined ? {} : { cause: head.cause }),
+                                          ...Struct.pick(head, ['recoverySuggestion', 'cause']),
                                       }),
                         }),
                     ),

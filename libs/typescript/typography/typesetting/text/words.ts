@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Number, Option, Order, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Option, Order, Struct } from 'effect';
 import { CodePointMapData8, type DataProvider, LineBreak, Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from 'icu';
 import overrides from 'icu/dist/word-overrides.json' with { type: 'json' };
 import { Span } from '#/text/span';
@@ -12,7 +12,6 @@ type Word = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BOUNDS = Struct.makeReducer({ start: Number.ReducerMin, end: Number.ReducerMax });
 const SIGNIFICANT = { Letter: /[\p{Alphabetic}--\p{M}]/v, Number: /\p{Nd}/v } as const satisfies Record<Word['_tag'], RegExp>;
 const COMPLEX = new Set(CodePointMapData8.createLineBreak().iterRangesForValue(LineBreak.ComplexContext.toIntegerValue()));
 const OVERRIDDEN = new Set<string>(overrides);
@@ -59,7 +58,7 @@ class Words extends Data.Class<{ readonly text: string; readonly words: readonly
         return this.within(span).filter(Word.$is('Number')).map(Struct.get('span'));
     }
     around(span: Span): Span {
-        return Span.make(BOUNDS.combineAll([span, ...this.words.map(Struct.get('span')).filter((word) => word.overlaps(span) || word.contains(span.start))]));
+        return Span.hull([span, ...this.words.map(Struct.get('span')).filter((word) => word.overlaps(span) || word.contains(span.start))]);
     }
 }
 
