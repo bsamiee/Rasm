@@ -16,7 +16,7 @@ import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Cause, Effect, FileSystem, Layer, ManagedRuntime, Option, Record, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
-import { describe, it } from 'vitest';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -106,12 +106,14 @@ describe('@rasm/iconography', () => {
         const parseCases = Array.map(Array.make(10, 50), (count) => [
             BenchmarkCase.async(bench, `svgo parse + optimize ${count} Material Symbols`, {
                 work: () => optimize(count),
-                validate: (output) => output.length === count && output.every((master, index) => master.digest === Array.getUnsafe(optimized, index).digest && master.viewBox.width > 0 && master.viewBox.height > 0),
+                validate: (output) => {
+                    assert.deepStrictEqual(output.map(Struct.get('digest')), optimized.slice(0, count).map(Struct.get('digest')));
+                    assert.isTrue(output.every(({ viewBox }) => viewBox.width > 0 && viewBox.height > 0));
+                },
                 fingerprint: (output) => output.map(Struct.get('digest')).join(''),
             }),
         ]);
-        const results = await bench.compare(...parseCases.flat());
-        Oracle.scale(results, parseCases);
+        await Oracle.scale(bench, parseCases);
     });
 
     it('Material Symbols themed measurement and native raster', { timeout: 300_000 }, async ({ bench }) => {
@@ -132,20 +134,17 @@ describe('@rasm/iconography', () => {
                             ),
                         ),
                     ),
-                validate: (images) =>
-                    images.length === icons.length &&
-                    images.every(({ bytes }) => {
-                        const png = decode(bytes, { checkCrc: true });
-                        return (
-                            png.width === size && png.height === size && png.depth === 8 && png.channels === 4 && png.data.some((channel, index) => index % 4 === 3 && channel > 0) && png.data.some((channel, index) => index % 4 === 3 && channel === 0) && png.data.some((channel, index) => index % 4 === 0 && channel > 0)
-                        );
-                    }) &&
-                    images.every(({ bounds }) => Option.isSome(bounds)),
+                validate: (images) => {
+                    const decoded = images.map(({ bytes }) => decode(bytes, { checkCrc: true }));
+                    assert.strictEqual(images.length, icons.length);
+                    assert.isTrue(images.every(({ bounds }) => Option.isSome(bounds)));
+                    assert.isTrue(decoded.every((png) => png.width === size && png.height === size && png.depth === 8 && png.channels === 4));
+                    assert.isTrue(decoded.every(({ data }) => data.some((channel, index) => index % 4 === 3 && channel > 0) && data.some((channel, index) => index % 4 === 3 && channel === 0) && data.some((channel, index) => index % 4 === 0 && channel > 0)));
+                },
                 fingerprint: (images) => images.map(({ bounds, bytes }) => [Option.map(bounds, ({ x, y, width, height }) => [x, y, width, height]), bytes]),
             }),
         ]);
-        const results = await bench.compare(...rasterCases.flat());
-        Oracle.scale(results, rasterCases);
+        await Oracle.scale(bench, rasterCases);
         const nativeRun = Effect.tryPromise({
             try: (signal) =>
                 runtime.runPromise(
@@ -154,11 +153,7 @@ describe('@rasm/iconography', () => {
                 ),
             catch: (cause) => new Cause.UnknownError(cause, 'native icon leak check'),
         });
-        await Effect.runPromise(
-            BenchEnvironment.measureAllocations()
-                ? HeapProfiler.measure({ run: nativeRun }, 2 * icons.length).pipe(Effect.tap(({ externalAndArrayBufferBytes }) => Effect.sync(() => Oracle.verify('resvg native retained memory across 100 renders', externalAndArrayBufferBytes <= 0, `${externalAndArrayBufferBytes} retained bytes`))))
-                : Effect.void,
-        );
+        await Effect.runPromise(BenchEnvironment.measureAllocations() ? HeapProfiler.measure({ run: nativeRun }, 2 * icons.length).pipe(Effect.tap(({ externalAndArrayBufferBytes }) => Effect.sync(() => assert.isAtMost(externalAndArrayBufferBytes, 0)))) : Effect.void);
     });
 
     it('optimized sprites and multi-resolution icon containers', async ({ bench }) => {
@@ -176,23 +171,32 @@ describe('@rasm/iconography', () => {
                             { prefix: 'ic-', optimize: true },
                         ),
                     ),
-                validate: (sheet) => Record.keys(sheet.symbols).length === count && entries.slice(0, count).every(({ name }) => sheet.symbols[name]?.id === `ic-${name}` && sheet.svg.includes(`id="ic-${name}"`)),
+                validate: (sheet) => {
+                    assert.strictEqual(Record.keys(sheet.symbols).length, count);
+                    assert.isTrue(entries.slice(0, count).every(({ name }) => sheet.symbols[name]?.id === `ic-${name}` && sheet.svg.includes(`id="ic-${name}"`)));
+                },
                 fingerprint: (sheet) => sheet.svg,
             }),
         ]);
-        const results = await bench.compare(
-            ...spriteCases.flat(),
+        await Oracle.scale(bench, spriteCases);
+        await bench.compare(
             BenchmarkCase.async(bench, 'ICO render + pack + decode 5 resolutions', {
                 work: () => runtime.runPromise(Renderer.use((renderer) => renderer.ico(icon, { sizes: icoSizes })).pipe(Effect.flatMap(Ico.decode))),
-                validate: (output) => output.length === icoSizes.length && output.every(({ width, height }, index) => width === Array.getUnsafe(icoSizes, index) && height === width),
+                validate: (output) =>
+                    assert.deepStrictEqual(
+                        output.map(({ width, height }) => [width, height]),
+                        icoSizes.map((size) => [size, size]),
+                    ),
                 fingerprint: (output) => output.map(Struct.get('png')),
             }),
             BenchmarkCase.async(bench, 'ICNS render + pack + decode 6 representations', {
                 work: () => runtime.runPromise(Renderer.use((renderer) => renderer.icns(icon, { types: icnsTypes })).pipe(Effect.flatMap(Icns.decode))),
-                validate: (output) => output.entries.length === icnsTypes.length && output.entries.every((entry) => Icns.Entry.guards.Image(entry) && icnsTypes.includes(entry.type)),
+                validate: (output) => {
+                    assert.strictEqual(output.entries.length, icnsTypes.length);
+                    assert.isTrue(output.entries.every((entry) => Icns.Entry.guards.Image(entry) && icnsTypes.includes(entry.type)));
+                },
                 fingerprint: (output) => output.entries.filter(Icns.Entry.guards.Image).map(({ png }) => png),
             }),
         );
-        Oracle.scale(results, spriteCases);
     });
 });

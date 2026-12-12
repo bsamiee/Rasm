@@ -10,8 +10,8 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Region } from '@rasm/vector/region';
-import { Array, Equivalence, Number, Option, Predicate, Result, Schema } from 'effect';
-import { describe, it } from 'vitest';
+import { Array, Number, Option, Predicate, Result, Schema } from 'effect';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,56 +68,56 @@ describe('@rasm/vector', () => {
         const rows = Array.map(fixtures, ({ label, expected, path }) => {
             const originalLength = PathMeasure.of(path).length;
             return [
-                BenchmarkCase.sync(bench, `path.bounds ${label}`, { work: () => bounds(path), validate: (box) => boxValues(box).every((value, index) => close(value, Array.getUnsafe(expected, index))) && box.width > 0 && box.height > 0, fingerprint: boxValues }),
+                BenchmarkCase.sync(bench, `path.bounds ${label}`, { work: () => bounds(path), validate: (box) => assert.isTrue(boxValues(box).every((value, index) => close(value, Array.getUnsafe(expected, index)))), fingerprint: boxValues }),
                 BenchmarkCase.sync(bench, `path.transform ${label}`, {
                     work: () => path.transform(TRANSFORM),
                     validate: (output) => {
                         const source = pathShape(path);
                         const transformed = pathShape(output);
-                        return (
-                            Equivalence.Array(Equivalence.Struct({ closed: Equivalence.Boolean, tags: Equivalence.Array(Equivalence.String) }))(source.structure, transformed.structure) &&
-                            source.points.length === transformed.points.length &&
-                            Array.zipWith(source.points, transformed.points, (point, actual) => close(actual.x, TRANSFORM.a * point.x + TRANSFORM.c * point.y + TRANSFORM.e) && close(actual.y, TRANSFORM.b * point.x + TRANSFORM.d * point.y + TRANSFORM.f)).every(Boolean) &&
-                            close(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c))
-                        );
+                        assert.deepStrictEqual(transformed.structure, source.structure);
+                        assert.strictEqual(transformed.points.length, source.points.length);
+                        assert.isTrue(Array.zipWith(source.points, transformed.points, (point, actual) => close(actual.x, TRANSFORM.a * point.x + TRANSFORM.c * point.y + TRANSFORM.e) && close(actual.y, TRANSFORM.b * point.x + TRANSFORM.d * point.y + TRANSFORM.f)).every(Boolean));
+                        assert.closeTo(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c), 1e-5);
                     },
                     fingerprint: pathShape,
                 }),
                 BenchmarkCase.sync(bench, `path.flatten ${label}`, {
                     work: () => path.flatten(TOLERANCE),
-                    validate: (output) =>
-                        output.contours.length === path.contours.length &&
-                        Array.zipWith(
-                            path.contours,
-                            output.contours,
-                            (source, flat) => source.closed === flat.closed && Point.distance(source.start, flat.start) < 1e-8 && Point.distance(source.segments.at(-1)?.to ?? source.start, flat.segments.at(-1)?.to ?? flat.start) < 1e-8 && flat.segments.every(({ _tag }) => _tag === 'Line'),
-                        ).every(Boolean) &&
-                        segmentCount(output) >= segmentCount(path) &&
-                        Math.abs(
+                    validate: (output) => {
+                        assert.strictEqual(output.contours.length, path.contours.length);
+                        assert.isTrue(
+                            Array.zipWith(
+                                path.contours,
+                                output.contours,
+                                (source, flat) => source.closed === flat.closed && Point.distance(source.start, flat.start) < 1e-8 && Point.distance(source.segments.at(-1)?.to ?? source.start, flat.segments.at(-1)?.to ?? flat.start) < 1e-8 && flat.segments.every(({ _tag }) => _tag === 'Line'),
+                            ).every(Boolean),
+                        );
+                        assert.isAtLeast(segmentCount(output), segmentCount(path));
+                        assert.closeTo(
                             Number.sumAll(
                                 output.contours.map(({ start, closed, segments }) => {
                                     const points = [start, ...segments.map(({ to }) => to)];
                                     return Number.sumAll(Array.window(closed ? [...points, start] : points, 2).map(([a, b]) => Math.hypot(a.x - b.x, a.y - b.y)));
                                 }),
-                            ) - originalLength,
-                        ) <
+                            ),
+                            originalLength,
                             originalLength * 0.01,
+                        );
+                    },
                     fingerprint: pathShape,
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('SVG parse and analytic path measure', async ({ bench }) => {
         const rows = Array.map(Array.make(50, 500), (rooms) => {
             const source = plan(rooms);
             const expected = PathMeasure.of(Schema.decodeSync(Path.Svg)(plan(1))).length * rooms;
-            return [BenchmarkCase.sync(bench, `path.svg-parse + measure ${rooms} rooms`, { work: () => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, validate: (length) => close(length, expected) })];
+            return [BenchmarkCase.sync(bench, `path.svg-parse + measure ${rooms} rooms`, { work: () => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, validate: (length) => assert.closeTo(length, expected, 1e-5) })];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('curve-preserving unions and differences', async ({ bench }) => {
@@ -138,12 +138,11 @@ describe('@rasm/vector', () => {
                 ),
             );
             return [
-                BenchmarkCase.sync(bench, `region.union ${count} overlapping Bézier disks`, { work: () => Math.abs(Region.unionAll(disks).path.signedArea()), validate: (area) => close(area, expected, 1e-5 * expected) }),
-                BenchmarkCase.sync(bench, `region.difference ${count} disk cutouts`, { work: () => Math.abs(union.combine(cutters, 'difference').path.signedArea()), validate: (area) => close(area, (cutArea * count) / 5, 1e-5 * expected) && area > 0 && area < expected }),
+                BenchmarkCase.sync(bench, `region.union ${count} overlapping Bézier disks`, { work: () => Math.abs(Region.unionAll(disks).path.signedArea()), validate: (area) => assert.closeTo(area, expected, 1e-5 * expected) }),
+                BenchmarkCase.sync(bench, `region.difference ${count} disk cutouts`, { work: () => Math.abs(union.combine(cutters, 'difference').path.signedArea()), validate: (area) => assert.closeTo(area, (cutArea * count) / 5, 1e-5 * expected) }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('curve-preserving stroke offset', { timeout: 900_000 }, async ({ bench }) => {
@@ -154,10 +153,9 @@ describe('@rasm/vector', () => {
         const rows = Array.map(Array.make(50, 1000), (count) => {
             const source = Path.concat(...diskField(count).map(({ path }) => path));
             const expected = (reference * count) / 5;
-            return [BenchmarkCase.sync(bench, `stroke.outline ${count} curved contours`, { work: () => Math.abs(stroke.outline(Path.make({ contours: source.contours })).path.signedArea()), validate: (area) => close(area, expected, 1e-5 * expected) && area > count })];
+            return [BenchmarkCase.sync(bench, `stroke.outline ${count} curved contours`, { work: () => Math.abs(stroke.outline(Path.make({ contours: source.contours })).path.signedArea()), validate: (area) => assert.closeTo(area, expected, 1e-5 * expected) })];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('polygon fill rules, Minkowski sums and triangulation', async ({ bench }) => {
@@ -172,18 +170,15 @@ describe('@rasm/vector', () => {
             const area = width * height - count * 100;
             const expandedArea = (width + 2) * (height + 2) - count * (10 - 2) ** 2;
             return [
-                BenchmarkCase.sync(bench, `region.resolve evenodd ${count} holes`, { work: () => Region.of(path, 'evenodd').resolve().path.signedArea(), validate: (result) => close(Math.abs(result), area) }),
-                BenchmarkCase.sync(bench, `region.minkowski ${count} holes`, { work: () => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), validate: (result) => close(result, expandedArea) && result > area }),
+                BenchmarkCase.sync(bench, `region.resolve evenodd ${count} holes`, { work: () => Region.of(path, 'evenodd').resolve().path.signedArea(), validate: (result) => assert.closeTo(Math.abs(result), area, 1e-5) }),
+                BenchmarkCase.sync(bench, `region.minkowski ${count} holes`, { work: () => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), validate: (result) => assert.closeTo(result, expandedArea, 1e-5) }),
                 BenchmarkCase.sync(bench, `triangulation ${count} holes`, {
                     work: () => Triangulation.of(region, TOLERANCE),
-                    validate: (result) =>
-                        result.vertices.length === 4 + 4 * count &&
-                        result.indices.length === 3 * (2 + 6 * count) &&
-                        Array.isReadonlyArrayNonEmpty(result.indices) &&
-                        result.deviation < 1e-5 &&
-                        Array.min(result.indices, Number.Order) >= 0 &&
-                        Array.max(result.indices, Number.Order) < result.vertices.length &&
-                        close(
+                    validate: (result) => {
+                        assert.deepStrictEqual([result.vertices.length, result.indices.length], [4 + 4 * count, 3 * (2 + 6 * count)]);
+                        assert.isBelow(result.deviation, 1e-5);
+                        assert.isTrue(result.indices.every((index) => index >= 0 && index < result.vertices.length));
+                        assert.closeTo(
                             Number.sumAll(
                                 Array.chunksOf(result.indices, 3)
                                     .filter(Predicate.isTupleOf(3))
@@ -195,13 +190,14 @@ describe('@rasm/vector', () => {
                                     }),
                             ),
                             area,
-                        ),
+                            1e-5,
+                        );
+                    },
                     fingerprint: (result) => [result.vertices, result.indices],
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('medial-axis and Hilbert spatial index', async ({ bench, random }) => {
@@ -211,12 +207,12 @@ describe('@rasm/vector', () => {
             return [
                 BenchmarkCase.sync(bench, `medial-axis ${count} floorplan bays`, {
                     work: () => Result.getOrThrow(MedialAxis.of(region)),
-                    validate: (result) =>
-                        result.branches.length === count &&
-                        result.disks.length === count * 2 &&
-                        close(PathMeasure.of(result.skeleton).length, count * (80 - 20)) &&
-                        Option.exists(result.radius, ({ min, max }) => close(min, 10) && close(max, 10)) &&
-                        result.disks.every(({ center, radius }) => close(radius, 10) && close(center.y, 10) && (close(center.x % 100, 10) || close(center.x % 100, 70))),
+                    validate: (result) => {
+                        assert.deepStrictEqual([result.branches.length, result.disks.length], [count, count * 2]);
+                        assert.closeTo(PathMeasure.of(result.skeleton).length, count * (80 - 20), 1e-5);
+                        assert.isTrue(Option.exists(result.radius, ({ min, max }) => close(min, 10) && close(max, 10)));
+                        assert.isTrue(result.disks.every(({ center, radius }) => close(radius, 10) && close(center.y, 10) && (close(center.x % 100, 10) || close(center.x % 100, 70))));
+                    },
                     fingerprint: (result) => result.skeleton.contours,
                 }),
             ];
@@ -232,13 +228,15 @@ describe('@rasm/vector', () => {
                         const index = SpatialIndex.of(boxes);
                         return queries.map((box) => index.search(box));
                     },
-                    validate: (actual) => expected.some(Array.isReadonlyArrayNonEmpty) && Equivalence.Array(Equivalence.Array(Equivalence.Number))(normalized(actual), expected),
+                    validate: (actual) => {
+                        assert.isTrue(actual.some(Array.isReadonlyArrayNonEmpty));
+                        assert.deepStrictEqual(normalized(actual), expected);
+                    },
                     fingerprint: normalized,
                 }),
             ];
         });
-        const results = await bench.compare(...axisCases.flat(), ...indexCases.flat());
-        Oracle.scale(results, axisCases);
-        Oracle.scale(results, indexCases);
+        await Oracle.scale(bench, axisCases);
+        await Oracle.scale(bench, indexCases);
     });
 });

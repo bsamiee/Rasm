@@ -3,8 +3,8 @@ import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, ByteSize, DateTime, Duration, Equivalence, Option, Record, Schema } from 'effect';
-import { describe, it } from 'vitest';
+import { Array, ByteSize, DateTime, Duration, Option, Record, Schema } from 'effect';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -93,10 +93,8 @@ const Search = {
     highlight: (index: ReturnType<typeof indexCorpus>) => LOOKUPS.map(({ text }) => index.matches(text).map(({ item, name, ranges }) => ({ id: item.id, name, ranges }))),
 };
 
-const sameRows = Equivalence.Array(Equivalence.Array(Equivalence.String));
-
-const validRanks = (ranks: ReturnType<typeof Search.rank>) =>
-    sameRows(
+const assertRanks = (ranks: ReturnType<typeof Search.rank>) =>
+    assert.deepStrictEqual(
         ranks,
         LOOKUPS.map(({ expected }) => expected),
     );
@@ -112,15 +110,14 @@ describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workload
         const displayNames = new Map(FEATURED.map(({ id, names }) => [id, Array.getUnsafe(names, 0)]));
         const expectedHits = LOOKUPS.map(({ expected, ranges }) => expected.map((id) => ({ id, name: Option.getOrThrow(Option.fromUndefinedOr(displayNames.get(id))), ranges })));
         const registrations = Array.map(cases, ({ count, corpus, index }) => [
-            BenchmarkCase.sync(bench, `search.index+rank ${count} identifiers`, { work: () => Search.rank(indexCorpus(corpus)), validate: validRanks }),
-            BenchmarkCase.sync(bench, `search.rank warm ${count} identifiers`, { work: () => Search.rank(index), validate: validRanks }),
+            BenchmarkCase.sync(bench, `search.index+rank ${count} identifiers`, { work: () => Search.rank(indexCorpus(corpus)), validate: assertRanks }),
+            BenchmarkCase.sync(bench, `search.rank warm ${count} identifiers`, { work: () => Search.rank(index), validate: assertRanks }),
             BenchmarkCase.sync(bench, `search.highlight warm ${count} identifiers`, {
                 work: () => Search.highlight(index),
-                validate: (hits) => Equivalence.Array(Equivalence.Array(Equivalence.Struct({ id: Equivalence.String, name: Equivalence.String, ranges: Equivalence.Array(Equivalence.Array(Equivalence.Number)) })))(hits, expectedHits),
+                validate: (hits) => assert.deepStrictEqual<unknown>(hits, expectedHits),
             }),
         ]);
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
     });
 
     it('locale formatting, zero padding, and RTL digit rewriting across 50k values', { timeout: 900_000 }, async ({ bench, random }) => {
@@ -138,12 +135,11 @@ describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workload
                 const expected = batch.map((value, index) => [native.format(value), padded.format(index), plain.format(index)]);
                 return BenchmarkCase.sync(bench, `format.number+numeral ${locales} ${count} values`, {
                     work: () => batch.map((value, index) => [formatter.number(value), formatter.numeral(index, batch.length), digits.format(String(index))]),
-                    validate: (actual) => sameRows(actual, expected),
+                    validate: (actual) => assert.deepStrictEqual(actual, expected),
                 });
             });
         });
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
     });
 
     it('mixed architectural schedule quantities, sizes, durations, and dates', async ({ bench }) => {
@@ -165,7 +161,7 @@ describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workload
                     dates.formatRange(start, start + ((index % 14) + 1) * 86_400_000),
                 ];
             });
-            Oracle.verify(`format.mixed.${locales} reference`, Equivalence.Array(Equivalence.String)(Array.getUnsafe(expected, 0), MIXED_EXAMPLES[locales]));
+            assert.deepStrictEqual(Array.getUnsafe(expected, 0), MIXED_EXAMPLES[locales]);
             return { locales, formatter, expected };
         });
         const registrations = Array.map(Array.make(100, samples.length), (count) => {
@@ -180,11 +176,10 @@ describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workload
                             formatter.count(index % 12, { one: 'sheet', other: 'sheets' }),
                             formatter.date(BASE_INSTANT, DateTime.add(BASE_INSTANT, { days: (index % 14) + 1 })),
                         ]),
-                    validate: (actual) => sameRows(actual, reference),
+                    validate: (actual) => assert.deepStrictEqual(actual, reference),
                 });
             });
         });
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
     });
 });

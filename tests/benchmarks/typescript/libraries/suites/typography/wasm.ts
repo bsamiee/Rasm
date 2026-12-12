@@ -1,4 +1,4 @@
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { strictEqual } from 'node:assert/strict';
 import { Array, Effect, Option, Schedule, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,19 +68,19 @@ const Wasm = {
                 }),
         );
         const module = yield* Effect.promise(importModule);
-        Oracle.verify('one fresh WASM linear memory', memories.size === 1);
+        strictEqual(memories.size, 1);
         const memory = yield* Effect.fromOption(Array.head([...memories]));
         return { module, memory };
     }, Effect.scoped),
     collect,
-    stable: Effect.fnUntraced(function* (label: string, memory: WebAssembly.Memory, cycle: () => void) {
+    stable: Effect.fnUntraced(function* (memory: WebAssembly.Memory, cycle: () => void) {
         yield* Effect.sync(cycle);
         yield* collect;
         const capacity = memory.buffer.byteLength;
         yield* Effect.repeat(
             Effect.sync(cycle).pipe(
                 Effect.andThen(collect),
-                Effect.tap(() => Effect.sync(() => Oracle.verify(label, memory.buffer.byteLength === capacity, `${capacity} -> ${memory.buffer.byteLength} bytes`))),
+                Effect.tap(() => Effect.sync(() => strictEqual(memory.buffer.byteLength, capacity))),
             ),
             Schedule.recurs(31),
         );

@@ -2,8 +2,8 @@ import { suppressDialogs } from '@rasm/acrobat/suppress-dialogs.es5';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Equivalence, Option, Predicate, Schema, Struct } from 'effect';
-import { describe, it, type RandomSource } from 'vitest';
+import { Array, Option, Predicate, Schema, Struct } from 'effect';
+import { assert, describe, it, type RandomSource } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,8 +26,6 @@ const FormReply = Schema.fromJsonString(
     }),
 );
 const decodeReply = Schema.decodeSync(FormReply);
-const isSameReply = Schema.toEquivalence(FormReply);
-const isIdentical = Equivalence.Array(Equivalence.strictEqual<unknown>());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,12 +79,11 @@ describe('@rasm/acrobat headless CARO form marshaling', () => {
             return [
                 BenchmarkCase.sync(bench, `acrobat.caro wrap+marshal ${count} fields`, {
                     work: () => marshal(form),
-                    validate: (reply) => isSameReply(decodeReply(decodeURIComponent(reply)), { _tag: 'Value', value: { result: { alert: 3, fields: form.fields } } }),
+                    validate: (reply) => assert.deepStrictEqual(decodeReply(decodeURIComponent(reply)), { _tag: 'Value', value: { result: { alert: 3, fields: form.fields } } }),
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('reads form values through a warm membrane of already wrapped field objects', async ({ bench, random }) => {
@@ -96,11 +93,10 @@ describe('@rasm/acrobat headless CARO form marshaling', () => {
             return [
                 BenchmarkCase.sync(bench, `acrobat.membrane warm read ${count} wrapped fields`, {
                     work: () => fields.map((field) => member(field, 'value')),
-                    validate: (values) => isIdentical(values, form.fields.map(Struct.get('value'))),
+                    validate: (values) => assert.deepStrictEqual(values, form.fields.map(Struct.get('value'))),
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });

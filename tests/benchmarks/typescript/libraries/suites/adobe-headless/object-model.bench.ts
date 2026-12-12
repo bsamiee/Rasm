@@ -1,11 +1,10 @@
-import { isDeepStrictEqual } from 'node:util';
 import { Containment } from '@rasm/object-model/containment';
 import { encode } from '@rasm/object-model/encode.es5';
 import { Specifier } from '@rasm/object-model/specifier';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Equivalence, Number, Option, Schema, Struct } from 'effect';
-import { describe, it, type RandomSource } from 'vitest';
+import { assert, describe, it, type RandomSource } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -91,18 +90,17 @@ describe('@rasm/object-model nested specifier and ES5 value encoding', () => {
     it('references named sublayers and resolves explicit and descendant paths', async ({ bench }) => {
         const rows = Array.map(Array.make(5, 50), (leaves) => {
             const fixture = buildHierarchy(leaves);
-            const isResolved = (resolved: readonly object[]) => Equivalence.Array(Equivalence.strictEqual<object>())(resolved, fixture.targets.map(Struct.get('target')));
+            const assertResolved = (resolved: readonly object[]) => assert.isTrue(Equivalence.Array(Equivalence.strictEqual<object>())(resolved, fixture.targets.map(Struct.get('target'))));
             return [
                 BenchmarkCase.sync(bench, `containment.reference ${fixture.targets.length} nested layers`, {
                     work: () => fixture.targets.map(({ target }) => Option.getOrThrow(fixture.containment.reference(target))),
-                    validate: (references) => Equivalence.Array(Equivalence.String)(references.map(Struct.get('specifier')), fixture.targets.map(Struct.get('specifier'))),
+                    validate: (references) => assert.deepStrictEqual(references.map(Struct.get('specifier')), fixture.targets.map(Struct.get('specifier'))),
                 }),
-                BenchmarkCase.async(bench, `containment.parse+resolve ${fixture.targets.length} explicit paths`, { work: () => resolveAll(fixture, 'specifier'), validate: isResolved }),
-                BenchmarkCase.async(bench, `containment.parse+resolve ${fixture.targets.length} descendant paths`, { work: () => resolveAll(fixture, 'descendant'), validate: isResolved }),
+                BenchmarkCase.async(bench, `containment.parse+resolve ${fixture.targets.length} explicit paths`, { work: () => resolveAll(fixture, 'specifier'), validate: assertResolved }),
+                BenchmarkCase.async(bench, `containment.parse+resolve ${fixture.targets.length} descendant paths`, { work: () => resolveAll(fixture, 'descendant'), validate: assertResolved }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('normalizes document graph values to ES5-safe JSON including non-finite numbers and absent fields', async ({ bench, random }) => {
@@ -111,11 +109,10 @@ describe('@rasm/object-model nested specifier and ES5 value encoding', () => {
             return [
                 BenchmarkCase.sync(bench, `encode.es5 ${Number.sumAll(graph.groups.map(({ items }) => items.length))} layer values`, {
                     work: () => encode(graph),
-                    validate: (encoded) => isDeepStrictEqual(encoded, expected),
+                    validate: (encoded) => assert.deepStrictEqual<unknown>(encoded, expected),
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });

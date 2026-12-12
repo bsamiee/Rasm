@@ -1,12 +1,11 @@
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, DateTime, Formatter, Option, pipe, Record, Schema, Struct } from 'effect';
-import { describe, it } from 'vitest';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -109,23 +108,18 @@ describe('@rasm/macos-automation InterfaceMap observation and positional pairing
                         const oldPositional = Array.makeBy(count, (index) => index).filter(isPositional);
                         const removed = oldPositional.filter((index) => !Record.has(controls, locatorOf(index, 'cold'))).length;
                         const serialized = pipe(entry, ENCODE, Formatter.formatJson);
-                        return (
-                            Record.size(controls) === count &&
-                            matched === count &&
-                            (counts.Appeared?.length ?? 0) === (cold ? count + 1 : 0) &&
-                            (counts.Relabeled?.length ?? 0) === (cold ? 0 : Math.ceil(count / 17)) &&
-                            (counts.Retired?.length ?? 0) === 0 &&
-                            isDeepStrictEqual(relabeled, expectedRelabeled) &&
-                            removed === (suffix === '' ? 0 : oldPositional.length) &&
-                            !serialized.includes(USER.username) &&
-                            !serialized.includes(DOCUMENT_NAME) &&
-                            Option.exists(map.known, ({ build: known }) => Option.contains(known, build))
+                        assert.deepStrictEqual(
+                            { controls: Record.size(controls), matched, appeared: counts.Appeared?.length ?? 0, relabeled: counts.Relabeled?.length ?? 0, retired: counts.Retired?.length ?? 0, removed },
+                            { controls: count, matched: count, appeared: cold ? count + 1 : 0, relabeled: cold ? 0 : Math.ceil(count / 17), retired: 0, removed: suffix === '' ? 0 : oldPositional.length },
                         );
+                        assert.deepStrictEqual(relabeled, expectedRelabeled);
+                        assert.notInclude(serialized, USER.username);
+                        assert.notInclude(serialized, DOCUMENT_NAME);
+                        assert.isTrue(Option.exists(map.known, ({ build: known }) => Option.contains(known, build)));
                     },
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });

@@ -16,7 +16,7 @@ import { Oracle } from '@rasm/testing/bench/oracle';
 import { Integer, Utf8String } from 'asn1js';
 import { Array, Cause, DateTime, Effect, ManagedRuntime, Number, Option, Record, Struct } from 'effect';
 import { AttributeTypeAndValue, Certificate, RelativeDistinguishedNames, Time } from 'pkijs';
-import { describe, it, onTestFinished, type RandomSource } from 'vitest';
+import { assert, describe, it, onTestFinished, type RandomSource } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,7 +29,11 @@ const SIGNING_TIME = DateTime.toDateUtc(DateTime.makeUnsafe('2025-01-01T00:00:00
 
 const textDigest = (lines: readonly string[]) => hash('sha256', lines.join(' ').trim().split(/\s+/u).toSorted().join(' '));
 
-const samePages = (actual: readonly { readonly text: string }[], expected: readonly string[]) => actual.length === expected.length && Array.zip(actual, expected).every(([page, text]) => textDigest([page.text]) === textDigest([text]));
+const assertPages = (actual: readonly { readonly text: string }[], expected: readonly string[]) =>
+    assert.deepStrictEqual(
+        actual.map(({ text }) => textDigest([text])),
+        expected.map((text) => textDigest([text])),
+    );
 
 const buildSpecPdf = Effect.fnUntraced(function* (pages: number, random: RandomSource) {
     const source = random.fork(`${pages}p`);
@@ -111,12 +115,14 @@ describe('@rasm/pdf multi-regime workloads', () => {
         const registrations = Array.map(fixtures, ({ bytes, pages, text }) => [
             BenchmarkCase.async(bench, `libpdf.content-parse ${pages}p`, {
                 work: () => Effect.runPromise(parseContent(bytes)),
-                validate: (parsed) => parsed.every(({ lines }) => lines >= 8) && samePages(parsed, text),
+                validate: (parsed) => {
+                    assert.isTrue(parsed.every(({ lines }) => lines >= 8));
+                    assertPages(parsed, text);
+                },
                 fingerprint: (parsed) => parsed.map((page) => [page.text, page.lines]),
             }),
         ]);
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
     });
 
     it('MuPDF geometric text and painted-object inventory after WASM initialization', async ({ bench, random }) => {
@@ -124,23 +130,22 @@ describe('@rasm/pdf multi-regime workloads', () => {
         const registrations = Array.map(fixtures, ({ bytes, pages, text }) => [
             BenchmarkCase.async(bench, `mupdf.extract+inventory warm ${pages}p`, {
                 work: () => Effect.runPromise(extractAndInspect(bytes)),
-                validate: (inspected) => inspected.every(({ bounds, strokes, painted, transparent }) => bounds.length >= 8 && bounds.every((area) => area > 0 && globalThis.Number.isFinite(area)) && strokes >= 9 && painted && transparent) && samePages(inspected, text),
+                validate: (inspected) => {
+                    assert.isTrue(inspected.every(({ bounds }) => bounds.length >= 8 && bounds.every((area) => area > 0 && globalThis.Number.isFinite(area))));
+                    assert.isTrue(inspected.every(({ strokes, painted, transparent }) => strokes >= 9 && painted && transparent));
+                    assertPages(inspected, text);
+                },
                 fingerprint: (inspected) => inspected.map((page) => [page.text, Number.sumAll(page.bounds), page.strokes, page.painted, page.transparent]),
             }),
         ]);
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
         const repetitions = 10;
         const run = Effect.forEach(
             Array.makeBy(repetitions, () => fixtures),
             (inputs) => Effect.forEach(inputs, ({ bytes }) => extractAndInspect(bytes), { discard: true }),
             { discard: true },
         ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, 'closed MuPDF documents')));
-        await Effect.runPromise(
-            BenchEnvironment.measureAllocations()
-                ? HeapProfiler.measure({ run }, repetitions * fixtures.length).pipe(Effect.tap(({ retainedArrayBufferBytes }) => Effect.sync(() => Oracle.verify('mupdf retained ArrayBuffers after document close', retainedArrayBufferBytes <= 0, `${retainedArrayBufferBytes} bytes`))))
-                : Effect.void,
-        );
+        await Effect.runPromise(BenchEnvironment.measureAllocations() ? HeapProfiler.measure({ run }, repetitions * fixtures.length).pipe(Effect.tap(({ retainedArrayBufferBytes }) => Effect.sync(() => assert.isAtMost(retainedArrayBufferBytes, 0)))) : Effect.void);
     });
 
     it('libpdf booklet and qpdf assembly linearization', async ({ bench, random }) => {
@@ -150,7 +155,7 @@ describe('@rasm/pdf multi-regime workloads', () => {
                 Effect.fnUntraced(function* (pages: number) {
                     const { bytes, text } = yield* buildSpecPdf(pages, random);
                     const imposed = yield* imposeBooklet(bytes).pipe(Effect.flatMap(parseContent));
-                    Oracle.verify(`booklet.text.${pages}`, textDigest(imposed.map(Struct.get('text'))) === textDigest(text));
+                    assert.strictEqual(textDigest(imposed.map(Struct.get('text'))), textDigest(text));
                     return { pages, bytes, linearized: yield* mergeAndLinearize(bytes) };
                 }),
             ),
@@ -159,12 +164,15 @@ describe('@rasm/pdf multi-regime workloads', () => {
             scaled: [
                 BenchmarkCase.async(bench, `libpdf.imposition+open ${pages}p`, {
                     work: () => Effect.runPromise(imposeBooklet(bytes).pipe(Effect.flatMap(describeOutput))),
-                    validate: ({ pageCount, intact }) => pageCount === 2 * Math.ceil(pages / 4) && intact,
+                    validate: ({ pageCount, intact }) => assert.deepStrictEqual({ pageCount, intact }, { pageCount: 2 * Math.ceil(pages / 4), intact: true }),
                     fingerprint: ({ pageCount, intact }) => [pageCount, intact],
                 }),
                 BenchmarkCase.async(bench, `mupdf.merge+qpdf.linearize+open (fresh WASM) ${pages}p`, {
                     work: () => Effect.runPromise(mergeAndLinearize(bytes).pipe(Effect.flatMap(describeOutput))),
-                    validate: ({ bytes: output, pageCount, intact }) => pageCount === pages * 2 && intact && /\/Linearized\s+1\b/u.test(new TextDecoder().decode(output.subarray(0, 1024))),
+                    validate: ({ bytes: output, pageCount, intact }) => {
+                        assert.deepStrictEqual({ pageCount, intact }, { pageCount: pages * 2, intact: true });
+                        assert.match(new TextDecoder().decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/u);
+                    },
                     fingerprint: ({ pageCount, intact }) => [pageCount, intact],
                 }),
             ],
@@ -186,11 +194,11 @@ describe('@rasm/pdf multi-regime workloads', () => {
                             return qpdf.callMain(['document.pdf', '--check']);
                         }),
                     ),
-                validate: (status) => status === 0,
+                validate: (status) => assert.strictEqual(status, 0),
             }),
         }));
-        const results = await bench.compare(...registrations.flatMap(({ scaled, check }) => [...scaled, check]));
-        Oracle.scale(results, Array.map(registrations, Struct.get('scaled')));
+        await Oracle.scale(bench, Array.map(registrations, Struct.get('scaled')));
+        await bench.compare(...Array.map(registrations, Struct.get('check')));
     });
 
     it('PAdES B-B signature preparation and signing', async ({ bench, random }) => {
@@ -221,14 +229,11 @@ describe('@rasm/pdf multi-regime workloads', () => {
                     const signed = yield* sign(bytes);
                     const fields = yield* Signatures.list(signed);
                     const report = yield* Signatures.verify(signed, { anchors: [identity.der] });
-                    Oracle.verify(
-                        `pades.signature.${pages}`,
-                        fields.length === 1 &&
-                            fields.some((field) => Signatures.Field.guards.Signed(field) && field.field === 'Approval' && field.subFilter === 'ETSI.CAdES.detached' && field.byteRange[0] === 0 && field.byteRange[2] + field.byteRange[3] === signed.length) &&
-                            Signatures.History.guards.Valid(report.history) &&
-                            report.signatures.length === 1 &&
-                            report.signatures.every(({ intact, chain }) => intact && chain === 'Trusted'),
-                    );
+                    assert.strictEqual(fields.length, 1);
+                    assert.isTrue(fields.some((field) => Signatures.Field.guards.Signed(field) && field.field === 'Approval' && field.subFilter === 'ETSI.CAdES.detached' && field.byteRange[0] === 0 && field.byteRange[2] + field.byteRange[3] === signed.length));
+                    assert.isTrue(Signatures.History.guards.Valid(report.history));
+                    assert.strictEqual(report.signatures.length, 1);
+                    assert.isTrue(report.signatures.every(({ intact, chain }) => intact && chain === 'Trusted'));
                     return { pages, bytes };
                 }),
             ),
@@ -236,12 +241,11 @@ describe('@rasm/pdf multi-regime workloads', () => {
         const registrations = Array.map(fixtures, ({ bytes, pages }) => [
             BenchmarkCase.async(bench, `libpdf.pades-b-b+open ${pages}p`, {
                 work: () => Effect.runPromise(sign(bytes).pipe(Effect.flatMap(describeOutput))),
-                validate: ({ pageCount, intact }) => pageCount === pages && intact,
+                validate: ({ pageCount, intact }) => assert.deepStrictEqual({ pageCount, intact }, { pageCount: pages, intact: true }),
                 fingerprint: ({ pageCount, intact }) => [pageCount, intact],
             }),
         ]);
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
     });
 
     it('PDF/A-2b conversion and validation: fresh Kura instance vs cached service', async ({ bench, random }) => {
@@ -257,14 +261,14 @@ describe('@rasm/pdf multi-regime workloads', () => {
             Record.map(regimes, (run, regime) =>
                 BenchmarkCase.async(bench, `kura.pdfa2b ${regime} ${pages}p`, {
                     work: () => run(bytes).then(({ bytes: converted, compliant, findings }) => Effect.runPromise(describeOutput(converted).pipe(Effect.map((output) => ({ ...output, compliant, findings: findings.length }))))),
-                    validate: ({ pageCount, intact, compliant }) => pageCount === pages && intact && compliant,
+                    validate: ({ pageCount, intact, compliant }) => assert.deepStrictEqual({ pageCount, intact, compliant }, { pageCount: pages, intact: true, compliant: true }),
                     fingerprint: ({ pageCount, intact, compliant, findings }) => [[pageCount, intact], compliant, findings],
                 }),
             ),
         );
-        const results = await bench.compare(...registrations.flatMap(Record.values));
-        Oracle.scale(
-            results,
+        await bench.compare(...Array.map(registrations, Struct.get('fresh-instance')));
+        await Oracle.scale(
+            bench,
             Array.map(registrations, ({ warm }) => [warm]),
         );
     });

@@ -5,10 +5,9 @@ import { join, resolve } from 'node:path';
 import plugins from '@rasm/stylelint';
 import modern from '@rasm/stylelint/configs/modern';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Formatter, Option, Predicate, Record, String, Struct } from 'effect';
 import stylelint, { type Config, type LinterResult } from 'stylelint';
-import { describe, it } from 'vitest';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,7 +31,13 @@ const STRESS_SHEET = [
 const lint = <S extends { readonly file: string; readonly code: string }>(sheets: readonly S[], config: (sheet: S) => Config) => Promise.all(Array.map(sheets, (sheet) => stylelint.lint({ code: sheet.code, codeFilename: sheet.file, config: config(sheet) })));
 
 const linted = {
-    validate: (runs: readonly LinterResult[]) => Array.every(runs, ({ results }) => results.length === 1 && Array.every(results, ({ invalidOptionWarnings, parseErrors }) => invalidOptionWarnings.length === 0 && parseErrors.length === 0)),
+    validate: (runs: readonly LinterResult[]) => {
+        assert.isTrue(Array.every(runs, ({ results }) => results.length === 1));
+        assert.deepStrictEqual(
+            Array.flatMap(runs, ({ results }) => Array.flatMap(results, ({ invalidOptionWarnings, parseErrors }) => [...invalidOptionWarnings, ...parseErrors])),
+            [],
+        );
+    },
     fingerprint: (runs: readonly LinterResult[]) => Array.flatMap(runs, ({ results }) => Array.flatMap(results, ({ warnings }) => Array.map(warnings, ({ rule, line, column }) => `${rule}:${line}:${column}`))),
 };
 
@@ -45,7 +50,7 @@ describe('@rasm/stylelint cold import, preset, and rule latency', () => {
             ...Array.map(Array.zip(ENTRIES, exported), ([specifier, names]) =>
                 BenchmarkCase.sync(bench, `cold import ${specifier}`, {
                     work: () => execFileSync(process.execPath, ['--input-type=module', '--eval', `process.stdout.write(Object.keys(await import(${Formatter.formatJson(specifier)})).join())`], { cwd: import.meta.dirname, encoding: 'utf-8' }),
-                    validate: (printed) => printed === names,
+                    validate: (printed) => assert.strictEqual(printed, names),
                     fingerprint: (printed) => printed,
                 }),
             ),
@@ -68,15 +73,12 @@ describe('@rasm/stylelint cold import, preset, and rule latency', () => {
         const stress = { file: STRESS.file, code: STRESS_SHEET };
         const { rules = {} } = (await stylelint.resolveConfig(stress.file, { config: modern })) ?? {};
         const named = Array.getSomes(Array.map(plugins, (plugin) => ('ruleName' in plugin ? Option.some(plugin) : Option.fromUndefinedOr(plugin.default))));
-        Oracle.verify('every plugin names its rule', named.length === plugins.length);
-        Oracle.verify(
-            'the modern preset sets every rule',
-            Array.every(named, ({ ruleName }) => Predicate.isNotNullish(rules[ruleName])),
+        assert.strictEqual(named.length, plugins.length);
+        assert.deepStrictEqual(
+            Array.filter(Array.map(named, Struct.get('ruleName')), (ruleName) => Predicate.isNullish(rules[ruleName])),
+            [],
         );
-        Oracle.verify(
-            'the repo config gives sheets reference files',
-            Array.some(sheets, ({ references }) => references.referenceFiles !== undefined),
-        );
+        assert.isTrue(Array.some(sheets, ({ references }) => references.referenceFiles !== undefined));
         await bench.compare(
             BenchmarkCase.async(bench, `modern preset over ${sheets.length} repo sheets`, { work: () => lint(sheets, () => modern), ...linted }),
             BenchmarkCase.async(bench, `modern preset with repo reference files over ${sheets.length} repo sheets`, { work: () => lint(sheets, ({ references }) => ({ ...modern, ...references })), ...linted }),

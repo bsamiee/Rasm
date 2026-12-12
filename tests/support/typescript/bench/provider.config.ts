@@ -1,10 +1,9 @@
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { Array, Cause, Effect, Match, Number, Record, Schema, Struct } from 'effect';
 import { Bench, hrtimeNowTimestampProvider } from 'tinybench';
-import type { BenchResult, BenchmarkProvider } from 'vitest';
+import { assert, type BenchResult, type BenchmarkProvider } from 'vitest';
 import { BenchEnvironment } from '#/bench/environment';
 import { HeapProfiler } from '#/bench/heap';
-import { Oracle } from '#/bench/oracle';
 import { Sink } from '#/bench/sink';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,7 +55,7 @@ const provider: BenchmarkProvider = {
                         Match.orElse(({ state }) => Effect.fail(new Cause.UnknownError(state, `Benchmark ${name} did not complete`))),
                     );
                     const digest = Sink.capture();
-                    Oracle.verify(name, digest === expected, `pre/post output digest ${expected} != ${digest}`);
+                    assert.strictEqual(digest, expected, `${name} output digest after the measured run`);
                     const ops = smoke ? 1 : 10;
                     const metrics: Suite['benchmarks'][number]['metrics'] = yield* BenchEnvironment.measureAllocations()
                         ? HeapProfiler.measure({ before: phase, run: run(ops), clear: Effect.sync(Sink.clear) }, ops).pipe(

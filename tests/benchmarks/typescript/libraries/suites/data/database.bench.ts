@@ -8,9 +8,9 @@ import { Table } from '@rasm/database/schema/table';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { tableFromArrays } from 'apache-arrow';
-import { Array, Effect, Equivalence, Layer, ManagedRuntime, Number, Option, Record, Ref, Schema } from 'effect';
+import { Array, Effect, Layer, ManagedRuntime, Number, Option, Record, Ref, Schema } from 'effect';
 import { SqlClient, type SqlError, Statement } from 'effect/sql';
-import { describe, it } from 'vitest';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -120,7 +120,7 @@ describe('@rasm/database observed database reconciliation and indexed query', ()
                 const registrations = Array.map(cases, ({ name, count, data, expected, selected }) => [
                     BenchmarkCase.async(bench, `duckdb.replace+append+audit ${count} Arrow rows`, {
                         work: () => run(appendArrow(connection, name, data)),
-                        validate: (inserted) => Equivalence.Array(Equivalence.Number)(inserted, expected),
+                        validate: (inserted) => assert.deepStrictEqual<unknown>(inserted, expected),
                     }),
                     BenchmarkCase.async(bench, `duckdb.scan+Arrow ${count} source rows`, {
                         work: () =>
@@ -132,12 +132,11 @@ describe('@rasm/database observed database reconciliation and indexed query', ()
                                     ),
                                 ),
                             ),
-                        validate: (table) => Equivalence.Array(Equivalence.Array(Equivalence.Number))(decodeColumns(extractColumns(table).map((column) => Array.fromIterable(column))), selected),
+                        validate: (table) => assert.deepStrictEqual<unknown>(decodeColumns(extractColumns(table).map((column) => Array.fromIterable(column))), selected),
                         fingerprint: (table) => [table.numRows, ...extractColumns(table).map((column) => column.toArray())],
                     }),
                 ]);
-                const results = yield* Effect.promise(() => bench.compare(...registrations.flat()));
-                Oracle.scale(results, registrations);
+                yield* Effect.promise(() => Oracle.scale(bench, registrations));
             }).pipe(Effect.scoped),
         ));
 
@@ -165,7 +164,7 @@ describe('@rasm/database observed database reconciliation and indexed query', ()
                         runtime.runPromise(
                             Effect.gen(function* () {
                                 const ddl = migrationStatements(yield* Catalog.plan(base)).filter((statement) => /^CREATE TABLE\b/iu.test(statement));
-                                Oracle.verify(`${dialect}.initial-schema.${count}`, ddl.length === count);
+                                assert.strictEqual(ddl.length, count);
                                 yield* SqlClient.SqlClient.use((sql) => sql.withTransaction(Effect.forEach(ddl, (statement) => sql.unsafe(statement), { discard: true })));
                             }),
                         ),
@@ -179,21 +178,22 @@ describe('@rasm/database observed database reconciliation and indexed query', ()
                 validate: (pending) => {
                     const indexStatements = pending.filter((statement) => /^CREATE (?:UNIQUE )?INDEX\b/iu.test(statement));
                     const indexedTables = new Set(indexStatements.map((statement) => /\bON "(?<table>[^"]+)"/u.exec(statement)?.groups?.['table']));
-                    return pending.length === expectedOperations(base) && indexStatements.length === count && evolved.tables.every(({ name }) => indexedTables.has(name));
+                    assert.strictEqual(pending.length, expectedOperations(base));
+                    assert.strictEqual(indexStatements.length, count);
+                    assert.isTrue(evolved.tables.every(({ name }) => indexedTables.has(name)));
                 },
             }),
         ]);
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
         await Effect.runPromise(
             Effect.forEach(
                 cases,
-                ({ count, runtime, evolved }) =>
+                ({ runtime, evolved }) =>
                     Effect.promise(() =>
                         runtime.runPromise(
                             Effect.gen(function* () {
                                 yield* Catalog.reconcile(evolved);
-                                Oracle.verify(`${dialect}.applied-convergence.${count}`, migrationStatements(yield* Catalog.plan(evolved)).length === 0);
+                                assert.deepStrictEqual(migrationStatements(yield* Catalog.plan(evolved)), []);
                             }),
                         ),
                     ),
@@ -225,8 +225,7 @@ describe('@rasm/database observed database reconciliation and indexed query', ()
                     yield* indexedRows(table).pipe(Effect.provideService(Statement.CurrentTransformer, (statement) => Ref.set(captured, Option.some(statement.compile())).pipe(Effect.as(statement))));
                     const [statement, parameters] = yield* Ref.get(captured).pipe(Effect.flatMap(Effect.fromOption), Effect.orDie);
                     const explanation = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ 'QUERY PLAN': Schema.String })))(yield* sql.unsafe(`EXPLAIN ${statement}`, parameters));
-                    Oracle.verify(
-                        `pglite.index-use.${count}`,
+                    assert.isTrue(
                         explanation.some(({ 'QUERY PLAN': step }) => step.includes(`${table.name}_level_area`) && step.includes('Index Scan')),
                         explanation.map(({ 'QUERY PLAN': step }) => step).join('\n'),
                     );
@@ -237,11 +236,13 @@ describe('@rasm/database observed database reconciliation and indexed query', ()
         const registrations = Array.map(cases, ({ count, table, expected }) => [
             BenchmarkCase.async(bench, `pglite.indexed-select ${count} elements`, {
                 work: () => runtime.runPromise(indexedRows(table)),
-                validate: (rows) => expected.length > 0 && Equivalence.Array(Schema.toEquivalence(table.schema))(rows, expected),
+                validate: (rows) => {
+                    assert.isNotEmpty(rows);
+                    assert.deepStrictEqual(rows, expected);
+                },
                 fingerprint: (rows) => rows.map(({ id, category, level, area }) => [id, category, level, area]),
             }),
         ]);
-        const results = await bench.compare(...registrations.flat());
-        Oracle.scale(results, registrations);
+        await Oracle.scale(bench, registrations);
     });
 });

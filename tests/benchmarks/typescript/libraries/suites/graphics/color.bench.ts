@@ -11,7 +11,7 @@ import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { type PlainColorObject, spaces, to } from 'colorjs.io/fn';
 import { Array, Effect, FileSystem, Number, Option, Result, Schema, Struct } from 'effect';
-import { describe, it, type RandomSource } from 'vitest';
+import { assert, describe, it, type RandomSource } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -40,16 +40,22 @@ const gradeP3 = (color: Color) => {
 
 const proofProbe = (index: number) => (index % 127 === 0 ? Array.get(ICC_PROBES, Math.floor(index / 127) % ICC_PROBES.length) : Option.none());
 
-const alphaPreserved = (source: Raster, output: Raster) => output.width === source.width && output.height === source.height && output.data.length === source.data.length && output.data.every((channel, index) => index % 4 !== 3 || channel === source.data[index]);
+const assertAlpha = (source: Raster, output: Raster) => {
+    assert.deepStrictEqual([output.width, output.height, output.data.length], [source.width, source.height, source.data.length]);
+    assert.isTrue(output.data.every((channel, index) => index % 4 !== 3 || channel === source.data[index]));
+};
 
-const verifyMap = (source: Raster, output: Raster, { transform, tolerance }: { readonly transform: (color: Color) => Color; readonly tolerance: number }) =>
-    alphaPreserved(source, output) &&
-    output.space === spaces.P3 &&
-    Array.makeBy(257, (slot) => 4 * Math.floor((slot * (source.width * source.height - 1)) / 256)).every((base) => {
-        const [r = 0, g = 0, b = 0] = Array.fromIterable(source.data.subarray(base, base + 3)).map((sample) => sample / 255);
-        const expected = transform(Color.of(source.space, [r, g, b])).coords.map((sample) => Math.round(255 * Number.clamp(sample ?? 0, { minimum: 0, maximum: 1 })));
-        return expected.every((channel, offset) => Math.abs(channel - (output.data[base + offset] ?? -255)) <= tolerance);
-    });
+const assertMap = (source: Raster, output: Raster, { transform, tolerance }: { readonly transform: (color: Color) => Color; readonly tolerance: number }) => {
+    assertAlpha(source, output);
+    assert.strictEqual(output.space, spaces.P3);
+    assert.isTrue(
+        Array.makeBy(257, (slot) => 4 * Math.floor((slot * (source.width * source.height - 1)) / 256)).every((base) => {
+            const [r = 0, g = 0, b = 0] = Array.fromIterable(source.data.subarray(base, base + 3)).map((sample) => sample / 255);
+            const expected = transform(Color.of(source.space, [r, g, b])).coords.map((sample) => Math.round(255 * Number.clamp(sample ?? 0, { minimum: 0, maximum: 1 })));
+            return expected.every((channel, offset) => Math.abs(channel - (output.data[base + offset] ?? -255)) <= tolerance);
+        }),
+    );
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -58,24 +64,26 @@ describe('@rasm/color', () => {
         const rows = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `raster.reorder ${input.width}x${input.height} RGBA→BGRA`, {
                 work: () => input.reorder(['b', 'g', 'r', 'a']),
-                validate: (output) => alphaPreserved(input, output) && output.channels.order.join('') === 'bgra' && output.data.every((channel, index) => channel === input.data[index - (index % 4) + Array.getUnsafe(PERMUTATION, index % 4)]),
+                validate: (output) => {
+                    assertAlpha(input, output);
+                    assert.strictEqual(output.channels.order.join(''), 'bgra');
+                    assert.isTrue(output.data.every((channel, index) => channel === input.data[index - (index % 4) + Array.getUnsafe(PERMUTATION, index % 4)]));
+                },
                 fingerprint: Struct.get('data'),
             }),
         ]);
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('raster color space conversion scaling', { timeout: 900_000 }, async ({ bench, random }) => {
         const rows = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `raster.map ${input.width}x${input.height} sRGB→P3`, {
                 work: () => input.map(spaces.P3, (plain) => to(plain, spaces.P3)),
-                validate: (output) => verifyMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 1 }),
+                validate: (output) => assertMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 1 }),
                 fingerprint: Struct.get('data'),
             }),
         ]);
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('3D LUT image application scaling', { timeout: 900_000 }, async ({ bench, random }) => {
@@ -83,12 +91,11 @@ describe('@rasm/color', () => {
         const rows = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `lut.apply 33³ ${input.width}x${input.height} sRGB→P3 grade`, {
                 work: () => lut.apply(input),
-                validate: (output) => verifyMap(input, output, { transform: gradeP3, tolerance: 3 }),
+                validate: (output) => assertMap(input, output, { transform: gradeP3, tolerance: 3 }),
                 fingerprint: Struct.get('data'),
             }),
         ]);
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 
     it('3D LUT synthesis and gamut surface queries', async ({ bench, random }) => {
@@ -100,12 +107,19 @@ describe('@rasm/color', () => {
         );
         const resolution = Schema.decodeSync(GamutBoundary.Resolution)(72);
         const boundary = GamutBoundary.fromSurface(surface, resolution);
-        Oracle.verify('gamut.surface envelope', boundary.volume() > 0 && boundary.maxChroma(0, 0) === 0 && boundary.maxChroma(1, 0) === 0 && boundary.maxChroma(0.5, 30) > 0);
+        assert.isAbove(boundary.volume(), 0);
+        assert.deepStrictEqual([boundary.maxChroma(0, 0), boundary.maxChroma(1, 0)], [0, 0]);
+        assert.isAbove(boundary.maxChroma(0.5, 30), 0);
         const probes = Array.makeBy(32, () => Color.of(spaces.sRGB, [random.next(), random.next(), random.next()]));
         const cases = Array.map(Array.make(17, 33, 65), (size) => [
             BenchmarkCase.sync(bench, `lut.build ${size}³ sRGB→P3 grade`, {
                 work: () => Result.getOrThrow(Lut.of(gradeP3, { input: spaces.sRGB, output: spaces.P3, size })),
-                validate: (lut) => lut.lattice.data.length === size ** 3 * 3 && lut.lattice.data.every(globalThis.Number.isFinite) && lut.deviation.max < 0.03 && probes.every((color) => lut.apply(color).deltaE(gradeP3(color), 'OK') < 0.03),
+                validate: (lut) => {
+                    assert.strictEqual(lut.lattice.data.length, size ** 3 * 3);
+                    assert.isTrue(lut.lattice.data.every(globalThis.Number.isFinite));
+                    assert.isBelow(lut.deviation.max, 0.03);
+                    assert.isTrue(probes.every((color) => lut.apply(color).deltaE(gradeP3(color), 'OK') < 0.03));
+                },
                 fingerprint: (lut) => lut.lattice.data,
             }),
         ]);
@@ -125,21 +139,23 @@ describe('@rasm/color', () => {
             };
             return at(lower) * (1 - position + lower) + at(lower + 1) * (position - lower);
         });
-        const verify = (values: readonly number[], count: number) => values.length === count && Number.sumAll(values) > count * 0.05 && values.every((value, index) => value >= 0 && Math.abs(value - Array.getUnsafe(reference, index)) < 1e-8);
-        const scans = Array.map(Array.make(1000, 10_000), (count) => [BenchmarkCase.sync(bench, `gamut.maxChroma ${count} queries`, { work: () => scan(boundary, count), validate: (values) => verify(values, count) })]);
-        const results = await bench.compare(
-            ...cases.flat(),
-            BenchmarkCase.sync(bench, 'gamut.surface 33³ + 10k chroma queries', {
-                work: () => {
-                    const gamut = GamutBoundary.fromSurface(surface, resolution);
-                    return scan(gamut, queries.length);
-                },
-                validate: (values) => verify(values, queries.length),
-            }),
-            ...scans.flat(),
+        const assertChroma = (values: readonly number[], count: number) => {
+            assert.strictEqual(values.length, count);
+            assert.isAbove(Number.sumAll(values), count * 0.05);
+            assert.isTrue(values.every((value, index) => value >= 0 && Math.abs(value - Array.getUnsafe(reference, index)) < 1e-8));
+        };
+        await Oracle.scale(bench, cases);
+        await BenchmarkCase.sync(bench, 'gamut.surface 33³ + 10k chroma queries', {
+            work: () => {
+                const gamut = GamutBoundary.fromSurface(surface, resolution);
+                return scan(gamut, queries.length);
+            },
+            validate: (values) => assertChroma(values, queries.length),
+        }).run();
+        await Oracle.scale(
+            bench,
+            Array.map(Array.make(1000, 10_000), (count) => [BenchmarkCase.sync(bench, `gamut.maxChroma ${count} queries`, { work: () => scan(boundary, count), validate: (values) => assertChroma(values, count) })]),
         );
-        Oracle.scale(results, cases);
-        Oracle.scale(results, scans);
     });
 
     it('ICC profile decode and Display P3 print proof', { timeout: 900_000 }, async ({ bench, random }) => {
@@ -151,7 +167,8 @@ describe('@rasm/color', () => {
         using display = Result.getOrThrow(IccTransform.of([cmyk, p3]));
         const whiteInk = press.convertChannels([1, 1, 1]).pipe(Result.getOrThrow, Number.sumAll);
         const blackInk = press.convertChannels([0, 0, 0]).pipe(Result.getOrThrow, Number.sumAll);
-        Oracle.verify('ICC proof device endpoints', press.inputChannels === 3 && press.outputChannels === 4 && display.inputChannels === 4 && display.outputChannels === 3 && blackInk > whiteInk + 0.5);
+        assert.deepStrictEqual([press.inputChannels, press.outputChannels, display.inputChannels, display.outputChannels], [3, 4, 4, 3]);
+        assert.isAbove(blackInk, whiteInk + 0.5);
         const swatches = Array.makeBy(10_000, (index) =>
             Option.match(proofProbe(index), {
                 onNone: () => [random.next(), random.next(), random.next()],
@@ -167,42 +184,47 @@ describe('@rasm/color', () => {
         const conversionCases = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `icc.convertBuffer ${input.width}x${input.height} sRGB→P3`, {
                 work: () => Result.getOrThrow(srgbToP3.convertBuffer(input)),
-                validate: (output) => Schema.is(Raster)(output) && verifyMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 3 }),
+                validate: (output) => {
+                    assert.instanceOf(output, Raster);
+                    assertMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 3 });
+                },
                 fingerprint: Struct.get('data'),
             }),
         ]);
         const proofCases = Array.map(Array.make(1000, 10_000), (count) => [
             BenchmarkCase.sync(bench, `icc.proof P3→CMYK→P3 ${count} colors`, {
                 work: () => proof(count),
-                validate: (colors) =>
-                    colors.length === count &&
-                    colors.every(
-                        (channels, index) =>
-                            channels.length === 7 &&
-                            channels.every((channel, offset) => Number.between(channel, { minimum: 0, maximum: 1 }) && Math.abs(channel - Array.getUnsafe(Array.getUnsafe(reference, index), offset)) < 1e-6) &&
+                validate: (colors) => {
+                    assert.strictEqual(colors.length, count);
+                    assert.isTrue(colors.every((channels, index) => channels.length === 7 && channels.every((channel, offset) => Number.between(channel, { minimum: 0, maximum: 1 }) && Math.abs(channel - Array.getUnsafe(Array.getUnsafe(reference, index), offset)) < 1e-6)));
+                    assert.isTrue(
+                        colors.every((channels, index) =>
                             Option.match(proofProbe(index), {
                                 onNone: () => true,
                                 onSome: ({ proof: expected }) => channels.every((value, offset) => Math.abs(value * 255 - Array.getUnsafe(expected, offset)) <= 3),
                             }),
-                    ),
+                        ),
+                    );
+                },
             }),
         ]);
-        const results = await bench.compare(
+        await bench.compare(
             BenchmarkCase.sync(bench, 'icc.decode ICC v4 Display P3 matrix profile', {
                 work: () => Result.getOrThrow(IccProfile.decode(p3Bytes)),
-                validate: (profile) => profile.version.major === 4 && profile.header.profileClass === 'mntr' && profile.header.dataSpace === 'RGB' && profile.header.pcs === 'XYZ' && Option.contains(profile.space, spaces.P3),
+                validate: (profile) => {
+                    assert.deepStrictEqual([profile.version.major, profile.header.profileClass, profile.header.dataSpace, profile.header.pcs], [4, 'mntr', 'RGB', 'XYZ']);
+                    assert.isTrue(Option.contains(profile.space, spaces.P3));
+                },
                 fingerprint: (profile) => [profile.version.major, profile.header.dataSpace, profile.header.pcs, profile.header.profileClass],
             }),
             BenchmarkCase.sync(bench, 'icc.decode ICC v2 FOGRA39L CMYK LUT profile', {
                 work: () => Result.getOrThrow(IccProfile.decode(cmykBytes)),
-                validate: (profile) => profile.version.major === 2 && profile.header.profileClass === 'prtr' && profile.header.dataSpace === 'CMYK' && profile.header.pcs === 'LAB',
+                validate: (profile) => assert.deepStrictEqual([profile.version.major, profile.header.profileClass, profile.header.dataSpace, profile.header.pcs], [2, 'prtr', 'CMYK', 'LAB']),
                 fingerprint: (profile) => [profile.version.major, profile.header.dataSpace, profile.header.pcs, profile.header.profileClass],
             }),
-            ...conversionCases.flat(),
-            ...proofCases.flat(),
         );
-        Oracle.scale(results, conversionCases);
-        Oracle.scale(results, proofCases);
+        await Oracle.scale(bench, conversionCases);
+        await Oracle.scale(bench, proofCases);
     });
 
     it('spectral pigment recipes', async ({ bench, random }) => {
@@ -214,20 +236,16 @@ describe('@rasm/color', () => {
         const rows = Array.map(Array.make(10, 200), (count) => [
             BenchmarkCase.sync(bench, `pigment.recipe ${count} measured target spectra`, {
                 work: () => targets.slice(0, count).map((target) => Result.getOrThrow(Pigment.recipe(target.spectrum, palette))),
-                validate: (recipes) =>
-                    recipes.length === count &&
-                    recipes.every(
-                        ({ concentrations, color, distance }, index) =>
-                            Math.abs(Number.sumAll(concentrations) - 1) < 1e-6 &&
-                            concentrations.length === palette.length &&
-                            concentrations.every((weight, component) => weight >= 0 && Math.abs(weight - Array.getUnsafe(Array.getUnsafe(targets, index).concentrations, component)) < 1e-4) &&
-                            distance < 1e-4 &&
-                            color.deltaE(Array.getUnsafe(targets, index).spectrum.color()) < 1e-4,
-                    ),
+                validate: (recipes) => {
+                    assert.strictEqual(recipes.length, count);
+                    assert.isTrue(recipes.every(({ concentrations }) => concentrations.length === palette.length && Math.abs(Number.sumAll(concentrations) - 1) < 1e-6));
+                    assert.isTrue(recipes.every(({ concentrations }, index) => concentrations.every((weight, component) => weight >= 0 && Math.abs(weight - Array.getUnsafe(Array.getUnsafe(targets, index).concentrations, component)) < 1e-4)));
+                    assert.isTrue(recipes.every(({ distance }) => distance < 1e-4));
+                    assert.isTrue(recipes.every(({ color }, index) => color.deltaE(Array.getUnsafe(targets, index).spectrum.color()) < 1e-4));
+                },
                 fingerprint: (recipes) => recipes.map(Struct.get('concentrations')),
             }),
         ]);
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });

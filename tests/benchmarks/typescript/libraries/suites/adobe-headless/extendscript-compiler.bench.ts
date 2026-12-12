@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
 import { runInNewContext } from 'node:vm';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
@@ -8,7 +7,7 @@ import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { type Options, parse } from 'acorn';
 import { Array, Effect, Option, Schema } from 'effect';
-import { describe, it } from 'vitest';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -65,16 +64,21 @@ describe('@rasm/extendscript compiler pipeline', () => {
             return [
                 BenchmarkCase.async(bench, `extendscript.lower ${kilobytes} KiB preflight script`, {
                     work: () => Effect.runPromise(lower(source)),
-                    validate: ({ code, origin }) => parse(code, ES3).body.length > 0 && Option.isSome(origin(code.slice(0, code.indexOf('Proof-0')).split('\n').length)),
+                    validate: ({ code, origin }) => {
+                        assert.isNotEmpty(parse(code, ES3).body);
+                        assert.isTrue(Option.isSome(origin(code.slice(0, code.indexOf('Proof-0')).split('\n').length)));
+                    },
                     fingerprint: ({ code, map }) => [code, map],
                 }),
                 BenchmarkCase.async(bench, `extendscript.lower+shim+host ${kilobytes} KiB preflight script`, {
                     work: () => Effect.runPromise(lower(source).pipe(Effect.map(({ code }) => ExtendScript.wrap(code, fragments)))),
-                    validate: (script) => parse(script, ES3).body.length === 1 && isDeepStrictEqual(decodeReply(decodeURIComponent(decodeEscaped(runInNewContext(script)))), { _tag: 'Value', value: { result: expected } }),
+                    validate: (script) => {
+                        assert.strictEqual(parse(script, ES3).body.length, 1);
+                        assert.deepStrictEqual(decodeReply(decodeURIComponent(decodeEscaped(runInNewContext(script)))), { _tag: 'Value', value: { result: expected } });
+                    },
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });

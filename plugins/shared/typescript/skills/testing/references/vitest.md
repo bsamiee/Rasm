@@ -79,7 +79,7 @@ test('lookup beats a scan', async ({ bench }) => {
 });
 ```
 
-- `bench.compare` interleaves its forms and prints one table
+- `bench.compare` runs its forms in registration order and prints one table ranked by mean latency
 - `writeResult` saves a result as JSON, and `bench.from()` reloads it as a baseline
 - Built output gives true call cost, as Vite's module runner reads each import through a getter
 - CI gates on counts that repeat (bundle bytes, instantiations of `tsc --extendedDiagnostics`)

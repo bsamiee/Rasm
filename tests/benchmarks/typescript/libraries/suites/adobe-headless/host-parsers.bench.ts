@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
 import { layer } from '@effect/platform-node/NodeServices';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { Palette } from '@rasm/color/theme/palette';
@@ -10,12 +9,8 @@ import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Effect, Equivalence, FileSystem, Option, type Path, Result, Schema, Struct } from 'effect';
-import { describe, it } from 'vitest';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isSameSwatches = Schema.toEquivalence(Schema.Array(Palette.Swatch));
+import { Array, Effect, FileSystem, Option, type Path, Result, Struct } from 'effect';
+import { assert, describe, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -123,12 +118,11 @@ describe('Adobe headless host settings parsers (.psp, 8BPF, .indk, .kys)', () =>
                 );
                 const run = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>());
                 const rows = Array.map(fixtures, ({ count, photoshop, indesign, illustrator, expectedPhotoshop, expectedInDesign, expectedIllustrator }) => [
-                    BenchmarkCase.async(bench, `photoshop.psp+xml+8BPF ${count} tools`, { work: () => run(photoshop), validate: (shortcuts) => isDeepStrictEqual(shortcuts, expectedPhotoshop) }),
-                    BenchmarkCase.async(bench, `indesign.indk XML ${count} shortcuts`, { work: () => run(indesign), validate: (shortcuts) => isDeepStrictEqual(shortcuts, expectedInDesign) }),
-                    BenchmarkCase.async(bench, `illustrator.prefs+kys dictionaries ${count} tools`, { work: () => run(illustrator), validate: (shortcuts) => isDeepStrictEqual(shortcuts, expectedIllustrator) }),
+                    BenchmarkCase.async(bench, `photoshop.psp+xml+8BPF ${count} tools`, { work: () => run(photoshop), validate: (shortcuts) => assert.deepStrictEqual<unknown>(shortcuts, expectedPhotoshop) }),
+                    BenchmarkCase.async(bench, `indesign.indk XML ${count} shortcuts`, { work: () => run(indesign), validate: (shortcuts) => assert.deepStrictEqual<unknown>(shortcuts, expectedInDesign) }),
+                    BenchmarkCase.async(bench, `illustrator.prefs+kys dictionaries ${count} tools`, { work: () => run(illustrator), validate: (shortcuts) => assert.deepStrictEqual<unknown>(shortcuts, expectedIllustrator) }),
                 ]);
-                const results = yield* Effect.promise(() => bench.compare(...rows.flat()));
-                Oracle.scale(results, rows);
+                yield* Effect.promise(() => Oracle.scale(bench, rows));
             }).pipe(Effect.scoped, Effect.provide(layer)),
         );
     });
@@ -149,22 +143,19 @@ describe('Adobe headless host settings parsers (.psp, 8BPF, .indk, .kys)', () =>
             return [
                 BenchmarkCase.sync(bench, `adobe.ase encode+decode ${count} swatches`, {
                     work: () => Result.getOrThrow(exchange.ase(palette)),
-                    validate: ({ swatches }) => isSameSwatches(swatches, palette.swatches),
+                    validate: ({ swatches }) => assert.deepStrictEqual(swatches, palette.swatches),
                     fingerprint: Struct.get('swatches'),
                 }),
                 BenchmarkCase.sync(bench, `adobe.aco v2 encode+decode ${count} swatches`, {
                     work: () => Result.getOrThrow(exchange.aco(palette)),
-                    validate: (decoded) =>
-                        Equivalence.Array(Equivalence.String)(decoded.swatches.map(Struct.get('name')), palette.swatches.map(Struct.get('name'))) &&
-                        decoded.toAco(2).pipe(
-                            Result.getSuccess,
-                            Option.exists((bytes) => isDeepStrictEqual(bytes, aco)),
-                        ),
+                    validate: (decoded) => {
+                        assert.deepStrictEqual(decoded.swatches.map(Struct.get('name')), palette.swatches.map(Struct.get('name')));
+                        assert.deepStrictEqual(Result.getOrThrow(decoded.toAco(2)), aco);
+                    },
                     fingerprint: Struct.get('swatches'),
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });

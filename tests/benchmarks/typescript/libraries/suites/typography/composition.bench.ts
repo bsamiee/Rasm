@@ -9,8 +9,8 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
-import { Array, Effect, Number, Option, Record, Stream } from 'effect';
-import { describe, it } from 'vitest';
+import { Array, Effect, Option, Record, Stream } from 'effect';
+import { assert, describe, it } from 'vitest';
 import { TypographyCorpus } from '#/suites/typography/corpus';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -58,8 +58,12 @@ const buildDocument = (stack: FontStack, breaking: ParagraphStyle['breaking'], c
         },
     );
 
-const isComposed = (lines: readonly Line[], count: number) =>
-    Number.between(lines.length, { minimum: count * 6, maximum: count * 12 }) && lines.every((line) => globalThis.Number.isFinite(line.advance()) && line.advance() > 0 && line.runs.every(Line.Run.match({ Inline: () => true, Shaped: ({ shaped }) => shaped.missing.length === 0 && shaped.glyphs.length > 0 })));
+const assertComposed = (lines: readonly Line[], count: number) => {
+    assert.isAtLeast(lines.length, count * 6);
+    assert.isAtMost(lines.length, count * 12);
+    assert.isTrue(lines.every((line) => Number.isFinite(line.advance()) && line.advance() > 0));
+    assert.isTrue(lines.every((line) => line.runs.every(Line.Run.match({ Inline: () => true, Shaped: ({ shaped }) => shaped.missing.length === 0 && shaped.glyphs.length > 0 }))));
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -72,14 +76,17 @@ describe('Paragraph composition across justified multilingual editorial document
                 Effect.map(buildDocument(stack, breaking, count), (paragraphs) => [
                     BenchmarkCase.sync(bench, `paragraph.compose ${breaking._tag} ${count} paragraphs`, {
                         work: () => paragraphs.flatMap((paragraph) => paragraph.compose(WIDTH)),
-                        validate: (lines) => isComposed(lines, count) && lines.some(({ hang }) => hang.start > 0 || hang.end > 0) && lines.some(({ addedWidths }) => addedWidths.kashida > 0),
+                        validate: (lines) => {
+                            assertComposed(lines, count);
+                            assert.isTrue(lines.some(({ hang }) => hang.start > 0 || hang.end > 0));
+                            assert.isTrue(lines.some(({ addedWidths }) => addedWidths.kashida > 0));
+                        },
                         fingerprint: layoutProof,
                     }),
                 ]),
             ),
         );
-        const results = await bench.compare(...rows.flat(), DOCUMENT_PROFILE);
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows, DOCUMENT_PROFILE);
     });
 
     it('builds shaped paragraph models and composes full documents without reloading font faces', { timeout: 900_000 }, async ({ bench }) => {
@@ -89,12 +96,11 @@ describe('Paragraph composition across justified multilingual editorial document
         const rows = Array.map(PARAGRAPH_COUNTS, (count) => [
             BenchmarkCase.async(bench, `paragraph build+compose TotalFit ${count} paragraphs`, {
                 work: () => Effect.runPromise(buildDocument(stack, breaking, count).pipe(Effect.map((paragraphs) => paragraphs.flatMap((paragraph) => paragraph.compose(WIDTH))))),
-                validate: (lines) => isComposed(lines, count),
+                validate: (lines) => assertComposed(lines, count),
                 fingerprint: layoutProof,
             }),
         ]);
-        const results = await bench.compare(...rows.flat(), DOCUMENT_PROFILE);
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows, DOCUMENT_PROFILE);
     });
 
     it('resolves multilingual fallback runs and computes outline-derived optical kerning for display typography', async ({ bench }) => {
@@ -117,23 +123,25 @@ describe('Paragraph composition across justified multilingual editorial document
                         const resolved = await Effect.runPromise(kerner.kerns(bidi, runs, Option.none()).pipe(Stream.runCollect));
                         return resolved.flatMap(({ rows }) => rows.map(({ index, length, kerning, stated, baselineShift }) => [index, length, kerning, stated, baselineShift]));
                     },
-                    validate: Array.isReadonlyArrayNonEmpty,
+                    validate: (rows) => assert.isNotEmpty(rows),
                 }),
             ];
         });
         const fallbackCases = Array.map(Array.make(100, 2000, 20_000), (length) => {
             const text = TypographyCorpus.text(TypographyCorpus.mixed, length);
-            Oracle.verify(`font-stack.${length}.coverage`, stack.missing(text, CHARACTER).length === 0);
+            assert.deepStrictEqual(stack.missing(text, CHARACTER), []);
             return [
                 BenchmarkCase.sync(bench, `font fallback mixed script ${length} chars`, {
                     work: () => stack.runs(text, CHARACTER),
-                    validate: (runs) => runs.length > 1 && new Set(runs.map(({ face }) => face)).size > 1 && Math.sumPrecise(runs.map(({ span }) => span.length)) === text.length,
+                    validate: (runs) => {
+                        assert.isAbove(new Set(runs.map(({ face }) => face)).size, 1);
+                        assert.strictEqual(Math.sumPrecise(runs.map(({ span }) => span.length)), text.length);
+                    },
                     fingerprint: (runs) => runs.map(({ face, span }) => [face.glyphCount, span.start, span.end]),
                 }),
             ];
         });
-        const results = await bench.compare(...fallbackCases.flat(), ...kerningCases.flat());
-        Oracle.scale(results, fallbackCases);
-        Oracle.scale(results, kerningCases);
+        await Oracle.scale(bench, fallbackCases);
+        await Oracle.scale(bench, kerningCases);
     });
 });

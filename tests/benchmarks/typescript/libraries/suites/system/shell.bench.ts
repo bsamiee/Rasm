@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
@@ -8,7 +7,7 @@ import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Layer, Option, Record, Struct } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
-import { describe, it } from 'vitest';
+import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -44,21 +43,28 @@ describe('@rasm/shell WASM AST and invocation analysis', () => {
         const rows = Array.map(Array.make(10, 500), (lines) => {
             const expected = fixture(lines, tail);
             const read = () => shell.read(expected.source, { dialect: selected });
-            const isShaped = ({ tree }: Script) => tree.syntax.stmts.length === expected.lines && tree.nodes('ArithmExp').length === expected.blocks && tree.links.size > expected.lines;
+            const assertShape = ({ tree }: Script) => {
+                assert.strictEqual(tree.syntax.stmts.length, expected.lines);
+                assert.strictEqual(tree.nodes('ArithmExp').length, expected.blocks);
+                assert.isAbove(tree.links.size, expected.lines);
+            };
             return [
-                BenchmarkCase.async(bench, `${name} parse+index ${lines} lines`, { work: () => Effect.runPromise(read()), validate: isShaped, fingerprint: ({ tree }) => [tree.links.size, tree.syntax] }),
+                BenchmarkCase.async(bench, `${name} parse+index ${lines} lines`, { work: () => Effect.runPromise(read()), validate: assertShape, fingerprint: ({ tree }) => [tree.links.size, tree.syntax] }),
                 BenchmarkCase.async(bench, `${name} parse+expand+arguments ${lines} lines`, {
                     work: () => Effect.runPromise(read().pipe(Effect.flatMap((script) => Effect.map(script.invocations, (invocations) => ({ script, invocations: invocations.flatMap(({ leaves }) => leaves) }))))),
                     validate: ({ script, invocations }) => {
                         const argv = Array.getSomes(invocations.map(Struct.get('argv')));
                         const copies = invocations.filter((invocation) => invocation.runs('cp'));
-                        return isShaped(script) && argv.length === invocations.length && isDeepStrictEqual(argv, expected.argv) && copies.length === expected.blocks && copies.every((invocation) => invocation.has('-R') && invocation.arguments.operands.length === 2);
+                        assertShape(script);
+                        assert.strictEqual(argv.length, invocations.length);
+                        assert.deepStrictEqual(argv, expected.argv);
+                        assert.strictEqual(copies.length, expected.blocks);
+                        assert.isTrue(copies.every((invocation) => invocation.has('-R') && invocation.arguments.operands.length === 2));
                     },
                     fingerprint: ({ script, invocations }) => [script.tree.links.size, Array.getSomes(invocations.map(Struct.get('argv')))],
                 }),
             ];
         });
-        const results = await bench.compare(...rows.flat());
-        Oracle.scale(results, rows);
+        await Oracle.scale(bench, rows);
     });
 });
