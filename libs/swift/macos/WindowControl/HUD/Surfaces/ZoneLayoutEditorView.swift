@@ -226,6 +226,7 @@ struct ZoneLayoutEditorView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var model: ZoneEditorModel
     @State private var axis = LayoutAxis.horizontal
+    @Namespace private var canvasSpace
 
     init(model: Binding<ZoneEditorModel>) { _model = model }
 
@@ -239,13 +240,22 @@ struct ZoneLayoutEditorView: View {
                 Picker("Mode", selection: Binding(get: { model.mode.kind }, set: { apply(.convert(to: $0)) })) {
                     ForEach(ZoneEditorMode.Kind.allCases, id: \.self) { kind in Text(ZoneEdit.convert(to: kind).traits.title).tag(kind) }
                 }.pickerStyle(.segmented)
-                actions([ZoneEdit.merge(model.selection), .add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))].filter(model.offers)).buttonStyle(.borderedProminent)
+                if case .canvas = model.mode {
+                    actions([.add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))])
+                    Menu("Select Zone") {
+                        ForEach(zones.indices, id: \.self) { zone in Button("Zone \(zone + 1)") { model.selection = [zone] } }
+                    }.disabled(zones.isEmpty)
+                }
+                let edits = model.selection.sorted().flatMap { zone in zoneActions(zone) }.filter { edit in edit != .merge(model.selection) }
+                Menu("Zone Actions") { actions([.merge(model.selection)].filter(model.offers) + edits) }.disabled(edits.isEmpty && !model.offers(.merge(model.selection)))
             }
             HUDCanvasLayout(referenceSize: reference.size, minimumTileEdge: theme.spacing.xl) {
                 ForEach(zones.indexed(), id: \.index) { zone, frame in
                     zoneTile(zone, size: frame.size).environment(\.layoutDirection, layoutDirection).layoutValue(key: HUDTileFrame.self, value: DisplayFrame.normalizedRect(frame, within: reference))
                 }
-            }.environment(\.layoutDirection, .leftToRight).clipShape(outline).background(theme.colors.panel, in: outline).hairlineBorder(theme.colors.border, in: outline)
+            }.clipShape(outline).background(theme.colors.panel, in: outline).hairlineBorder(theme.colors.border, in: outline).overlay {
+                GeometryReader { proxy in geometryControls(size: proxy.size, reference: reference) }
+            }.coordinateSpace(.named(canvasSpace)).environment(\.layoutDirection, .leftToRight)
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
                 GridRow {
                     Toggle("Spacing", isOn: $model.showSpacing)
@@ -265,9 +275,51 @@ struct ZoneLayoutEditorView: View {
         }.padding(theme.spacing.contentPadding).onModifierKeysChanged(mask: .shift) { _, keys in axis = keys.contains(.shift) ? .vertical : .horizontal }
     }
 
+    @ViewBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
+        switch model.mode {
+        case .grid(let grid):
+            ForEach([LayoutAxis.horizontal, .vertical], id: \.self) { axis in
+                ForEach(grid.dividers(along: axis), id: \.index) { divider in
+                    let isAcross = axis == .horizontal
+                    let unit = isAcross ? CGPoint(x: divider.position, y: divider.crossPosition) : CGPoint(x: divider.crossPosition, y: divider.position)
+                    let title: Text = isAcross ? Text("Column divider \(divider.index + 1)") : Text("Row divider \(divider.index + 1)")
+                    ZoneGeometryHandle(
+                        kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))
+                    ) { translation in
+                        let delta = translation[keyPath: axis.lanes.length] / size[keyPath: axis.lanes.length]
+                        apply(.moveDivider(divider.index, along: axis, to: divider.position + delta))
+                    }.position(x: unit.x * size.width, y: unit.y * size.height)
+                }
+            }
+        case .canvas(let canvas):
+            if model.selection.count == 1, let zone = model.selection.first, canvas.zones.indices.contains(zone) {
+                let frame = canvas.fitting(canvas.zones[zone])
+                let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
+                ZoneGeometryHandle(
+                    kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
+                    value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top")
+                ) { translation in
+                    apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height)))
+                }.position(x: frame.midX * scale.width, y: frame.midY * scale.height)
+                ZoneGeometryHandle(
+                    kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
+                    value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
+                ) { translation in
+                    let width = min(max(CanvasZoneModel.editorMinimum.width, frame.width + translation.width / scale.width), reference.maxX - frame.minX)
+                    let height = min(max(CanvasZoneModel.editorMinimum.height, frame.height + translation.height / scale.height), reference.maxY - frame.minY)
+                    apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))))
+                }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
+            }
+        }
+    }
+
+    private func zoneActions(_ zone: Int) -> [ZoneEdit] {
+        [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove(zone)].filter(model.offers)
+    }
+
     private func zoneTile(_ zone: Int, size: CGSize) -> some View {
         let toggle = ZoneEdit.toggle(zone)
-        let edits = [ZoneEdit.split(zone, along: axis), .split(zone, along: axis.opposite), .merge(model.selection), .duplicate(zone), .remove(zone)].filter(model.offers)
+        let edits = zoneActions(zone) + [.merge(model.selection)].filter(model.offers)
         let primary = edits.first ?? toggle
         let title = Text("Zone \(zone + 1)")
         let selected = model.selection.contains(zone)
@@ -305,6 +357,87 @@ struct ZoneLayoutEditorView: View {
     private func apply(_ edit: ZoneEdit) { model = model.applying(edit) }
 
     private func actions(_ edits: [ZoneEdit]) -> some View { ForEach(edits, id: \.self) { edit in Button(edit.traits.title, role: edit.traits.role) { apply(edit) } } }
+}
+
+private struct ZoneGeometryHandle: View {
+    enum Kind {
+        case divider(LayoutAxis)
+        case move
+        case resize
+
+        var traits: (symbol: String, cursor: PointerStyle, directions: [DisplayDirection]) {
+            switch self {
+            case .divider(.horizontal): ("arrow.left.and.right", .columnResize, [.left, .right])
+            case .divider(.vertical): ("arrow.up.and.down", .rowResize, [.up, .down])
+            case .move: ("arrow.up.and.down.and.arrow.left.and.right", .grabIdle, DisplayDirection.allCases)
+            case .resize: ("arrow.up.left.and.arrow.down.right", .frameResize(position: .bottomTrailing), DisplayDirection.allCases)
+            }
+        }
+    }
+
+    @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @FocusState private var focused: Bool
+    @GestureState private var isDragging = false
+    @State private var started: ((CGSize) -> Void)?
+
+    let kind: Kind
+    let space: Namespace.ID
+    let title: Text
+    let value: Text
+    let adjust: (CGSize) -> Void
+
+    var body: some View {
+        let traits = kind.traits
+        let edge = theme.spacing.lg
+        Image(systemName: traits.symbol).font(theme.typography.caption.weight(.semibold)).frame(width: edge, height: edge)
+            .surface(.control(), in: Circle()).contentShape(Circle()).pointerStyle(isDragging && traits.symbol == Kind.move.traits.symbol ? .grabActive : traits.cursor)
+            .gesture(DragGesture(coordinateSpace: .named(space)).updating($isDragging) { _, active, _ in active = true }.onChanged { sample in
+                let perform = started ?? adjust
+                started = perform
+                perform(sample.translation)
+            }.onEnded { sample in
+                (started ?? adjust)(sample.translation)
+                started = nil
+            }).onChange(of: isDragging) { _, active in if !active { started = nil } }
+            .focusable(interactions: .edit).focused($focused).onKeyPress(keys: Set(traits.directions.map(\.editorKey))) { press in
+                switch traits.directions.first(where: { $0.editorKey == press.key }) {
+                case let direction?:
+                    nudge(direction, step: press.modifiers.contains(.shift) ? theme.spacing.sm : 1 / displayScale)
+                    return .handled
+                case nil: return .ignored
+                }
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value).accessibilityActions {
+                ForEach(traits.directions, id: \.self) { direction in
+                    Button(direction.editorTitle) { nudge(direction, step: theme.spacing.xs) }
+                }
+            }
+    }
+
+    private func nudge(_ direction: DisplayDirection, step: CGFloat) {
+        adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step))
+    }
+}
+
+extension DisplayDirection {
+    fileprivate var editorKey: KeyEquivalent {
+        switch self {
+        case .left: .leftArrow
+        case .right: .rightArrow
+        case .up: .upArrow
+        case .down: .downArrow
+        }
+    }
+
+    fileprivate var editorTitle: LocalizedStringKey {
+        switch self {
+        case .left: "Adjust Left"
+        case .right: "Adjust Right"
+        case .up: "Adjust Up"
+        case .down: "Adjust Down"
+        }
+    }
 }
 
 struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
