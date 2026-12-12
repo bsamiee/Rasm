@@ -3816,9 +3816,15 @@ importers:
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../../../libs/typescript/typography/typesetting
+      '@rasm/varaq':
+        specifier: workspace:*
+        version: link:../../../../products/apps/chrome/varaq
       '@rasm/vector':
         specifier: workspace:*
         version: link:../../../../libs/typescript/graphics/vector
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/ui
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -5388,6 +5394,9 @@ importers:
 
   tests/products/apps/chrome/mezrab:
     devDependencies:
+      '@axe-core/playwright':
+        specifier: 'catalog:'
+        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-12-10)
       '@fontsource-variable/inter':
         specifier: 'catalog:'
         version: 5.3.1
@@ -5418,12 +5427,21 @@ importers:
 
   tests/products/apps/chrome/varaq:
     devDependencies:
+      '@axe-core/playwright':
+        specifier: 'catalog:'
+        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-12-10)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
       '@fontsource-variable/inter':
         specifier: 'catalog:'
         version: 5.3.1
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.66.0-alpha-2026-12-10
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/graphics/color
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript
@@ -5439,6 +5457,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
 
   tests/products/developer/nx/blender:
     devDependencies:
