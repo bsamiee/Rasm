@@ -38,6 +38,9 @@ public:
 
     ~Unique_resource() noexcept { reset(); }
 
+    Unique_resource(const Unique_resource&) = delete;
+    auto operator=(const Unique_resource&) -> Unique_resource& = delete;
+
     Unique_resource(Unique_resource&& other) noexcept
         : handle_{std::exchange(other.handle_, NullValue)} {}
 

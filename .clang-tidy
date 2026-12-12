@@ -243,7 +243,7 @@ CustomChecks:
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
-          let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(asString("std::size_t"))), view)))
+          let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(qualType(hasDeclaration(typedefNameDecl(hasName("size_t")))))), view)))
           let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
           let lent anyOf(refersToType(referenceType()), refersToType(hasDeclaration(namedDecl(hasAnyName("::std::reference_wrapper", "::std::span")))))
           let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(borrow, hasTemplateArgument(0, lent))))), returns(templateSpecializationType(hasDeclaration(borrow), hasTemplateArgument(0, lent)))))))
