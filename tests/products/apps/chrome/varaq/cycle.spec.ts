@@ -1,5 +1,14 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { it } from '#/fixtures';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dismissOverlay = async (page: Page, waitClosed: (target: Page) => Promise<void>) => {
+    const esc = page.keyboard.down('Escape').catch(() => undefined);
+    await waitClosed(page);
+    await Promise.race([esc, Promise.resolve()]);
+    await page.keyboard.up('Escape').catch(() => undefined);
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -11,8 +20,7 @@ it('opens cold after service-worker stop and opens warm after cancel', async ({ 
 
     const cold = await openOverlay(page);
     await expect(cold.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
-    await page.keyboard.press('Escape');
-    await waitClosed(page);
+    await dismissOverlay(page, waitClosed);
 
     const warm = await openOverlay(page);
     await expect(warm.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
@@ -36,8 +44,7 @@ it('coalesces rapid double-taps within 15ms and commits fast release-before-draw
     });
     const coalesced = await waitOverlay(page);
     await expect(coalesced.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Two');
-    await page.keyboard.press('Escape');
-    await waitClosed(page);
+    await dismissOverlay(page, waitClosed);
 
     await extension.messages.watch();
     await extension.messages.clear();
@@ -71,8 +78,7 @@ it('transitions Hold to Latched on typing, stays Latched with focus on delete-al
     await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(panel.locator('.query-input')).toBeFocused();
 
-    await page.keyboard.press('Escape');
-    await waitClosed(page);
+    await dismissOverlay(page, waitClosed);
     expect(await activeTabUrl()).toBe(fixtures.url('/'));
 
     const latched = await openOverlay(page, 'action');
