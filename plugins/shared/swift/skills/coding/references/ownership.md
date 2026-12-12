@@ -7,33 +7,27 @@ Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span`, custom 
 Standard library `UniqueBox<T>` and `UniqueArray<T>` own unique heap allocations without copy-on-write checks, while `Span<T>`, `RawSpan`, `MutableRawSpan`, `OutputSpan<T>`, and `UTF8Span` replace `UnsafeBufferPointer` with bounds-checked borrowed views:
 
 ```swift
-func serializeTileCounts(_ counts: [UInt16]) -> Data {
-    withTemporaryAllocation(of: UInt8.self, capacity: counts.count * 2) { (out: inout OutputSpan<UInt8>) in
-        for count in counts {
-            out.append(UInt8(truncatingIfNeeded: count >> 8))
-            out.append(UInt8(truncatingIfNeeded: count))
-        }
-        return out.span.withUnsafeBytes { bytes in unsafe Data(bytes) }
+func serialized(_ counts: [UInt16]) -> Data {
+    withTemporaryAllocation(byteCount: counts.count * 2, alignment: 1) { (out: inout OutputRawSpan) in
+        for count in counts { out.append(count, as: UInt16.self, .bigEndian) }
+        return out.bytes.withUnsafeBytes { bytes in unsafe Data(bytes) }
     }
 }
 
-func isValidASCII(_ utf8Bytes: Span<UInt8>) -> Bool? {
-    (try? UTF8Span(validating: utf8Bytes))?.isKnownASCII
-}
+func isASCII(_ bytes: Span<UInt8>) -> Bool { (try? UTF8Span(validating: bytes))?.isKnownASCII ?? false }
 ```
 
 - `UniqueBox` payloads make a `~Copyable` enum recursive (`case node(UniqueBox<Tree>, UniqueBox<Tree>)`), as it refuses `indirect`
 - `BasicContainers` adds fixed-capacity `RigidArray<T>` and its own `UniqueArray`, which shadows the standard library type in a file importing it
-- `OutputSpan.finalize(for:)` and `OutputRawSpan.finalize(for:)` freeze initialized capacity into a read-only span for safe byte extraction
+- `OutputSpan.finalize(for:)` ends a span over a raw buffer and returns its initialized count, which the buffer's owner deinitializes
 - `RawSpan.load(fromByteOffset:as:_:)` reads `ConvertibleFromBytes` values at any alignment, with `.littleEndian` or `.bigEndian` fixing byte order
 - `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads other `BitwiseCopyable` structs under `unsafe` markers
-- `MutableRawSpan.storeBytes(of:toByteOffset:as:_:)` writes `ConvertibleToBytes` values with compile-time byte-order selection
-- `withTemporaryAllocation(of:capacity:_:)` stack-promotes bounded scratch buffers when capacity fits ABI stack limits
-- Pass large `InlineArray<N, T>` (`[N of T]`) values `borrowing` or `inout` to prevent unintended bitwise copies
+- `MutableRawSpan.storeBytes(of:toByteOffset:as:_:)` and `OutputRawSpan.append(_:as:_:)` write `ConvertibleToBytes` values in a stated byte order
+- `withTemporaryAllocation` takes stack memory up to 1024 bytes at 16-byte alignment, and heap memory past either limit
 
 ## [02]-[CUSTOM_NONESCAPABLE_LIFETIMES]
 
-`~Escapable` binds a view type to an enclosing owner's scope so references never outlive backing storage in stored fields or escaping closures. Authoring custom `~Escapable` types with explicit dependencies uses `-enable-experimental-feature Lifetimes` and `@_lifetime(...)`:
+`~Escapable` binds a view type to an enclosing owner's scope so references never outlive backing storage in stored fields or escaping closures. Functions, methods, and properties returning a `~Escapable` value compile only under `-enable-experimental-feature Lifetimes`, and `@_lifetime(...)` states a dependency:
 
 | [INDEX] | [ANNOTATION]                 | [CONTRACT]                                                          |
 | :-----: | :--------------------------- | :------------------------------------------------------------------ |
@@ -47,20 +41,16 @@ func isValidASCII(_ utf8Bytes: Span<UInt8>) -> Bool? {
 struct FrameSlice: ~Escapable {
     let bytes: RawSpan
 
-    @_lifetime(copy bytes)
-    init(_ bytes: RawSpan) { self.bytes = bytes }
+    @_lifetime(copy self) func header(length: Int) -> RawSpan { bytes.extracting(first: length) }
 
-    @_lifetime(copy self)
-    func header(length: Int) -> RawSpan { bytes.extracting(first: min(length, bytes.byteCount)) }
-
-    @_lifetime(copy self)
-    func payload(after offset: Int) -> RawSpan { bytes.extracting(droppingFirst: min(offset, bytes.byteCount)) }
+    @_lifetime(copy self) func payload(after offset: Int) -> RawSpan { bytes.extracting(droppingFirst: offset) }
 }
 ```
 
-- Single-source projections infer `@_lifetime(borrow self)`; multi-parameter returns require explicit `@_lifetime` clauses on parameters
+- Properties and methods without arguments on an `Escapable` owner infer `borrow self`, and a method with arguments or a `~Escapable` owner states it
+- Memberwise `init` copies each stored view's dependency, and `extracting(first:)` and `extracting(droppingFirst:)` clamp to their span's length
 - Generic helpers over `~Escapable` views constrain `where View: ~Escapable` because `Escapable` is implicit on unconstrained type parameters
-- Mutating a backing container while a `~Escapable` slice stays live fails SIL lifetime diagnostics; derive a fresh view after mutation
+- Named views hold their owner borrowed to scope end, past their last read, so read `rows.span[0]` inline or name a view in a `do` block
 - `Ref<Value>` (`Copyable`, `~Escapable`) and `MutableRef<Value>` (`~Copyable`, `~Escapable`) bind single-value storage references across hot paths
 
 ## [03]-[BORROWING_ITERATION_AND_INPLACE_ACCESSORS]
@@ -71,7 +61,8 @@ struct FrameSlice: ~Escapable {
 struct SegmentTable: ~Copyable {
     private var entries: [Int64]
     private var head: Int64
-    init(entries: [Int64], head: Int64) { self.entries = entries; self.head = head }
+
+    init(entries: [Int64], head: Int64) { (self.entries, self.head) = (entries, head) }
 
     var allEntries: [Int64] { borrow { entries } }
     var headSlot: Int64 {
@@ -86,10 +77,11 @@ struct SegmentTable: ~Copyable {
 - `Array` and `InlineArray` elements fail as `invalid return value from a borrow accessor` at compile time, which `-typecheck` misses
 - Key paths to a `borrow`-accessor property (`\Root.value`, `map(\.value)`, `@dynamicMemberLookup`) crash the compiler; read it in a closure
 - `BorrowingIteratorProtocol.nextSpan(maxCount:)` hands a batch kernel contiguous chunks, and an empty chunk ends iteration
-- Bind `let span = entries.span` before `span.makeBorrowingIterator()` so the `~Escapable` iterator outlives no temporary span or `@escaping` closure
+- Loops and iterators over `rows.span` fail, as `lifetime-dependent variable escapes its scope`, so `let span = rows.span` comes first
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
-- Unbound method references on a `~Copyable` type (`Handle.read`) crash the compiler or fail to compile; pass a closure (`{ $0.read() }`)
-- `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values; `Array` and tuples reject them
+- Unbound method references on a `~Copyable` type (`Handle.read`) fail to compile; pass a closure (`{ $0.read() }`)
+- `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values, which `Array`, `Dictionary`, and tuples refuse
+- `AsyncStream` elements refuse them too, so a handle crosses one in a `final class` over `Mutex<Handle?>` that its reader empties by `take()`
 
 ## [04]-[TRIVIAL_DISCARD_AND_RESOURCE_TEARDOWN]
 
@@ -100,9 +92,7 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
     private let descriptor: FileDescriptor
 
     init(path: FilePath) throws(Errno) {
-        do { self.descriptor = try FileDescriptor.open(path, .readOnly) }
-        catch let code as Errno { throw code }
-        catch { throw .ioError }
+        do { self.descriptor = try FileDescriptor.open(path, .readOnly) } catch let code as Errno { throw code } catch { throw .ioError }
     }
 
     consuming func intoRaw() -> FileDescriptor {
@@ -121,52 +111,50 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
 
 ## [05]-[DARWIN_MACH_PORTS_AND_LINEAR_RIGHTS]
 
-`System.Mach.Port<RightType>` wraps Darwin kernel IPC port names with linear `~Copyable` ownership and kernel port guards (`mach_port_guard`), trapping double-deallocation bugs immediately:
+`Mach.Port<RightType>` of `System` owns one Darwin port right as a `~Copyable` value that frees it in `deinit`, and a receive right holds a kernel guard, so a stray free kills the process at its call:
 
 ```swift
-func inspectPortRights() -> mach_port_name_t {
-    let receive = Mach.Port<Mach.ReceiveRight>()
-    let send = receive.makeSendRight()
-    return send.withBorrowedName { $0 }
-}
-
-func detachReceivePort(_ port: consuming Mach.Port<Mach.ReceiveRight>) -> mach_port_name_t {
-    port.unguardAndRelinquish()
+func withSendRight<Output>(to port: borrowing Mach.Port<Mach.ReceiveRight>, _ body: (mach_port_name_t) -> Output) -> Output {
+    port.makeSendRight().withBorrowedName(body: body)
 }
 ```
 
-- `Mach.Port<Mach.ReceiveRight>` guards the port on `init` and unguards and deallocates in `deinit`
-- `makeSendRight()` and `makeSendOnceRight()` derive linear `SendRight` and `SendOnceRight` handles backed by kernel reference counts
-- `withBorrowedName(_:)` borrows `mach_port_name_t` synchronously without transferring ownership
-- `relinquish()` or `unguardAndRelinquish()` hands raw ownership to a C SPI (bootstrap server or Mach message) without `deinit` teardown
+- `withBorrowedName` lends a name for its closure alone, as a name returned from it can belong to another port once its right is freed
+- `makeSendRight()` and `makeSendOnceRight()` derive rights from a receive right, and `copySendRight()` throws `deadName` once its receiver is gone
+- `unguardAndRelinquish()` hands a C call a plain receive name with no `deinit` after it
+- `relinquish()` on a receive right returns its name still guarded beside its context, and freeing that name without the context kills the process
 
 ## [06]-[STRICT_MEMORY_SAFETY_AND_DIAGNOSE]
 
-Enabling `.strictMemorySafety()` paired with `.treatAllWarnings(as: .error)` requires explicit `unsafe` markers at every pointer, cast, and unannotated C call, while `@safe` declarations certify audited boundaries so callers stay in the safe subset:
+`.strictMemorySafety()` reports each expression using an unsafe type or member without `unsafe`, and `@safe` on a declaration states that its callers cannot misuse the memory inside:
 
-| [INDEX] | [EXPRESSION_SHAPE]                       | [REQUIRED_ANNOTATION]                                          |
-| :-----: | :--------------------------------------- | :------------------------------------------------------------- |
-|  [01]   | C pointer call or `unsafeDowncast`       | `unsafe` immediately before expression                         |
-|  [02]   | Closure inside `withUnsafeMutableBytes`  | `unsafe` inside closure body around unsafe call                |
-|  [03]   | `guard` or `if` condition chain          | Separate `unsafe` marker on each clause touching unsafe APIs   |
-|  [04]   | Binary operator, `??`, or ternary        | Leading `unsafe` on entire expression                          |
-|  [05]   | Audited safe wrapper over raw pointers   | `@safe` on declaration; internal `unsafe` scoped inside body   |
-|  [06]   | Scoped diagnostic suppression on warning | `@diagnose(<GroupID>, as: warning, reason: "<justification>")` |
+| [INDEX] | [SHAPE]                                    | [ANNOTATION]                                            |
+| :-----: | :----------------------------------------- | :------------------------------------------------------ |
+|  [01]   | C call over a pointer, `unsafeDowncast`    | `unsafe` ahead of its expression                        |
+|  [02]   | Closure passed to `withUnsafeMutableBytes` | `unsafe` inside its body, none ahead of the call        |
+|  [03]   | `guard` or `if` conditions                 | One `unsafe` per condition                              |
+|  [04]   | Binary operator or `??`                    | Leading `unsafe` over both sides, refused on right side |
+|  [05]   | Type storing a pointer                     | `@safe` where callers cannot misuse it, else `@unsafe`  |
 
 ```swift
-@safe
-func xorChecksum(_ bytes: RawSpan) -> UInt8 {
-    bytes.withUnsafeBytes { buffer in
-        unsafe buffer.reduce(0, ^)
-    }
-}
+@safe struct MappedFile: ~Copyable {
+    private let region: UnsafeRawBufferPointer
 
-func compareBuffers(_ lhs: UnsafeBufferPointer<UInt8>, _ rhs: UnsafeBufferPointer<UInt8>) -> Bool {
-    unsafe (lhs.count == rhs.count && lhs.elementsEqual(rhs))
+    init(_ descriptor: FileDescriptor, count: Int) throws(Errno) {
+        guard let base = unsafe mmap(nil, count, PROT_READ, MAP_PRIVATE, descriptor.rawValue, 0), unsafe base != MAP_FAILED else {
+            throw Errno(rawValue: errno)
+        }
+        unsafe region = UnsafeRawBufferPointer(start: base, count: count)
+    }
+
+    func withBytes<Output, Failure: Error>(_ body: (RawSpan) throws(Failure) -> Output) throws(Failure) -> Output { try body(unsafe region.bytes) }
+
+    deinit { unsafe munmap(UnsafeMutableRawPointer(mutating: region.baseAddress), region.count) }
 }
 ```
 
-- Unnecessary `unsafe` markers on safe expressions fail under `.treatAllWarnings(as: .error)` via `#UnnecessaryUnsafe`
-- `UnsafeRawBufferPointer` and `OpaquePointer` require explicit `unsafe` at every reference site unless wrapped inside `@safe` functions
+- Needless `unsafe` fails as `UnnecessaryUnsafe`, over `count` of a pointer buffer included
+- Bodies under `@safe` mark their unsafe expressions as any other does, and a signature without an unsafe type needs no `@safe`
+- `UnsafeRawBufferPointer` and `OpaquePointer` values take `unsafe` to pass, return, or store, with no dereference involved
 - `@diagnose(<GroupID>, as: <error|warning|ignored>, reason: "<text>")` tunes warning groups per declaration (`reason:` forbids interpolation)
 - Diagnostics print their group after the message (`[#StrictMemorySafety]`), the identifier `@diagnose` and `.treatWarning` take

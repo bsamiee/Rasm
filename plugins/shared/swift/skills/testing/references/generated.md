@@ -1,73 +1,121 @@
 # [GENERATED]
 
-`PropertyBased` runs shrinking property checks inside Swift Testing tests over composable generators and emits a replayable base64 seed on failure. Use `../SKILL.md` for example-based `@Test(arguments:)` tables.
+`PropertyBased` draws inputs inside a Swift Testing test, shrinks a failing one, and prints a seed replaying it. Property checks join written rows where one sentence states a rule every output keeps, and rows stay for each limit a specification names. Snippets test placeholder code: `merged` joins overlapping ranges, and `Ring` is a fixed-capacity queue dropping its oldest element.
 
-## [01]-[CHECKS]
+## [01]-[PROPERTIES]
 
-`await propertyCheck(count:input:perform:)` draws fresh inputs `count` times (default `100`), stopping at the first failing iteration:
+One property accepts many wrong functions, so a suite holds a fact for each way an output can be wrong:
 
 ```swift
-@Test(arguments: [FloatingPointRoundingRule.down, .up])
-func splitsEveryTotalIntoExactShares(rounding: FloatingPointRoundingRule) async {
-    let amounts = Gen.int(in: 1...10_000)
-    let shares = Gen.int(in: 1...16)
-    await propertyCheck(input: amounts, shares) { total, parts in
-        let base = total / parts
-        let remainder = total % parts
-        let distributed = (0..<parts).map { index in base + (index < remainder ? 1 : 0) }
-        expectNoDifference(distributed.reduce(0, +), total)
+@Suite struct MergedTests {
+    let spans = zip(Gen.int(in: 0...30), Gen.int(in: 0...9)).map { $0...($0 + $1) }.array(of: 0...12)
+
+    @Test func mergedSpansNeverTouch() async {
+        await propertyCheck(input: spans) { spans in
+            let merged = merged(spans)
+            #expect(merged.adjacentPairs().filter { $0.upperBound >= $1.lowerBound }.map(\.0) == [])
+        }
+    }
+
+    @Test func mergingKeepsEveryPoint() async {
+        await propertyCheck(input: spans) { spans in
+            let points = Set(merged(spans).joined())
+            #expect(points == Set(spans.joined()))
+        }
     }
 }
 ```
 
-- Pass up to 10 generators directly to `input:` or combine records via `zip(...)` mapped onto typed structs
-- Each iteration seeds a fresh `Xoshiro` from `SystemRandomNumberGenerator` and prints the failing seed on error
-- Thrown errors inside the closure fail the iteration automatically
+| [INDEX] | [PROPERTY]   | [FORM]                                               | [ACCEPTS_ALONE]                     |
+| :-----: | :----------- | :--------------------------------------------------- | :---------------------------------- |
+|  [01]   | Invariant    | Output sorted, disjoint, or within its bound         | `[]` for every input                |
+|  [02]   | Conservation | Same elements, points, or total before and after     | Input returned unchanged            |
+|  [03]   | Inverse      | `parse(format(value)) == value`                      | One mistake both directions share   |
+|  [04]   | Reference    | Slow plain algorithm or another package's answer     | Nothing, where its author differs   |
+|  [05]   | Relation     | Reordered, scaled, or split input changes output so  | Mistakes independent of that change |
+|  [06]   | Idempotence  | `normalized(normalized(value)) == normalized(value)` | Constant for every input            |
 
-| [INDEX] | [TRAIT]                                                  | [SCOPE]     | [BINDS]                                    |
-| :-----: | :------------------------------------------------------- | :---------- | :----------------------------------------- |
-|  [01]   | `.fixedSeed("<base64>")` or `.fixedSeed(s1, s2, s3, s4)` | Test        | Exact generator state of failing iteration |
-|  [02]   | `.shrinking` / `.shrinking(false)`                       | Test, suite | Shrink search after initial failure        |
-|  [03]   | `.maximumAttempts(n)`                                    | Test, suite | Rejection budget for `.filter` generators  |
+- Draws fit the rule they test: ranges from 0 to 30 overlap often, where ranges over all of `Int` never do and leave a merge untested
+- `propertyCheck` takes up to ten generators and draws 100 inputs, which `count:` changes
+- Failing inputs rerun the closure many times during shrinking, so it reads values alone and touches no file, clock, or shared state
+- `#expect` and thrown errors both count as a failure of that input
 
-## [02]-[GENERATORS_AND_WEIGHTS]
+## [02]-[GENERATORS]
 
-Built-in generators combine drawing and shrinking automatically; use `Gen.frequency` to ensure edge limits receive explicit weight:
-
-| [INDEX] | [GENERATOR]                                      | [DRAWS]                           | [SHRINKS]                         |
-| :-----: | :----------------------------------------------- | :-------------------------------- | :-------------------------------- |
-|  [01]   | `Gen.int(in:)`, `Gen.int64(in:)`, `Gen.uint64()` | Integer in finite range           | Toward zero within range          |
-|  [02]   | `Gen.double(in:)`                                | Finite floating-point value       | Toward zero within range          |
-|  [03]   | `Gen.bool`, `Gen.bool(rate)`                     | Boolean at given probability      | To `false`                        |
-|  [04]   | `.array(of:)`, `.string(of:)`                    | Length in range, then elements    | Shorter length, then shrunk items |
-|  [05]   | `.set(ofAtMost:)`, `.dictionary(ofAtMost:)`      | Bounded deduplicated collections  | Via underlying array shrinker     |
-|  [06]   | `.optional`, `.optional(valueRate:)`             | `nil` or wrapped generated value  | Inner value, then `nil`           |
-|  [07]   | `zip(...)`, `.pair`, `.simd2`                    | Independent compound values       | One coordinate at a time          |
-|  [08]   | `Gen.oneOf(...)`, `Gen.frequency(...)`           | Uniform or weighted branch choice | Within chosen branch              |
-|  [09]   | `.map`, `.compactMap`, `.filter`                 | Transformed or accepted values    | Underlying draw, skipping rejects |
-|  [10]   | `Gen.always`, `Gen<T>.case`, `Gen.element(of:)`  | Constant, case, or list element   | None                              |
-
-- Construct valid inputs directly via `.map` instead of heavy `.filter` loops that risk `GeneratorError.runLimitExceeded`
-- Include `Gen.always` rows in `Gen.frequency` for boundary zeros, empty strings, Unicode combining marks, and max limits
-
-## [03]-[SHRINKING_REPLAY_AND_SEEDED_RANDOM]
-
-When a check fails, `PropertyBased` shrinks inputs deterministically and prints `.fixedSeed("<base64>")`:
-1. Apply printed `.fixedSeed("<base64>")` temporarily on the failing `@Test` to observe the minimal shrunk counterexample
-2. Promote the minimal counterexample into a permanent named `@Test` case before fixing production code
-3. Remove `.fixedSeed`, which runs one iteration and records an issue once the property holds, and fold the edge class into a `Gen.frequency` branch
-4. Inject random sources through `inout some RandomNumberGenerator` in production code so tests pass deterministic `Xoshiro`:
+Draws are uniform, so a range almost never yields its own limits, and `Gen.oneOf` or `Gen.frequency` gives each limit a share:
 
 ```swift
-func computeRetryOffsets(count: Int, using generator: inout some RandomNumberGenerator) -> [Int] {
-    (0..<count).map { _ in Int.random(in: 5...50, using: &generator) }
-}
+let count = Gen.oneOf(Gen.int(in: 0...1_000_000), Gen.always(0), Gen.always(1_000_000))
+let pick = zip(Gen.int().array(of: 1...8), Gen.int(in: 0...7)).map { values, index in (values, index % values.count) }
+```
 
-func sampleOffsets(seed: UInt64) -> [Int] {
-    var generator = Xoshiro(seed: (seed, 1, 2, 3))
-    return computeRetryOffsets(count: 4, using: &generator)
+| [INDEX] | [GENERATOR]                                             | [DRAWS]                        | [SHRINKS]                        |
+| :-----: | :------------------------------------------------------ | :----------------------------- | :------------------------------- |
+|  [01]   | `Gen.int(in:)`, `Gen.uint8(in:)`                        | Integer in range               | Toward zero or the nearest bound |
+|  [02]   | `Gen.double(in:)`                                       | Finite value in range          | Toward zero or the nearest bound |
+|  [03]   | `.array(of:)`, `.string(of:)`                           | Length in range, then elements | Shorter, then each element       |
+|  [04]   | `.set(ofAtMost:)`, `.dictionary(ofAtMost:)`             | Elements with repeats dropped  | As an array                      |
+|  [05]   | `.optional(valueRate:)`                                 | `nil` or a value               | Value, then `nil`                |
+|  [06]   | `zip(...)`                                              | Independent values as a tuple  | One value at a time              |
+|  [07]   | `Gen.oneOf(...)`, `Gen.frequency((2, a), (1, b))`       | Value of one generator         | Inside the generator drawn       |
+|  [08]   | `Gen<Suit>.case`, `Gen.element(of:)`, `Gen.always(...)` | Case, optional element, value  | Nothing                          |
+
+- Draws depending on another draw are taken together and joined in `map`, as generators have no `flatMap`
+- Valid values are built in `map` (`$0...($0 + $1)`), where `.filter` on rare values ends in a run limit error naming `.maximumAttempts(n)`
+- `Gen.element(of:)` yields `nil` for an empty collection, so `.compactMap { $0 }` unwraps it
+- Text takes generators of the classes its code treats apart: empty, combining marks, a line end, and a digit of another script
+- Generators of a type shared by suites are `static let` members of one `enum`, beside the type's doubles
+
+## [03]-[MODELS]
+
+Stateful types are checked against a plain value under a random sequence of operations, each operation a case and each answer compared:
+
+```swift
+enum Step: Sendable { case push(Int), pop }
+
+@Test func ringMatchesAnArray() async {
+    let steps = Gen.frequency((2, Gen.int(in: 0...9).map(Step.push)), (1, Gen.always(Step.pop))).array(of: 0...40)
+    await propertyCheck(input: steps) { steps in
+        var ring = Ring<Int>(capacity: 3), model: [Int] = []
+        for step in steps {
+            switch step {
+            case .push(let value):
+                ring.push(value)
+                model = (model + [value]).suffix(3)
+            case .pop: #expect(ring.pop() == (model.isEmpty ? nil : model.removeFirst()))
+            }
+            #expect(ring.elements == model)
+        }
+    }
 }
 ```
 
-- Disable shrinking with `.shrinking(false)` when checks mutate external filesystem artifacts across iterations
-- Keep at least one nonzero word alongside drawn `Gen.uint64()` seeds in `Xoshiro(seed:)` because all-zero state emits zero forever
+- Capacity 3 against up to 40 steps fills and drops an element in most draws, where a capacity of 1,000 never fills
+- Weights keep a container from draining, and a failing sequence shrinks to the few steps that matter
+- Models hold the rule in its plainest form, as a model sharing the tested data structure shares its faults
+- Asynchronous types take the same steps under the manual executor, with a step releasing each held reply
+
+## [04]-[REPLAY]
+
+Failures print `Failure occured with input X` beside a line `.fixedSeed("<seed>")`, and that input leaves as a row:
+1. Add the printed `.fixedSeed("<seed>")` to the `@Test`, which then draws that input alone
+2. Read the shrunk input, which is small and not always smallest, as shrinking stops at a local minimum
+3. Write the input as a case of an ordinary `@Test(arguments:)`, and fix the code against it
+4. Remove `.fixedSeed`, as a seed left on a passing test records an issue
+5. Widen the generator's share of that input's class where 100 draws had missed it before
+
+Code drawing its own random numbers takes `using generator: inout some RandomNumberGenerator`, and a property check draws its seed:
+
+```swift
+@Test func delaysStayUnderTheirCap() async {
+    let seed = zip(Gen.uint64(), Gen.uint64(), Gen.uint64(), Gen.uint64()).withoutShrink()
+    await propertyCheck(input: seed) { seed in
+        var generator = Xoshiro(seed: seed)
+        let delays = delays(count: 6, using: &generator)
+        #expect(zip(delays, 0...).filter { $0 > .milliseconds(100 << $1) }.map(\.0) == [])
+    }
+}
+```
+
+- `Xoshiro` passes its seed on unmixed, so `(1, 0, 0, 0)` draws the lower bound of a range many times over, and a wrong cap passes
+- Checks over seeded output state a bound or a distribution, as an exact sequence pins one generator's algorithm

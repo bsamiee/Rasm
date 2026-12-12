@@ -1,54 +1,100 @@
 # [INSTRUMENTS]
 
-Headless `xcrun xctrace` recording/triage, Release (`-O`) SIL/OSSA inspection for optimizer verification, and SwiftUI redraw diagnostics. Use `../SKILL.md` for live LLDB breakpoints and sanitizers.
+Covers traces that `xcrun xctrace` records and reads without opening Instruments: processor time, waits, tasks and actors, hangs of an app, and SwiftUI updates. One sample of a process that hangs now comes sooner from `sample <pid>`.
 
-## [01]-[RECORD_AND_READ]
+## [01]-[RECORDING]
 
-Record traces headlessly with `--time-limit`, then inspect from `toc` down to filtered call trees:
+Templates answer different questions, and some record less than their name promises:
 
-```bash
-xcrun xctrace record --template 'Swift Concurrency' --no-prompt --time-limit 10s --output <dir>/<name>.trace --launch -- <bin>/<product> <args>
-xcrun xctrace record --template 'Time Profiler' --no-prompt --time-limit 10s --output <dir>/<name>.trace --attach <pid>
-```
-
-| [INDEX] | [QUESTION]                                | [TEMPLATE]                     |
-| :-----: | :---------------------------------------- | :----------------------------- |
-|  [01]   | Task states, actors, executor queues      | `Swift Concurrency`            |
-|  [02]   | Where time goes, busy hang                | `Time Profiler`                |
-|  [03]   | Blocked thread, system calls, scheduling  | `System Trace`                 |
-|  [04]   | Heap allocations and retain stacks        | `Allocations`                  |
-|  [05]   | SwiftUI body invalidations, frame hitches | `SwiftUI`, `Animation Hitches` |
-
-- Run `xcrun xctrace toc <trace> --format markdown` for tracks, then `xcrun xctrace show <trace> --track 'Time Profiler' --calltree 'Profile'`
-- Pass `--include-source-info` to `show` for the file and line of each call tree symbol
-- Pass `--function invert-calltree` to rank hot leaf functions first, and `xcrun xctrace symbolicate --input <trace> --dsym <dSYM>` for symbols
-- Run `xcrun xctrace triage <trace> --style hangs --format markdown` for main-thread hangs (`High CPU` -> profiler; `Low CPU` -> System Trace)
-- `triage` reads traces holding the Hangs and Time Profiler instruments, which the `Time Profiler` template records together
-
-## [02]-[SWIFTUI_REDRAW_DIAGNOSTICS]
-
-Verify AttributeGraph stability without altering view architecture by combining environment launch flags with `Self._printChanges()`:
-- Launch under `-LogForEachSlowPath YES` to catch non-unary `ForEach` builders that disable row templating
-- Insert `let _ = Self._printChanges()` temporarily inside `View.body` to print exact `@State` / `@Observable` / `@Environment` triggers per redraw
-- Pair `SwiftUI` and `Animation Hitches` Instruments templates to correlate invalidation bursts against missed vsync deadlines
-
-## [03]-[RELEASE_SIL_AND_OSSA_INSPECTION]
-
-Inspect Release SIL (`-O`) rather than `-Onone` SIL when verifying whether the optimizer removed ARC traffic, existential boxes, or closures:
+| [INDEX] | [TEMPLATE]          | [ANSWERS]                                       | [LIMIT]                                                       |
+| :-----: | :------------------ | :---------------------------------------------- | :------------------------------------------------------------ |
+|  [01]   | `Time Profiler`     | Lines that use processor time, hangs of an app  | Blocked threads need `recordWaitingThreads`                   |
+|  [02]   | `Swift Concurrency` | Actor contention, enqueued time, task lifetimes | Actors made before the recording print an address for a class |
+|  [03]   | `SwiftUI`           | Updates per view and what caused each           | Views made before the recording read `[unknown view]`         |
+|  [04]   | `Allocations`       | Counts and bytes per type, freed ones included  | Needs `get-task-allow`, read by `export` alone                |
 
 ```bash
-swiftc -O -emit-sil -module-name Engine Sources/*.swift -o optimized.sil
-swiftc -O -emit-sil Sources/Parser.swift -Xllvm -sil-print-function='$s6Engine6ParserV5parseySiAA7RawSpanVF'
-swift-demangle '$s6Engine6ParserV5parseySiAA7RawSpanVF'
+xcrun xctrace record --template 'Swift Concurrency' --no-prompt --time-limit 10s --output <trace> --launch -- <binary> <args>
+xcrun xctrace record --template 'Time Profiler' --no-prompt --time-limit 10s --output <trace> --attach <pid>
 ```
 
-| [INDEX] | [SIL_INSTRUCTION]                | [OPTIMIZER_SIGNAL]                       |
-| :-----: | :------------------------------- | :--------------------------------------- |
-|  [01]   | `alloc_ref` / `alloc_box`        | Heap object or mutable capture survived  |
-|  [02]   | `partial_apply`                  | Escaping closure context allocation      |
-|  [03]   | `strong_retain`/`strong_release` | Retain-release pair uneliminated in loop |
-|  [04]   | `init_existential_*`             | Unspecialized existential boxing         |
-|  [05]   | `hop_to_executor`                | Executor boundary switch in async frame  |
+- `--launch` kills its program at the time limit, and `--attach` leaves it running
+- Hangs of an app's main thread record under `--launch` and `--attach` alike
+- `--env <NAME>=<value>` and `--target-stdout -` belong to `--launch`
+- Recording starts seconds after the command, so `notifyutil -1 <name>` waits for `--notify-tracing-started <name>` before a script triggers work
 
-- Match module boundaries, SDK, `-O`, and whole-module flags; single-file `swiftc` runs miss cross-file devirtualization
-- Inspect `specialized ...` clones and witness thunks before concluding an optimization failed, then confirm gains via `swift:testing` benchmarks
+Instrument options come from a JSON file that must hold every key of each instrument it names, so write it from the template's own:
+
+```bash
+xcrun xctrace record --template 'Time Profiler' --show-recording-options | jq '."Time Profiler".recordWaitingThreads = true' > <options>.json
+xcrun xctrace record --template 'Time Profiler' --recording-options <options>.json --no-prompt --time-limit 10s --output <trace> --attach <pid>
+```
+
+`recordWaitingThreads` samples blocked threads as well, so a call tree weighs time spent waiting in `DispatchSemaphore.wait` or a lock beside time spent running.
+
+## [02]-[READING]
+
+`xcrun xctrace toc <trace>` prints each track with its details, and `show` takes both names as printed:
+
+```bash
+xcrun xctrace show <trace> --track 'Time Profiler' --calltree Profile --function invert-calltree --function hide-system-libraries
+xcrun xctrace show <trace> --track 'Time Profiler' --calltree Profile --top-functions --hide-heaviest-stack
+xcrun xctrace triage <trace> --style hangs --limit 3
+```
+
+- `invert-calltree` puts the function that uses time first with its callers under it, and `--include-source-info` adds files and lines
+- `triage` prints each hang's start and duration, then the `show` command of its time range, which holds frames a short summary leaves out
+- `--time-start 6.4s --duration 900ms` limits any detail to one range and refuses the `00:06.397` form that tables print
+- `--format json` gives a detail to `jq`
+- `--focus <id>` follows a printed row into its samples, tasks, or updates, and repeats
+- `--overview` in place of a detail's rows prints its columns, functions, and filters
+- `list tracks --type 'Process/Thread' <trace>` prints thread tracks, as `toc` shows only their shape
+
+`show` refuses Allocations, whose tables leave through `export`:
+
+```bash
+xcrun xctrace export <trace> --xpath '/trace-toc/run[@number="1"]/tracks/track[@name="Allocations"]/details/detail[@name="Statistics"]'
+```
+
+Rows hold `category`, `count-persistent`, and `count-transient`, where a high transient count is work per operation that a memory graph never shows.
+
+## [03]-[TASKS_AND_ACTORS]
+
+Async code that is slow with idle processors waits for an executor, which these details separate:
+
+| [INDEX] | [TRACK_AND_DETAIL]                                            | [PROVES]                                                    |
+| :-----: | :------------------------------------------------------------ | :---------------------------------------------------------- |
+|  [01]   | `Swift Tasks`, `--summary 'Summary: Task States'`             | Time `Enqueued`, `Running`, and `Suspended` over every task |
+|  [02]   | `Swift Actors`, `--list 'Actor Execution' --sort Duration`    | Longest hold of one actor, with its task and thread         |
+|  [03]   | `Swift Actors/<actor>`, `--summary 'Summary: Enqueued Tasks'` | Tasks that waited for that actor and how long each did      |
+|  [04]   | `Swift Executors`, `--summary 'Summary: Enqueued Tasks'`      | Wait for a pool thread, every actor aside                   |
+|  [05]   | `Swift Tasks`, `--calltree 'Task Creation Calltree'`          | Line that creates most tasks                                |
+
+- High `Enqueued` time beside long holds of one actor is synchronous work inside it, so move that work to a `@concurrent` function
+- Long main actor rows in `Actor Execution` are stalls of the interface, hung or not
+- `addTask(name:)` names rows of every table, where unnamed tasks of one function differ by a number alone
+
+## [04]-[SWIFTUI_UPDATES]
+
+View that updates too often names its cause through a change log or a trace:
+
+```swift
+var body: some View {
+    let _ = Self._logChanges()
+    Text(model.title)
+}
+```
+
+`_logChanges()` writes `info` messages to the unified log, which drops them within minutes, and `_printChanges()` writes to standard output. A `SwiftUI` trace adds counts and causes:
+
+```bash
+log show --last 5m --info --style compact --predicate 'subsystem == "com.apple.SwiftUI" AND category == "Changed Body Properties"'
+xcrun xctrace show <trace> --track SwiftUI --summary 'Summary: All Updates' --function 'string-matching:description=<View>' --arrange-columns 'Count|Duration|...'
+xcrun xctrace show <trace> --track SwiftUI --summary 'Summary: All Updates' --focus <id> --object-graph 'Cause & Effect Graph' --depth 1
+```
+
+- `@self` means a parent passed another value or made the view, and `\Model.count` a property that `body` read
+- `@identity` marks a view created anew, for views with `@State` or another dynamic property alone
+- `@self` at each parent update names a value SwiftUI cannot compare (a closure property), so pass the data it captures
+- Summary rows count updates of `<View>.body`, and their graph prints each cause as an edge (`<- @Observable Model.count`)
+- Views with unchanged values add no row, so compare a fix by the `Update` count under `<View>.body` and leave out `Creation`

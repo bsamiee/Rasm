@@ -1,6 +1,6 @@
 # [MACROS]
 
-`SwiftSyntaxMacros` macro roles, compile-time error-reason formatters, flat-tagged discriminated union codecs, static member validation replacing `Mirror`, and `SwiftDiagnostics` + `FixIt`.
+`SwiftSyntaxMacros` roles and their limits, diagnostics on syntax nodes, and macros writing case switches, tagged enum encoding, and stored field tables.
 
 ## [01]-[MACRO_ROLES_AND_CONSTRAINTS]
 
@@ -21,142 +21,148 @@
 
 ```swift
 struct StringifyExpressionMacro: ExpressionMacro {
-    static func expansion(
-        of node: some FreestandingMacroExpansionSyntax,
-        in context: some MacroExpansionContext,
-    ) -> ExprSyntax {
+    static func expansion(of node: some FreestandingMacroExpansionSyntax, in context: some MacroExpansionContext) -> ExprSyntax {
         guard let argument = node.arguments.first?.expression else { return "()" }
         return "(\(argument), \(literal: argument.trimmedDescription))"
     }
 }
 
-@main
-struct PluginRegistry: CompilerPlugin {
-    let providingMacros: [any Macro.Type] = [StringifyExpressionMacro.self]
-}
+@main struct PluginRegistry: CompilerPlugin { let providingMacros: [any Macro.Type] = [StringifyExpressionMacro.self] }
 ```
 
 - `swift-syntax` macro targets import `SwiftSyntax`, `SwiftSyntaxBuilder`, `SwiftSyntaxMacros`, `SwiftDiagnostics`, and `SwiftCompilerPlugin`
 - `codeItem` and `preamble` roles need experimental features that release compilers refuse to enable
-- Narrow `names:` specifiers (`named(...)`, `prefixed(...)`, `suffixed(...)`, `arbitrary`) to preserve incremental build speed
-- `ExtensionMacro` receives unconformed protocols in `conformingTo:`; return `[]` when empty to prevent duplicate conformance errors
-- Macros inspect syntactic AST alone without semantic type resolution; never assume resolution of typealiases or imported extensions
+- Declarations list each name they write in `names:` (`named(caseLabel)`), as an unlisted name fails to compile and `arbitrary` fails at file scope
+- `ExtensionMacro` receives only protocols its type does not already state, so an empty `conformingTo:` returns `[]` in place of a second conformance
+- Macros read syntax with no types, so `T?` is `OptionalTypeSyntax`, while `Optional<T>` and an alias of either are plain identifier types
 - Override `Macro.formatMode` to `.disabled` for verbatim whitespace-sensitive code; `.auto` formats via `SwiftBasicFormat`
 
-## [02]-[COMPILE_TIME_ERROR_REASON_FORMATTERS]
+## [02]-[DIAGNOSTICS]
 
-Replacing `Mirror(reflecting:)` with an `@attached(extension)` / `@attached(member)` macro generates compile-time exhaustive `switch` branches for domain error reasons under `.strictMemorySafety()` with zero runtime reflection overhead:
-
-```swift
-struct CaseLabelMacro: MemberMacro {
-    static func expansion(
-        of node: AttributeSyntax,
-        providingMembersOf declaration: some DeclGroupSyntax,
-        conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext,
-    ) throws -> [DeclSyntax] {
-        guard let enumDecl = declaration.as(EnumDeclSyntax.self) else { return [] }
-        let arms = enumDecl.memberBlock.members
-            .compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements)
-            .map { "case .\($0.name.text): \"\($0.name.text)\"" }
-            .joined(separator: "\n")
-        return ["var caseLabel: String { switch self { \(raw: arms) } }"]
-    }
-}
-```
-
-- Propagate declaration ACL (`public`, `package`, `internal`) from `declaration.modifiers` onto synthesized `caseLabel` properties
-- Inspect `OptionalTypeSyntax` / `Optional<...>` to omit `nil` values cleanly inside synthesized value arrays without existential boxing
-- Detect `indirect case` and nested tuples directly from `EnumCaseParameterSyntax` during expansion
-- Handle empty enums explicitly via `context.diagnose(...)` instead of emitting uncompilable empty `switch` bodies
-
-## [03]-[FLAT_TAGGED_ENUM_CODING_MACROS]
-
-Flat discriminated JSON unions (`{"_tag": "caseName", ...fields}`) encode and decode in one container pass via `@attached(extension)` macros, handling unlabeled single-struct payloads (forwarded directly into the flat container), mixed labeled parameters, Swift keyword escaping (`default`, `return`), and `Optional` fields (`encodeIfPresent` / `decodeIfPresent`):
-
-```swift
-struct FlatTaggedEncodableMacro: ExtensionMacro {
-    static func expansion(
-        of node: AttributeSyntax,
-        attachedTo declaration: some DeclGroupSyntax,
-        providingExtensionsOf type: some TypeSyntaxProtocol,
-        conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext,
-    ) throws -> [ExtensionDeclSyntax] {
-        guard let enumDecl = declaration.as(EnumDeclSyntax.self) else { return [] }
-        let arms = enumDecl.memberBlock.members
-            .compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements)
-            .map { "case .\($0.name.text): try container.encode(\"\($0.name.text)\", forKey: _TagKey(stringValue: \"_tag\"))" }
-            .joined(separator: "\n")
-        let ext: DeclSyntax = """
-        extension \(type.trimmed): Encodable {
-            func encode(to encoder: any Encoder) throws {
-                var container = encoder.container(keyedBy: _TagKey.self)
-                switch self { \(raw: arms) }
-            }
-        }
-        """
-        return [ext.cast(ExtensionDeclSyntax.self)]
-    }
-}
-```
-
-- Single-field unlabeled payloads (`case moved(RectPayload)`) call `payload.encode(to: encoder)` directly so fields flatten beside `_tag`
-- `Optional` associated parameters emit `encodeIfPresent` and `decodeIfPresent` so absent keys decode to `nil` without failing
-- Nested types carrying flat-tagged decoding macros enforce `>= fileprivate` access on synthesized nested `CodingKeys` per SE-0169
-- Escape Swift keywords on synthesized `CodingKeys` enum cases (`case `default` = "default"`) while emitting unescaped wire literals (`"default"`)
-
-## [04]-[STATIC_MEMBER_VALIDATION_MACROS]
-
-Where runtime `Mirror` previously iterated struct fields or enum cases for validation, `MemberMacro` inspects `StructDeclSyntax` / `EnumDeclSyntax` at compile time, generating static field tables and typed validation with zero reflection or `.strictMemorySafety()` warnings:
-
-```swift
-struct StaticSchemaKeysMacro: MemberMacro {
-    static func expansion(
-        of node: AttributeSyntax,
-        providingMembersOf declaration: some DeclGroupSyntax,
-        conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext,
-    ) throws -> [DeclSyntax] {
-        guard let structDecl = declaration.as(StructDeclSyntax.self) else { return [] }
-        let storedNames = structDecl.memberBlock.members
-            .compactMap { $0.decl.as(VariableDeclSyntax.self) }
-            .flatMap(\.bindings).filter { $0.accessorBlock == nil }
-            .compactMap { $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.text }
-        let literalList = storedNames.map { "\"\($0)\"" }.joined(separator: ", ")
-        return ["static let schemaFieldNames: [String] = [\(raw: literalList)]"]
-    }
-}
-```
-
-- Filtering `binding.accessorBlock == nil` separates stored properties from computed properties in AST scans
-- Static field arrays avoid `Mirror` allocations completely and expose compile-time field inventories to serializers or UI tables
-- Combine `StaticSchemaKeysMacro` with `SwiftDiagnostics` to reject unsupported mutable `var` fields or non-`Sendable` declarations at build time
-
-## [05]-[DIAGNOSTICS_FIXITS_AND_LEXICAL_HYGIENE]
-
-Emit actionable compiler errors via `SwiftDiagnostics` attached to offending child syntax nodes instead of throwing opaque strings or producing broken syntax expansions:
+`MacroExpansionContext.diagnose(_:)` places an error on one syntax node, where a thrown error covers its whole attribute and an empty expansion says nothing until a use of its missing member fails:
 
 ```swift
 enum MacroIssue: String, DiagnosticMessage {
-    case expectedEnum, emptyEnum
+    case expectedEnum = "Attach to an enum"
+    case expectedStruct = "Attach to a struct"
 
-    var diagnosticID: MessageID { MessageID(domain: "EnumMacros", id: rawValue) }
+    var message: String { rawValue }
+    var diagnosticID: MessageID { MessageID(domain: "CaseMacros", id: "\(self)") }
     var severity: DiagnosticSeverity { .error }
-    var message: String {
-        switch self { case .expectedEnum: "Enum only"; case .emptyEnum: "Declare at least one case" }
-    }
 }
 
-func validateEnum(_ decl: some DeclGroupSyntax, at node: AttributeSyntax, in ctx: some MacroExpansionContext) -> EnumDeclSyntax? {
-    guard let enumDecl = decl.as(EnumDeclSyntax.self) else {
-        ctx.diagnose(Diagnostic(node: node, message: MacroIssue.expectedEnum)); return nil
+extension MacroExpansionContext {
+    func require<Target: DeclSyntaxProtocol>(
+        _: Target.Type, _ declaration: some DeclGroupSyntax, at node: AttributeSyntax, or issue: MacroIssue
+    ) -> Target? {
+        let target = declaration.as(Target.self)
+        if target == nil { diagnose(Diagnostic(node: node, message: issue)) }
+        return target
     }
-    return enumDecl
 }
 ```
 
 - Return `[]` right after `context.diagnose(...)` on fatal input errors so Swift suppresses cascading errors in partial expansions
-- Attach `FixIt(message:changes:)` using `FixIt.Change.replace(oldNode:newNode:)` for mechanical corrections such as missing access modifiers
+- Attach `FixIt(message:changes:)` using `FixIt.Change.replace(oldNode:newNode:)` for mechanical corrections (a missing access modifier)
 - Generate collision-free temporary bindings via `context.makeUniqueName("value")` when expanding inside user functions or bodies
-- Inspect `context.lexicalContext` to propagate enclosing `@MainActor` isolation or generic constraints into generated extensions
+- `context.lexicalContext` holds each enclosing declaration without its members, so an expansion reads an outer `@MainActor` or generic clause there
+
+## [03]-[CASE_SWITCHES]
+
+`@attached(member)` writes one exhaustive `switch` over an enum's cases, so error text follows each rename and no `Mirror` reads a value at run time:
+
+```swift
+extension DeclGroupSyntax {
+    var access: DeclModifierListSyntax { modifiers.filter { [.keyword(.public), .keyword(.package)].contains($0.name.tokenKind) } }
+}
+
+extension EnumDeclSyntax {
+    var elements: [EnumCaseElementSyntax] { memberBlock.members.compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements) }
+}
+
+struct CaseLabelMacro: MemberMacro {
+    static func expansion(
+        of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
+        in context: some MacroExpansionContext
+    ) throws -> [DeclSyntax] {
+        guard let target = context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum) else { return [] }
+        let arms = target.elements.map { "case .\($0.name.text): \"\($0.name.identifier?.name ?? $0.name.text)\"" }
+        return ["\(target.access)var caseLabel: String { switch self { \(raw: arms.joined(separator: "\n")) } }"]
+    }
+}
+```
+
+- `name.text` keeps the backticks of an escaped name, which a pattern needs, and `name.identifier?.name` drops them for text and wire keys
+- Members take no access from their type, so a macro copies `public` or `package` from `declaration.modifiers`
+
+## [04]-[TAGGED_ENUM_ENCODING]
+
+`@attached(extension)` writes an enum as one flat object (`{"_tag": "named", "title": "Plan"}`), each labeled value under its label, and an unlabeled value encoding its own fields beside `_tag`. `TagKey` is a `CodingKey` over any string, with an unlabeled `init`, that a runtime library beside its macro declares:
+
+```swift
+struct TaggedEncodableMacro: ExtensionMacro {
+    static func expansion(
+        of node: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol,
+        conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
+    ) throws -> [ExtensionDeclSyntax] {
+        guard let target = context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum), !protocols.isEmpty else { return [] }
+        let conformance: DeclSyntax = """
+            extension \(type.trimmed): Encodable {
+                \(target.access)func encode(to encoder: any Encoder) throws {
+                    var container = encoder.container(keyedBy: TagKey.self)
+                    switch self { \(raw: target.elements.map(arm).joined(separator: "\n")) }
+                }
+            }
+            """
+        return [conformance.cast(ExtensionDeclSyntax.self)]
+    }
+
+    private static func arm(_ element: EnumCaseElementSyntax) -> String {
+        let fields = (element.parameterClause?.parameters).map(Array.init) ?? []
+        let bindings = fields.indices.map { "let field\($0)" }.joined(separator: ", ")
+        let writes = zip(fields.indices, fields).map { index, field in
+            switch field.firstName?.identifier {
+            case .some(let key):
+                "try container.encode\(field.type.is(OptionalTypeSyntax.self) ? "IfPresent" : "")(field\(index), forKey: TagKey(\"\(key.name)\"))"
+            case .none: "try field\(index).encode(to: encoder)"
+            }
+        }
+        let tag = "try container.encode(\"\(element.name.identifier?.name ?? element.name.text)\", forKey: TagKey(\"_tag\"))"
+        return (["case .\(element.name.text)\(fields.isEmpty ? "" : "(\(bindings))"):", tag] + writes).joined(separator: "\n")
+    }
+}
+```
+
+- Unlabeled values encoding as a number, string, or array lose their content with no error, so a case holding one labels it
+- Cases given a `_tag` label overwrite their own name, as a later write of a key replaces the earlier
+
+## [05]-[STORED_FIELD_TABLES]
+
+`MemberMacro` reads stored properties at compile time and writes their names as a static table, which validation and serializers read in place of `Mirror`:
+
+```swift
+struct StoredFieldsMacro: MemberMacro {
+    static func expansion(
+        of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
+        in context: some MacroExpansionContext
+    ) throws -> [DeclSyntax] {
+        guard let target = context.require(StructDeclSyntax.self, declaration, at: node, or: .expectedStruct) else { return [] }
+        let names = target.memberBlock.members.compactMap { $0.decl.as(VariableDeclSyntax.self) }.filter {
+            !$0.modifiers.contains { $0.name.tokenKind == .keyword(.static) }
+        }.flatMap(\.bindings).filter(isStored).compactMap { $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.identifier?.name }
+        return ["\(target.access)static let storedFields: [String] = \(literal: names)"]
+    }
+
+    private static func isStored(_ binding: PatternBindingSyntax) -> Bool {
+        switch binding.accessorBlock?.accessors {
+        case .none: true
+        case .getter: false
+        case .accessors(let list): list.allSatisfy { [.keyword(.willSet), .keyword(.didSet)].contains($0.accessorSpecifier.tokenKind) }
+        }
+    }
+}
+```
+
+- `accessorBlock == nil` alone takes in `static` members and drops properties with `willSet` or `didSet`, which store their value
+- Attached macros see members their type's body states and never those of an extension or another macro
+- `context.diagnose(...)` on an unsupported field fails its build, where an omitted field leaves the table incomplete silently

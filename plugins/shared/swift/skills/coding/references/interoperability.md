@@ -4,7 +4,7 @@ Swift-side interoperability with C++26, Objective-C++, C23 exports, CoreFoundati
 
 ## [01]-[SWIFT_SIDE_CPP26_BRIDGING]
 
-Enabling `.interoperabilityMode(.Cxx)` in `Package.swift` propagates virally across every downstream Swift importer, even behind `internal import`. Keep shared Swift libraries C-ABI-isolated unless directly wrapping a C++26 engine:
+Clients of a target with `.interoperabilityMode(.Cxx)` need that mode too, even where it imports C++ through `internal import`, unless it builds for library evolution. Shared Swift libraries reach C++ through a C interface, and one target wraps each C++26 engine:
 
 ```swift
 func sumCxxBytes<S: CxxSpan>(_ cxxSpan: borrowing S, label: std.string) -> (sum: Int, label: String) where S.Element == UInt8 {
@@ -18,7 +18,7 @@ When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports 
 - Bridge C++ `std::span<const T>` (`CxxSpan`) directly via `unsafe Span<T>(_unsafeCxxSpan: cxxSpan)` without copying elements
 - Pass C++ containers (`borrowing CxxVector` / `std.string`) with `borrowing` to avoid C++ copy-constructor calls at Swift call sites
 - Convert `std.string` via explicit `String(cxxString)` and `std.string(swiftString)` initializers
-- Mark every C++ function exposed to Swift `noexcept` (`cpp:interoperability`); escaping C++ exceptions terminate Swift immediately
+- Mark every C++ function exposed to Swift `noexcept` (`cpp:interoperability`); an exception reaching Swift aborts the process
 - Bridge `std::variant`, `std::expected`, or C++26 modules behind narrow `extern "C"` C23 or Objective-C++ `noexcept` facades
 
 ## [02]-[OBJC_IMPLEMENTATION_AND_C_EXPORTS]
@@ -26,11 +26,8 @@ When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports 
 `@objc @implementation` implements Objective-C `@interface` declarations directly in Swift extensions without `-Swift.h` circularity while allowing Objective-C subclassing. Standardized `@c(symbol)` and `@c @implementation` export compiler-checked C ABI entry points in place of `@_cdecl`:
 
 ```swift
-@c(packet_crc32_step)
-public func packetCRC32Step(_ current: UInt32, _ byte: UInt8) -> UInt32 {
-    (0..<8).reduce(current ^ UInt32(byte)) { crc, _ in
-        (crc >> 1) ^ (0xEDB8_8320 & UInt32(bitPattern: -Int32(crc & 1)))
-    }
+@c(packet_crc32_step) public func packetCRC32Step(_ current: UInt32, _ byte: UInt8) -> UInt32 {
+    (0..<8).reduce(current ^ UInt32(byte)) { crc, _ in (crc >> 1) ^ (0xEDB8_8320 & UInt32(bitPattern: -Int32(crc & 1))) }
 }
 ```
 
@@ -43,14 +40,15 @@ public func packetCRC32Step(_ current: UInt32, _ byte: UInt8) -> UInt32 {
 
 Headers annotated `NS_REFINED_FOR_SWIFT` or `.apinotes` `SwiftPrivate: true` import raw C/ObjC declarations under a `__` prefix beside the framework's typed Swift overlay:
 
-| [INDEX] | [REFINED_SYMBOL]                              | [PREFERRED_SWIFT_OVERLAY]                                 |
-| :-----: | :-------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | `NSPasteboard.__detectMetadata(forTypes:)`    | `detectedMetadata(for: [\.contentType]).contentType`      |
-|  [02]   | `NSPasteboard.__detectPatterns(forPatterns:)` | `detectedPatterns(for:)` over `DetectedValues` key paths  |
-|  [03]   | `CGEvent.__data(allocator:)`                  | `CGEvent.data`                                            |
-|  [04]   | `NSColorSampler.__sample(selectionHandler:)`  | `await NSColorSampler().sample()` (`NS_SWIFT_ASYNC_NAME`) |
+| [INDEX] | [REFINED_SYMBOL]                              | [PREFERRED_SWIFT_OVERLAY]                                |
+| :-----: | :-------------------------------------------- | :------------------------------------------------------- |
+|  [01]   | `NSPasteboard.__detectMetadata(forTypes:)`    | `detectedMetadata(for: [\.contentType]).contentType`     |
+|  [02]   | `NSPasteboard.__detectPatterns(forPatterns:)` | `detectedPatterns(for:)` over `DetectedValues` key paths |
+|  [03]   | `CGEvent.__data(allocator:)`                  | `CGEvent.data`                                           |
 
 - Call the typed Swift overlay everywhere unless reading an untyped raw wire constant (`__NSPasteboardDetectionPattern.rawValue`)
+- `detectedMetadata(for:)` and `detectedPatterns(for:)` leave the main actor, so a pasteboard reaches them as `.general` or a `sending` parameter
+- `NS_SWIFT_ASYNC_NAME` renames an `async` import alone (`await NSColorSampler().sample()` for `show(selectionHandler:)`)
 - Search the SDK `.swiftinterface` under `MacOSX.platform` when a `__`-prefixed member appears in completion to locate its overlay wrapper
 - Import narrow submodules (`CoreServices.FSEvents`, `ApplicationServices.HIServices`, `Carbon.HIToolbox`) over bare umbrella legacy frameworks
 - Use `internal import` for private C23/ObjC helper modules and wrap their types in Swift values, so C declarations stay out of public interfaces
@@ -65,16 +63,29 @@ enum DecodedAttribute: Equatable, Sendable {
 
     init?(_ value: CFTypeRef) {
         switch CFGetTypeID(value) {
-            case CFBooleanGetTypeID(): self = .flag(CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
-            case CFNumberGetTypeID():
-                let num = unsafe unsafeDowncast(value, to: CFNumber.self)
-                self = CFNumberIsFloatType(num) ? .real((num as NSNumber).doubleValue) : .integer((num as NSNumber).intValue)
-            case CFStringGetTypeID(): self = .text(unsafe unsafeDowncast(value, to: CFString.self) as String)
-            case CFArrayGetTypeID(): self = .list((value as? [AnyObject] ?? []).compactMap { DecodedAttribute($0) })
-            case AXValueGetTypeID():
-                guard let parsed = Self.decodeAXValue(unsafe unsafeDowncast(value, to: AXValue.self)) else { return nil }
-                self = parsed
-            default: return nil
+        case CFBooleanGetTypeID(): self = .flag(CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
+        case CFNumberGetTypeID():
+            let num = unsafe unsafeDowncast(value, to: CFNumber.self)
+            self = CFNumberIsFloatType(num) ? .real((num as NSNumber).doubleValue) : .integer((num as NSNumber).intValue)
+        case CFStringGetTypeID(): self = .text(unsafe unsafeDowncast(value, to: CFString.self) as String)
+        case CFArrayGetTypeID(): self = .list((value as? [AnyObject] ?? []).compactMap { DecodedAttribute($0) })
+        case AXValueGetTypeID():
+            guard let parsed = Self.geometry(unsafe unsafeDowncast(value, to: AXValue.self)) else { return nil }
+            self = parsed
+        default: return nil
+        }
+    }
+
+    private static func geometry(_ value: AXValue) -> Self? {
+        func read<Value: BitwiseCopyable>(_ initial: Value) -> Value? {
+            var result = initial
+            return unsafe AXValueGetValue(value, AXValueGetType(value), &result) ? result : nil
+        }
+        return switch AXValueGetType(value) {
+        case .cgPoint: read(CGPoint.zero).map(Self.point)
+        case .cgSize: read(CGSize.zero).map(Self.size)
+        case .cgRect: read(CGRect.zero).map(Self.rect)
+        default: nil
         }
     }
 }
@@ -91,20 +102,19 @@ Volatile private symbols use weak-linked C shims (`__attribute__((weak_import))`
 
 ```swift
 struct DynamicSymbolLookup: Sendable {
-    typealias VersionFn = @convention(c) () -> Int32
-    let versionFn: VersionFn?
+    let version: (@convention(c) () -> Int32)?
 
     init(libraryPath: String, symbolName: String) {
-        self.versionFn = unsafe (dlopen(libraryPath, RTLD_LAZY | RTLD_NOLOAD) ?? dlopen(libraryPath, RTLD_LAZY))
-            .flatMap { unsafe dlsym($0, symbolName) }
-            .map { unsafe unsafeBitCast($0, to: VersionFn.self) }
+        version = unsafe dlopen(libraryPath, RTLD_LAZY | RTLD_LOCAL).flatMap { unsafe dlsym($0, symbolName) }.map {
+            unsafe unsafeBitCast($0, to: (@convention(c) () -> Int32).self)
+        }
     }
 }
 ```
 
-- Keep `dlopen` handles open for the process lifetime when caching function pointers; pass `RTLD_LAZY | RTLD_LOCAL`
+- Keep `dlopen` handles open for the process lifetime when caching function pointers, as a loaded library answers with the same handle
 - Prefer Objective-C++26 `.mm` wrappers (`objc_runtime_visible` or `weak_import`) behind C23 headers over Swift `unsafeBitCast`
-- Inspect compiled symbol bindings and exports with `swift:debugging` (`references/gpu-and-interoperability.md`)
+- Use `swift:debugging` to read symbol bindings and exports of a built binary
 
 ## [06]-[AUDIT_TOKENS_AND_LIBQUARANTINE]
 
@@ -137,27 +147,31 @@ struct ProcessAuditIdentity: Equatable, Sendable {
 Rust integrates into Swift exclusively across a `#[repr(C)]` `extern "C"` ABI boundary (Cargo `staticlib` consolidated per app to prevent duplicate Rust `std` and allocator symbols):
 
 ```swift
-nonisolated final class RustStreamContext: Sendable {
+nonisolated final class StreamContext: Sendable {
     let continuation: AsyncStream<[UInt8]>.Continuation
-    init(_ c: AsyncStream<[UInt8]>.Continuation) { self.continuation = c }
+    init(_ continuation: AsyncStream<[UInt8]>.Continuation) { self.continuation = continuation }
 }
 
-nonisolated func makeRustCallbackPair(_ c: AsyncStream<[UInt8]>.Continuation) -> (
-    UnsafeMutableRawPointer,
-    @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void,
-    @convention(c) (UnsafeMutableRawPointer?) -> Void,
-) {
-    let raw = unsafe Unmanaged.passRetained(RustStreamContext(c)).toOpaque()
-    let onData: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = { ctx, base, len in
-        guard let ctx = unsafe ctx, let base = unsafe base, len > 0 else { return }
-        unsafe Unmanaged<RustStreamContext>.fromOpaque(ctx).takeUnretainedValue().continuation.yield(unsafe Array(UnsafeBufferPointer(start: base, count: len)))
+@unsafe nonisolated struct StreamCallbacks {
+    let context: UnsafeMutableRawPointer
+    let data: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
+    let finish: @convention(c) (UnsafeMutableRawPointer?) -> Void
+
+    init(_ continuation: AsyncStream<[UInt8]>.Continuation) {
+        unsafe context = Unmanaged.passRetained(StreamContext(continuation)).toOpaque()
+        unsafe data = { context, base, count in
+            guard let context = unsafe context, let base = unsafe base, count > 0 else { return }
+            let bytes = unsafe Array(UnsafeBufferPointer(start: base, count: count))
+            unsafe Unmanaged<StreamContext>.fromOpaque(context).takeUnretainedValue().continuation.yield(bytes)
+        }
+        unsafe finish = { context in
+            _ = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeRetainedValue().continuation.finish() }
+        }
     }
-    let onFinish: @convention(c) (UnsafeMutableRawPointer?) -> Void = { ctx in _ = unsafe ctx.map { unsafe Unmanaged<RustStreamContext>.fromOpaque($0).takeRetainedValue().continuation.finish() } }
-    return unsafe (raw, onData, onFinish)
 }
 ```
 
-- Mark Rust callback holders, trampolines, and C-ABI structs `nonisolated` explicitly in apps using `.defaultIsolation(MainActor.self)`
+- Under `.defaultIsolation(MainActor.self)` callback holders and trampolines state `nonisolated`, as without it they compile and trap on a Rust thread
 - Respect `MemoryLayout<T>.size` vs `.stride` tail-padding differences by keeping cross-language records `#[repr(C)]` with explicit padding
-- Copy borrowed Rust slice bytes inside synchronous callbacks before returning, then release the retained context once in `onFinish`
+- Copy borrowed Rust slice bytes inside synchronous callbacks before returning, then release the retained context once in `finish`
 - Propagate Swift `Task` cancellation to async Rust tasks via `withTaskCancellationHandler` flipping a lock-free `AtomicBool` cancel handle

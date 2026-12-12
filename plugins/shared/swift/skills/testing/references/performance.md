@@ -1,61 +1,88 @@
 # [PERFORMANCE]
 
-Microbenchmarking in Release (`-O`) via `ordo-one/benchmark`, Metal 4 `MTL4CounterHeap` GPU profiling, machine-independent operation count oracles in CI, and dedicated `XCTest` `XCTMetric` performance plans. Use `../SKILL.md` for functional unit and async tests.
+Counts of work (comparisons, allocations, instructions) decide a regression on any machine, and time decides one only on a machine left alone. Snippets test placeholder code: `firstIndex(below:where:)` is a binary search, and `distinct` drops repeated values.
 
-## [01]-[PACKAGE_BENCHMARK_AND_RUNTIME_HOOKS]
+## [01]-[COUNTS]
 
-Executable benchmark targets using `Benchmark` (`package-benchmark`) measure deterministic wall-clock quantiles, heap allocations (`MallocInterposer`), instructions retired, and `SwiftRuntimeHooks` ARC traffic in Release mode:
+Functions taking a closure let an ordinary test count its calls and hold an algorithm to its complexity:
 
 ```swift
-func runDecodeBenchmark(payload: RawSpan) {
-    let checksum = payload.withUnsafeBytes { bytes in
-        unsafe bytes.reduce(UInt8(0), ^)
+@Test(arguments: [1, 1_000, 1_000_000]) func searchProbesOncePerHalving(count: Int) {
+    var probes = 0
+    let index = firstIndex(below: count) {
+        probes += 1
+        return $0 < count / 3
     }
-    blackHole(checksum)
+    #expect(index == count / 3)
+    #expect(probes <= Int.bitWidth - count.leadingZeroBitCount)
 }
 ```
 
-- Pass computed results into top-level `blackHole(_:)` from `Benchmark` so Release `-O` dead-code elimination never elides benchmarked work
-- Gate CI regressions on deterministic `.mallocCountTotal`, `.retainCount`, `.releaseCount`, `.instructions`, and `.allocatedResidentMemory`
-- Enforce P90 wall-clock thresholds strictly on controlled local hardware; hosted CI runners share noisy hypervisors
-- Scale input sizes cleanly (`.micro`, `.kilo`, `.mega`) across benchmark cases to detect accidental `O(n^2)` regressions early
+- Sizes lie far apart, as a linear search passes a bound tested at 10 elements alone
+- Bounds come from the algorithm (one probe per halving), where a count copied from a run fails on each harmless change
+- Copies show in the same way: a key type with a counting `==` or `hash(into:)` counts what a collection does to it
+- Code with no closure to count takes a benchmark on `.mallocCountTotal` and `.instructions`
 
-## [02]-[METAL4_GPU_PROFILING]
+## [02]-[BENCHMARKS]
 
-Hardware GPU passes measure frame and compute pass timings asynchronously using Metal 4 counter heaps rather than synchronous `waitUntilCompleted()` CPU timers:
-- Sample pass start/end timestamps into `MTL4CounterHeap` via `MTL4CommandBuffer` write counter commands
-- Calibrate CPU/GPU clock domains with `MTLDevice.sampleTimestamps()` when aligning GPU execution spans against `OSSignposter` intervals
-- Assert hardware invariants (`MTLBuffer` bandwidth, occupancy, zero heap churn) in dedicated Metal benchmark targets
-
-## [03]-[DETERMINISTIC_COST_ORACLES]
-
-Functional CI tests catch algorithmic regressions deterministically on every runner by counting predicate/callback invocations and checking scaling ratios (`n` vs `k * n`) or post-warmup `malloc_zone_statistics` allocations inside isolated `ExitTest` processes:
+`Benchmark` targets build in release mode, outside every test target, and check stored thresholds:
 
 ```swift
-@Test func reverseScannerReadsBoundedPrefixRegardlessOfLength() {
-    let counts = [100, 10_000].map { totalLines in
-        var visited = 0
-        _ = (0..<totalLines).reversed().prefix(10).filter { _ in
-            visited += 1
-            return true
+let benchmarks: @Sendable () -> Void = {
+    let thresholds: [BenchmarkMetric: BenchmarkThresholds] = [.instructions: .init(relative: [.p90: 2]), .mallocCountTotal: .strict]
+    let configuration = Benchmark.Configuration(metrics: [.instructions, .mallocCountTotal], scalingFactor: .kilo, thresholds: thresholds)
+    for count in [1_000, 2_000, 4_000] {
+        Benchmark("distinct-\(count)", configuration: configuration) { benchmark, values in
+            for _ in benchmark.scaledIterations { blackHole(distinct(values)) }
+        } setup: {
+            (0..<count).map { $0 % 97 }
         }
-        return visited
     }
-    #expect(counts == [10, 10])
 }
 ```
 
-## [04]-[XCTEST_METRICS_AND_PLANS]
+```sh
+swift package --allow-writing-to-package-directory benchmark thresholds update
+swift package benchmark thresholds check
+```
 
-Where Xcode `.xcbaseline` tracking is required, keep `XCTestCase` subclasses in an isolated `<Module>PerformanceTests` target referenced by a dedicated `.xctestplan`:
+- `setup:` runs outside the measurement and passes its value in, so a benchmark measures no input construction
+- `blackHole` keeps a result alive, and work with an unused result is optimized away
+- Sizes doubling in one loop show growth: instructions doubling are linear, and quadrupling are quadratic
+- `.scaledIterations` repeats work shorter than the cost of one measurement, and reported values are per `scalingFactor` block
+- `thresholds update` stores each `.p90` value of each metric, and `check` applies the tolerance of the code's `thresholds:` to it
+- `check` exits 1 for a regression and for an improvement past its tolerance, so a faster change updates its thresholds in the same commit
+- `check` passes a benchmark without a stored file in silence beside others that have one, so adding a benchmark runs `update`
+- Names hold no space and no slash, as `update` writes each as `_` in a file name, where `check` then finds no file
+- Instruction counts differ between compilers and processors, so thresholds belong to one toolchain and one machine type
+- `.mallocCountTotal` and retain counts hold across machines, and continuous integration on shared runners checks them alone
+- `BENCHMARK_DISABLE_MALLOC_INTERPOSER=1` builds a benchmark without its replaced allocator, for a sanitizer or a profile taken in Xcode
 
-| [INDEX] | [METRIC]                                        | [MEASURES]                             |
-| :-----: | :---------------------------------------------- | :------------------------------------- |
-|  [01]   | `XCTClockMetric()`                              | Monotonic wall time                    |
-|  [02]   | `XCTCPUMetric(limitingToCurrentThread: true)`   | Instructions retired, cycles, CPU time |
-|  [03]   | `XCTMemoryMetric()`                             | Physical and peak memory               |
-|  [04]   | `XCTOSSignpostMetric(subsystem:category:name:)` | Signpost interval duration             |
+## [03]-[COMPARISON]
 
-- Never mix `XCTestCase` performance classes into functional Swift Testing targets; keep functional CI runs separate from baseline benchmarks
-- Use `[.manuallyStart, .manuallyStop]` in `XCTMeasureOptions.invocationOptions` when per-iteration fixture setup must sit unmeasured
-- Reserve `XCTApplicationLaunchMetric` and `XCTHitchMetric` strictly for XCUI application testing bundles
+`baseline` stores whole distributions of one machine, which fits a change under review:
+
+```sh
+swift package --allow-writing-to-package-directory benchmark baseline update before
+swift package benchmark baseline compare before
+```
+
+- Both sides run on one machine in one sitting, and a difference inside the spread of an unchanged rerun is no result
+- Wall time reads at `.p50` with its `.p90` beside it, as a mean moves with one slow run
+- GPU work reads `gpuStartTime` and `gpuEndTime` of its commit feedback, as wall time includes queueing
+
+## [04]-[XCTEST_METRICS]
+
+`XCTestCase.measure` fits what a package benchmark cannot start: an app launch, a scroll, or a signpost interval inside a running app:
+
+| [INDEX] | [METRIC]                                        | [MEASURES]                           |
+| :-----: | :---------------------------------------------- | :----------------------------------- |
+|  [01]   | `XCTApplicationLaunchMetric()`                  | Launch to first frame                |
+|  [02]   | `XCTHitchMetric(application:)`                  | Hitches while scrolling or animating |
+|  [03]   | `XCTOSSignpostMetric(subsystem:category:name:)` | Interval code marks                  |
+|  [04]   | `XCTCPUMetric()`, `XCTMemoryMetric()`           | Instructions, time, physical memory  |
+
+- `measure` runs its block `iterationCount` times and once more, and discards the first
+- `[.manuallyStart, .manuallyStop]` in `XCTMeasureOptions.invocationOptions` leaves setup in the block unmeasured
+- Baselines belong to one machine's hardware record, and a run on another has none to fail against
+- These classes stand in a target and test plan of their own, as a parallel suite beside them changes their result
