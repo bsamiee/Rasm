@@ -147,7 +147,6 @@ const runHook = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effec
         throw error;
     });
 const attachNextMeta = <F extends object>(fn: F, next: Pick<Next<never>, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
-const normalizeHook = <N extends NonStreamingEvent, R>(entry: HookEntry<N, R>): HookSpec<N, R> => (Predicate.isFunction(entry) ? { run: entry } : entry);
 const dedupeStopBlock =
     <E extends { readonly stop_hook_active: boolean; readonly agent_id?: string }, A extends { readonly block?: string }, P extends (input: E) => Effect.Effect<A, HarnessError>, R>(hook: (e: E, next: P) => Effect.Effect<A, Failure, R>, getHost: () => Option.Option<Promise<Pick<Host<never, never>, 'blocked'>>>) =>
     (e: E, next: P): Effect.Effect<A, Failure, R> =>
@@ -378,266 +377,185 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
         ...Struct.pick(mod, ['band', 'render']),
     };
     const turnSteps = all.flatMap(({ hooks }) => Array.fromNullishOr(hooks?.['turn.step']));
-    const wrapStop = <N extends 'classic.Stop' | 'classic.SubagentStop'>(entry: HookEntry<N, Env> | undefined): HookEntry<N, Env> | undefined =>
-        Option.fromUndefinedOr(entry).pipe(
-            Option.map((raw) => {
-                const normalized = normalizeHook(raw);
-                return { ...normalized, run: dedupeStopBlock(normalized.run, () => live.pipe(MutableRef.get, Option.map(Struct.get('host')))) };
-            }),
-            Option.getOrUndefined,
-        );
-    const wire = <N extends HookEventName>(entry: HookEntry<N, Env> | undefined, register: (entry: HookSpec<N, Env>, match: MatcherOf<N> | undefined) => void, defaultMatch?: MatcherOf<N>): void => {
+    const onceBlocked = <N extends 'classic.Stop' | 'classic.SubagentStop'>(entry: HookSpec<N, Env>): HookSpec<N, Env> => ({ ...entry, run: dedupeStopBlock(entry.run, () => live.pipe(MutableRef.get, Option.map(Struct.get('host')))) });
+    const registrations: { readonly [N in HookEventName]: (entry: HookSpec<N, Env>) => void } = {
+        'session.start': (entry) => {
+            on('session.start', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.end': (entry) => {
+            on('session.end', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.compact': (entry) => {
+            on('session.compact', entry.match ?? { messages: {} }, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.load': (entry) => {
+            on('session.load', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.append': (entry) => {
+            on('session.append', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.send': (entry) => {
+            on('session.send', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.receive': (entry) => {
+            on('session.receive', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.stop': (entry) => {
+            on('session.stop', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.attach': (entry) => {
+            on('session.attach', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.detach': (entry) => {
+            on('session.detach', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.state': (entry) => {
+            on('session.state', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'session.measure': (entry) => {
+            on('session.measure', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'plugin.register': (entry) => {
+            on('plugin.register', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'command.run': (entry) => {
+            on('command.run', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'command.describe': (entry) => {
+            on('command.describe', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'config.describe': (entry) => {
+            on('config.describe', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'config.set': (entry) => {
+            on('config.set', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'turn.start': (entry) => {
+            on('turn.start', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'turn.complete': (entry) => {
+            on('turn.complete', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'model.complete': (entry) => {
+            on('model.complete', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'model.fork': (entry) => {
+            on('model.fork', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'agent.register': (entry) => {
+            on('agent.register', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'agent.offer': (entry) => {
+            on('agent.offer', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'agent.spawn': (entry) => {
+            on('agent.spawn', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'agent.report': (entry) => {
+            on('agent.report', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'tool.describe': (entry) => {
+            on('tool.describe', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'tool.offer': (entry) => {
+            on('tool.offer', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'tool.check': (entry) => {
+            on('tool.check', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'tool.judge': (entry) => {
+            on('tool.judge', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'tool.call': (entry) => {
+            on('tool.call', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'skill.prompt': (entry) => {
+            on<'skill.prompt', Record.ReadonlyRecord<never, never>>('skill.prompt', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.autocomplete': (entry) => {
+            on('prompt.autocomplete', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.submit': (entry) => {
+            on('prompt.submit', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.mention': (entry) => {
+            on('prompt.mention', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.section': (entry) => {
+            on('prompt.section', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.context': (entry) => {
+            on('prompt.context', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.attachment': (entry) => {
+            on<'prompt.attachment', Record.ReadonlyRecord<never, never>>('prompt.attachment', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.edit': (entry) => {
+            on('prompt.edit', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.change': (entry) => {
+            on('prompt.change', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.compose': (entry) => {
+            on('prompt.compose', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.fill': (entry) => {
+            on('prompt.fill', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.paint': (entry) => {
+            on('prompt.paint', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'prompt.suggest': (entry) => {
+            on('prompt.suggest', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.press': (entry) => {
+            on('ui.press', entry.match ?? { plugin: '*' }, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.input': (entry) => {
+            on('ui.input', entry.match ?? { plugin: '*' }, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.select': (entry) => {
+            on('ui.select', entry.match ?? { plugin: '*' }, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.focus': (entry) => {
+            on('ui.focus', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.scroll': (entry) => {
+            on('ui.scroll', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.tip': (entry) => {
+            on('ui.tip', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.offer': (entry) => {
+            on('ui.offer', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.message': (entry) => {
+            on('ui.message', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'ui.fault': (entry) => {
+            on('ui.fault', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'classic.Stop': (entry) => {
+            on('classic.Stop', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry: onceBlocked(entry) })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'classic.SubagentStop': (entry) => {
+            on('classic.SubagentStop', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry: onceBlocked(entry) })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'classic.Notification': (entry) => {
+            on('classic.Notification', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'classic.StopFailure': (entry) => {
+            on('classic.StopFailure', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+        'classic.PostCompact': (entry) => {
+            on('classic.PostCompact', entry.match ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
+        },
+    };
+    const register = <N extends HookEventName>(event: N, { [event]: entry }: Hooks<Env>) => {
         if (entry !== undefined) {
-            const normalized = normalizeHook(entry);
-            register(normalized, normalized.match ?? defaultMatch);
+            registrations[event](Predicate.isFunction(entry) ? { run: entry } : entry);
         }
     };
-    const registrations = {
-        'session.start': (table: Hooks<Env>) =>
-            wire(table['session.start'], (entry, m) => {
-                on('session.start', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.end': (table: Hooks<Env>) =>
-            wire(table['session.end'], (entry, m) => {
-                on('session.end', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.compact': (table: Hooks<Env>) =>
-            wire(
-                table['session.compact'],
-                (entry, m) => {
-                    on('session.compact', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-                },
-                { messages: {} },
-            ),
-        'session.load': (table: Hooks<Env>) =>
-            wire(table['session.load'], (entry, m) => {
-                on('session.load', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.append': (table: Hooks<Env>) =>
-            wire(table['session.append'], (entry, m) => {
-                on('session.append', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.send': (table: Hooks<Env>) =>
-            wire(table['session.send'], (entry, m) => {
-                on('session.send', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.receive': (table: Hooks<Env>) =>
-            wire(table['session.receive'], (entry, m) => {
-                on('session.receive', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.stop': (table: Hooks<Env>) =>
-            wire(table['session.stop'], (entry, m) => {
-                on('session.stop', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.attach': (table: Hooks<Env>) =>
-            wire(table['session.attach'], (entry, m) => {
-                on('session.attach', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.detach': (table: Hooks<Env>) =>
-            wire(table['session.detach'], (entry, m) => {
-                on('session.detach', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.state': (table: Hooks<Env>) =>
-            wire(table['session.state'], (entry, m) => {
-                on('session.state', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'session.measure': (table: Hooks<Env>) =>
-            wire(table['session.measure'], (entry, m) => {
-                on('session.measure', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'plugin.register': (table: Hooks<Env>) =>
-            wire(table['plugin.register'], (entry, m) => {
-                on('plugin.register', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'command.run': (table: Hooks<Env>) =>
-            wire(table['command.run'], (entry, m) => {
-                on('command.run', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'command.describe': (table: Hooks<Env>) =>
-            wire(table['command.describe'], (entry, m) => {
-                on('command.describe', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'config.describe': (table: Hooks<Env>) =>
-            wire(table['config.describe'], (entry, m) => {
-                on('config.describe', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'config.set': (table: Hooks<Env>) =>
-            wire(table['config.set'], (entry, m) => {
-                on('config.set', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'turn.start': (table: Hooks<Env>) =>
-            wire(table['turn.start'], (entry, m) => {
-                on('turn.start', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'turn.complete': (table: Hooks<Env>) =>
-            wire(table['turn.complete'], (entry, m) => {
-                on('turn.complete', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'model.complete': (table: Hooks<Env>) =>
-            wire(table['model.complete'], (entry, m) => {
-                on('model.complete', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'model.fork': (table: Hooks<Env>) =>
-            wire(table['model.fork'], (entry, m) => {
-                on('model.fork', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'agent.register': (table: Hooks<Env>) =>
-            wire(table['agent.register'], (entry, m) => {
-                on('agent.register', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'agent.offer': (table: Hooks<Env>) =>
-            wire(table['agent.offer'], (entry, m) => {
-                on('agent.offer', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'agent.spawn': (table: Hooks<Env>) =>
-            wire(table['agent.spawn'], (entry, m) => {
-                on('agent.spawn', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'agent.report': (table: Hooks<Env>) =>
-            wire(table['agent.report'], (entry, m) => {
-                on('agent.report', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'tool.describe': (table: Hooks<Env>) =>
-            wire(table['tool.describe'], (entry, m) => {
-                on('tool.describe', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'tool.offer': (table: Hooks<Env>) =>
-            wire(table['tool.offer'], (entry, m) => {
-                on('tool.offer', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'tool.check': (table: Hooks<Env>) =>
-            wire(table['tool.check'], (entry, m) => {
-                on('tool.check', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'tool.judge': (table: Hooks<Env>) =>
-            wire(table['tool.judge'], (entry, m) => {
-                on('tool.judge', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'tool.call': (table: Hooks<Env>) =>
-            wire(table['tool.call'], (entry, m) => {
-                on('tool.call', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry, skipOwn: true })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'skill.prompt': (table: Hooks<Env>) =>
-            wire(table['skill.prompt'], (entry, m) => {
-                on<'skill.prompt', Record.ReadonlyRecord<never, never>>('skill.prompt', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.autocomplete': (table: Hooks<Env>) =>
-            wire(table['prompt.autocomplete'], (entry, m) => {
-                on('prompt.autocomplete', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.submit': (table: Hooks<Env>) =>
-            wire(table['prompt.submit'], (entry, m) => {
-                on('prompt.submit', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.mention': (table: Hooks<Env>) =>
-            wire(table['prompt.mention'], (entry, m) => {
-                on('prompt.mention', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.section': (table: Hooks<Env>) =>
-            wire(table['prompt.section'], (entry, m) => {
-                on('prompt.section', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.context': (table: Hooks<Env>) =>
-            wire(table['prompt.context'], (entry, m) => {
-                on('prompt.context', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.attachment': (table: Hooks<Env>) =>
-            wire(table['prompt.attachment'], (entry, m) => {
-                on<'prompt.attachment', Record.ReadonlyRecord<never, never>>('prompt.attachment', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.edit': (table: Hooks<Env>) =>
-            wire(table['prompt.edit'], (entry, m) => {
-                on('prompt.edit', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.change': (table: Hooks<Env>) =>
-            wire(table['prompt.change'], (entry, m) => {
-                on('prompt.change', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.compose': (table: Hooks<Env>) =>
-            wire(table['prompt.compose'], (entry, m) => {
-                on('prompt.compose', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.fill': (table: Hooks<Env>) =>
-            wire(table['prompt.fill'], (entry, m) => {
-                on('prompt.fill', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.paint': (table: Hooks<Env>) =>
-            wire(table['prompt.paint'], (entry, m) => {
-                on('prompt.paint', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'prompt.suggest': (table: Hooks<Env>) =>
-            wire(table['prompt.suggest'], (entry, m) => {
-                on('prompt.suggest', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'ui.press': (table: Hooks<Env>) =>
-            wire(
-                table['ui.press'],
-                (entry, m) => {
-                    on('ui.press', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-                },
-                { plugin: '*' },
-            ),
-        'ui.input': (table: Hooks<Env>) =>
-            wire(
-                table['ui.input'],
-                (entry, m) => {
-                    on('ui.input', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-                },
-                { plugin: '*' },
-            ),
-        'ui.select': (table: Hooks<Env>) =>
-            wire(
-                table['ui.select'],
-                (entry, m) => {
-                    on('ui.select', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-                },
-                { plugin: '*' },
-            ),
-        'ui.focus': (table: Hooks<Env>) =>
-            wire(table['ui.focus'], (entry, m) => {
-                on('ui.focus', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'ui.scroll': (table: Hooks<Env>) =>
-            wire(table['ui.scroll'], (entry, m) => {
-                on('ui.scroll', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'ui.tip': (table: Hooks<Env>) =>
-            wire(table['ui.tip'], (entry, m) => {
-                on('ui.tip', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'ui.offer': (table: Hooks<Env>) =>
-            wire(table['ui.offer'], (entry, m) => {
-                on('ui.offer', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'ui.message': (table: Hooks<Env>) =>
-            wire(table['ui.message'], (entry, m) => {
-                on('ui.message', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'ui.fault': (table: Hooks<Env>) =>
-            wire(table['ui.fault'], (entry, m) => {
-                on('ui.fault', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'classic.Stop': (table: Hooks<Env>) =>
-            wire(wrapStop(table['classic.Stop']), (entry, m) => {
-                on('classic.Stop', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'classic.SubagentStop': (table: Hooks<Env>) =>
-            wire(wrapStop(table['classic.SubagentStop']), (entry, m) => {
-                on('classic.SubagentStop', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'classic.Notification': (table: Hooks<Env>) =>
-            wire(table['classic.Notification'], (entry, m) => {
-                on('classic.Notification', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'classic.StopFailure': (table: Hooks<Env>) =>
-            wire(table['classic.StopFailure'], (entry, m) => {
-                on('classic.StopFailure', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-        'classic.PostCompact': (table: Hooks<Env>) =>
-            wire(table['classic.PostCompact'], (entry, m) => {
-                on('classic.PostCompact', m ?? {}, ($, e, next) => invokeEntry($, { state, e, next, entry })).catch(($, e, next) => catchEntry($, { e, next, onError: entry.onError }));
-            }),
-    } satisfies Record<HookEventName, (table: Hooks<Env>) => void>;
     const lifecycle: Hooks<Env> = {
         'session.start': (e, next) => next(e),
         'session.end': (e, next) => Effect.ensuring(next(e), e.reason === 'clear' || e.reason === 'resume' ? withHost(({ turns, blocked }) => Effect.all([SubscriptionRef.set(turns, HashSet.empty()), Ref.set(blocked, HashSet.empty())], { discard: true })) : disposeLive),
@@ -658,8 +576,8 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
     };
     const tables: readonly Hooks<Env>[] = [lifecycle, ...all.flatMap(({ hooks }) => Array.fromNullishOr(hooks).map((table) => Struct.omit(table, ['turn.step'])))];
     tables.forEach((table) => {
-        Record.values(registrations).forEach((registerEvent) => {
-            registerEvent(table);
+        Struct.keys(registrations).forEach((event) => {
+            register(event, table);
         });
     });
     on('theme.*', ($, e, next) => {
@@ -675,232 +593,202 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
     const renderComponents = state.render === undefined ? [] : Struct.keys(Struct.omit(state.render, ['state'])).filter((component) => state.render?.[component] !== undefined);
     const panes = state.render?.Pane;
     const commandNames = Array.dedupe(Record.toEntries(state.commands).flatMap(([key, { spec }]) => [key, ...(spec.aliases ?? [])]));
-    [
-        {
-            enabled: Array.isReadonlyArrayNonEmpty(turnSteps),
-            register: () => {
-                // @effect-diagnostics-next-line asyncFunction:off
-                on('turn.step', async function* ($, e, next) {
-                    const failed = (stage: string) => (cause: unknown) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} ${stage} failed`));
-                    const reply = ({ answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) =>
-                        Channel.unwrap(
-                            Effect.gen(function* () {
-                                const random = yield* SecureRandom.SecureRandom;
-                                const prepared = yield* Effect.forEach(toolUses, ({ name, input }) => Effect.map(random.uuidV7(), (id) => ({ id: `toolu_${id.replaceAll('-', '')}`, name, json: Option.getOrElse(encodeJson(input ?? {}), () => '{}') })));
-                                const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
-                                const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
-                                return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
-                                    *[Symbol.iterator]() {
-                                        yield* text;
-                                        yield* prepared.flatMap(
-                                            ({ id, name, json }, at) =>
-                                                [
-                                                    { kind: 'tool', index: text.length + at, id, name },
-                                                    { kind: 'input', index: text.length + at, json },
-                                                ] as const,
-                                        );
-                                        yield { kind: 'stop', stopReason, usage: null } as const;
-                                        return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
-                                    },
-                                });
-                            }),
-                        ).pipe(Channel.provide(SecureRandom.layerWebCrypto));
-                    const { runtime } = startRuntime($, state);
-                    const pulled = Channel.contextWith((context: Context.Context<Env>) =>
-                        turnSteps.reduceRight<TurnStepNext>(
-                            (onward, hook) =>
-                                Object.assign(
-                                    attachNextMeta((input: Frozen<Args<'turn.step'>>) => hook(input, onward).pipe(Channel.provideContext(context), Channel.mapError(failed('hook'))), next),
-                                    { reply },
-                                ),
-                            Object.assign(
-                                attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), failed('next')), next),
-                                { reply },
-                            ),
-                        )(e),
-                    );
-                    const opened = runtime.runPromise(
-                        Effect.gen(function* () {
-                            const scope = yield* Scope.make();
-                            const pull = yield* Channel.toPullScoped(pulled, scope);
-                            const close = Scope.close(scope, Exit.void);
-                            const read = pull.pipe(
-                                Effect.map((value): IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>> => ({ done: false, value })),
-                                Pull.catchDone((value) => Effect.succeed<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>>({ done: true, value })),
-                                Effect.onExit((exit) => (Exit.isFailure(exit) || exit.value.done === true ? close : Effect.void)),
-                            );
-                            return { read, close };
-                        }),
-                    );
-                    const closeOpened = () => opened.then(({ close }) => runtime.runPromise(close));
-                    const generator: AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> = {
-                        next: () => opened.then(({ read }) => runHook(runtime, read, next.signal)),
-                        return: (value): Promise<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>> => Promise.all([closeOpened(), value]).then(([, held]) => ({ done: true, value: held })),
-                        throw: (cause: unknown) => opened.then(({ close }) => runtime.runPromise(Effect.andThen(close, Effect.die(cause)))),
-                        [Symbol.asyncIterator]: () => generator,
-                        [Symbol.asyncDispose]: closeOpened,
-                    };
-                    return yield* generator;
-                });
-            },
-        },
-        {
-            enabled: !Record.isEmptyReadonlyRecord(state.tools),
-            register: () => {
-                on('tool.run', { tool: new RegExp(`^(?:mcp__(?:[A-Za-z0-9-]|_(?!_))+__)?(?:${Record.keys(state.tools).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
-                    serveEntry($, {
-                        state,
-                        e,
-                        next,
-                        entry: {
-                            run: Effect.fnUntraced(function* (input, onward) {
-                                const { plugin } = yield* Engine;
-                                return yield* Option.match(findDeclared(plugin.tools, state.tools, input.tool), {
-                                    onNone: () => onward(input),
-                                    onSome: ([key, tool]) =>
-                                        Effect.catchCause(tool.run(input, onward), (cause) => {
-                                            const squashed = Cause.squash(cause);
-                                            return Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: `${key}: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}` });
-                                        }),
-                                });
-                            }),
-                        },
+    if (Array.isReadonlyArrayNonEmpty(turnSteps)) {
+        // @effect-diagnostics-next-line asyncFunction:off
+        on('turn.step', async function* ($, e, next) {
+            const failed = (stage: string) => (cause: unknown) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} ${stage} failed`));
+            const reply = ({ answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) =>
+                Channel.unwrap(
+                    Effect.gen(function* () {
+                        const random = yield* SecureRandom.SecureRandom;
+                        const prepared = yield* Effect.forEach(toolUses, ({ name, input }) => Effect.map(random.uuidV7(), (id) => ({ id: `toolu_${id.replaceAll('-', '')}`, name, json: Option.getOrElse(encodeJson(input ?? {}), () => '{}') })));
+                        const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
+                        const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
+                        return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
+                            *[Symbol.iterator]() {
+                                yield* text;
+                                yield* prepared.flatMap(
+                                    ({ id, name, json }, at) =>
+                                        [
+                                            { kind: 'tool', index: text.length + at, id, name },
+                                            { kind: 'input', index: text.length + at, json },
+                                        ] as const,
+                                );
+                                yield { kind: 'stop', stopReason, usage: null } as const;
+                                return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
+                            },
+                        });
                     }),
-                ).catch(($, e, next) => failHook($, { e, next, fallback: { deny: `${e.tool} hook failed: ${next.error.kind}` } }));
-            },
-        },
-        {
-            enabled: !Record.isEmptyReadonlyRecord(state.agents),
-            register: () => {
-                on('agent.offer', { agent: new RegExp(`^(?:[A-Za-z0-9_-]+:)?(?:${Record.keys(state.agents).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
-                    serveEntry($, {
-                        state,
-                        e,
-                        next,
-                        entry: {
-                            run: Effect.fnUntraced(function* (input, onward) {
-                                const { plugin } = yield* Engine;
-                                return yield* Option.match(findDeclared(plugin.agents, state.agents, input.agent), {
-                                    onNone: () => onward(input),
-                                    onSome: ([, { isOffered }]) => (isOffered || onward.origin.plugin === plugin.name ? onward(input) : Effect.succeed({ isOffered: false })),
-                                });
-                            }),
-                        },
-                    }),
-                ).catch(($, e, next) => failHook($, { e, next, fallback: { isOffered: false } }));
-            },
-        },
-        {
-            enabled: !Record.isEmptyReadonlyRecord(state.commands),
-            register: () => {
-                on('command.run', { command: new RegExp(`^(?:${commandNames.map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
-                    serveEntry($, {
-                        state,
-                        e,
-                        next,
-                        entry: {
-                            run: Effect.fnUntraced(function* (input, onward) {
-                                const { plugin } = yield* Engine;
-                                return yield* Option.match(findDeclaredCommand(plugin.commands, state.commands, input.command), {
-                                    onNone: () => onward(input),
-                                    onSome: ([key, command]) =>
-                                        Effect.catchCause(command.run(input, onward), (cause) => {
-                                            const squashed = Cause.squash(cause);
-                                            return Effect.as(Effect.logWarning('command failed', cause).pipe(Effect.annotateLogs({ command: key })), {
-                                                text: `/${input.command} failed: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}`,
-                                                isTextDisplayOnly: true as const,
-                                            });
-                                        }),
-                                });
-                            }),
-                        },
-                    }),
-                ).catch(($, e, next) => failHook($, { e, next, fallback: { text: `/${e.command} hook failed: ${next.error.kind}`, isTextDisplayOnly: true } }));
-            },
-        },
-        {
-            enabled: Array.isReadonlyArrayNonEmpty(renderComponents),
-            register: () => {
-                on('ui.render', { component: renderComponents }, ($, e, next) => {
-                    const active = startRuntime($, state);
-                    return runHook(
-                        active.runtime,
-                        Effect.flatMap(
-                            Effect.promise(() => active.host),
-                            ({ ui }) => ui.draw(e, next),
+                ).pipe(Channel.provide(SecureRandom.layerWebCrypto));
+            const { runtime } = startRuntime($, state);
+            const pulled = Channel.contextWith((context: Context.Context<Env>) =>
+                turnSteps.reduceRight<TurnStepNext>(
+                    (onward, hook) =>
+                        Object.assign(
+                            attachNextMeta((input: Frozen<Args<'turn.step'>>) => hook(input, onward).pipe(Channel.provideContext(context), Channel.mapError(failed('hook'))), next),
+                            { reply },
                         ),
-                        next.signal,
+                    Object.assign(
+                        attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), failed('next')), next),
+                        { reply },
+                    ),
+                )(e),
+            );
+            const opened = runtime.runPromise(
+                Effect.gen(function* () {
+                    const scope = yield* Scope.make();
+                    const pull = yield* Channel.toPullScoped(pulled, scope);
+                    const close = Scope.close(scope, Exit.void);
+                    const read = pull.pipe(
+                        Effect.map((value): IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>> => ({ done: false, value })),
+                        Pull.catchDone((value) => Effect.succeed<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>>({ done: true, value })),
+                        Effect.onExit((exit) => (Exit.isFailure(exit) || exit.value.done === true ? close : Effect.void)),
                     );
-                }).catch(recoverHook);
-            },
-        },
-        {
-            enabled: state.render?.Backdrop !== undefined && Record.values(state.render.Backdrop).some((scene) => scene.pointer !== undefined),
-            register: () => {
-                on('ui.pointer', (_, e, next) =>
-                    state.live.pipe(
-                        MutableRef.get,
-                        Option.match({
-                            onNone: () => next(e),
-                            onSome: ({ runtime, host }) =>
-                                runHook(
-                                    runtime,
-                                    Effect.flatMap(
-                                        Effect.promise(() => host),
-                                        ({ ui }) => ui.pointer(e, next),
-                                    ),
-                                    next.signal,
-                                ),
-                        }),
-                    ),
-                ).catch(recoverHook);
-            },
-        },
-        {
-            enabled: panes !== undefined && Record.values(panes).some((pane) => pane.closes !== undefined),
-            register: () => {
-                on('ui.close', ($, e, next) => {
-                    const active = panes?.[e.id]?.closes === undefined ? undefined : startRuntime($, state);
-                    return active === undefined
-                        ? next(e)
-                        : runHook(
-                              active.runtime,
-                              Effect.flatMap(
-                                  Effect.promise(() => active.host),
-                                  ({ ui }) => ui.closePane(e, next),
-                              ),
-                              next.signal,
-                          );
-                }).catch(recoverHook);
-            },
-        },
-        {
-            enabled: state.band !== undefined,
-            register: () => {
-                on('ui.render', { component: 'AbovePrompt' }, (_, e, next) =>
-                    state.live.pipe(
-                        MutableRef.get,
-                        Option.match({
-                            onNone: () => next(e),
-                            onSome: ({ runtime, host }) =>
-                                runHook(
-                                    runtime,
-                                    Effect.flatMap(
-                                        Effect.promise(() => host),
-                                        ({ ui }) => ui.drawBand(e, next),
-                                    ),
-                                    next.signal,
-                                ),
-                        }),
-                    ),
-                ).catch(recoverHook);
-            },
-        },
-    ]
-        .filter(({ enabled }) => enabled)
-        .forEach(({ register }) => {
-            register();
+                    return { read, close };
+                }),
+            );
+            const closeOpened = () => opened.then(({ close }) => runtime.runPromise(close));
+            const generator: AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> = {
+                next: () => opened.then(({ read }) => runHook(runtime, read, next.signal)),
+                return: (value): Promise<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>> => Promise.all([closeOpened(), value]).then(([, held]) => ({ done: true, value: held })),
+                throw: (cause: unknown) => opened.then(({ close }) => runtime.runPromise(Effect.andThen(close, Effect.die(cause)))),
+                [Symbol.asyncIterator]: () => generator,
+                [Symbol.asyncDispose]: closeOpened,
+            };
+            return yield* generator;
         });
+    }
+    if (!Record.isEmptyReadonlyRecord(state.tools)) {
+        on('tool.run', { tool: new RegExp(`^(?:mcp__(?:[A-Za-z0-9-]|_(?!_))+__)?(?:${Record.keys(state.tools).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
+            serveEntry($, {
+                state,
+                e,
+                next,
+                entry: {
+                    run: Effect.fnUntraced(function* (input, onward) {
+                        const { plugin } = yield* Engine;
+                        return yield* Option.match(findDeclared(plugin.tools, state.tools, input.tool), {
+                            onNone: () => onward(input),
+                            onSome: ([key, tool]) =>
+                                Effect.catchCause(tool.run(input, onward), (cause) => {
+                                    const squashed = Cause.squash(cause);
+                                    return Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: `${key}: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}` });
+                                }),
+                        });
+                    }),
+                },
+            }),
+        ).catch(($, e, next) => failHook($, { e, next, fallback: { deny: `${e.tool} hook failed: ${next.error.kind}` } }));
+    }
+    if (!Record.isEmptyReadonlyRecord(state.agents)) {
+        on('agent.offer', { agent: new RegExp(`^(?:[A-Za-z0-9_-]+:)?(?:${Record.keys(state.agents).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
+            serveEntry($, {
+                state,
+                e,
+                next,
+                entry: {
+                    run: Effect.fnUntraced(function* (input, onward) {
+                        const { plugin } = yield* Engine;
+                        return yield* Option.match(findDeclared(plugin.agents, state.agents, input.agent), {
+                            onNone: () => onward(input),
+                            onSome: ([, { isOffered }]) => (isOffered || onward.origin.plugin === plugin.name ? onward(input) : Effect.succeed({ isOffered: false })),
+                        });
+                    }),
+                },
+            }),
+        ).catch(($, e, next) => failHook($, { e, next, fallback: { isOffered: false } }));
+    }
+    if (!Record.isEmptyReadonlyRecord(state.commands)) {
+        on('command.run', { command: new RegExp(`^(?:${commandNames.map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
+            serveEntry($, {
+                state,
+                e,
+                next,
+                entry: {
+                    run: Effect.fnUntraced(function* (input, onward) {
+                        const { plugin } = yield* Engine;
+                        return yield* Option.match(findDeclaredCommand(plugin.commands, state.commands, input.command), {
+                            onNone: () => onward(input),
+                            onSome: ([key, command]) =>
+                                Effect.catchCause(command.run(input, onward), (cause) => {
+                                    const squashed = Cause.squash(cause);
+                                    return Effect.as(Effect.logWarning('command failed', cause).pipe(Effect.annotateLogs({ command: key })), {
+                                        text: `/${input.command} failed: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}`,
+                                        isTextDisplayOnly: true as const,
+                                    });
+                                }),
+                        });
+                    }),
+                },
+            }),
+        ).catch(($, e, next) => failHook($, { e, next, fallback: { text: `/${e.command} hook failed: ${next.error.kind}`, isTextDisplayOnly: true } }));
+    }
+    if (Array.isReadonlyArrayNonEmpty(renderComponents)) {
+        on('ui.render', { component: renderComponents }, ($, e, next) => {
+            const active = startRuntime($, state);
+            return runHook(
+                active.runtime,
+                Effect.flatMap(
+                    Effect.promise(() => active.host),
+                    ({ ui }) => ui.draw(e, next),
+                ),
+                next.signal,
+            );
+        }).catch(recoverHook);
+    }
+    if (state.render?.Backdrop !== undefined && Record.values(state.render.Backdrop).some((scene) => scene.pointer !== undefined)) {
+        on('ui.pointer', (_, e, next) =>
+            state.live.pipe(
+                MutableRef.get,
+                Option.match({
+                    onNone: () => next(e),
+                    onSome: ({ runtime, host }) =>
+                        runHook(
+                            runtime,
+                            Effect.flatMap(
+                                Effect.promise(() => host),
+                                ({ ui }) => ui.pointer(e, next),
+                            ),
+                            next.signal,
+                        ),
+                }),
+            ),
+        ).catch(recoverHook);
+    }
+    if (panes !== undefined && Record.values(panes).some((pane) => pane.closes !== undefined)) {
+        on('ui.close', ($, e, next) => {
+            const active = panes[e.id]?.closes === undefined ? undefined : startRuntime($, state);
+            return active === undefined
+                ? next(e)
+                : runHook(
+                      active.runtime,
+                      Effect.flatMap(
+                          Effect.promise(() => active.host),
+                          ({ ui }) => ui.closePane(e, next),
+                      ),
+                      next.signal,
+                  );
+        }).catch(recoverHook);
+    }
+    if (state.band !== undefined) {
+        on('ui.render', { component: 'AbovePrompt' }, (_, e, next) =>
+            state.live.pipe(
+                MutableRef.get,
+                Option.match({
+                    onNone: () => next(e),
+                    onSome: ({ runtime, host }) =>
+                        runHook(
+                            runtime,
+                            Effect.flatMap(
+                                Effect.promise(() => host),
+                                ({ ui }) => ui.drawBand(e, next),
+                            ),
+                            next.signal,
+                        ),
+                }),
+            ),
+        ).catch(recoverHook);
+    }
 }
 
 function mount<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>>(on: On, mod: Mod<A, S, T>): void;
