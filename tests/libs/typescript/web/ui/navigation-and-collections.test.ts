@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Listbox } from '@rasm/web-ui/collection/listbox';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Carousel } from '@rasm/web-ui/interaction/carousel';
@@ -20,8 +21,8 @@ const viewOptions = Viewport.Options.make({ step: 2, wheel: 0.01, bounds: { mini
 
 const menuItems = [
     { value: 17, label: 'Duplicate', disabled: true },
-    { value: 26, label: 'Rename' },
-    { value: 81, label: 'Archive' },
+    { value: 26, label: 'Rename', shortcut: 'R' },
+    { value: 81, label: 'Archive', tone: 'danger' as const },
 ] as const;
 
 const listOptions = [
@@ -34,12 +35,14 @@ const listOptions = [
 
 const List = Listbox.of(Schema.Int);
 const Menu = ActionMenu.of(Schema.Int);
+const Strip = FocusStrip.of(Schema.String);
 const Reorder = Reorderable.of({ item: Schema.String, key: (item) => item, label: (item) => item });
 const rows = ['A', 'B', 'C', 'D', 'E'];
+const stripLayout = FocusStrip.Layout.make({ heroWidth: 160, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode: 'spatial-anchor', slots: 3 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('listbox and action menu', () => {
+describe('listbox, focus strip, and action menu', () => {
     it.effect(
         'skips disabled choices in both directions and activates the highlighted typed value',
         Effect.fnUntraced(function* () {
@@ -94,13 +97,16 @@ describe('listbox and action menu', () => {
     );
 
     it.effect(
-        'opens a named action menu, marks disabled rows and emits the typed selected value',
+        'opens a named action menu with shortcuts and danger tone, marks disabled rows and emits the typed selected value',
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(Menu, { label: 'Actions', ariaLabel: 'Drawing actions', items: menuItems });
             const trigger = HtmlLocator.role('button', { name: 'Drawing actions' });
+            yield* play.expect(Locator.attr('data-overlay-anchor')).toExist();
             yield* play.click(trigger);
             yield* play.expect(trigger).toHaveAttribute('aria-expanded', 'true');
             yield* play.expect(HtmlLocator.role('menuitem', { name: 'Duplicate' })).toHaveAttribute('aria-disabled', 'true');
+            yield* play.expect(Locator.tag('kbd')).toHaveText('R');
+            yield* play.expect(HtmlLocator.role('menuitem', { name: 'Archive' })).toHaveAttribute('data-tone', 'danger');
             yield* play.fire(HtmlLocator.role('menuitem', { name: 'Duplicate' }), 'click');
             assert.deepStrictEqual(play.root.emitted, []);
             yield* play.expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -118,6 +124,58 @@ describe('listbox and action menu', () => {
             yield* play.expect(HtmlLocator.role('menu')).toBeAbsent();
         }, Effect.provide(TestHost.layer())),
     );
+
+    it('renders windowed focus strip items with overflow counts and emits selection and activation', () => {
+        const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
+        const scene = HtmlScene.start(
+            Strip,
+            { items: stripItems, label: 'Open tabs', layout: stripLayout },
+            {
+                elements: Html.vocabulary,
+                view: (p, h) =>
+                    p.root(h.div).children(
+                        p.overflowStart(h.button).children(`${p.window.beforeCount}`),
+                        p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label)),
+                        p.overflowEnd(h.button).children(`${p.window.afterCount}`),
+                    ),
+            },
+        );
+        scene.expect(Locator.attr('data-focus-strip')).toHaveAttribute('data-overflow-end', '2');
+        scene.expect(Locator.attr('data-focus-strip-overflow', 'start')).toBeDisabled();
+        scene.expect(Locator.attr('data-focus-strip-overflow', 'end')).toBeDisabled(false);
+        assert.lengthOf(scene.current.all(HtmlLocator.role('option')), 3);
+        const listbox = HtmlLocator.role('listbox', { name: 'Open tabs' });
+        scene.keydown(listbox, 'ArrowRight').emitted({ _tag: 'SelectionChanged', id: Option.some('B'), index: 1 });
+        scene.keydown(listbox, 'End').emitted({ _tag: 'SelectionChanged', id: Option.some('E'), index: 4 }, { _tag: 'WindowChanged', start: 2, end: 5, beforeCount: 2, afterCount: 0 });
+        scene.keydown(listbox, 'Home').emitted({ _tag: 'SelectionChanged', id: Option.some('A'), index: 0 }, { _tag: 'WindowChanged', start: 0, end: 3, beforeCount: 0, afterCount: 2 });
+        scene.keydown(listbox, 'Enter').emitted({ _tag: 'Activated', id: 'A', value: 'A', index: 0 });
+    });
+
+    it('arms focus strip pointer selection only after genuine movement and locks on keyboard step', () => {
+        const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
+        const scene = HtmlScene.start(
+            Strip,
+            { items: stripItems, label: 'Open tabs', layout: stripLayout },
+            {
+                elements: Html.vocabulary,
+                view: (p, h) => p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label))),
+            },
+        );
+        const listbox = HtmlLocator.role('listbox', { name: 'Open tabs' });
+        const tabB = HtmlLocator.role('option', { name: 'Tab B' });
+        const tabC = HtmlLocator.role('option', { name: 'Tab C' });
+        scene.fire(tabB, 'pointerenter');
+        assert.deepStrictEqual(scene.current.emitted, []);
+        scene.fire(listbox, 'pointermove', { x: 10, y: 20 });
+        scene.fire(listbox, 'pointermove', { x: 10, y: 20 });
+        scene.fire(tabB, 'pointerenter');
+        assert.deepStrictEqual(scene.current.emitted, []);
+        scene.fire(listbox, 'pointermove', { x: 18, y: 20 });
+        scene.fire(tabB, 'pointerenter').emitted({ _tag: 'SelectionChanged', id: Option.some('B'), index: 1 });
+        scene.keydown(listbox, 'ArrowLeft').emitted({ _tag: 'SelectionChanged', id: Option.some('A'), index: 0 });
+        scene.fire(tabC, 'pointerenter');
+        assert.deepStrictEqual(scene.current.emitted, []);
+    });
 });
 
 describe('reordering and roving focus', () => {
@@ -158,6 +216,7 @@ describe('reordering and roving focus', () => {
 
     it.each([
         { focus: 'item', item: '0', widget: '-1', key: 'ArrowRight', consumed: true },
+        { focus: 'item', item: '0', widget: '-1', key: 'Enter', consumed: true },
         { focus: 'cell', item: '0', widget: '-1', key: 'Enter', consumed: true },
         { focus: 'widget', item: '-1', widget: '0', key: 'ArrowRight', consumed: true },
         { focus: 'entered', item: '-1', widget: '0', key: 'Escape', consumed: true },
@@ -193,9 +252,9 @@ describe('reordering and roving focus', () => {
         Effect.fnUntraced(function* () {
             const story = yield* Story.make(SpatialNavigation, { focused: 0 });
             story.given({ focused: 0, focus: 'cell' });
-            story.send({ _tag: 'Settled', index: 0, focus: 'entered' }).expectNone();
+            story.send({ _tag: 'Rested', index: 0, focus: 'entered' }).expectNone();
             assert.deepStrictEqual(story.current.emitted, []);
-            story.send({ _tag: 'Settled', index: 1, focus: 'item' }).emitted({ _tag: 'Moved', index: 1 });
+            story.send({ _tag: 'Rested', index: 1, focus: 'item' }).emitted({ _tag: 'Moved', index: 1 });
             assert.deepStrictEqual(story.current.model, { focused: 1, focus: 'item' });
         }),
     );
@@ -206,19 +265,19 @@ describe('viewport, carousel and section state', () => {
         'preserves the content point under an off-centre zoom and bounds translation by measured room',
         Effect.fnUntraced(function* () {
             const story = yield* Story.make(Viewport, viewOptions);
+            story.send(Viewport.Action.Measured({ box: 'frame', size: { width: 100, height: 80 } }));
+            story.send(Viewport.Action.Measured({ box: 'content', size: { width: 200, height: 140 } }));
             const transitions = [
-                { action: Viewport.Action.Measured({ box: 'frame', size: { width: 100, height: 80 } }), expected: [1, 0, 0] },
-                { action: Viewport.Action.Measured({ box: 'content', size: { width: 200, height: 140 } }), expected: [1, 0, 0] },
-                { action: Viewport.Action.Scale({ factor: 2, origin: { x: 75, y: 25 } }), expected: [2, -25, 15] },
-                { action: Viewport.Action.Pan({ delta: { x: 500, y: -500 } }), expected: [2, 150, -100] },
-                { action: Viewport.Action.Scale({ factor: 10, origin: { x: 50, y: 40 } }), expected: [3, 225, -150] },
-                { action: Viewport.Action.Measured({ box: 'frame', size: { width: 1000, height: 1000 } }), expected: [3, 0, 0] },
-                { action: Viewport.Action.Scale({ factor: 0.01, origin: { x: 500, y: 500 } }), expected: [0.5, 0, 0] },
-                { action: Viewport.Action.Reset(), expected: [1, 0, 0] },
+                { action: Viewport.Action.Scale({ factor: 2, origin: { x: 75, y: 25 } }), expected: [2, -25, 15] as const },
+                { action: Viewport.Action.Pan({ delta: { x: 500, y: -500 } }), expected: [2, 150, -100] as const },
+                { action: Viewport.Action.Scale({ factor: 10, origin: { x: 50, y: 40 } }), expected: [3, 225, -150] as const },
+                { action: Viewport.Action.Measured({ box: 'frame', size: { width: 1000, height: 1000 } }), expected: [3, 0, 0] as const },
+                { action: Viewport.Action.Scale({ factor: 0.01, origin: { x: 500, y: 500 } }), expected: [0.5, 0, 0] as const },
+                { action: Viewport.Action.Reset(), expected: [1, 0, 0] as const },
             ];
-            const trace = transitions.map(({ action }) => {
-                const { scale, x, y } = story.send(action).current.model;
-                return [scale, x + 0, y + 0];
+            const trace = transitions.map(({ action, expected }) => {
+                const { scale, x, y } = story.send(action).emitted(Viewport.Events.Changed({ scale: expected[0], x: expected[1], y: expected[2] })).current.model;
+                return [scale, x + 0, y + 0] as const;
             });
             assert.deepStrictEqual(
                 trace,
@@ -230,10 +289,11 @@ describe('viewport, carousel and section state', () => {
     it('renders the transformed surface and exposes keyboard zoom controls with an associated frame', () => {
         const scene = HtmlScene.start(Viewport, viewOptions, {
             elements: Html.vocabulary,
-            view: (p, h) => h.div(p.frame(h.div).children(p.surface(h.div)), p.zoomIn(h.button).children('Zoom in'), p.zoomOut(h.button).children('Zoom out'), p.reset(h.button).children('Reset')),
+            view: (p, h) => h.div(p.frame(h.div).children(p.surface(h.div)), p.toolbar(h.div).children(p.zoomIn(h.button).children('Zoom in'), p.zoomOut(h.button).children('Zoom out'), p.reset(h.button).children('Reset'))),
         }).given({ scale: 2, x: -40, y: 15, frame: { width: 100, height: 80 }, content: { width: 200, height: 140 } });
         scene.expect(Locator.attr('data-viewport')).toHaveAttributes({ tabindex: '0', 'data-pannable': '' });
         scene.expect(Locator.attr('data-viewport-surface')).toHaveStyle({ transform: 'translate3d(-40px, 15px, 0) scale(2)' });
+        scene.expect(HtmlLocator.role('group', { name: 'Zoom' })).toExist();
         const frameId = Schema.decodeUnknownSync(Schema.NonEmptyString)(scene.current.get(Locator.attr('data-viewport')).attrs?.['id']);
         assert.lengthOf(scene.current.all(Locator.attr('id', frameId)), 1);
         scene.expect(HtmlLocator.role('button', { name: 'Zoom in' })).toHaveAttribute('aria-controls', frameId);
@@ -241,19 +301,19 @@ describe('viewport, carousel and section state', () => {
     });
 
     it.effect(
-        'tells its parent about requested or newly settled slides but not a redundant settle',
+        'tells its parent about requested or newly rested slides without duplicate movement',
         Effect.fnUntraced(function* () {
             const story = yield* Story.make(Carousel, { count: 3, selected: 1 });
-            story.send({ _tag: 'Settled', index: 1 });
+            story.send({ _tag: 'Rested', index: 1 });
             assert.deepStrictEqual(story.current.emitted, []);
             story.send({ _tag: 'Requested', index: 2 }).emitted({ _tag: 'Moved', index: 2 });
             assert.deepStrictEqual(story.current.model, { current: 1 });
-            story.send({ _tag: 'Settled', index: 2 }).emitted({ _tag: 'Moved', index: 2 });
+            story.send({ _tag: 'Rested', index: 2 }).emitted({ _tag: 'Moved', index: 2 });
             assert.deepStrictEqual(story.current.model, { current: 2 });
         }),
     );
 
-    it('makes only the settled slide available to accessibility in an RTL locale', () => {
+    it('makes only the rested slide available to accessibility in an RTL locale', () => {
         const scene = HtmlScene.start(
             Carousel,
             { count: 3, selected: 1 },
@@ -271,7 +331,7 @@ describe('viewport, carousel and section state', () => {
     });
 
     it.effect(
-        'tracks settled section changes, encodes fragments and maintains exactly one current location',
+        'tracks rested section changes, encodes fragments and maintains exactly one current location',
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(SectionNav, {
                 sections: [
@@ -285,10 +345,10 @@ describe('viewport, carousel and section state', () => {
             yield* play.expect(HtmlLocator.role('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'location');
             assert.deepStrictEqual(play.root.emitted, []);
             yield* play.click(plan);
-            play.root.send({ _tag: 'Settled', id: Option.some('floor A#2') });
+            play.root.send({ _tag: 'Rested', id: Option.some('floor A#2') });
             yield* play.expect(plan).toHaveAttribute('aria-current', 'location');
             yield* play.expect(Locator.attr('aria-current', 'location')).toHaveCount(1);
-            play.root.send({ _tag: 'Settled', id: Option.some('floor A#2') });
+            play.root.send({ _tag: 'Rested', id: Option.some('floor A#2') });
             yield* TestHost.settle;
             assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Navigated', id: Option.some('floor A#2') }]);
         }, Effect.provide(TestHost.layer())),

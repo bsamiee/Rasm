@@ -1,6 +1,6 @@
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Match, Schema } from 'effect';
+import { Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
 import { DialogTrigger } from 'effect/ui/kit';
@@ -74,10 +74,7 @@ const MediaFigure = Html.component({
         const showMedia = renderMedia && (eager || model.nearby);
         const isOpen = model.phase === 'open';
         const thumbnailOwnsTransition = viewer !== undefined && (model.phase === 'arming-open' || model.phase === 'closing');
-        const framing = Match.value(placement).pipe(
-            Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { mode } }) => mode),
-            Match.orElse(() => undefined),
-        );
+        const framing = placement.kind === 'image' && placement.role === 'photograph' && placement.framing.mode === 'cover' ? 'cover' : undefined;
         const popupId = `d${h.id('viewer')}`;
         const expanded = (key: string, shown: typeof MediaElement.Presentation.Type) => MediaElement(h, { key, props: { active: true, placement, presentation: shown, priority: false } });
         const description = placement.description === undefined ? undefined : h.details.class('media-description', 'hint').children(h.summary(Labels.descriptionLabel(placement)), h.p(placement.description));
@@ -110,10 +107,10 @@ const MediaFigure = Html.component({
                                         .children(
                                             h.span(placement.asset.name),
                                             h.span(
-                                                h.span.class('sr-only').children('Sheet '),
+                                                h.span.attr('data-visually-hidden', '').children('Sheet '),
                                                 h.span(Labels.format.numeral(placement.page.number, placement.asset.pages.length)),
                                                 h.span.attr('aria-hidden', 'true').children('/'),
-                                                h.span.class('sr-only').children(' of '),
+                                                h.span.attr('data-visually-hidden', '').children(' of '),
                                                 h.span(Labels.format.numeral(placement.asset.pages.length)),
                                             ),
                                             placement.page.label === undefined ? undefined : h.span(placement.page.label),

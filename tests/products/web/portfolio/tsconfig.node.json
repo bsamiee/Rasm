@@ -7,6 +7,9 @@
     "include": ["page.test.ts", "vitest.config.ts"],
     "references": [
         {
+            "path": "../../../../libs/typescript/web/ui"
+        },
+        {
             "path": "../../../../products/web/portfolio"
         },
         {

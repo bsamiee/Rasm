@@ -2,6 +2,7 @@ import { Gesture } from '@use-gesture/vanilla';
 import { Effect, Number, Queue, Record, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
+import { Messages } from '#/messages';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,11 +41,15 @@ const Action = UiSchema.TaggedEnum({
     Measured: { box: Schema.Literals(['frame', 'content']), size: Size },
 });
 
+const Events = UiSchema.TaggedEnum({
+    Changed: { scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite },
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const room = (state: State) => Record.map(axes, (dimension) => Math.max(0, state.scale * state.content[dimension] - state.frame[dimension]) / 2);
 
-const settle = (state: State) => {
+const clampPosition = (state: State) => {
     const limits = room(state);
     return State.make({ ...state, ...Record.map(axes, (_, axis) => Number.clamp(state[axis], { minimum: -limits[axis], maximum: limits[axis] })) });
 };
@@ -74,11 +79,7 @@ const gestures = (node: HTMLElement, { wheel }: Pick<Options, 'wheel'>) =>
                 return new Gesture(
                     node,
                     {
-                        onDrag: ({ delta: [x, y], pinching }) => {
-                            if (pinching !== true && (x !== 0 || y !== 0)) {
-                                Queue.offerUnsafe(queue, Action.Pan({ delta: Point.make({ x, y }) }));
-                            }
-                        },
+                        onDrag: ({ delta: [x, y], pinching }) => (pinching !== true && (x !== 0 || y !== 0) ? Queue.offerUnsafe(queue, Action.Pan({ delta: Point.make({ x, y }) })) : undefined),
                         onPinch: ({ first, offset: [scale], memo, origin: [x, y] }) => {
                             const previous = Number.isNumber(memo) ? memo : scale;
                             if (!first && previous > 0 && scale > 0) {
@@ -107,14 +108,25 @@ const Surface = Mount.makeStream('ViewportSurface', {}, (node: HTMLElement) => s
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Viewport = Object.assign(
-    Html.component({ name: 'Viewport', props: Options, model: State, message: Action }).make({
+    Html.component({
+        name: 'Viewport',
+        props: Options,
+        model: State,
+        message: Action,
+        events: Events,
+        reads: { locale: { provider: Messages.Locale, optional: true } },
+    }).make({
         init: ($) => State.make({ scale: Number.clamp(1, $.props.bounds), x: 0, y: 0, frame: Size.make({ width: 0, height: 0 }), content: Size.make({ width: 0, height: 0 }) }),
-        update: ({ model, props: { bounds } }, action) =>
-            Action.match(action, {
-                Pan: ({ delta }) => settle(State.make({ ...model, ...Record.map(axes, (_, axis) => model[axis] + delta[axis]) })),
+        update: ($, action) => {
+            const {
+                model,
+                props: { bounds },
+            } = $;
+            const next = Action.match(action, {
+                Pan: ({ delta }) => clampPosition(State.make({ ...model, ...Record.map(axes, (_, axis) => model[axis] + delta[axis]) })),
                 Scale: ({ factor, origin }) => {
                     const scale = Number.clamp(model.scale * factor, bounds);
-                    return settle(
+                    return clampPosition(
                         State.make({
                             ...model,
                             scale,
@@ -125,11 +137,14 @@ const Viewport = Object.assign(
                         }),
                     );
                 },
-                Reset: () => settle(State.make({ ...model, scale: Number.clamp(1, bounds), x: 0, y: 0 })),
-                Measured: ({ box, size }) => settle(State.make({ ...model, [box]: size })),
-            }),
+                Reset: () => clampPosition(State.make({ ...model, scale: Number.clamp(1, bounds), x: 0, y: 0 })),
+                Measured: ({ box, size }) => clampPosition(State.make({ ...model, [box]: size })),
+            });
+            return next.scale === model.scale && next.x === model.x && next.y === model.y ? next : $.set(next).emit(Events.Changed({ scale: next.scale, x: next.x, y: next.y }));
+        },
         parts: (p, model) => {
             const { step, wheel, keys } = p.props;
+            const messages = Messages.builtin(p.reads.locale);
             const limits = room(model);
             const origin = Point.make(Record.map(axes, (dimension) => model.frame[dimension] / 2));
             const zoom = (factor: number) => Action.Scale({ factor, origin });
@@ -148,6 +163,7 @@ const Viewport = Object.assign(
             const control = (message: Action) => p.part('button', (b) => b.attrs({ type: 'button', 'aria-controls': p.id('frame') }).on('click', message));
             return {
                 scale: model.scale,
+                labels: { zoom: messages.zoom, zoomIn: messages.zoomIn, zoomOut: messages.zoomOut, reset: messages.zoomReset },
                 frame,
                 surface: p.part('div', (b) =>
                     b
@@ -155,13 +171,14 @@ const Viewport = Object.assign(
                         .style({ transform: `translate3d(${model.x}px, ${model.y}px, 0) scale(${model.scale})` })
                         .onMount(Surface()),
                 ),
+                toolbar: p.part((b) => b.attrs({ role: 'group', 'aria-label': messages.zoom, 'data-viewport-toolbar': '' })),
                 zoomIn: control(zoom(step)),
                 zoomOut: control(zoom(1 / step)),
                 reset: control(Action.Reset()),
             };
         },
     }),
-    { Options, Action, gestures },
+    { Options, Action, Events, gestures },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

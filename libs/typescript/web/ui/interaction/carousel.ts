@@ -9,7 +9,7 @@ const slide = 'data-carousel-slide';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Settled: { index: Schema.Int }, Requested: { index: Schema.Int } });
+const Message = UiSchema.TaggedEnum({ Rested: { index: Schema.Int }, Requested: { index: Schema.Int } });
 
 const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
 
@@ -25,10 +25,13 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
         changes.pipe(
             Stream.zipWithIndex,
             Stream.tap(([{ selected }, count]) =>
-                Effect.sync(() =>
-                    Option.map(Array.get(slides(), selected), (target) => {
-                        node.scrollTo({ left: node.scrollLeft + offset(target), behavior: count === 0 ? 'instant' : 'auto' });
-                    }),
+                Array.get(slides(), selected).pipe(
+                    Option.map((target) =>
+                        Effect.sync(() => {
+                            node.scrollTo({ left: node.scrollLeft + offset(target), behavior: count === 0 ? 'instant' : 'auto' });
+                        }),
+                    ),
+                    Effect.transposeOption,
                 ),
             ),
             Stream.drain,
@@ -39,7 +42,7 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
                     onEmpty: () => Result.failVoid,
                     onNonEmpty: (present) =>
                         Result.succeed(
-                            Message.Settled({
+                            Message.Rested({
                                 index: Array.min(
                                     Array.map(present, (element, index) => ({ index, distance: Math.abs(offset(element)) })),
                                     Order.Struct({ distance: Order.Number, index: Order.Number }),
@@ -64,7 +67,7 @@ const Carousel = Html.component({
 }).make({
     init: ($) => ({ current: $.props.selected }),
     update: {
-        Settled: ($, { index }) => $.set({ current: index }).emit(...(index === $.props.selected ? [] : [Events.Moved({ index })])),
+        Rested: ($, { index }) => $.set({ current: index }).emit(...(index === $.props.selected ? [] : [Events.Moved({ index })])),
         Requested: ($, { index }) => $.set($.model).emit(Events.Moved({ index })),
     },
     parts: (p, model) => {

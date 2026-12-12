@@ -2,7 +2,7 @@ import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Messages } from '@rasm/web-ui/messages';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
-import { Html, HtmlKeyboard } from 'effect/ui/html';
+import { Html } from 'effect/ui/html';
 import { Picture } from '#/view/picture';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -27,6 +27,7 @@ const Gallery = Html.component({
         return SpatialNavigation(h, {
             key: 'navigation',
             props: { focused: index },
+            onEmit: { Moved: () => undefined, Activated: ({ index: at }) => Events.Opened({ index: at }) },
             view: (navigation) =>
                 navigation
                     .grid(h.div)
@@ -35,7 +36,6 @@ const Gallery = Html.component({
                     .children(
                         items.map((still, at) => {
                             const ratio = still.image.width / still.image.height;
-                            const opened = Events.Opened({ index: at });
                             return navigation
                                 .item(h.div.key(`${at}`), at)
                                 .attrs({
@@ -44,15 +44,7 @@ const Gallery = Html.component({
                                     'data-media-gallery-tile': '',
                                 })
                                 .style({ '--media-ratio': `${ratio}` })
-                                .on('click', opened)
-                                .on(
-                                    'keydown',
-                                    HtmlKeyboard.shortcuts([
-                                        { key: 'Enter', message: opened },
-                                        { key: ' ', message: opened },
-                                    ]),
-                                    { preventDefault: true },
-                                )
+                                .on('click', Events.Opened({ index: at }))
                                 .children(Picture(h, { key: `picture-${at}`, props: { ...still, alt: Picture.Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${row})`, priority: 'deferred' } }));
                         }),
                     ),

@@ -3,6 +3,10 @@ import { Html } from 'effect/ui/html';
 import { AvatarProps, Avatar as KitAvatar } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const segmenterCache = new Map<string, { readonly grapheme: Intl.Segmenter; readonly word: Intl.Segmenter }>();
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Avatar = Html.component({
@@ -17,10 +21,21 @@ const Avatar = Html.component({
     view: (h) => {
         const { name } = h.props;
         const { locale } = h.reads;
-        const graphemes = new Intl.Segmenter(locale, { granularity: 'grapheme' });
-        const leads = Iterator.from(new Intl.Segmenter(locale, { granularity: 'word' }).segment(name))
+        const tag = locale?.baseName ?? '';
+        const { grapheme, word } =
+            segmenterCache.get(tag) ??
+            (() => {
+                const resolved = tag === '' ? undefined : tag;
+                const created = {
+                    grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }),
+                    word: new Intl.Segmenter(resolved, { granularity: 'word' }),
+                };
+                segmenterCache.set(tag, created);
+                return created;
+            })();
+        const leads = Iterator.from(word.segment(name))
             .filter(({ isWordLike }) => isWordLike === true)
-            .flatMap(({ segment }) => Option.toArray(Option.fromUndefinedOr(graphemes.segment(segment).containing(0))))
+            .flatMap(({ segment }) => Option.toArray(Option.fromUndefinedOr(grapheme.segment(segment).containing(0))))
             .map(({ segment }) => segment)
             .toArray();
         return KitAvatar(h, {

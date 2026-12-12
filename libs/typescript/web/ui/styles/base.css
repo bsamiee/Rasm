@@ -2,7 +2,11 @@
 
 @layer base {
     body {
+        font-family: var(--font-body);
+        font-size: var(--text-0);
+        line-height: var(--leading-0);
         color: var(--color-foreground);
+        letter-spacing: var(--tracking-0);
         background: var(--color-canvas);
     }
 
@@ -22,18 +26,22 @@
     [data-disabled],
     [aria-disabled='true'],
     :disabled {
+        color: var(--color-disabled);
         cursor: not-allowed;
-        opacity: 0.48;
-    }
-
-    [data-selected],
-    [data-pressed] {
-        color: var(--color-inverse);
-        background: var(--color-foreground);
     }
 
     [data-highlighted] {
         background: var(--color-highlight);
+    }
+
+    [data-visually-hidden]:not([data-visually-hidden='focusable']),
+    [data-visually-hidden='focusable']:not(:focus) {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        white-space: nowrap;
+        clip-path: inset(50%);
     }
 
     [popover] {
@@ -46,46 +54,6 @@
 
         &:not(:popover-open) {
             display: none;
-        }
-    }
-
-    [role='toolbar'] {
-        display: inline flex;
-        gap: var(--space-3xs);
-        align-items: center;
-        padding: var(--space-3xs);
-        background: var(--color-panel);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius);
-    }
-
-    [data-open],
-    [data-closed] {
-        transition:
-            opacity var(--duration-effects-2) var(--ease-effects),
-            transform var(--duration-spatial-2) var(--ease-spatial);
-    }
-
-    [data-starting-style],
-    [data-ending-style] {
-        opacity: 0;
-
-        &[data-side='top'] {
-            transform: translateY(var(--space-3xs));
-        }
-
-        &[data-side='bottom'] {
-            transform: translateY(calc(var(--space-3xs) * -1));
-        }
-
-        &[data-side='left'],
-        &[data-side='inline-start'] {
-            transform: translateX(var(--space-3xs));
-        }
-
-        &[data-side='right'],
-        &[data-side='inline-end'] {
-            transform: translateX(calc(var(--space-3xs) * -1));
         }
     }
 }

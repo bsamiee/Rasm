@@ -1,5 +1,7 @@
 @import '@rasm/web-ui/styles/reset.css';
 @import '@rasm/web-ui/styles/base.css';
+@import '@rasm/web-ui/styles/surface.css';
+@import '@rasm/web-ui/styles/motion.css';
 @import '@rasm/web-ui/styles/form.css';
 @import '@rasm/web-ui/styles/collection.css';
 @import '@rasm/web-ui/styles/interaction.css';
@@ -160,15 +162,6 @@
         &::before {
             content: '[' counter(ordinal, decimal-leading-zero) ']';
         }
-    }
-
-    .sr-only {
-        position: absolute;
-        inline-size: 1px;
-        block-size: 1px;
-        overflow: hidden;
-        white-space: nowrap;
-        clip-path: inset(50%);
     }
 }
 

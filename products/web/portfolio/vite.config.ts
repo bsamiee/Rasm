@@ -7,6 +7,7 @@ import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
 import { nodeServer } from '@rasm/web-hosting/vite/node-server.node';
 import { siteAssets } from '@rasm/web-hosting/vite/site-assets.node';
 import { ingest } from '@rasm/web-media/ingest/vite.node';
+import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { defineConfig, type PluginOption } from 'vite';
 import hosting from '#/hosting.config';
 import { Labels } from '#/model/labels';
@@ -24,7 +25,7 @@ export default defineConfig({
     build: { target: 'esnext', sourcemap: true },
     plugins: [
         checks(),
-        theme.plugin(),
+        ThemePlugin(theme),
         devTools,
         pdfViewerAssets,
         ingest,

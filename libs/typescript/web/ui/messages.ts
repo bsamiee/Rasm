@@ -1,5 +1,5 @@
 import { Locale } from '@rasm/format/locale';
-import { Array, Function, Match, Option, pipe, Predicate, Record, Schema, String } from 'effect';
+import { Array, Option, pipe, Record, Schema, String } from 'effect';
 import { Html } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +28,12 @@ function make<const Table extends Record.ReadonlyRecord<string, Message>>(source
 function make(source: string, row: Record.ReadonlyRecord<string, Message>, translations: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Message>>): (locale?: Intl.Locale) => Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)> {
     const fallback = { locale: new Intl.Locale(source), row };
     const rows = Record.mapKeys(translations, (tag) => new Intl.Locale(tag).baseName);
-    const resolve = Function.memoize((locale: Intl.Locale) => {
+    const cache = new Map<string, Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)>>();
+    return (locale = fallback.locale) => {
+        const cached = cache.get(locale.baseName);
+        if (cached !== undefined) {
+            return cached;
+        }
         const matched = pipe(
             [locale.baseName, locale.maximize().baseName],
             Array.flatMap((tag) => {
@@ -41,26 +46,26 @@ function make(source: string, row: Record.ReadonlyRecord<string, Message>, trans
         const number = new Intl.NumberFormat(matched.locale);
         const plural = new Intl.PluralRules(matched.locale);
         const list = new Intl.ListFormat(matched.locale, { type: 'conjunction' });
-        return Record.map(matched.row, (message) =>
-            Match.value(message).pipe(
-                Match.when(Match.string, (text) => text),
-                Match.when(Match.record, (rules) => (count: number) => (rules[plural.select(count)] ?? rules.other)(number.format(count))),
-                Match.orElse(
-                    (template) => (values: Record.ReadonlyRecord<string, Value>) =>
-                        template(
-                            Record.map(values, (value) =>
-                                Match.value(value).pipe(
-                                    Match.when(Predicate.isNumber, number.format),
-                                    Match.when(Predicate.isString, Function.identity),
-                                    Match.orElse((items) => list.format(items)),
-                                ),
-                            ),
-                        ),
-                ),
-            ),
-        );
-    });
-    return (locale = fallback.locale) => resolve(locale);
+        const built = Record.map(matched.row, (message) => {
+            if (typeof message === 'string') {
+                return message;
+            }
+            if (typeof message === 'function') {
+                return (values: Record.ReadonlyRecord<string, Value>) =>
+                    message(
+                        Record.map(values, (value) => {
+                            if (typeof value === 'number') {
+                                return number.format(value);
+                            }
+                            return typeof value === 'string' ? value : list.format(value);
+                        }),
+                    );
+            }
+            return (count: number) => (message[plural.select(count)] ?? message.other)(number.format(count));
+        });
+        cache.set(locale.baseName, built);
+        return built;
+    };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -107,6 +112,16 @@ const Messages = {
             zoom: 'Zoom',
             zoomIn: 'Zoom in',
             zoomOut: 'Zoom out',
+            zoomReset: 'Reset zoom',
+            search: 'Search',
+            searchPlaceholder: 'Type to search',
+            filter: 'Filter',
+            clearSearch: 'Clear search',
+            noResults: 'No results',
+            results: { one: (count) => `${count} result`, other: (count) => `${count} results` },
+            actions: 'Actions',
+            previousItems: 'Previous items',
+            nextItems: 'Next items',
         },
         {
             fa: {
@@ -136,6 +151,16 @@ const Messages = {
                 zoom: 'بزرگ‌نمایی',
                 zoomIn: 'بزرگ‌نمایی بیشتر',
                 zoomOut: 'کوچک‌نمایی',
+                zoomReset: 'بازنشانی بزرگ‌نمایی',
+                search: 'جست‌وجو',
+                searchPlaceholder: 'برای جست‌وجو بنویسید',
+                filter: 'فیلتر',
+                clearSearch: 'پاک کردن جست‌وجو',
+                noResults: 'نتیجه‌ای یافت نشد',
+                results: { other: (count) => `${count} نتیجه` },
+                actions: 'عملیات',
+                previousItems: 'موارد قبلی',
+                nextItems: 'موارد بعدی',
             },
             ar: {
                 problem: 'توجد مشكلة',
@@ -171,6 +196,23 @@ const Messages = {
                 zoom: 'التكبير',
                 zoomIn: 'تكبير',
                 zoomOut: 'تصغير',
+                zoomReset: 'إعادة ضبط التكبير',
+                search: 'بحث',
+                searchPlaceholder: 'اكتب للبحث',
+                filter: 'تصفية',
+                clearSearch: 'مسح البحث',
+                noResults: 'لا توجد نتائج',
+                results: {
+                    zero: () => 'لا توجد نتائج',
+                    one: () => 'نتيجة واحدة',
+                    two: () => 'نتيجتان',
+                    few: (count) => `${count} نتائج`,
+                    many: (count) => `${count} نتيجة`,
+                    other: (count) => `${count} نتيجة`,
+                },
+                actions: 'إجراءات',
+                previousItems: 'العناصر السابقة',
+                nextItems: 'العناصر التالية',
             },
         },
     ),

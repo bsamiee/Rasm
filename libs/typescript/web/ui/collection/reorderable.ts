@@ -2,12 +2,11 @@ import { Array, Equivalence, Number, Option, pipe, Schema, Struct } from 'effect
 import { UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { SortableList, SortableListProps } from 'effect/ui/kit';
+import { decodePosition } from '#/collection/position';
 import { SpatialNavigation } from '#/interaction/spatial-navigation';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const Position = Schema.NumberFromString.check(Schema.isInt());
 
 const roles = {
     list: { list: 'list', row: 'listitem', cell: undefined, named: false, navigable: false },
@@ -27,7 +26,7 @@ const sameOrder = Array.makeEquivalence(Equivalence.String);
 
 const Model = Schema.Struct({ selected: Schema.Array(Schema.String), moved: Schema.String.pipe(Schema.Array, Schema.Option), focused: Schema.Option(Schema.Struct({ key: Schema.String, column: Schema.Int })) });
 
-const Message = UiSchema.TaggedEnum({ Toggled: { key: Schema.String, checked: Schema.Boolean }, Reordered: { from: Schema.Int, to: Schema.Int }, Moved: { at: Schema.Int }, Picked: {}, Navigated: { index: Schema.Int } });
+const Message = UiSchema.TaggedEnum({ Toggled: { key: Schema.String, checked: Schema.Boolean }, Reordered: { from: Schema.Int, to: Schema.Int }, Moved: { at: Schema.Int }, Picked: {}, Navigated: { index: Schema.Int }, Reconciled: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,16 +54,27 @@ const Reorderable = {
             reads: { locale: { provider: Messages.Locale, optional: true } },
         }).make({
             init: () => ({ selected: [], moved: Option.none(), focused: Option.none() }),
+            onPropsChange: (props, previous) => (sameOrder(props.items.map(key), previous.items.map(key)) ? undefined : Message.Reconciled()),
             update: {
+                Reconciled: ($) => {
+                    const keys = $.props.items.map(key);
+                    const present = new Set(keys);
+                    const held = new Set($.model.selected);
+                    const selected = keys.filter((entry) => held.has(entry));
+                    const focused = Option.filter($.model.focused, ({ key: current }) => present.has(current));
+                    return sameOrder(selected, $.model.selected) && Option.isSome(focused) === Option.isSome($.model.focused) ? $.model : $.evolve({ selected, focused });
+                },
                 Toggled: ($, { key: toggled, checked }) => {
-                    const selected = $.props.items.map(key).filter((entry) => (entry === toggled ? checked : $.model.selected.includes(entry)));
+                    const held = new Set($.model.selected);
+                    const selected = $.props.items.map(key).filter((entry) => (entry === toggled ? checked : held.has(entry)));
                     return $.evolve({ selected, moved: Option.none() }).emit(Events.Toggled({ selected: chosen($.props.items, new Set(selected)) }));
                 },
                 Reordered: ($, { from, to }) =>
                     Option.match(Array.get($.props.items, from), {
                         onNone: () => $.model,
                         onSome: (grabbed) => {
-                            const moving = $.model.selected.includes(key(grabbed)) ? new Set($.model.selected) : new Set([key(grabbed)]);
+                            const held = new Set($.model.selected);
+                            const moving = held.has(key(grabbed)) ? held : new Set([key(grabbed)]);
                             return $.evolve({ moved: Option.none() }).emit(Events.Reordered({ items: place($.props.items, moving, to - chosen($.props.items, moving).indexOf(grabbed)) }));
                         },
                     }),
@@ -75,13 +85,14 @@ const Reorderable = {
             parts: (p, model) => {
                 const messages = Messages.builtin(p.reads.locale);
                 const { items, orientation = 'vertical' } = p.props;
+                const itemKeys = items.map(key);
                 const role = roles[p.props.role];
                 const marked = new Set(model.selected);
                 const selected = chosen(items, marked);
                 const start = Array.findFirstIndex(items, (entry) => marked.has(key(entry)));
                 const unavailable = p.props.disabled === true || Option.isNone(start);
                 const positions = unavailable ? [] : Array.range(0, items.length - selected.length);
-                const order = new Map(Array.map(items, (entry, at) => [key(entry), at] as const));
+                const order = new Map(Array.map(itemKeys, (id, at) => [id, at] as const));
                 const cellAt = (held: string, column: number) => Option.fromUndefinedOr(order.get(held)).pipe(Option.map((at) => column * items.length + at));
                 const stop = (entry: A, column: number) => cellAt(key(entry), column).pipe(Option.filter(() => role.navigable));
                 const focused = model.focused.pipe(
@@ -89,12 +100,12 @@ const Reorderable = {
                     Option.getOrElse(() => 0),
                 );
                 return p.child(SortableList, {
-                    props: { items: items.map(key), disabled: p.props.disabled, orientation },
+                    props: { items: itemKeys, disabled: p.props.disabled, orientation },
                     onEmit: ({ from, to }) => Message.Reordered({ from, to }),
                     parts: (sortable) =>
                         p.child(SpatialNavigation, {
                             props: { focused },
-                            onEmit: ({ index }) => Message.Navigated({ index }),
+                            onEmit: { Moved: ({ index }) => Message.Navigated({ index }), Activated: () => undefined },
                             parts: (navigation) => {
                                 const picked = p.part('button', (builder) => builder.on('click', Message.Picked()));
                                 const listed = p.part(sortable.list, (builder) => builder.attrs({ role: role.list, 'aria-label': p.props.label }));
@@ -139,7 +150,7 @@ const Reorderable = {
                                     move: p.part('button', (builder, toward: keyof typeof steps) => {
                                         const target = start.pipe(
                                             Option.map((at) => at + steps[toward]),
-                                            Option.filter((at) => p.props.disabled !== true && !sameOrder(place(items, marked, at).map(key), items.map(key))),
+                                            Option.filter((at) => p.props.disabled !== true && !sameOrder(place(items, marked, at).map(key), itemKeys)),
                                         );
                                         return builder.attrs({ type: 'button', 'aria-label': messages[arrows[orientation][p.reads.locale?.getTextInfo().direction ?? 'ltr'][toward]], 'aria-disabled': Option.isNone(target) ? 'true' : undefined, 'data-disabled': Option.isNone(target) ? '' : undefined }).on('click', () =>
                                             target.pipe(
@@ -155,7 +166,7 @@ const Reorderable = {
                                             .value(Option.match(start, { onNone: () => '', onSome: (at) => `${at}` }))
                                             .on('change', ({ value }) =>
                                                 pipe(
-                                                    Schema.decodeOption(Position)(value),
+                                                    decodePosition(value),
                                                     Option.map((at) => Message.Moved({ at })),
                                                     Option.getOrUndefined,
                                                 ),
@@ -163,15 +174,16 @@ const Reorderable = {
                                     ),
                                     position: p.part('option', (builder, at: number) => builder.attr('value', `${at}`).children(messages.position({ position: at + 1, count: items.length }))),
                                     status: p.part(sortable.status, (builder) =>
-                                        builder.attr('data-reorderable-status', '').children(
+                                        builder.attrs({ 'data-reorderable-status': '', 'data-visually-hidden': '' }).children(
                                             pipe(
                                                 Option.filter(model.moved, () => sortable.moving === undefined),
-                                                Option.flatMap((keys) =>
-                                                    Option.map(
-                                                        Array.findFirstIndex(items, (entry) => keys.includes(key(entry))),
-                                                        (at) => messages.Moved({ label: chosen(items, new Set(keys)).map(label), position: at + 1, count: items.length }),
-                                                    ),
-                                                ),
+                                                Option.flatMap((keys) => {
+                                                    const moved = new Set(keys);
+                                                    return Option.map(
+                                                        Array.findFirstIndex(items, (entry) => moved.has(key(entry))),
+                                                        (at) => messages.Moved({ label: chosen(items, moved).map(label), position: at + 1, count: items.length }),
+                                                    );
+                                                }),
                                                 Option.orElse(() =>
                                                     Option.flatMap(Option.fromUndefinedOr(sortable.announcement), (announcement) =>
                                                         Option.map(

@@ -127,11 +127,11 @@ const Chapter = Html.component({
                                                                   Button(h, {
                                                                       element: carousel.previous(toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' })),
                                                                       props: { disabled: carousel.first, focusableWhenDisabled: true },
-                                                                  }).children(Icon(h, { key: 'previous', props: { icon: ArrowLeft } })),
+                                                                  }).children(Icon(h, { key: 'previous', props: { icon: ArrowLeft, directional: true } })),
                                                                   Button(h, {
                                                                       element: carousel.next(toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' })),
                                                                       props: { disabled: carousel.last, focusableWhenDisabled: true },
-                                                                  }).children(Icon(h, { key: 'next', props: { icon: ArrowRight } })),
+                                                                  }).children(Icon(h, { key: 'next', props: { icon: ArrowRight, directional: true } })),
                                                               ),
                                                   }),
                                                   model.overview === 'idle'
@@ -143,9 +143,9 @@ const Chapter = Html.component({
                                                                 RequestedClose: () => ChapterMessage.ClosedOverview(),
                                                                 Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }),
                                                             },
-                                                            fallback: (result) => (result._tag === 'Failure' ? h.p.attr('role', 'alert').children('Contact sheet failed to load') : h.output.class('sr-only').children('Opening contact sheet…')),
+                                                            fallback: (result) => (result._tag === 'Failure' ? h.p.attr('role', 'alert').children('Contact sheet failed to load') : h.output.attr('data-visually-hidden', '').children('Opening contact sheet…')),
                                                         }),
-                                                  carousel.status(h.span.class('sr-only')),
+                                                  carousel.status(h.span.attr('data-visually-hidden', '')),
                                               ]
                                             : undefined,
                                         carousel.viewport(h.div.class('carousel-viewport')).children(

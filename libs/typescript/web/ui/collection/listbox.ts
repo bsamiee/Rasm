@@ -1,7 +1,8 @@
-import { Array, Match, Option, pipe, Result, Schema } from 'effect';
+import { Array, Option, pipe, Result, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { ListNavigation, Typeahead } from 'effect/ui/kit';
+import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,7 +12,7 @@ const OptionRef = Html.ref('ListboxOption', 'div');
 
 const Model = Schema.Struct({ active: Schema.Option(Schema.Int), typeahead: Typeahead.State });
 
-const Message = UiSchema.TaggedEnum({ Focused: {}, Navigated: { key: Schema.String }, Typed: { key: Schema.String }, Pressed: { position: Schema.Int }, Chose: {}, Settled: {} });
+const Message = UiSchema.TaggedEnum({ Focused: {}, Navigated: { key: Schema.String }, Typed: { key: Schema.String }, Pressed: { position: Schema.Int }, Chose: {}, Rested: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,16 +23,20 @@ const Listbox = {
             name: 'Listbox',
             props: Schema.Struct({
                 label: Schema.String,
+                orientation: Schema.optional(ListNavigation.Orientation),
                 items: Schema.NonEmptyArray(Schema.Struct({ value: item, label: Schema.String, description: Schema.optional(Schema.String), disabled: Schema.optional(Schema.Boolean) })),
             }),
             model: Model,
             message: Message,
             events: Events,
+            reads: { locale: { provider: Messages.Locale, optional: true } },
         }).make({
             init: () => ({ active: Option.none(), typeahead: Typeahead.initial }),
             update: ($, message) => {
                 const open = Array.filterMap($.props.items, (entry, position) => (ListNavigation.available(entry) ? Result.succeed(position) : Result.failVoid));
-                const shown = (active: number) => $.evolve({ active: Option.some(active) }).run(HtmlCommand.ScrollIntoView.make({ ref: OptionRef.at(active), options: { block: 'nearest' } }).pipe(Command.asNoop));
+                const rtl = $.reads.locale?.getTextInfo().direction === 'rtl';
+                const orientation = $.props.orientation ?? 'vertical';
+                const shown = (active: number) => $.evolve({ active: Option.some(active) }).run(HtmlCommand.ScrollIntoView.make({ ref: OptionRef.at(active), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
                 const activate = (position: number) =>
                     pipe(
                         Array.get($.props.items, position),
@@ -46,7 +51,7 @@ const Listbox = {
                         }),
                     Navigated: ({ key }) =>
                         pipe(
-                            Option.fromUndefinedOr(ListNavigation.target(key, { at: Option.match($.model.active, { onNone: () => -1, onSome: (active) => open.indexOf(active) }), last: open.length - 1, loop: 'none' })),
+                            Option.fromUndefinedOr(ListNavigation.target(key, { at: Option.match($.model.active, { onNone: () => -1, onSome: (active) => open.indexOf(active) }), last: open.length - 1, orientation, rtl, loop: 'none' })),
                             Option.flatMap((at) => Array.get(open, at)),
                             Option.match({ onNone: () => $.model, onSome: shown }),
                         ),
@@ -58,29 +63,35 @@ const Listbox = {
                             Option.getOrElse($.model.active, () => -1),
                         );
                         const next = typed.index === -1 ? $.evolve({ typeahead: typed.state }) : shown(typed.index).evolve({ typeahead: typed.state });
-                        return next.run(Typeahead.waitReset(() => Message.Settled()));
+                        return next.run(Typeahead.waitReset(() => Message.Rested()));
                     },
                     Pressed: ({ position }) => activate(position),
                     Chose: () => Option.match($.model.active, { onNone: () => $.model, onSome: activate }),
-                    Settled: () => $.evolve({ typeahead: Typeahead.reset($.model.typeahead) }),
+                    Rested: () => $.evolve({ typeahead: Typeahead.reset($.model.typeahead) }),
                 });
             },
             view: (h, model) =>
                 h.div
-                    .attrs({ role: 'listbox', tabindex: '0', 'aria-label': h.props.label, 'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }) })
+                    .attrs({
+                        role: 'listbox',
+                        tabindex: '0',
+                        'data-surface': 'elevated',
+                        'aria-label': h.props.label,
+                        'aria-orientation': h.props.orientation,
+                        'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }),
+                    })
                     .on('focus', Message.Focused())
                     .on(
                         'keydown',
-                        (event) =>
-                            Match.value(event).pipe(
-                                Match.when(ListNavigation.isKey, ({ key }) => Message.Navigated({ key })),
-                                Match.when(
-                                    ({ key }) => key === 'Enter' || (key === ' ' && !Typeahead.isTyping(model.typeahead)),
-                                    () => Message.Chose(),
-                                ),
-                                Match.when(Typeahead.isPrintable, ({ key }) => Message.Typed({ key })),
-                                Match.orElse(() => undefined),
-                            ),
+                        (event) => {
+                            if (ListNavigation.isKey(event)) {
+                                return Message.Navigated({ key: event.key });
+                            }
+                            if (event.key === 'Enter' || (event.key === ' ' && !Typeahead.isTyping(model.typeahead))) {
+                                return Message.Chose();
+                            }
+                            return Typeahead.isPrintable(event) ? Message.Typed({ key: event.key }) : undefined;
+                        },
                         { preventDefault: true },
                     )
                     .children(

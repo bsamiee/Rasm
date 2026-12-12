@@ -1,8 +1,9 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
+import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Match, Option, Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
@@ -44,7 +45,7 @@ const SiteMessage = UiSchema.TaggedEnum({
     ReceivedNavigation: { event: SiteNavigation.Event },
     JumpedToEntry: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
     SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
-    SettledEntry: { project: Schema.Option(Portfolio.Entry.fields.id) },
+    RestedEntry: { project: Schema.Option(Portfolio.Entry.fields.id) },
     ReturnedToPublished: {},
     ContinuedEditing: {},
 });
@@ -99,13 +100,13 @@ const Site = Html.component({
                 activeEntry: project,
                 ...(composition === undefined ? {} : { selections: { ...$.model.selections, [project]: composition } }),
             }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
-        SettledEntry: ($, { project }) =>
+        RestedEntry: ($, { project }) =>
             $.model.editor === 'open'
                 ? $.model
                 : $.run(
                       SiteNavigation.Visit.make({
                           action: {
-                              _tag: 'Settle',
+                              _tag: 'Rest',
                               project,
                               composition: project.pipe(
                                   Option.flatMapNullishOr((id) => $.model.selections[id]),
@@ -144,55 +145,58 @@ const Site = Html.component({
                                 .class('site-name')
                                 .attr('href', SiteNavigation.topHref)
                                 .children(portfolio.name ?? Labels.siteName, Icon(h, { key: 'mark', props: { icon: Plus } })),
-                            Match.value(session).pipe(
-                                Match.when('allowed', () => [
-                                    DialogTrigger(h, {
-                                        element: h.button.ref(OpenerRef).class('quiet-link'),
-                                        props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
-                                        onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor(),
-                                    }).children('Edit portfolio'),
-                                    model.editor === 'idle'
-                                        ? undefined
-                                        : LazyEditor(h, {
-                                              key: 'portfolio-editor',
-                                              props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
-                                              fallback: (result) =>
-                                                  result._tag === 'Failure'
-                                                      ? Dialog(h, {
-                                                            key: 'editor-error-dialog',
-                                                            props: { open: model.editor === 'open', id: EDITOR_POPUP_ID, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
-                                                            onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
-                                                        })
-                                                      : h.output.class('notice').children('Opening editor…'),
-                                          }),
-                                ]),
-                                Match.when('signedIn', () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out')),
-                                Match.when('signedOut', () =>
-                                    h.a
-                                        .class('quiet-link')
-                                        .attrs({ href: Session.signIn(`/?${new URLSearchParams({ edit: 'true' } satisfies typeof SiteState.Editing.Type)}`), target: '_top' })
-                                        .children('Owner sign-in'),
-                                ),
-                                Match.exhaustive,
+                            (
+                                {
+                                    allowed: () => [
+                                        DialogTrigger(h, {
+                                            element: h.button.ref(OpenerRef).class('quiet-link'),
+                                            props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
+                                            onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor(),
+                                        }).children('Edit portfolio'),
+                                        model.editor === 'idle'
+                                            ? undefined
+                                            : LazyEditor(h, {
+                                                  key: 'portfolio-editor',
+                                                  props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
+                                                  fallback: (result) =>
+                                                      result._tag === 'Failure'
+                                                          ? Dialog(h, {
+                                                                key: 'editor-error-dialog',
+                                                                props: { open: model.editor === 'open', id: EDITOR_POPUP_ID, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
+                                                                onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
+                                                            })
+                                                          : h.output.class('notice').children('Opening editor…'),
+                                              }),
+                                    ],
+                                    signedIn: () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out'),
+                                    signedOut: () =>
+                                        h.a
+                                            .class('quiet-link')
+                                            .attrs({ href: Session.signIn(`/?${new URLSearchParams({ edit: 'true' } satisfies typeof SiteState.Editing.Type)}`), target: '_top' })
+                                            .children('Owner sign-in'),
+                                } as const
+                            )[session](),
+                        ),
+                        h.div
+                            .class('sticky-bar')
+                            .onMount(AppShell.sticky({ property: '--sticky-height' }))
+                            .children(
+                                model.preview === null
+                                    ? undefined
+                                    : h.div
+                                          .class('preview-bar')
+                                          .children(
+                                              h.span('Private draft preview'),
+                                              Button(h, { onPress: SiteMessage.ContinuedEditing() }).class('button', 'button-outline').children('Continue editing'),
+                                              Button(h, { onPress: SiteMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
+                                          ),
+                                WorkIndex(h, {
+                                    entries: portfolio.entries,
+                                    active: model.activeEntry,
+                                    onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
+                                    onRested: (project) => SiteMessage.RestedEntry({ project }),
+                                }),
                             ),
-                        ),
-                        h.div.class('sticky-bar').children(
-                            model.preview === null
-                                ? undefined
-                                : h.div
-                                      .class('preview-bar')
-                                      .children(
-                                          h.span('Private draft preview'),
-                                          Button(h, { onPress: SiteMessage.ContinuedEditing() }).class('button', 'button-outline').children('Continue editing'),
-                                          Button(h, { onPress: SiteMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
-                                      ),
-                            WorkIndex(h, {
-                                entries: portfolio.entries,
-                                active: model.activeEntry,
-                                onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
-                                onSettled: (project) => SiteMessage.SettledEntry({ project }),
-                            }),
-                        ),
                         h.div.class('site-content').children(
                             h.main(
                                 h.section.class('site-introduction').children(

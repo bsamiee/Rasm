@@ -3,22 +3,23 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { NavigationLinks, NavigationLinksProps } from 'effect/ui/kit';
 import { Messages } from '#/messages';
+import { decodePixels } from '#/pixels';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Pixels = Schema.TemplateLiteralParser([Schema.Finite, 'px']);
-
 const Scrolling = Schema.Literals(['auto', 'scroll']);
+
+const isScrolling = Schema.is(Scrolling);
 
 const Current = Schema.Option(Schema.String);
 
-const Message = UiSchema.TaggedEnum({ Placed: { id: Current }, Settled: { id: Current }, Requested: { id: Schema.String } });
+const Message = UiSchema.TaggedEnum({ Placed: { id: Current }, Rested: { id: Current }, Requested: { id: Schema.String } });
 
 const Events = UiSchema.TaggedEnum({ Navigated: { id: Current } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pixels = (length: string) => Option.match(Schema.decodeUnknownOption(Pixels)(length), { onNone: () => 0, onSome: ([value]) => value });
+const pixels = (length: string) => Option.getOrElse(decodePixels(length), () => 0);
 
 const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArray(Schema.String), requested: Current } }, (node: HTMLElement, _, changes) =>
     changes.pipe(
@@ -38,7 +39,7 @@ const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArra
                                             Option.map((ancestor) => [ancestor, ancestor.parentElement] as const),
                                         ),
                                     ),
-                                    Array.findFirst((ancestor) => Schema.is(Scrolling)(getComputedStyle(ancestor).overflowY)),
+                                    Array.findFirst((ancestor) => isScrolling(getComputedStyle(ancestor).overflowY)),
                                     Option.getOrElse(() => section.ownerDocument.scrollingElement ?? section.ownerDocument.documentElement),
                                 );
                                 const start = container === section.ownerDocument.scrollingElement ? 0 : container.getBoundingClientRect().top + container.clientTop;
@@ -63,7 +64,7 @@ const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArra
             ),
         ),
         Stream.zipWithIndex,
-        Stream.map(([id, index]) => (index === 0 ? Message.Placed({ id }) : Message.Settled({ id }))),
+        Stream.map(([id, index]) => (index === 0 ? Message.Placed({ id }) : Message.Rested({ id }))),
     ),
 );
 
@@ -80,7 +81,7 @@ const SectionNav = Html.component({
     init: () => ({ current: Option.none(), requested: Option.none() }),
     update: {
         Placed: ($, { id }) => $.evolve({ current: id }),
-        Settled: ($, { id }) => $.evolve({ current: id }).emit(...(Equal.equals(id, $.model.current) ? [] : [Events.Navigated({ id })])),
+        Rested: ($, { id }) => $.evolve({ current: id }).emit(...(Equal.equals(id, $.model.current) ? [] : [Events.Navigated({ id })])),
         Requested: ($, { id }) => $.evolve({ requested: Option.some(id) }),
     },
     view: (h, { current, requested }) => {

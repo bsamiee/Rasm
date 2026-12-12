@@ -1,3 +1,4 @@
+import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
@@ -12,6 +13,15 @@ import { Picture } from '#/view/picture';
 
 const zoom = Viewport.Options.make({ step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true });
 
+const filmstripLayout = FocusStrip.Layout.make({
+    heroWidth: 72,
+    neighborScale: 0.85,
+    heroGap: 8,
+    outerGap: 6,
+    mode: 'center-locked',
+    slots: 7,
+});
+
 const arrows = {
     ltr: { ArrowLeft: -1, ArrowRight: 1 },
     rtl: { ArrowLeft: 1, ArrowRight: -1 },
@@ -19,10 +29,10 @@ const arrows = {
 
 const messages = Messages.make(
     'en',
-    { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original' },
+    { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
     {
-        fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی' },
-        ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل' },
+        fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' },
+        ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' },
     },
 );
 
@@ -33,6 +43,8 @@ const changes = { Closed: {}, Moved: { index: Schema.Int } };
 const Events = UiSchema.TaggedEnum(changes);
 
 const Message = UiSchema.TaggedEnum({ ...changes, Hidden: {} });
+
+const Filmstrip = FocusStrip.of(Picture.Still);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -53,7 +65,7 @@ const Lightbox = Html.component({
         Closed: ($, event) => $.emit(event),
         Moved: ($, event) =>
             $.emit(event)
-                .viewTransition([event.index > $.props.index ? 'lightbox-next' : 'lightbox-previous'])
+                .viewTransition([event.index > $.props.index ? 'directional-next' : 'directional-previous'])
                 .run(HtmlCommand.focus(Stage, () => Component.noop)),
         Hidden: ($) => $.viewTransition(),
     },
@@ -68,10 +80,10 @@ const Lightbox = Html.component({
                 .attrs({ type: 'button', 'aria-label': name, 'data-media-lightbox-step': '' })
                 .disabled(target(by) === index)
                 .on('click', Message.Moved({ index: target(by) }))
-                .children(Icon(h, { key: name, props: { icon } }));
+                .children(Icon(h, { key: name, props: { icon, directional: true } }));
         return Dialog(h, {
             key: 'dialog',
-            props: { open, title: label },
+            props: { open, title: label, presentation: 'fullscreen' },
             onEmit: { RequestedClose: () => Message.Closed(), Settled: ({ open: shown }) => (shown ? undefined : Message.Hidden()) },
             slots: {
                 body: Viewport(h, {
@@ -89,15 +101,43 @@ const Lightbox = Html.component({
                             .children(
                                 viewport
                                     .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
-                                    .style({ viewTransitionName: `media-lightbox-${h.id('stage')}`, viewTransitionClass: 'media-lightbox' })
-                                    .on('keydown', keys, { preventDefault: true })
+                                    .style({ viewTransitionName: `media-lightbox-${h.id('stage')}`, viewTransitionClass: 'directional' })
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
+                                items.length > 1
+                                    ? Filmstrip(h, {
+                                          key: 'filmstrip',
+                                          props: {
+                                              items: items.map((still, at) => ({
+                                                  id: `${at}`,
+                                                  value: still,
+                                                  label: Picture.Alt.match(still.alt, { Decorative: () => builtin.position({ position: at + 1, count: items.length }), Described: ({ text: altText }) => altText }),
+                                              })),
+                                              activeId: `${index}`,
+                                              label: text.filmstrip,
+                                              layout: filmstripLayout,
+                                              wrap: false,
+                                          },
+                                          onEmit: {
+                                              Activated: ({ index: at }) => (at === index ? undefined : Message.Moved({ index: at })),
+                                              SelectionChanged: () => undefined,
+                                              WindowChanged: () => undefined,
+                                          },
+                                          view: (strip) =>
+                                              strip
+                                                  .root(h.div.attr('data-media-lightbox-filmstrip', ''))
+                                                  .children(
+                                                      strip.items.map((entry) =>
+                                                          strip.item(h.div.key(entry.id).attr('data-media-lightbox-thumb', ''), entry).children(Picture(h, { key: `thumb-${entry.id}`, props: { ...entry.value, alt: Picture.Alt.cases.Decorative.make({}), sizes: `${filmstripLayout.heroWidth}px`, priority: 'deferred' } })),
+                                                      ),
+                                                  ),
+                                      })
+                                    : undefined,
                                 h.div.attrs({ 'data-media-lightbox-controls': '' }).children(
                                     items.length > 1 ? [step(-1, text.previous, ChevronLeft), h.span.attr('role', 'status').children(builtin.position({ position: index + 1, count: items.length })), step(1, text.next, ChevronRight)] : undefined,
-                                    h.div.attrs({ role: 'group', 'aria-label': builtin.zoom }).children(
+                                    viewport.toolbar(h.div).children(
                                         viewport
                                             .zoomOut(h.button)
-                                            .attr('aria-label', builtin.zoomOut)
+                                            .attr('aria-label', viewport.labels.zoomOut)
                                             .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
                                         viewport
                                             .reset(h.button)
@@ -105,7 +145,7 @@ const Lightbox = Html.component({
                                             .children(Icon(h, { key: 'fit', props: { icon: Maximize } })),
                                         viewport
                                             .zoomIn(h.button)
-                                            .attr('aria-label', builtin.zoomIn)
+                                            .attr('aria-label', viewport.labels.zoomIn)
                                             .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
                                     ),
                                     h.a.attrs({ href: current.src, rel: 'noreferrer', target: '_blank' }).children(text.original, Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),

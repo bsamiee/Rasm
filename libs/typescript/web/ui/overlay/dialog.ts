@@ -6,55 +6,69 @@ import { Messages } from '#/messages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Presentation = Schema.Literals(['modal', 'sheet', 'fullscreen', 'command']);
+
+const Surface = Schema.Literals(['elevated', 'glass']);
+
 const Events = UiSchema.TaggedEnum({ RequestedClose: { reason: DialogDismissReason }, Settled: { open: Schema.Boolean } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Dialog = Html.component({
-    name: 'OverlayDialog',
-    props: Schema.Struct({ ...DialogProps.fields, title: Schema.String, description: Schema.optionalKey(Schema.String), refusal: Schema.optionalKey(Schema.String) }),
-    model: Schema.Null,
-    message: Events,
-    events: Events,
-    slots: ['body'],
-    reads: { locale: { provider: Messages.Locale, optional: true } },
-}).make({
-    init: () => null,
-    update: ($, event) => $.emit(event),
-    view: (h) => {
-        const { title, description, refusal } = h.props;
-        const status = h.id('refusal');
-        return KitDialog(h, {
-            props: Struct.pick(h.props, Struct.keys(DialogProps.fields)),
-            onEmit: { RequestedClose: (event) => (refusal === undefined ? event : undefined), RequestedOpen: () => undefined, Settled: (event) => event },
-            view: (dialog) =>
-                h.div.children(
-                    dialog
-                        .portal(h.div)
-                        ?.children(
-                            dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
-                            dialog
-                                .viewport(h.div.attr('data-overlay-viewport', ''))
-                                .children(
-                                    dialog
-                                        .popup(h.div.attr('data-overlay-popup', ''))
-                                        .children(
-                                            dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
-                                            description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),
-                                            h.slots.body,
-                                            h.div
-                                                .attr('data-overlay-dismiss', '')
-                                                .children(
-                                                    h.output.attrs({ id: status, 'data-overlay-refusal': '' }).children(refusal),
-                                                    dialog.close(h.button.attrs({ 'data-overlay-close': '', 'aria-disabled': refusal === undefined ? undefined : 'true', 'aria-describedby': status })).children(Messages.builtin(h.reads.locale).close),
-                                                ),
-                                        ),
-                                ),
-                        ),
-                ),
-        });
-    },
-});
+const Dialog = Object.assign(
+    Html.component({
+        name: 'OverlayDialog',
+        props: Schema.Struct({
+            ...DialogProps.fields,
+            title: Schema.String,
+            description: Schema.optionalKey(Schema.String),
+            refusal: Schema.optionalKey(Schema.String),
+            presentation: Schema.optional(Presentation),
+            surface: Schema.optional(Surface),
+        }),
+        model: Schema.Null,
+        message: Events,
+        events: Events,
+        slots: ['body'],
+        reads: { locale: { provider: Messages.Locale, optional: true } },
+    }).make({
+        init: () => null,
+        update: ($, event) => $.emit(event),
+        view: (h) => {
+            const { title, description, refusal, presentation = 'modal', surface = 'elevated' } = h.props;
+            const status = h.id('refusal');
+            return KitDialog(h, {
+                props: Struct.pick(h.props, Struct.keys(DialogProps.fields)),
+                onEmit: { RequestedClose: (event) => (refusal === undefined ? event : undefined), RequestedOpen: () => undefined, Settled: (event) => event },
+                view: (dialog) =>
+                    h.div.children(
+                        dialog
+                            .portal(h.div)
+                            ?.children(
+                                dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
+                                dialog
+                                    .viewport(h.div.attrs({ 'data-overlay-viewport': '', 'data-overlay-presentation': presentation }))
+                                    .children(
+                                        dialog
+                                            .popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-surface': surface }))
+                                            .children(
+                                                dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
+                                                description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),
+                                                h.slots.body,
+                                                h.div
+                                                    .attr('data-overlay-dismiss', '')
+                                                    .children(
+                                                        h.output.attrs({ id: status, 'data-overlay-refusal': '' }).children(refusal),
+                                                        dialog.close(h.button.attrs({ 'data-overlay-close': '', 'aria-disabled': refusal === undefined ? undefined : 'true', 'aria-describedby': status })).children(Messages.builtin(h.reads.locale).close),
+                                                    ),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            });
+        },
+    }),
+    { Presentation, Surface },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

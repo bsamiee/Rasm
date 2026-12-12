@@ -1,21 +1,12 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "lib": ["esnext", "dom"]
-    },
-    "include": ["**/*.ts"],
+    "files": [],
     "references": [
         {
-            "path": "../../typography/typesetting"
+            "path": "./tsconfig.lib.json"
         },
         {
-            "path": "../../graphics/iconography"
-        },
-        {
-            "path": "../../data/format"
-        },
-        {
-            "path": "../../graphics/color"
+            "path": "./tsconfig.node.json"
         }
     ]
 }

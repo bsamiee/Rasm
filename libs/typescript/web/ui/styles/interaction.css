@@ -17,6 +17,12 @@
         }
     }
 
+    [data-viewport-toolbar] {
+        display: inline-flex;
+        gap: var(--space-3xs);
+        align-items: center;
+    }
+
     [data-carousel-viewport] {
         display: flex;
         align-items: start;

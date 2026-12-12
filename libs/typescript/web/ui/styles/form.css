@@ -17,7 +17,8 @@
         }
     }
 
-    [data-field-description] {
+    [data-field-description],
+    [data-choice-description] {
         color: var(--color-muted);
     }
 

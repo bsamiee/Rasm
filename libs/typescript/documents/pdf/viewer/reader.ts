@@ -136,7 +136,9 @@ const messages = Messages.make(
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Fit = Schema.Literals(fits);
+const isFit = Schema.is(Fit);
 const Tool = Schema.Literals(Struct.keys(tools));
+const isTool = Schema.is(Tool);
 const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
 const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures) } });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
@@ -222,17 +224,14 @@ const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Sc
                 Stream.filterMap(Filter.fromPredicateOption((args: { readonly request: Option.Option<Request> }) => Option.filter(args.request, ({ seq }) => seq > seen))),
                 Stream.changesWith((left, right) => left.seq === right.seq),
                 Stream.runForEach(({ order: next }) =>
-                    Match.value(next).pipe(
-                        Match.tag('Save', () =>
-                            handle.save.pipe(
-                                Effect.tap((document) => Effect.sync(() => new DownloadManager().download(document, source.url, getPdfFilenameFromUrl(source.url)))),
-                                Effect.map((document) => Saved.make({ document })),
-                                Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Pdfjs.Event.cases.Failed.make({ reason, message }))),
-                                Effect.flatMap((outcome) => Queue.offer(outcomes, outcome)),
-                            ),
-                        ),
-                        Match.orElse(handle.dispatch),
-                    ),
+                    next._tag === 'Save'
+                        ? handle.save.pipe(
+                              Effect.tap((document) => Effect.sync(() => new DownloadManager().download(document, source.url, getPdfFilenameFromUrl(source.url)))),
+                              Effect.map((document) => Saved.make({ document })),
+                              Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Pdfjs.Event.cases.Failed.make({ reason, message }))),
+                              Effect.flatMap((outcome) => Queue.offer(outcomes, outcome)),
+                          )
+                        : handle.dispatch(next),
                 ),
                 Effect.forkScoped,
             );
@@ -327,7 +326,7 @@ const Reader = Object.assign(
                                                               props: { value: fits.filter((fit) => fit === snapshot.currentScaleValue), items: fits.map((value) => ({ value })) },
                                                               onEmit: ({ value }) =>
                                                                   Array.head(value).pipe(
-                                                                      Option.filter(Schema.is(Fit)),
+                                                                      Option.filter(isFit),
                                                                       Option.map((fit) => order(Pdfjs.Action.cases.SetScale.make({ value: fit }))),
                                                                       Option.getOrUndefined,
                                                                   ),
@@ -346,7 +345,7 @@ const Reader = Object.assign(
                                                                         order(
                                                                             Pdfjs.Action.cases.Edit.make({
                                                                                 editor: Array.head(value).pipe(
-                                                                                    Option.filter(Schema.is(Tool)),
+                                                                                    Option.filter(isTool),
                                                                                     Option.getOrElse(() => 'None' as const),
                                                                                 ),
                                                                             }),
@@ -443,10 +442,9 @@ const Reader = Object.assign(
                                                   .children(Icon(h, { key, props: { icon } })),
                                           ),
                                           h.p.attrs({ role: 'status', 'data-pdf-reader-matches': '' }).children(
-                                              Match.value(finding).pipe(
-                                                  Match.when({ query: String.isEmpty }, () => undefined),
-                                                  Match.when({ matches: { current: Number.isGreaterThan(0) } }, ({ matches }) => text.match(matches)),
-                                                  Match.orElse(({ matches }) => text.matches(matches.total)),
+                                              Option.liftPredicate(finding, ({ query }) => String.isNonEmpty(query)).pipe(
+                                                  Option.map(({ matches }) => (matches.current > 0 ? text.match(matches) : text.matches(matches.total))),
+                                                  Option.getOrUndefined,
                                               ),
                                           ),
                                       ),

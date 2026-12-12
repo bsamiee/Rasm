@@ -1,13 +1,22 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { assert, it } from '@effect/vitest';
+import { Color } from '@rasm/color/color';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
 import { Appearance } from '@rasm/web-ui/appearance';
+import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Messages } from '@rasm/web-ui/messages';
 import { Theme } from '@rasm/web-ui/theme';
-import { Duration, Effect, Option, Record, Result, Schema } from 'effect';
+import { ThemePlugin } from '@rasm/web-ui/theme.node';
+import { Deferred, Duration, Effect, Exit, Fiber, Option, Record, Result, Schema } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
+import { AtomRegistry } from 'effect/reactivity';
+import { TestClock } from 'effect/testing';
 import { type AtRule, type ChildNode, type Declaration, parse, type Rule } from 'postcss';
 import { describe } from 'vitest';
 
@@ -55,7 +64,7 @@ const rules = (nodes: readonly ChildNode[], name: string) => nodes.filter((node)
 
 const declarations = (nodes: readonly ChildNode[]) => Record.fromEntries(nodes.filter((node): node is Declaration => node.type === 'decl').map(({ prop, value }) => [prop, value] as const));
 
-const rootTokens = (nodes: readonly ChildNode[]) => declarations(nodes.filter((node): node is Rule => node.type === 'rule' && node.selector === ':root').flatMap((node) => node.nodes));
+const rootTokens = (nodes: readonly ChildNode[], selector = ':root') => declarations(nodes.filter((node): node is Rule => node.type === 'rule' && node.selector === selector).flatMap((node) => node.nodes));
 
 const token = (tokens: Readonly<Record<string, string>>, name: string) => Option.getOrThrow(Record.get(tokens, name));
 
@@ -86,12 +95,14 @@ describe('theme contract', () => {
     );
 
     it('emits a cascade, typed lengths, fluid spacing, typography, stacking and container breakpoints', () => {
-        const css = Theme.make(theme).toCss().pipe(Result.getOrThrow, parse);
+        const built = Theme.make(theme);
+        const css = built.toCss().pipe(Result.getOrThrow, parse);
         const tokens = rootTokens(tokenNodes(css.nodes));
         assert.strictEqual(rules(css.nodes, 'layer')[0]?.params, 'reset, tokens, base, vendor, components, motion, app');
         assert.deepInclude(tokens, {
             '--radius': 'calc(var(--text-0) * 0.5)',
             '--focus-ring': '2px',
+            '--text-box-edge': 'cap alphabetic',
             '--font-code': 'ui-monospace, "Mono"',
             '--font-body': String.raw`"A\22 pec\5c Lab", "A\22 pec\5c Lab fallback", sans-serif`,
             '--font-heading': String.raw`"Heading\a Font", serif`,
@@ -103,9 +114,10 @@ describe('theme contract', () => {
         assert.strictEqual(tokens['--space-s'], 'clamp(1rem, 0.9167rem + 0.4167vw, 1.25rem)');
         assert.strictEqual(tokens['--space-3xs-l'], 'clamp(0.125rem, -1.5rem + 8.125vw, 5rem)');
         assert.match(token(tokens, '--text-0'), /^clamp\(/u);
+        assert.deepStrictEqual(built.mediaQueries(), ['--columns-2 (width >= 84ch)', '--columns-3 (width >= 126ch)', '--columns-4 (width >= 168ch)']);
         assert.deepStrictEqual(
             rules(css.nodes, 'custom-media').map(({ params }) => params),
-            ['--columns-2 (width >= 84ch)', '--columns-3 (width >= 126ch)', '--columns-4 (width >= 168ch)'],
+            built.mediaQueries(),
         );
         assert.deepStrictEqual(declarations(atRuleNodes(css.nodes, 'property', '--radius')), {
             syntax: "'<length>'",
@@ -113,6 +125,52 @@ describe('theme contract', () => {
             'initial-value': '0px',
         });
         assert.strictEqual(declarations(atRuleNodes(css.nodes, 'font-face', ''))['src'], String.raw`local("Test\22 Font")`);
+        assert.strictEqual(ThemePlugin(built).name, '@rasm/web-ui/theme');
+    });
+
+    it('emits shadow-safe CSS without @property rules, supports static scales, and emits optional glass tokens', () => {
+        const staticTheme = Theme.make({
+            ...theme,
+            type: TypeScale.make({
+                progression: { _tag: 'Static', size: 16, ratio: 1.25 },
+                range: { negative: 1, positive: 2 },
+                leading: [{ size: 16, ratio: 1.4 }],
+                tracking: [{ size: 16, em: 0 }],
+            }),
+            material: { backdrops: [Schema.decodeSync(Color.FromInput)('#000000'), Schema.decodeSync(Color.FromInput)('#ffffff')] },
+        });
+        const shadowCss = staticTheme.toShadowCss().pipe(Result.getOrThrow, parse);
+        assert.deepStrictEqual(rules(shadowCss.nodes, 'property'), []);
+        assert.deepStrictEqual(rules(shadowCss.nodes, 'custom-media'), []);
+        const shadowTokens = rootTokens(tokenNodes(shadowCss.nodes), ':host, :host > [popover]');
+        assert.strictEqual(shadowTokens['--space-s'], '1rem');
+        assert.notInclude(token(shadowTokens, '--space-3xs'), 'NaN');
+        assert.match(token(shadowTokens, '--glass-start'), /^light-dark\(/u);
+        assert.match(token(shadowTokens, '--glass-hairline'), /^light-dark\(/u);
+    });
+
+    it('lets [data-surface="glass"] inherit Theme --glass-* tokens without clobbering them', () => {
+        const surfaceCss = readFileSync(fileURLToPath(import.meta.resolve('@rasm/web-ui/styles/surface.css')), 'utf-8');
+        const root = parse(surfaceCss);
+        const directDecls: Declaration[] = [];
+        const allDecls: Declaration[] = [];
+        root.walkRules(/data-surface=['"]glass['"]/u, (rule) => {
+            directDecls.push(...rule.nodes.filter((node): node is Declaration => node.type === 'decl'));
+            rule.walkDecls((decl) => {
+                allDecls.push(decl);
+            });
+        });
+        assert.isNotEmpty(directDecls);
+        assert.deepStrictEqual(
+            allDecls.filter((decl) => decl.prop.startsWith('--glass-')).map((decl) => decl.prop),
+            [],
+        );
+        const direct = Record.fromEntries(directDecls.map(({ prop, value }) => [prop, value] as const));
+        assert.include(token(direct, 'color'), 'var(--glass-ink,');
+        assert.include(token(direct, 'border'), 'var(--glass-hairline,');
+        assert.include(token(direct, 'box-shadow'), 'var(--glass-specular,');
+        assert.include(token(direct, 'background'), 'var(--glass-start,');
+        assert.isTrue(allDecls.filter((decl) => decl.prop === 'background').some((decl) => decl.value.includes('var(--glass-opaque,')));
     });
 
     it('geometrically spaces motion durations and removes only spatial motion under reduced motion', () => {
@@ -158,6 +216,10 @@ describe('localization and appearance', () => {
         assert.strictEqual(messages(new Intl.Locale(locale)).heading, heading);
     });
 
+    it('memoizes message tables across distinct Intl.Locale instances with the same baseName', () => {
+        assert.strictEqual(messages(new Intl.Locale('zh-TW')), messages(new Intl.Locale('zh-TW')));
+    });
+
     it('formats fallback plurals and list templates in the source language', () => {
         const fallback = messages(new Intl.Locale('de-DE'));
         assert.deepStrictEqual([fallback.items(1), fallback.items(1234), fallback.summary({ list: ['doors', 'windows', 'walls'] })], ['1 file', '1,234 files', 'doors, windows, and walls']);
@@ -189,6 +251,21 @@ describe('localization and appearance', () => {
     ])('decodes the appearance cookie %j into the initial preference', (cookies, preference) => {
         assert.strictEqual(Appearance.initial({ cookies })[1], preference);
     });
+
+    it.effect(
+        'parameterizes atom, initial, and Root via Appearance.fromStore',
+        Effect.fnUntraced(function* () {
+            const custom = Appearance.fromStore(KeyValueStore.layerMemory);
+            assert.strictEqual(custom.initial({ cookies: { Appearance: '"dark"' } })[1], 'dark');
+            assert.strictEqual(custom.initial({ cookies: {} })[1], 'light dark');
+            yield* Effect.gen(function* () {
+                const registry = yield* AtomRegistry.AtomRegistry;
+                assert.strictEqual(registry.get(custom.atom.atom), 'dark');
+                registry.set(custom.atom.atom, 'light');
+                assert.strictEqual(registry.get(custom.atom.atom), 'light');
+            }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [custom.initial({ cookies: { Appearance: '"dark"' } })] })));
+        }),
+    );
 });
 
 describe('spatial geometry', () => {
@@ -228,6 +305,11 @@ describe('spatial geometry', () => {
         { arbitrary: { seed: 1729 } },
     );
 
+    it('reverses rowStart and rowEnd in RTL mode', () => {
+        assert.deepStrictEqual(SpatialNavigation.move(grid, 4, { key: 'rowStart', rtl: true }), Option.some(5));
+        assert.deepStrictEqual(SpatialNavigation.move(grid, 4, { key: 'rowEnd', rtl: true }), Option.some(3));
+    });
+
     it.each([
         [0, 'left'],
         [5, 'down'],
@@ -242,6 +324,150 @@ describe('spatial geometry', () => {
         assert.deepStrictEqual(SpatialNavigation.move(candidates, 0, 'right'), Option.some(2));
         assert.deepStrictEqual(SpatialNavigation.move([rect(0, 0), rect(5, 0)], 0, 'right'), Option.none());
     });
+});
+
+describe('focus strip math', () => {
+    const spec = FocusStrip.Layout.make({ heroWidth: 200, neighborScale: 0.8, heroGap: 16, outerGap: 8, mode: 'spatial-anchor', slots: 5 });
+
+    it('places hero at scale 1 and neighbors at neighborScale with compositor-only offsets', () => {
+        const placed = FocusStrip.place(spec, { count: 3, active: 1 });
+        assert.strictEqual(placed.heroX, 0);
+        assert.deepStrictEqual(
+            placed.items.map(({ index, scale, active }) => ({ index, scale, active })),
+            [
+                { index: 0, scale: 0.8, active: false },
+                { index: 1, scale: 1, active: true },
+                { index: 2, scale: 0.8, active: false },
+            ],
+        );
+        assert.deepStrictEqual(
+            placed.items.map(({ x }) => x),
+            [-196, 0, 196],
+        );
+        const rtl = FocusStrip.place(spec, { count: 3, active: 0, rtl: true });
+        const ltr = FocusStrip.place(spec, { count: 3, active: 0, rtl: false });
+        assert.strictEqual(rtl.heroX, -ltr.heroX);
+    });
+
+    it('computes sliding windows with accurate before and after overflow counts', () => {
+        const first = FocusStrip.window({ count: 10, active: 0, slots: 5, mode: 'spatial-anchor' });
+        assert.deepStrictEqual(first, { start: 0, end: 5, beforeCount: 0, afterCount: 5 });
+        const stayed = FocusStrip.window({ count: 10, active: 3, slots: 5, mode: 'spatial-anchor', previous: first });
+        assert.deepStrictEqual(stayed, { start: 0, end: 5, beforeCount: 0, afterCount: 5 });
+        const shifted = FocusStrip.window({ count: 10, active: 6, slots: 5, mode: 'spatial-anchor', previous: stayed });
+        assert.deepStrictEqual(shifted, { start: 2, end: 7, beforeCount: 2, afterCount: 3 });
+    });
+
+    it('selects deterministic heirs on removal, steps in RTL, and page-jumps via step', () => {
+        const previous = ['a', 'b', 'c', 'd'];
+        assert.deepStrictEqual(FocusStrip.reconcile(['a', 'c', 'd'], Option.some('b'), previous), Option.some('c'));
+        assert.deepStrictEqual(FocusStrip.reconcile(['a', 'b', 'c'], Option.some('d'), previous), Option.some('c'));
+        assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('b'), delta: 1, rtl: true }), Option.some('a'));
+        assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('a'), delta: 2, wrap: false }), Option.some('c'));
+    });
+});
+
+describe('keyboard session fsm and layout service', () => {
+    const options = KeyboardSession.Options.make({ armDelay: Duration.millis(80) });
+
+    it('commits a rapid tap before armDelay without revealing, and supports full hold-and-latch transitions', () => {
+        const armed = KeyboardSession.transition(KeyboardSession.initial, KeyboardSession.Event.cases.Invoked.make({ at: 100 }), options);
+        assert.strictEqual(armed.state._tag, 'Arming');
+        assert.isFalse(armed.reveal);
+        assert.isTrue(armed.step);
+        const tapped = KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ModifierReleased.make({}), options);
+        assert.deepStrictEqual(tapped.state, { _tag: 'Committed', reason: 'tap' });
+
+        const held = KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ArmElapsed.make({ at: 180 }), options);
+        assert.strictEqual(held.state._tag, 'Holding');
+        assert.isTrue(held.reveal);
+
+        const latched = KeyboardSession.transition(held.state, KeyboardSession.Event.cases.Typed.make({ text: 'g' }), options);
+        assert.deepStrictEqual(latched.state, { _tag: 'Latched', query: 'g' });
+
+        const releasedWhileLatched = KeyboardSession.transition(latched.state, KeyboardSession.Event.cases.ModifierReleased.make({}), options);
+        assert.deepStrictEqual(releasedWhileLatched.state, { _tag: 'Latched', query: 'g' });
+
+        const clearedQuery = KeyboardSession.transition(releasedWhileLatched.state, KeyboardSession.Event.cases.QueryChanged.make({ query: '' }), options);
+        assert.deepStrictEqual(clearedQuery.state, { _tag: 'Latched', query: '' });
+
+        const unlatched = KeyboardSession.transition(clearedQuery.state, KeyboardSession.Event.cases.Invoked.make({ at: 260 }), options);
+        assert.strictEqual(unlatched.state._tag, 'Holding');
+        assert.isTrue(unlatched.step);
+
+        const escaped = KeyboardSession.transition(clearedQuery.state, KeyboardSession.Event.cases.Escaped.make({}), options);
+        assert.deepStrictEqual(escaped.state, { _tag: 'Cancelled', reason: 'escape' });
+
+        assert.isTrue(KeyboardSession.modifiersHeld({ altKey: true, ctrlKey: false, metaKey: false }));
+        assert.isFalse(KeyboardSession.modifiersHeld({ altKey: false, ctrlKey: false, metaKey: false }));
+        assert.isTrue(KeyboardSession.modifiersHeld({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: true }, { alt: true, shift: true }));
+        assert.isFalse(KeyboardSession.modifiersHeld({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }, { alt: true, shift: true }));
+    });
+
+    it.effect(
+        'arms with Effect Clock and resolves keyboard layout maps with ASCII fallback',
+        Effect.fnUntraced(function* () {
+            const fiber = yield* Effect.forkChild(KeyboardSession.arm(Duration.millis(80)));
+            yield* TestClock.adjust('80 millis');
+            const elapsed = yield* Fiber.join(fiber);
+            assert.strictEqual(elapsed._tag, 'ArmElapsed');
+
+            const azerty = yield* KeyboardSession.Layout.use((layout) => Effect.all([layout.character('KeyQ'), layout.character('KeyZ'), layout.character('Digit1')])).pipe(Effect.provide(KeyboardSession.Layout.fromMap(new Map([['KeyQ', 'a']]))));
+            assert.deepStrictEqual(azerty, [Option.some('a'), Option.some('z'), Option.some('1')]);
+
+            const fallback = yield* KeyboardSession.Layout.use((layout) => Effect.all([layout.character('KeyA'), layout.character('Digit9'), layout.character('UnknownKey')])).pipe(Effect.provide(KeyboardSession.Layout.browser));
+            assert.deepStrictEqual(fallback, [Option.some('a'), Option.some('9'), Option.none()]);
+        }),
+    );
+
+    it.effect(
+        'caches navigator.keyboard.getLayoutMap inside Layout.browser and refreshes on layoutchange',
+        Effect.fnUntraced(function* () {
+            const target = new EventTarget();
+            const maps = [new Map([['KeyQ', 'a']]), new Map([['KeyQ', 'q']])];
+            const refreshed = yield* Deferred.make<void>();
+            const calls: number[] = [];
+            const fakeKeyboard = Object.assign(target, {
+                getLayoutMap: () => {
+                    const index = calls.length;
+                    calls.push(index);
+                    const next = maps[Math.min(index, maps.length - 1)] ?? new Map();
+                    return Promise.resolve(next).then((resolved) => {
+                        if (index === 1) {
+                            Deferred.doneUnsafe(refreshed, Exit.void);
+                        }
+                        return resolved;
+                    });
+                },
+            });
+            const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { keyboard: fakeKeyboard } });
+                }),
+                () =>
+                    Effect.sync(() => {
+                        if (original !== undefined) {
+                            Object.defineProperty(globalThis, 'navigator', original);
+                        }
+                    }),
+            );
+            const result = yield* KeyboardSession.Layout.use((layout) =>
+                Effect.gen(function* () {
+                    const first = yield* layout.character('KeyQ');
+                    const second = yield* layout.character('KeyQ');
+                    const countBeforeChange = calls.length;
+                    target.dispatchEvent(new Event('layoutchange'));
+                    yield* Deferred.await(refreshed);
+                    yield* Effect.yieldNow;
+                    const after = yield* layout.character('KeyQ');
+                    return { first, second, countBeforeChange, after };
+                }),
+            ).pipe(Effect.provide(KeyboardSession.Layout.browser));
+            assert.deepStrictEqual(result, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
+            assert.strictEqual(calls.length, 2);
+        }, Effect.scoped),
+    );
 });
 
 describe('schema issue paths', () => {

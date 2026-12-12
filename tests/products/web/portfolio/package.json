@@ -7,6 +7,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/portfolio": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "axe-core": "catalog:",

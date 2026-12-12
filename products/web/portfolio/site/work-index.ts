@@ -5,6 +5,11 @@ import { Labels } from '#/model/labels';
 import type { Portfolio } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeAnchor = Schema.encodeSync(SiteNavigation.Anchor);
+const decodeAnchor = Schema.decodeUnknownOption(SiteNavigation.Anchor);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const WorkIndex = <Msg>(
@@ -13,7 +18,7 @@ const WorkIndex = <Msg>(
         readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
         readonly active: (typeof Portfolio.Entry)['Type']['id'] | null;
         readonly onJump: (entry: (typeof Portfolio.Entry)['Type']) => Msg;
-        readonly onSettled: (project: Option.Option<(typeof Portfolio.Entry)['Type']['id']>) => Msg;
+        readonly onRested: (project: Option.Option<(typeof Portfolio.Entry)['Type']['id']>) => Msg;
     },
 ) =>
     h.nav.attr('aria-label', 'Work index').children(
@@ -24,8 +29,8 @@ const WorkIndex = <Msg>(
                 onNonEmpty: (listed) =>
                     SectionNav(h, {
                         key: 'sections',
-                        props: { sections: Array.map(listed, (entry) => ({ id: Schema.encodeSync(SiteNavigation.Anchor)(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' },
-                        onEmit: { Navigated: ({ id }) => options.onSettled(Option.flatMap(id, Schema.decodeUnknownOption(SiteNavigation.Anchor))) },
+                        props: { sections: Array.map(listed, (entry) => ({ id: encodeAnchor(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' },
+                        onEmit: { Navigated: ({ id }) => options.onRested(Option.flatMap(id, decodeAnchor)) },
                     }),
             }),
         ),

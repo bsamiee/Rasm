@@ -20,10 +20,10 @@ const AppearanceChoice = Html.component({
     name: 'AppearanceChoice',
     model: Schema.Null,
     message: AppearanceMessage,
-    reads: { preference: Appearance.shared },
+    reads: { preference: Appearance.atom },
 }).make({
     init: () => null,
-    update: { Changed: ($, { preference }) => $.run(Appearance.shared.set(preference)) },
+    update: { Changed: ($, { preference }) => $.run(Appearance.atom.set(preference)) },
     view: (h) =>
         Appearance.Root(h, {
             slots: {

@@ -2,7 +2,7 @@ import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
-import { Html, HtmlKeyboard } from 'effect/ui/html';
+import { Html } from 'effect/ui/html';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/model/labels';
 import { Portfolio } from '#/model/portfolio';
@@ -51,6 +51,7 @@ const Overview = Html.component({
                 body: SpatialNavigation(h, {
                     key: 'overview-navigation',
                     props: { focused: props.selected },
+                    onEmit: { Moved: () => undefined, Activated: ({ index }) => OverviewMessage.PickedSlide({ slide: index }) },
                     view: (navigation) =>
                         navigation
                             .grid(h.div.class('overview-list'))
@@ -69,14 +70,6 @@ const Overview = Html.component({
                                             autofocus: slide === props.selected ? '' : undefined,
                                         })
                                         .on('click', OverviewMessage.PickedSlide({ slide }))
-                                        .on(
-                                            'keydown',
-                                            HtmlKeyboard.shortcuts([
-                                                { key: 'Enter', shift: false, message: OverviewMessage.PickedSlide({ slide }) },
-                                                { key: ' ', shift: false, message: OverviewMessage.PickedSlide({ slide }) },
-                                            ]),
-                                            { preventDefault: true },
-                                        )
                                         .children(
                                             CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
                                             h.div.class('overview-label').children(

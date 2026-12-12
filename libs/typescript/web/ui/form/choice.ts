@@ -1,7 +1,7 @@
-import { Array, Option, Record, Schema } from 'effect';
+import { Array, Option, Record, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Field } from 'effect/ui/kit';
+import { Field } from '#/form/field';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -14,10 +14,11 @@ const Choice = {
             props: Schema.Struct({
                 label: Schema.String,
                 description: Schema.optional(Schema.String),
+                path: Schema.optional(Field.Path),
                 required: Schema.optional(Schema.Boolean),
                 disabled: Schema.optional(Schema.Boolean),
                 control: Schema.optional(Schema.Literals(['radios', 'select'])),
-                options: Schema.NonEmptyArray(Schema.Struct({ value, label: Schema.String, disabled: Schema.optional(Schema.Boolean) })),
+                options: Schema.NonEmptyArray(Schema.Struct({ value, label: Schema.String, description: Schema.optional(Schema.String), disabled: Schema.optional(Schema.Boolean) })),
                 value: Schema.NullOr(value),
                 errors: Schema.String.pipe(Schema.Array, Schema.optional),
             }),
@@ -28,7 +29,7 @@ const Choice = {
             init: () => null,
             update: ($, message) => $.emit(message),
             view: (h) => {
-                const { label, description, required, disabled, control = 'radios', options, value: chosen, errors = [] } = h.props;
+                const { control = 'radios', options, value: chosen } = h.props;
                 const name = h.id('options');
                 const keyed = options.map((option, index) => ({ ...option, key: `${index}` }));
                 const byKey = Record.fromIterableWith(keyed, (option) => [option.key, option.value]);
@@ -41,17 +42,16 @@ const Choice = {
                         Option.map((next) => ChoiceEvents.Changed({ value: next })),
                         Option.getOrUndefined,
                     );
-                return Field(h, {
-                    props: { disabled, invalid: Array.isReadonlyArrayNonEmpty(errors) || undefined, described: description !== undefined, filled: chosen !== null },
+                return Field.Parts(h, {
+                    props: { ...Struct.pick(h.props, ['label', 'description', 'path', 'required', 'disabled', 'errors']), filled: chosen !== null },
                     view: (field) => {
-                        const notes = [description === undefined ? undefined : field.description(h.p.attr('data-field-description', '')).children(description), field.error(h.div.attr('data-field-error', ''))?.children(errors.map((error) => h.p.key(error).children(error)))];
+                        const notes = [field.description?.(h.p), field.error(h.div)?.children(field.errors.map((error) => h.p.key(error).children(error)))];
                         return control === 'select'
-                            ? field.root(h.div.attr('data-field', '')).children(
-                                  field.label(h.label.attr('data-field-label', '')).children(label),
+                            ? field.root(h.div).children(
+                                  field.label(h.label),
                                   notes,
                                   field
-                                      .control(h.select.attr('data-field-control', ''))
-                                      .attr('required', required === true ? '' : undefined)
+                                      .control(h.select)
                                       .value(Option.getOrElse(picked, () => ''))
                                       .on('change', ({ value: key }) => changed(key))
                                       .children(
@@ -64,24 +64,26 @@ const Choice = {
                                           ),
                                       ),
                               )
-                            : field.root(field.group(h.fieldset.attr('data-field', ''))).children(
-                                  field.legend(h.legend.attr('data-field-label', '')).children(label),
+                            : field.group(h.fieldset).children(
+                                  field.legend(h.legend),
                                   notes,
                                   h.div.attr('data-choice', '').children(
-                                      keyed.map((option) =>
-                                          h.label
+                                      keyed.map((option, index) => {
+                                          const descriptionId = option.description === undefined ? undefined : h.id('choice-description', option.key);
+                                          return h.label
                                               .key(option.key)
                                               .attr('data-choice-option', '')
                                               .children(
                                                   field
                                                       .member(h.input)
-                                                      .attrs({ type: 'radio', name, value: option.key, required: required === true ? '' : undefined })
+                                                      .attrs({ type: 'radio', name, value: option.key, 'data-field-path': index === 0 ? field.encodedPath : undefined, 'aria-describedby': descriptionId })
                                                       .disabled(option.disabled === true)
                                                       .checked(Option.contains(picked, option.key))
                                                       .on('change', ({ value: key }) => changed(key)),
-                                                  option.label,
-                                              ),
-                                      ),
+                                                  h.span.attr('data-choice-label', '').children(option.label),
+                                                  option.description === undefined ? undefined : h.span.attrs({ id: descriptionId, 'data-choice-description': '' }).children(option.description),
+                                              );
+                                      }),
                                   ),
                               );
                     },

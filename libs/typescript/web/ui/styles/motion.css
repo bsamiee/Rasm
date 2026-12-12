@@ -1,0 +1,92 @@
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    :root {
+        --view-transition-heading: 1;
+
+        &:dir(rtl) {
+            --view-transition-heading: -1;
+        }
+    }
+
+    [popover] {
+        transition:
+            opacity var(--duration-effects-2) var(--ease-effects),
+            translate var(--duration-spatial-2) var(--ease-spatial),
+            overlay var(--duration-effects-2) var(--ease-effects) allow-discrete,
+            display var(--duration-effects-2) var(--ease-effects) allow-discrete;
+
+        &:popover-open {
+            @starting-style {
+                opacity: 0;
+            }
+        }
+    }
+
+    [data-open],
+    [data-closed] {
+        transition:
+            opacity var(--duration-effects-2) var(--ease-effects),
+            translate var(--duration-spatial-2) var(--ease-spatial);
+    }
+
+    [data-starting-style],
+    [data-ending-style] {
+        opacity: 0;
+
+        &[data-side='top'] {
+            translate: 0 var(--space-3xs);
+        }
+
+        &[data-side='bottom'] {
+            translate: 0 calc(var(--space-3xs) * -1);
+        }
+
+        &[data-side='left'],
+        &[data-side='inline-start'] {
+            translate: var(--space-3xs) 0;
+        }
+
+        &[data-side='right'],
+        &[data-side='inline-end'] {
+            translate: calc(var(--space-3xs) * -1) 0;
+        }
+    }
+
+    ::view-transition-group(.directional) {
+        animation-duration: var(--duration-spatial-2);
+        animation-timing-function: var(--ease-spatial);
+    }
+
+    :active-view-transition-type(directional-next, directional-previous) {
+        &::view-transition-old(.directional) {
+            animation-name: directional-leave;
+        }
+
+        &::view-transition-new(.directional) {
+            animation-name: directional-enter;
+        }
+    }
+
+    :active-view-transition-type(directional-previous) {
+        --view-transition-heading: -1;
+
+        &:dir(rtl) {
+            --view-transition-heading: 1;
+        }
+    }
+
+    @keyframes directional-leave {
+        100% {
+            opacity: 0;
+            translate: calc(var(--view-transition-heading) * -25%) 0;
+        }
+    }
+
+    @keyframes directional-enter {
+        0% {
+            opacity: 0;
+            translate: calc(var(--view-transition-heading) * 25%) 0;
+        }
+    }
+}

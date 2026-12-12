@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { pid } from 'node:process';
 import theme from '@rasm/portfolio/theme.config';
 import { vitestConfig } from '@rasm/testing/vitest';
+import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { playwright } from '@vitest/browser-playwright';
 import { defaultExclude, defineConfig } from 'vitest/config';
 
@@ -27,7 +28,7 @@ export default defineConfig({
                 },
             },
             {
-                plugins: [theme.plugin()],
+                plugins: [ThemePlugin(theme)],
                 test: {
                     name: `${NAME} browser`,
                     include: [BROWSER],

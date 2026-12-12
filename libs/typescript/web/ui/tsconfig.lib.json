@@ -1,0 +1,23 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "types": ["web"]
+    },
+    "include": ["**/*.ts"],
+    "exclude": ["dist", "**/*.node.ts"],
+    "references": [
+        {
+            "path": "../../typography/typesetting"
+        },
+        {
+            "path": "../../graphics/iconography"
+        },
+        {
+            "path": "../../data/format"
+        },
+        {
+            "path": "../../graphics/color"
+        }
+    ]
+}

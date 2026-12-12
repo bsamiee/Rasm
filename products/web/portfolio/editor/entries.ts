@@ -1,11 +1,12 @@
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
+import { Field } from '@rasm/web-ui/form/field';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
-import { Schema, String, Struct } from 'effect';
+import { Schema, Struct } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { Button, Field, Input } from 'effect/ui/kit';
+import { Button } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
 import type { EditorState } from '#/editor/state';
 import { Labels } from '#/model/labels';
@@ -89,19 +90,11 @@ const Entries = {
         },
     ) => {
         const { entry, detailsOpen, titleRef, onToggleDetails, onField, onKind, onClearCover } = options;
-        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string, inputRef?: Renderer.Ref<HTMLInputElement>) =>
+        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string, ref?: Renderer.Ref<HTMLInputElement>) =>
             Field(h, {
                 key: `entry-${entry.id}-${key}`,
-                props: { filled: String.isNonEmpty(entry[key] ?? '') },
-                view: (field) =>
-                    field.root(h.div.class('field')).children(
-                        field.label(h.label.class('field-label')).children(label),
-                        Input(h, {
-                            element: inputRef === undefined ? field.control(h.input).class('field-input') : field.control(h.input).ref(inputRef).class('field-input'),
-                            props: { value: entry[key] ?? '' },
-                            onUpdate: ({ value }) => onField(key, value),
-                        }),
-                    ),
+                props: { label, value: entry[key] ?? '', ...(ref === undefined ? {} : { ref }) },
+                onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined },
             });
         return h.details
             .class('entry-details')
@@ -122,16 +115,8 @@ const Entries = {
                         h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
                         Field(h, {
                             key: `entry-${entry.id}-description`,
-                            props: { filled: String.isNonEmpty(entry.description ?? '') },
-                            view: (field) =>
-                                field.root(h.div.class('field')).children(
-                                    field.label(h.label.class('field-label')).children('Description'),
-                                    field
-                                        .control(h.textarea)
-                                        .class('field-textarea')
-                                        .value(entry.description ?? '')
-                                        .on('input', ({ value }) => onField('description', value)),
-                                ),
+                            props: { label: 'Description', type: 'textarea', value: entry.description ?? '' },
+                            onEmit: { Edited: ({ value }) => onField('description', value), Left: () => undefined },
                         }),
                         h.div.class('field-pair').children(textField('role', 'Role'), textField('credits', 'Credits')),
                     ),

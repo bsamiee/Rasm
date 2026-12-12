@@ -24,6 +24,8 @@ const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-f
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
 class MatchesCount extends Schema.Opaque<MatchesCount>()(Schema.Struct({ current: Schema.Int, total: Schema.Int })) {}
 class Snapshot extends Schema.Opaque<Snapshot>()(Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor })) {}
+const decodeSnapshot = Schema.decodeUnknownOption(Snapshot);
+const encodeEditor = Schema.encodeEffect(Editor);
 class Gestures extends Schema.Opaque<Gestures>()(Schema.Struct({ wheel: Schema.Finite, bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) })) {}
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
@@ -62,9 +64,9 @@ const worker = Atom.make(
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
 
 const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, subject: string) {
-    const shared = yield* Atom.getResult(worker);
+    const pool = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
-        Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: shared })),
+        Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: pool })),
         (loading) => Effect.promise(() => loading.destroy()),
     );
     return yield* Effect.tryPromise({
@@ -191,7 +193,7 @@ const Pdfjs = {
                             viewer.setPageLabels(labels);
                             Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
                             resizeObserver.observe(container);
-                            return Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
+                            return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                         },
                         catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),
                     }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
@@ -204,7 +206,7 @@ const Pdfjs = {
                 () =>
                     Queue.offerAllUnsafe(
                         updates,
-                        Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
+                        Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
                     ),
                 { signal },
             ),
@@ -225,7 +227,7 @@ const Pdfjs = {
                     Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
                     SetPan: (action) => Ref.set(panRef, action.pan),
                     Edit: ({ editor }) =>
-                        Schema.encodeEffect(Editor)(editor).pipe(
+                        encodeEditor(editor).pipe(
                             Effect.orDie,
                             Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
                         ),

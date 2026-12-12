@@ -5,6 +5,18 @@
         flex: none;
         inline-size: 1em;
         block-size: 1em;
+
+        &[data-directional]:dir(rtl) {
+            scale: -1 1;
+        }
+    }
+
+    [data-icon-mask] {
+        --icon-mask: none;
+
+        display: inline-block;
+        background: currentcolor;
+        mask: var(--icon-mask) center / contain no-repeat;
     }
 }
 
@@ -67,7 +79,9 @@
 /* --- [PROGRESS] --------------------------------------------------------------------- */
 
 @layer components {
-    [data-progress] {
+    [data-progress],
+    [role='progressbar'],
+    [role='meter'] {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         gap: var(--space-3xs) var(--space-2xs);
@@ -108,5 +122,29 @@
         > * {
             visibility: hidden;
         }
+    }
+}
+
+/* --- [KBD_AND_MATCH] ---------------------------------------------------------------- */
+
+@layer components {
+    kbd {
+        display: inline-flex;
+        align-items: center;
+        padding-block: 0;
+        padding-inline: var(--space-3xs);
+        font-family: var(--font-code);
+        font-size: var(--text--1);
+        line-height: var(--leading--1);
+        color: var(--color-secondary);
+        background: var(--color-panel);
+        border: 1px solid var(--color-border);
+        border-radius: max(0px, var(--radius) - var(--space-3xs));
+    }
+
+    [data-match-mark] {
+        font-weight: 600;
+        color: var(--color-accent);
+        background: transparent;
     }
 }

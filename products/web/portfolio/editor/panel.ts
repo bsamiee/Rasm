@@ -31,6 +31,7 @@ import { SiteState } from '#/site/state';
 const FORM_ID = 'portfolio-draft-form';
 const UPLOADS_HINT_ID = 'portfolio-pending-uploads';
 const reload = Labels.confirm('Reload', 'Discards unsaved edits. Uploaded files stay in library. Edits stay if reload fails');
+const isTab = Schema.is(EditorState.Tab);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -167,6 +168,15 @@ const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]
 const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(Uploader.UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
 const editDraft = (model: EditorModel, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): EditorModel => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
+
+const draftStatus = Match.type<{ readonly busy: EditorModel['busy']; readonly dirty: boolean; readonly saved: EditorModel['saveResult'] }>().pipe(
+    Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
+    Match.when({ busy: 'saving' }, () => 'Saving…'),
+    Match.when({ dirty: true }, () => 'Unsaved draft'),
+    Match.when({ saved: { publish: true } }, () => 'Draft saved and published'),
+    Match.when({ saved: { publish: false } }, () => 'Draft saved. Published work unchanged'),
+    Match.orElse(() => 'Private draft'),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -375,25 +385,27 @@ const Panel = Html.component({
             const [first, second, third, fourth] = path;
             const composition = third === 'compositions' && Predicate.isNumber(fourth);
             return UndefinedOr.match(first === 'entries' && Predicate.isNumber(second) ? snapshot.entries[second] : undefined, {
-                onDefined: (found) =>
-                    $.evolve({
+                onDefined: (found) => {
+                    const evolved = $.evolve({
                         tab: 'entries' as const,
                         workspace: EditorState.Workspace.cases.Entry.make({ entry: found.id, composition: composition ? (found.compositions[fourth]?.id ?? null) : null }),
                         entryDetailsOpen: (open) => open || third === 'title',
                         uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: found.id }),
-                    }).run(
-                        Match.value({ composition, title: third === 'title' }).pipe(
-                            Match.when({ composition: true }, () => focusControl(ComposingRef)),
-                            Match.when({ title: true }, () => focusControl(TitleRef)),
-                            Match.orElse(() => focusControl(HeadingRef)),
-                        ),
-                    ),
-                onUndefined: () =>
-                    Match.value(first).pipe(
-                        Match.when('entries', () => $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef))),
-                        Match.when('hero', () => $.evolve({ tab: 'profile' as const }).run(focusControl(HeroHeadingRef))),
-                        Match.orElse(() => $.evolve({ tab: 'profile' as const }).run(Field.Focus.make({ ref: FormRef, path }))),
-                    ),
+                    });
+                    if (composition) {
+                        return evolved.run(focusControl(ComposingRef));
+                    }
+                    return evolved.run(third === 'title' ? focusControl(TitleRef) : focusControl(HeadingRef));
+                },
+                onUndefined: () => {
+                    if (first === 'entries') {
+                        return $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef));
+                    }
+                    if (first === 'hero') {
+                        return $.evolve({ tab: 'profile' as const }).run(focusControl(HeroHeadingRef));
+                    }
+                    return $.evolve({ tab: 'profile' as const }).run(Field.Focus.make({ ref: FormRef, path }));
+                },
             });
         },
         CompletedFocus: ($) => $.model,
@@ -427,6 +439,7 @@ const Panel = Html.component({
                 open,
                 id: popupId,
                 title: 'Portfolio editor',
+                presentation: 'sheet',
                 ...(model.busy === null ? {} : { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
                 ...EditorState.DraftLoad.match(model.document, {
                     Loading: () => ({ description: 'Loading draft…' }),
@@ -479,16 +492,7 @@ const Panel = Html.component({
                                                     .children('Publish'),
                                             ),
                                     }),
-                                    h.output(
-                                        Match.value({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult }).pipe(
-                                            Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
-                                            Match.when({ busy: 'saving' }, () => 'Saving…'),
-                                            Match.when({ dirty: true }, () => 'Unsaved draft'),
-                                            Match.when({ saved: { publish: true } }, () => 'Draft saved and published'),
-                                            Match.when({ saved: { publish: false } }, () => 'Draft saved. Published work unchanged'),
-                                            Match.orElse(() => 'Private draft'),
-                                        ),
-                                    ),
+                                    h.output(draftStatus({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
                                     Option.match(Option.fromNullOr(model.saveError), {
                                         onNone: () => undefined,
                                         onSome: ({ error, portfolio }) =>
@@ -535,7 +539,7 @@ const Panel = Html.component({
                                                 { value: 'profile', disabled: working, keepMounted: true },
                                             ],
                                         },
-                                        onEmit: { Selected: ({ value }) => (Schema.is(EditorState.Tab)(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
+                                        onEmit: { Selected: ({ value }) => (isTab(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
                                         view: (tabs) =>
                                             tabs.root(h.div.class('editor-tabs')).children(
                                                 tabs

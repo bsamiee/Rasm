@@ -1,8 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
-import { Popover } from '@rasm/web-ui/overlay/popover';
-import { Tooltip } from '@rasm/web-ui/overlay/tooltip';
 import { Effect, Fiber, Function, Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Html } from 'effect/ui/html';
@@ -19,30 +17,18 @@ const DialogFixture = Html.component({ name: 'DialogFixture', props: Dialog.prop
     view: (h) => Dialog(h, { props: h.props, onEmit: Function.identity, slots: { body: h.p('Export controls') } }),
 });
 
-const PopoverFixture = Html.component({ name: 'PopoverFixture', props: Popover.props, model: Schema.Null, message: Popover.events, events: Popover.events }).make({
-    init: () => null,
-    update: ($, message) => $.emit(message),
-    view: (h) => Popover(h, { props: h.props, onEmit: Function.identity, slots: { trigger: 'Show details', body: h.p('Dimensions') } }),
-});
-
-const TooltipFixture = Html.component({ name: 'TooltipFixture', props: Tooltip.props, model: Schema.Null, message: Tooltip.events, events: Tooltip.events }).make({
-    init: () => null,
-    update: ($, message) => $.emit(message),
-    view: (h) => Tooltip(h, { props: h.props, onEmit: Function.identity, slots: { trigger: 'Explain', body: 'Estimated cost' } }),
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runtime = Overlay.layer.pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
 
 describe('dismissible surfaces', () => {
     it.effect(
-        'explains refusal accessibly and does not emit dismissal while refused',
+        'explains refusal accessibly, marks presentation and surface, and does not emit dismissal while refused',
         Effect.fnUntraced(function* () {
-            const play = yield* HtmlPlay.make(DialogFixture, { open: true, title: 'Export drawing', description: 'A render is in progress', refusal: 'Wait for export' });
+            const play = yield* HtmlPlay.make(DialogFixture, { open: true, title: 'Export drawing', description: 'A render is in progress', refusal: 'Wait for export', presentation: 'sheet', surface: 'glass' });
             const dialog = HtmlLocator.role('dialog', { name: 'Export drawing' });
             const close = HtmlLocator.role('button', { name: 'Close' });
-            yield* play.expect(dialog).toExist();
+            yield* play.expect(dialog).toHaveAttributes({ 'data-overlay-presentation': 'sheet', 'data-surface': 'glass' });
             yield* play.expect(close).toHaveAttribute('aria-disabled', 'true');
             yield* play.expect(Locator.attr('data-overlay-refusal')).toHaveText('Wait for export');
             yield* play.fire(close, 'click');
@@ -57,39 +43,6 @@ describe('dismissible surfaces', () => {
                 play.root.emitted.filter((event) => event._tag === 'RequestedClose'),
                 [{ _tag: 'RequestedClose', reason: 'close-press' }],
             );
-        }, Effect.provide(TestHost.layer())),
-    );
-
-    it.effect(
-        'relays popover trigger presses as controlled open requests',
-        Effect.fnUntraced(function* () {
-            const play = yield* HtmlPlay.make(PopoverFixture, { open: false, title: 'Details', description: 'Check dimensions' });
-            const trigger = Locator.attr('data-overlay-trigger');
-            yield* play.expect(trigger).toHaveAttribute('aria-expanded', 'false');
-            yield* play.click(trigger);
-            assert.deepStrictEqual(
-                play.root.emitted.filter((event) => event._tag === 'RequestedOpen'),
-                [{ _tag: 'RequestedOpen', reason: 'trigger-press' }],
-            );
-            yield* play.expect(trigger).toHaveAttribute('aria-expanded', 'false');
-            play.root.setProps({ open: true, title: 'Details', description: 'Check dimensions' });
-            yield* play.expect(HtmlLocator.role('dialog', { name: 'Details' })).toExist();
-            yield* play.expect(Locator.attr('data-overlay-description')).toHaveText('Check dimensions');
-        }, Effect.provide(TestHost.layer())),
-    );
-
-    it.effect(
-        'publishes tooltip activation separately from its controlled visibility',
-        Effect.fnUntraced(function* () {
-            const play = yield* HtmlPlay.make(TooltipFixture, { open: false, describesTrigger: true });
-            yield* play.click(Locator.attr('data-overlay-trigger'));
-            assert.deepStrictEqual(
-                play.root.emitted.filter((event) => event._tag === 'Pressed'),
-                [{ _tag: 'Pressed' }],
-            );
-            yield* play.expect(HtmlLocator.role('tooltip')).toBeAbsent();
-            play.root.setProps({ open: true, describesTrigger: true });
-            yield* play.expect(HtmlLocator.role('tooltip')).toExist();
         }, Effect.provide(TestHost.layer())),
     );
 });
@@ -154,7 +107,7 @@ describe('awaited overlay requests', () => {
             yield* Effect.yieldNow;
             const chooser = HtmlLocator.role('dialog', { name: 'Sheet' });
             yield* play.expect(chooser).toExist();
-            yield* Overlay.use((overlay) => overlay.settle(Overlay.Outcome.Dismissed({ id: 0 })));
+            yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 0 })));
             assert.deepStrictEqual(yield* Fiber.join(result), Option.none());
         }, Effect.provide(runtime)),
     );
@@ -168,13 +121,13 @@ describe('awaited overlay requests', () => {
             const second = yield* Effect.forkChild(Overlay.Choose.open({ title: 'Second sheet', items: [{ label: 'B1' }, { label: 'B2' }] }));
             yield* Effect.yieldNow;
             yield* play.expect(HtmlLocator.role('dialog', { name: 'Second sheet' })).toExist();
-            yield* Overlay.use((overlay) => overlay.settle(Overlay.Outcome.Dismissed({ id: 27 })));
+            yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 27 })));
             assert.isUndefined(first.pollUnsafe());
             assert.isUndefined(second.pollUnsafe());
             yield* play.click(HtmlLocator.role('button', { name: 'B2' }));
             assert.deepStrictEqual(yield* Fiber.join(second), Option.some(1));
             assert.isUndefined(first.pollUnsafe());
-            yield* Overlay.use((overlay) => overlay.settle(Overlay.Outcome.Dismissed({ id: 0 })));
+            yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 0 })));
             assert.deepStrictEqual(yield* Fiber.join(first), Option.none());
         }, Effect.provide(runtime)),
     );

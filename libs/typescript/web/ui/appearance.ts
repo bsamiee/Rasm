@@ -14,7 +14,7 @@ const SYSTEM = 'light dark' as const;
 
 const Preference = Schema.Literals(['light', 'dark', SYSTEM]);
 
-const Stored = Preference.pipe(Schema.toCodecJson, Schema.fromJsonString);
+const decodeStored = Schema.decodeUnknownOption(Preference.pipe(Schema.toCodecJson, Schema.fromJsonString));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -43,9 +43,7 @@ const cookies = Layer.effect(
     ),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const shared = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(cookies), key: NAME, schema: Preference, defaultValue: () => SYSTEM }), { name: NAME, schema: Preference });
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Scheme = Html.component({
     name: 'AppearanceScheme',
@@ -59,30 +57,38 @@ const Scheme = Html.component({
     head: ({ props }) => [HtmlHead.style(`:root { color-scheme: ${props.preference}; }`)],
 });
 
-const Appearance = {
-    Preference,
-    shared,
-    initial: ({ cookies: held }: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>) =>
-        Atom.initialValue(
-            shared.atom,
-            pipe(
-                Record.get(held, NAME),
-                Option.flatMap(Schema.decodeUnknownOption(Stored)),
-                Option.getOrElse(() => SYSTEM),
+const fromStore = <E>(store: Layer.Layer<KeyValueStore.KeyValueStore, E>) => {
+    const atom = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(store), key: NAME, schema: Preference, defaultValue: () => SYSTEM }), { name: NAME, schema: Preference });
+    return {
+        atom,
+        initial: ({ cookies: held }: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>) =>
+            Atom.initialValue(
+                atom.atom,
+                pipe(
+                    Record.get(held, NAME),
+                    Option.flatMap(decodeStored),
+                    Option.getOrElse(() => SYSTEM),
+                ),
             ),
-        ),
-    Root: Html.component({
-        name: NAME,
-        model: Schema.Null,
-        message: Schema.Never,
-        slots: ['content'],
-        reads: { preference: shared },
-    }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => Scheme(h, { props: { preference: h.reads.preference }, view: () => h.slots.content }),
-    }),
-} as const;
+        Root: Html.component({
+            name: NAME,
+            model: Schema.Null,
+            message: Schema.Never,
+            slots: ['content'],
+            reads: { preference: atom },
+        }).make({
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) => Scheme(h, { props: { preference: h.reads.preference }, view: () => h.slots.content }),
+        }),
+    } as const;
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const { atom, initial, Root } = fromStore(cookies);
+
+const Appearance = { Preference, cookies, fromStore, atom, initial, Root } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

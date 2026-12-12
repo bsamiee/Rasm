@@ -7,8 +7,8 @@ import { ModelViewer } from '@rasm/web-media/view/model-viewer';
 import { Picture } from '@rasm/web-media/view/picture';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
 import { Duration, Effect } from 'effect';
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
-import { Locator, Scene, Story } from 'effect/ui/testing';
+import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing';
+import { Locator, Scene, Story, TestHost } from 'effect/ui/testing';
 import { expect, it, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -154,16 +154,33 @@ it('reveals a model poster at measured width and supports camera controls, AR an
     expect(Scene.children(revealed.view, Picture).map(({ props: child }) => child)).toStrictEqual([{ ...still, sizes: '231px', priority: 'visible' }]);
 });
 
-it('gives gallery tiles keyboard-accessible names and opens the selected asset from click and keyboard input', () => {
-    const scene = HtmlScene.start(Gallery, { items, label: 'Project images', row: '160px', index: 0 });
-    scene.expect(HtmlLocator.role('group', { name: 'Project images' })).toExist();
-    const named = HtmlLocator.role('button', { name: 'Courtyard' });
+it('gives gallery tiles keyboard-accessible names and opens the selected asset from click and keyboard input', async () => {
+    const emitted = await Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(Gallery, { items, label: 'Project images', row: '160px', index: 0 });
+        yield* play.expect(HtmlLocator.role('group', { name: 'Project images' })).toExist();
+        const named = HtmlLocator.role('button', { name: 'Courtyard' });
+        yield* play.expect(named).toHaveAttribute('tabindex', '0');
+        yield* play.click(named);
+        const other = HtmlLocator.role('button', { name: /2.*2/u });
+        yield* play.keydown(other, 'Enter');
+        return play.root.emitted;
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise);
 
-    expect(scene.get(named).attrs?.['tabindex']).toBe('0');
+    expect(emitted).toStrictEqual([
+        { _tag: 'Opened', index: 0 },
+        { _tag: 'Opened', index: 1 },
+    ]);
+});
 
-    scene.click(named).emitted({ _tag: 'Opened', index: 0 });
-    const other = HtmlLocator.role('button', { name: /2.*2/u });
-    scene.keydown(other, 'Enter').emitted({ _tag: 'Opened', index: 1 });
+it('emits a single Moved event when clicking an inactive lightbox filmstrip thumb', async () => {
+    const emitted = await Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(Lightbox, { items, index: 0, open: true, label: 'Project details' });
+        const secondThumb = HtmlLocator.role('option', { name: /2.*2/u });
+        yield* play.click(secondThumb);
+        return play.root.emitted;
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise);
+
+    expect(emitted).toStrictEqual([{ _tag: 'Moved', index: 1 }]);
 });
 
 it('disables navigation at lightbox endpoints and always points original-file action at the selected image', () => {

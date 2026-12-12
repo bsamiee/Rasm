@@ -66,7 +66,7 @@ const sourced = ({ image, src, sources }: Still) => {
     };
 };
 
-const Settle = Mount.make('PictureSettle', {}, (node: HTMLImageElement) =>
+const Ready = Mount.make('PictureReady', {}, (node: HTMLImageElement) =>
     node.complete
         ? Effect.tryPromise({ try: () => node.decode(), catch: () => Load.Message.FailedLoad() }).pipe(Effect.match({ onSuccess: () => Load.Message.Loaded(), onFailure: Function.identity }))
         : Effect.callback<typeof Load.Message.Type>((resume, signal) => {
@@ -121,7 +121,7 @@ const Picture = Object.assign(
                                   '--media-color': pending ? image.color : undefined,
                                   '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined,
                               })
-                              .onMount(Settle()),
+                              .onMount(Ready()),
                       );
         },
     }),

@@ -1,13 +1,12 @@
+import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
+import { Material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
-import { Array, Duration, Effect, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Duration, Effect, Function, Match, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { createGeneratorEasing, generateLinearEasing, spring } from 'motion-dom';
-import { type ChildProps, parse, root } from 'postcss';
-import customMedia from 'postcss-custom-media';
 import { calculateSpaceScale } from 'utopia-core';
-import type { Plugin } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,7 +20,9 @@ const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', '
 
 const STYLESHEET_READS = { space: { negative: 3, positive: 1 }, motion: 2, elevation: 3 } as const;
 
-const MODULE = 'virtual:@rasm/web-ui/theme.css';
+const LINE_START = /^/gmu;
+
+const QUOTE_ESCAPE = /["\\\n]/gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,6 +46,12 @@ const Motion = Schema.Struct({
 const Elevation = Schema.Struct({ levels: Count(STYLESHEET_READS.elevation), ratio: Ratio, strength: Schema.Finite.check(Schema.isGreaterThan(0)) });
 
 const Containers = Schema.Struct({ measure: Count(1), columns: Count(2) });
+
+const MaterialRule = Schema.Struct({
+    backdrops: Schema.NonEmptyArray(Color.FromInput),
+    level: Schema.optionalKey(Color.Contrast),
+    tintStops: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+});
 
 class FontStack extends Schema.Opaque<FontStack>()(Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(FontFallback) })) {}
 
@@ -85,6 +92,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     elevation: Elevation.pipe(Schema.withConstructorDefault(Effect.succeed({ levels: STYLESHEET_READS.elevation, ratio: 2, strength: 0.125 }))),
     layers: Layers.pipe(Schema.withConstructorDefault(Effect.succeed([...STACKING]))),
     containers: Containers.pipe(Schema.withConstructorDefault(Effect.succeed({ measure: 65, columns: 3 }))),
+    material: Schema.optionalKey(MaterialRule),
 }) {
     // --- [CONSTRUCTORS]
 
@@ -96,102 +104,105 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
     // --- [EMISSION]
 
-    toCss(): Result.Result<string, ColorError> {
+    mediaQueries(): readonly string[] {
+        return Array.range(2, this.containers.columns).map((columns) => `--columns-${columns} (width >= ${columns * this.containers.measure}ch)`);
+    }
+
+    toShadowCss(): Result.Result<string, ColorError> {
+        return this.toCss({ selector: ':host, :host > [popover]', properties: false });
+    }
+
+    toCss({ selector = ':root', properties = true, layer = 'tokens' }: { readonly selector?: string | undefined; readonly properties?: boolean | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
         const motion = this.#motion();
         const lengths = [...this.#space().map(({ label, clamp }) => ({ prop: `--space-${label}`, value: clamp })), { prop: '--radius', value: `calc(var(--text-0) * ${this.radius})` }, { prop: '--focus-ring', value: '2px' }];
         const times = Record.map(motion, ({ durations }, family) => durations.map((duration, index) => ({ prop: `--duration-${family}-${index + 1}`, value: `${Math.round(Duration.toMillis(duration))}ms` })));
         const timeDeclarations = Record.values(times).flat();
-        const declarations = [
-            ...lengths,
-            ...timeDeclarations,
-            ...Record.collect(motion, (family, { easing }) => ({ prop: `--ease-${family}`, value: easing })),
-            ...this.type.steps().flatMap(({ step, clamp, leading, tracking }) => Record.collect({ text: clamp, leading: leading.clamp, tracking: tracking.clamp }, (token, value) => ({ prop: `--${token}-${step}`, value }))),
-            ...Record.collect(this.fonts, (role, stack) => ({ prop: `--font-${role}`, value: Theme.#stack(stack).map(Theme.#family).join(', ') })),
-            ...Array.makeBy(this.elevation.levels, (index) => {
-                const offset = this.elevation.strength * this.elevation.ratio ** index;
-                return { prop: `--shadow-${index + 1}`, value: `0 calc(var(--text-0) * ${offset}) calc(var(--text-0) * ${offset * this.elevation.ratio}) var(--color-shadow)` };
-            }),
-            ...this.layers.map((name, index) => ({ prop: `--layer-${name}`, value: `${index + 1}` })),
-            { prop: '--measure', value: `${this.containers.measure}ch` },
-        ];
         const fallbacks = Record.fromIterableWith(Record.values(this.fonts), ({ families, fallback }) => [Array.headNonEmpty(families), Option.fromUndefinedOr(fallback)]);
-        return Result.map(this.color.toCss({ layer: 'tokens' }), (tokens) =>
-            root({
-                nodes: [
-                    { name: 'layer', params: CASCADE.join(', ') },
-                    ...parse(tokens).nodes,
-                    ...lengths.map(register({ syntax: '<length>', initial: '0px' })),
-                    ...timeDeclarations.map(register({ syntax: '<time>', initial: '0s' })),
-                    ...Record.collect(Record.getSomes(fallbacks), (family, fallback) => ({
-                        name: 'font-face',
-                        nodes: [{ prop: 'font-family', value: Theme.#family(`${family} fallback`) }, { prop: 'src', value: fallback.local.map((name) => `local(${quote(name)})`).join(', ') }, ...Record.collect(fallback.descriptors(), (prop, value) => ({ prop, value }))],
-                    })),
-                    ...this.#media(),
-                    {
-                        name: 'layer',
-                        params: 'tokens',
-                        nodes: [
-                            { selector: ':root', raws: { semicolon: true }, nodes: declarations },
-                            { name: 'media', params: '(prefers-reduced-motion: reduce)', nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: times.spatial.map(({ prop }) => ({ prop, value: '0s' })) }] },
-                        ],
-                    },
-                ],
-            }).toString(),
-        );
-    }
-
-    plugin(): Plugin {
-        const css = this.toCss();
-        const resolved = `\0${MODULE}`;
-        return {
-            name: '@rasm/web-ui/theme',
-            config: () => ({
-                css: {
-                    postcss: {
-                        plugins: [
-                            {
-                                postcssPlugin: '@rasm/web-ui/theme',
-                                Once: (sheet) => {
-                                    sheet.prepend(...this.#media());
-                                },
-                            },
-                            customMedia(),
-                        ],
-                    },
-                },
+        return Result.map(
+            Result.all({
+                colorCss: this.color.toCss({ layer: layer ?? undefined, selector, declarations: properties ? 'registered' : 'inline' }),
+                glass: this.material === undefined ? Result.succeed(undefined) : Material.glass({ scheme: this.color, backdrops: this.material.backdrops, level: this.material.level, tintStops: this.material.tintStops }),
             }),
-            resolveId: { filter: { id: new RegExp(`^${RegExp.escape(MODULE)}$`, 'u') }, handler: () => resolved },
-            load: { filter: { id: new RegExp(`^${RegExp.escape(resolved)}$`, 'u') }, handler: () => Result.getOrThrow(css) },
-        };
+            ({ colorCss, glass }) => {
+                const glassDeclarations = glass === undefined ? [] : Record.collect(glass.light, (role, lightColor) => ({ prop: `--glass-${String.kebabCase(role)}`, value: `light-dark(${lightColor.toCss()}, ${glass.dark[role].toCss()})` }));
+                const declarations = [
+                    ...lengths,
+                    ...timeDeclarations,
+                    ...Record.collect(motion, (family, { easing }) => ({ prop: `--ease-${family}`, value: easing })),
+                    ...this.type.steps().flatMap(({ step, clamp, leading, tracking }) => Record.collect({ text: clamp, leading: leading.clamp, tracking: tracking.clamp }, (token, value) => ({ prop: `--${token}-${step}`, value }))),
+                    { prop: '--text-box-edge', value: 'cap alphabetic' },
+                    ...Record.collect(this.fonts, (role, stack) => ({ prop: `--font-${role}`, value: Theme.#stack(stack).map(Theme.#family).join(', ') })),
+                    ...Array.makeBy(this.elevation.levels, (index) => {
+                        const offset = this.elevation.strength * this.elevation.ratio ** index;
+                        return { prop: `--shadow-${index + 1}`, value: `0 calc(var(--text-0) * ${offset}) calc(var(--text-0) * ${offset * this.elevation.ratio}) var(--color-shadow)` };
+                    }),
+                    ...this.layers.map((name, index) => ({ prop: `--layer-${name}`, value: `${index + 1}` })),
+                    { prop: '--measure', value: `${this.containers.measure}ch` },
+                    ...glassDeclarations,
+                ];
+                const prelude = properties
+                    ? [
+                          ...lengths.map(register({ syntax: '<length>', initial: '0px' })),
+                          ...timeDeclarations.map(register({ syntax: '<time>', initial: '0s' })),
+                          ...Record.collect(Record.getSomes(fallbacks), (family, fallback) =>
+                              cssBlock('@font-face', [
+                                  formatDecl({ prop: 'font-family', value: Theme.#family(`${family} fallback`) }),
+                                  formatDecl({ prop: 'src', value: fallback.local.map((name) => `local(${quote(name)})`).join(', ') }),
+                                  ...Record.collect(fallback.descriptors(), (prop, value) => formatDecl({ prop, value })),
+                              ]),
+                          ),
+                          ...this.mediaQueries().map((query) => `@custom-media ${query};`),
+                      ]
+                    : [];
+                const tokenRules = [
+                    cssBlock(selector, declarations.map(formatDecl)),
+                    cssBlock('@media (prefers-reduced-motion: reduce)', [
+                        cssBlock(
+                            selector,
+                            times.spatial.map(({ prop }) => formatDecl({ prop, value: '0s' })),
+                        ),
+                    ]),
+                ];
+                const wrapped = layer === null ? tokenRules : [cssBlock(`@layer ${layer}`, tokenRules)];
+                return [`@layer ${CASCADE.join(', ')};`, colorCss, ...prelude, ...wrapped].join('\n');
+            },
+        );
     }
 
     // --- [DERIVATION]
 
-    #space() {
+    #space(): readonly { readonly label: string; readonly clamp: string }[] {
         const { ratio, steps, pairs = [] } = this.space;
-        const { config, format } = TypeScale.fields.progression.match(this.type.progression, {
-            Static: ({ size }) => ({
-                config: { minWidth: 320, maxWidth: 1280, minSize: size, maxSize: size },
-                format: ({ label, minSize }: { readonly label: string; readonly minSize: number }) => ({ label, clamp: `${Number.round(minSize / 16, 4) + 0}rem` }),
-            }),
-            Fluid: (fluid) => ({
-                config: { minWidth: fluid.width.min, maxWidth: fluid.width.max, minSize: fluid.size.min, maxSize: fluid.size.max, ...Struct.pick(fluid, ['relativeTo']) },
-                format: ({ label, clamp }: { readonly label: string; readonly clamp: string }) => ({ label, clamp }),
-            }),
+        return TypeScale.fields.progression.match(this.type.progression, {
+            Static: ({ size }) => {
+                const indices = Array.range(-steps.negative, steps.positive);
+                const valueAt = (step: number) => `${Number.round((size * ratio ** step) / 16, 4) + 0}rem`;
+                return [
+                    ...indices.map((step) => ({ label: spaceLabel(step), clamp: valueAt(step) })),
+                    ...Array.window(indices, 2).map(([from, to]) => ({ label: `${spaceLabel(from)}-${spaceLabel(to)}`, clamp: valueAt(from) })),
+                    ...pairs.map(([from, to]) => ({ label: `${spaceLabel(from)}-${spaceLabel(to)}`, clamp: valueAt(from) })),
+                ];
+            },
+            Fluid: (fluid) => {
+                const full = {
+                    minWidth: fluid.width.min,
+                    maxWidth: fluid.width.max,
+                    minSize: fluid.size.min,
+                    maxSize: fluid.size.max,
+                    ...Struct.pick(fluid, ['relativeTo']),
+                    negativeSteps: Array.makeBy(steps.negative, (index) => ratio ** -(index + 1)),
+                    positiveSteps: Array.makeBy(steps.positive, (index) => ratio ** (index + 1)),
+                };
+                const first = calculateSpaceScale(full);
+                const scale = Array.isReadonlyArrayEmpty(pairs)
+                    ? first
+                    : calculateSpaceScale({
+                          ...full,
+                          customSizes: pairs.flatMap(([from, to]) => Option.all([Option.fromUndefinedOr(first.sizes[from + steps.negative]?.label), Option.fromUndefinedOr(first.sizes[to + steps.negative]?.label)]).pipe(Option.map(Array.join('-')), Option.toArray)),
+                      });
+                return [...scale.sizes, ...scale.oneUpPairs, ...scale.customPairs].map(({ label, clamp }) => ({ label, clamp }));
+            },
         });
-        const full = {
-            ...config,
-            negativeSteps: Array.makeBy(steps.negative, (index) => ratio ** -(index + 1)),
-            positiveSteps: Array.makeBy(steps.positive, (index) => ratio ** (index + 1)),
-        };
-        const first = calculateSpaceScale(full);
-        const scale = Array.isReadonlyArrayEmpty(pairs)
-            ? first
-            : calculateSpaceScale({
-                  ...full,
-                  customSizes: pairs.flatMap(([from, to]) => Option.all([Option.fromUndefinedOr(first.sizes[from + steps.negative]?.label), Option.fromUndefinedOr(first.sizes[to + steps.negative]?.label)]).pipe(Option.map(Array.join('-')), Option.toArray)),
-              });
-        return [...scale.sizes, ...scale.oneUpPairs, ...scale.customPairs].map(format);
     }
 
     #motion() {
@@ -203,10 +214,6 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         });
     }
 
-    #media(): readonly ChildProps[] {
-        return Array.range(2, this.containers.columns).map((columns) => ({ name: 'custom-media', params: `--columns-${columns} (width >= ${columns * this.containers.measure}ch)` }));
-    }
-
     static readonly #stack = ({ families, fallback }: FontStack): readonly string[] => (fallback === undefined ? families : [Array.headNonEmpty(families), `${Array.headNonEmpty(families)} fallback`, ...Array.tailNonEmpty(families)]);
 
     static readonly #family = (name: string): string => (GENERIC_FAMILIES.has(name) ? name : quote(name));
@@ -214,20 +221,26 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const spaceLabel = Match.type<number>().pipe(
+    Match.when(0, () => 's'),
+    Match.when(-1, () => 'xs'),
+    Match.when(Number.isLessThan(-1), (step) => `${-step}xs`),
+    Match.when(1, () => 'm'),
+    Match.when(2, () => 'l'),
+    Match.when(3, () => 'xl'),
+    Match.orElse((step) => `${step - 2}xl`),
+);
+
+const formatDecl = ({ prop, value }: { readonly prop: string; readonly value: string }): string => `${prop}: ${value};`;
+
+const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(LINE_START, '  ')).join('\n')}\n}`;
+
 const register =
     ({ syntax, initial }: { readonly syntax: string; readonly initial: string }) =>
-    ({ prop }: { readonly prop: string }) => ({
-        name: 'property',
-        params: prop,
-        raws: { semicolon: true },
-        nodes: [
-            { prop: 'syntax', value: `'${syntax}'` },
-            { prop: 'inherits', value: 'true' },
-            { prop: 'initial-value', value: initial },
-        ],
-    });
+    ({ prop }: { readonly prop: string }): string =>
+        cssBlock(`@property ${prop}`, [`syntax: '${syntax}';`, 'inherits: true;', `initial-value: ${initial};`]);
 
-const quote = (text: string): string => `"${text.replaceAll(/["\\\n]/gu, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
+const quote = (text: string): string => `"${text.replaceAll(QUOTE_ESCAPE, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

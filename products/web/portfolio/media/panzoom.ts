@@ -29,14 +29,14 @@ const Panzoom = Html.component({
                             view: (tb) =>
                                 tb
                                     .root(h.div)
-                                    .attr('aria-label', 'Zoom')
+                                    .attr('aria-label', viewport.labels.zoom)
                                     .children(
                                         Button(h, { element: viewport.zoomOut(tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' })) })
-                                            .attr('aria-label', 'Zoom out')
+                                            .attr('aria-label', viewport.labels.zoomOut)
                                             .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
                                         Button(h, { element: viewport.reset(tb.button({ element: h.button.key('fit'), value: 'fit' })) }).children('Fit'),
                                         Button(h, { element: viewport.zoomIn(tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' })) })
-                                            .attr('aria-label', 'Zoom in')
+                                            .attr('aria-label', viewport.labels.zoomIn)
                                             .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
                                     ),
                         }),
