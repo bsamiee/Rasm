@@ -14,35 +14,29 @@ const Nodes = {
     contains: (outer: ESTree.Node, inner: ESTree.Node): boolean => outer.range[0] <= inner.range[0] && inner.range[1] <= outer.range[1],
     closest: <A extends ESTree.Node>(node: ESTree.Node, matches: (ancestor: ESTree.Node) => ancestor is A): A | undefined => {
         const { parent } = node;
-        if (parent === null) {
-            return undefined;
-        }
-        return matches(parent) ? parent : Nodes.closest(parent, matches);
+        const hit = parent !== null && matches(parent) ? parent : undefined;
+        const recurse = parent !== null && hit === undefined ? Nodes.closest(parent, matches) : undefined;
+        return hit ?? recurse;
     },
     unwrap: (node: ESTree.Node): ESTree.Node => (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression' || node.type === 'TSNonNullExpression' ? Nodes.unwrap(node.expression) : node),
     key: (node: ESTree.Node | null | undefined): string | undefined => {
-        if (node?.type === 'TSQualifiedName') {
-            return node.right.name;
-        }
-        if (node?.type !== 'MemberExpression' && node?.type !== 'Property' && node?.type !== 'PropertyDefinition') {
-            return undefined;
-        }
-        const key = node.type === 'MemberExpression' ? node.property : node.key;
-        if (key.type === 'Literal') {
-            return `${key.value}`;
-        }
-        return key.type === 'Identifier' && !node.computed ? key.name : undefined;
+        const qualified = node?.type === 'TSQualifiedName' ? node.right.name : undefined;
+        const ownerKey = node?.type === 'Property' || node?.type === 'PropertyDefinition' ? node.key : undefined;
+        const propNode = node?.type === 'MemberExpression' ? node.property : ownerKey;
+        const computed = node?.type === 'MemberExpression' || node?.type === 'Property' || node?.type === 'PropertyDefinition' ? node.computed : true;
+        const identName = propNode?.type === 'Identifier' && !computed ? propNode.name : undefined;
+        const memberKey = propNode?.type === 'Literal' ? `${propNode.value}` : identName;
+        return qualified ?? memberKey;
     },
     property: (node: ESTree.Node | null | undefined, name: string): ESTree.Node | undefined => {
         const property = node?.type === 'ObjectExpression' ? node.properties.find((held) => Nodes.key(held) === name) : undefined;
         return property?.type === 'Property' ? property.value : undefined;
     },
     returned: (node: ESTree.Node | null | undefined): ESTree.Node | undefined => {
-        if (!Nodes.isCallable(node) || node.body?.type !== 'BlockStatement') {
-            return Nodes.isCallable(node) ? (node.body ?? undefined) : undefined;
-        }
-        const [statement, ...rest] = node.body.body;
-        return rest.length === 0 && statement?.type === 'ReturnStatement' ? (statement.argument ?? undefined) : undefined;
+        const body = Nodes.isCallable(node) ? (node.body ?? undefined) : undefined;
+        const only = body?.type === 'BlockStatement' && body.body.length === 1 ? body.body[0] : undefined;
+        const blockReturn = only?.type === 'ReturnStatement' ? (only.argument ?? undefined) : undefined;
+        return body?.type === 'BlockStatement' ? blockReturn : body;
     },
     hasType: (sourceCode: SourceCode, node: ESTree.Node, target: ESTree.Node['type']): boolean =>
         node.type === target ||

@@ -4,6 +4,10 @@ import recommended from '@rasm/stylelint/configs/recommended';
 import stylelint from 'stylelint';
 import { describe, expect, it } from 'vitest';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const CUSTOM_PROP = /--[a-z-]+/u;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/stylelint presets', () => {
@@ -105,13 +109,16 @@ describe('@rasm/stylelint presets', () => {
                 '    :root {',
                 '        --mode: compact;',
                 '        --tone: dark;',
+                '        --compact: 1;',
+                '        --used: 2;',
+                '        --ignored-rhs: 3;',
                 '        --unused-token: 1rem;',
                 '    }',
                 '}',
                 '',
                 '@layer components {',
                 '    .card {',
-                '        padding: if(style(--mode: compact): 0.5rem; else: 1rem);',
+                '        padding: if(style(--mode: --compact): 0.5rem; style(--mode: var(--used) --ignored-rhs): 0.75rem; else: 1rem);',
                 '    }',
                 '',
                 '    @container style(--tone: dark) {',
@@ -126,6 +133,10 @@ describe('@rasm/stylelint presets', () => {
             },
         });
 
-        expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, hasUnused: text.includes('--unused-token') }))).toStrictEqual([{ rule: 'projectwallace/no-unused-custom-properties', hasUnused: true }]);
+        expect(result.results[0]?.warnings.map(({ rule, text }) => `${rule}:${String(CUSTOM_PROP.exec(text)?.[0])}`).toSorted()).toStrictEqual([
+            'projectwallace/no-unused-custom-properties:--compact',
+            'projectwallace/no-unused-custom-properties:--ignored-rhs',
+            'projectwallace/no-unused-custom-properties:--unused-token',
+        ]);
     });
 });
