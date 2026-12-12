@@ -7,6 +7,8 @@ description: "Use when outlining, searching, or rewriting code with ast-grep or 
 
 Search rules stay inline, durable rules sit under `ruleDirs`. Rules take no test folder or `testConfigs` row, the repository scan checks each one.
 
+Rules read syntax alone, without types, bindings, or imports. A check needing one of those goes to the linter or compiler plugin of its language.
+
 [REFERENCES]:
 - [01]-[RULE_BUILDING](references/rule-building.md): Rule diagnostics and rewrites
 - [02]-[RULE_HARDENING](references/rule-hardening.md): Existing rule's coverage, shared shapes, and recursion
