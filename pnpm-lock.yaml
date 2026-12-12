@@ -1908,9 +1908,6 @@ importers:
       ml-levenberg-marquardt:
         specifier: 'catalog:'
         version: 5.1.0
-      postcss:
-        specifier: 'catalog:'
-        version: 8.5.34
       spectral.js:
         specifier: 'catalog:'
         version: 3.0.0(patch_hash=efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800)
@@ -2669,6 +2666,12 @@ importers:
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../typography/typesetting
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      '@types/web':
+        specifier: 'catalog:'
+        version: 0.0.369(patch_hash=a5fde3afb755aec8480f6f9a63a767de5b8ed29a703fdb388ff7fb8e817623ae)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
@@ -5982,9 +5985,6 @@ importers:
       '@morev/stylelint-testing-library':
         specifier: 'catalog:'
         version: 1.2.0(stylelint@18.2.0)
-      '@projectwallace/stylelint-plugin':
-        specifier: 'catalog:'
-        version: 1.1.1(patch_hash=4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099)(stylelint@18.2.0)
       '@rasm/stylelint':
         specifier: workspace:*
         version: link:../../../../products/developer/stylelint
@@ -6039,6 +6039,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../support/typescript
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/ui
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)

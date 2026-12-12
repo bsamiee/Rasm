@@ -96,13 +96,12 @@ const canvasHost = (context: { readonly transferFromImageBitmap: (bitmap: ImageB
         runsMounts: true,
         createElement: (tag, props, parent) => {
             const node = base.createElement(tag, props, parent);
-            return tag === 'canvas'
-                ? (() => {
-                      const canvas = Object.assign(node, { width: 0, height: 0, getContext });
-                      canvases(canvas);
-                      return canvas;
-                  })()
-                : node;
+            if (tag !== 'canvas') {
+                return node;
+            }
+            const canvas = Object.assign(node, { width: 0, height: 0, getContext });
+            canvases(canvas);
+            return canvas;
         },
     };
     return { host, container: host.createElement('div', {}), canvases, getContext };

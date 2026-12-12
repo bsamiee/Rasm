@@ -10,7 +10,7 @@
             "path": "../../data/errors"
         },
         {
-            "path": "../ui"
+            "path": "../ui/tsconfig.lib.json"
         },
         {
             "path": "../../developer/vite"

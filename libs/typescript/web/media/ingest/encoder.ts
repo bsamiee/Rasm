@@ -144,14 +144,12 @@ class Encoder extends Context.Service<Encoder, Partial<Record.ReadonlyRecord<typ
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveSurface = ({ surface, colorSpace, subject }: TargetOptions): Effect.Effect<Surface, MediaError, Scope.Scope> =>
-    surface === undefined
-        ? Surface.make({ colorSpace, subject })
-        : Effect.filterOrFail(
-              Effect.succeed(surface),
-              (held) => colorSpace === undefined || held.colorSpace === colorSpace,
-              () => MediaError.of({ _tag: 'Unsupported' }, subject),
-          );
+const resolveSurface = ({ surface, colorSpace, subject }: TargetOptions): Effect.Effect<Surface, MediaError, Scope.Scope> => {
+    if (surface === undefined) {
+        return Surface.make({ colorSpace, subject });
+    }
+    return colorSpace === undefined || surface.colorSpace === colorSpace ? Effect.succeed(surface) : Effect.fail(MediaError.of({ _tag: 'Unsupported' }, subject));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

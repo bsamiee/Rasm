@@ -10,7 +10,7 @@
     "include": ["site", "editor", "media", "model"],
     "references": [
         {
-            "path": "../../../libs/typescript/web/ui"
+            "path": "../../../libs/typescript/web/ui/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/web/media/tsconfig.lib.json"

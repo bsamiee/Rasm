@@ -8,7 +8,6 @@
     },
     "devDependencies": {
         "@morev/stylelint-testing-library": "catalog:",
-        "@projectwallace/stylelint-plugin": "catalog:",
         "@rasm/stylelint": "workspace:*",
         "@types/node": "catalog:",
         "stylelint": "catalog:",

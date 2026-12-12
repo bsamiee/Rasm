@@ -3,6 +3,9 @@
     "files": [],
     "references": [
         {
+            "path": "../../../../libs/typescript/web/ui"
+        },
+        {
             "path": "../../../support/typescript"
         },
         {

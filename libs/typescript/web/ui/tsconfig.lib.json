@@ -8,13 +8,13 @@
     "exclude": ["dist", "**/*.node.ts"],
     "references": [
         {
-            "path": "../../typography/typesetting"
-        },
-        {
-            "path": "../../graphics/iconography"
+            "path": "../../graphics/iconography/tsconfig.lib.json"
         },
         {
             "path": "../../data/format"
+        },
+        {
+            "path": "../../typography/typesetting/tsconfig.lib.json"
         },
         {
             "path": "../../graphics/color"

@@ -21,18 +21,13 @@ const Avatar = Html.component({
     view: (h) => {
         const { name } = h.props;
         const { locale } = h.reads;
-        const tag = locale?.baseName ?? '';
-        const { grapheme, word } =
-            segmenterCache.get(tag) ??
-            (() => {
-                const resolved = tag === '' ? undefined : tag;
-                const created = {
-                    grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }),
-                    word: new Intl.Segmenter(resolved, { granularity: 'word' }),
-                };
-                segmenterCache.set(tag, created);
-                return created;
-            })();
+        const { grapheme, word } = segmenterCache.getOrInsertComputed(locale?.baseName ?? '', (tag) => {
+            const resolved = tag === '' ? undefined : tag;
+            return {
+                grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }),
+                word: new Intl.Segmenter(resolved, { granularity: 'word' }),
+            };
+        });
         const leads = Iterator.from(word.segment(name))
             .filter(({ isWordLike }) => isWordLike === true)
             .flatMap(({ segment }) => Option.toArray(Option.fromUndefinedOr(grapheme.segment(segment).containing(0))))

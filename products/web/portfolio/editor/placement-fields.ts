@@ -1,7 +1,7 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Choice } from '@rasm/web-ui/form/choice';
 import { Field } from '@rasm/web-ui/form/field';
-import { Array, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Match, Option, Record, Schema, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Slider } from 'effect/ui/kit';
@@ -47,97 +47,94 @@ const PlacementFields = <Msg, R = never>(
     },
 ) => {
     const { prefix, value, assets, onChange, children } = options;
-    const specific = (() => {
-        if (value.kind === 'pdf') {
-            return SheetMenu(h, {
-                key: `${prefix}-sheet`,
-                props: {
-                    label: Labels.sheetLabel(value.page, value.asset.pages.length),
-                    ariaLabel: 'Sheet',
-                    items: Array.map(value.asset.sheets, (page) => ({ value: page, label: Labels.sheetLabel(page, value.asset.pages.length) })),
-                },
-                onEmit: { Picked: ({ value: page }) => onChange({ ...value, page }) },
-            });
-        }
-        if (value.kind === 'image') {
-            const framingFields = (() => {
-                if (value.role !== 'photograph') {
-                    return [];
-                }
-                const { framing, ...photograph } = value;
-                return [
-                    FramingChoice(h, {
-                        key: `${prefix}-framing`,
-                        props: { label: 'Framing', value: framing.mode, options: Array.map(framings, Struct.pick(['value', 'label'])) },
-                        onEmit: {
-                            Changed: (picked) =>
-                                Array.findFirst(framings, (row) => row.value === picked.value).pipe(
-                                    Option.map((row) => onChange({ ...photograph, framing: row.framing })),
-                                    Option.getOrUndefined,
-                                ),
-                        },
-                    }),
-                    ...(framing.mode === 'cover'
-                        ? [
-                              h.div.class('field-pair').children(
-                                  Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
-                                      Slider(h, {
-                                          key: `${prefix}-focus-${axis}`,
-                                          props: { value: framing[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
-                                          onEmit: {
-                                              Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...photograph, framing: { ...framing, [axis]: position } }) : undefined),
-                                              Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...photograph, framing: { ...framing, [axis]: position } }) : undefined),
-                                          },
-                                          view: (slider) =>
-                                              slider
-                                                  .root(h.div.class('slider'))
-                                                  .children(
-                                                      h.span.class('field-label').children(`${direction} focal point`),
-                                                      slider.value(h.output).children(`${framing[axis]}`),
-                                                      slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
-                                                  ),
-                                      }),
-                                  ),
-                              ),
-                          ]
-                        : []),
-                ];
-            })();
-            return [
+    const specific = Match.value(value).pipe(
+        Match.discriminatorsExhaustive('kind')({
+            pdf: (pdf) =>
+                SheetMenu(h, {
+                    key: `${prefix}-sheet`,
+                    props: {
+                        label: Labels.sheetLabel(pdf.page, pdf.asset.pages.length),
+                        ariaLabel: 'Sheet',
+                        items: Array.map(pdf.asset.sheets, (page) => ({ value: page, label: Labels.sheetLabel(page, pdf.asset.pages.length) })),
+                    },
+                    onEmit: { Picked: ({ value: page }) => onChange({ ...pdf, page }) },
+                }),
+            image: (image) => [
                 RoleChoice(h, {
                     key: `${prefix}-role`,
-                    props: { label: 'Image use', value: value.role, options: roles },
+                    props: { label: 'Image use', value: image.role, options: roles },
                     onEmit: {
                         Changed: (picked) =>
                             onChange({
-                                ...Struct.pick(value, ['kind', 'asset', 'caption', 'alt', 'description']),
+                                ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']),
                                 ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }),
                             }),
                     },
                 }),
-                ...framingFields,
-            ];
-        }
-        const images = Record.values(assets).filter(Asset.guards.image);
-        return h.div.class('placement-poster').children(
-            Array.isReadonlyArrayNonEmpty(images) &&
-                PosterMenu(h, {
-                    key: `${prefix}-poster`,
-                    props: {
-                        label: value.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', value.poster.name]),
-                        ariaLabel: 'Video poster',
-                        items: Array.map(images, (asset) => ({ value: asset, label: asset.name })),
-                    },
-                    onEmit: { Picked: ({ value: poster }) => onChange({ ...value, poster }) },
-                }),
-            value.poster === undefined
-                ? undefined
-                : Button(h, { onPress: onChange(Struct.omit(value, ['poster'])) })
-                      .class('button', 'button-ghost')
-                      .children('Clear poster'),
-            h.p.class('hint').children('Poster shows before playback. Videos with speech or meaningful audio need burned-in captions. Transcripts do not replace captions'),
-        );
-    })();
+                ...Match.value(image).pipe(
+                    Match.when({ role: 'photograph' }, ({ framing, ...photograph }) => [
+                        FramingChoice(h, {
+                            key: `${prefix}-framing`,
+                            props: { label: 'Framing', value: framing.mode, options: Array.map(framings, Struct.pick(['value', 'label'])) },
+                            onEmit: {
+                                Changed: (picked) =>
+                                    Array.findFirst(framings, (row) => row.value === picked.value).pipe(
+                                        Option.map((row) => onChange({ ...photograph, framing: row.framing })),
+                                        Option.getOrUndefined,
+                                    ),
+                            },
+                        }),
+                        ...(framing.mode === 'cover'
+                            ? [
+                                  h.div.class('field-pair').children(
+                                      Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
+                                          Slider(h, {
+                                              key: `${prefix}-focus-${axis}`,
+                                              props: { value: framing[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
+                                              onEmit: {
+                                                  Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...photograph, framing: { ...framing, [axis]: position } }) : undefined),
+                                                  Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...photograph, framing: { ...framing, [axis]: position } }) : undefined),
+                                              },
+                                              view: (slider) =>
+                                                  slider
+                                                      .root(h.div.class('slider'))
+                                                      .children(
+                                                          h.span.class('field-label').children(`${direction} focal point`),
+                                                          slider.value(h.output).children(`${framing[axis]}`),
+                                                          slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
+                                                      ),
+                                          }),
+                                      ),
+                                  ),
+                              ]
+                            : []),
+                    ]),
+                    Match.orElse(() => []),
+                ),
+            ],
+            video: (video) => {
+                const images = Record.values(assets).filter(Asset.guards.image);
+                return h.div.class('placement-poster').children(
+                    Array.isReadonlyArrayNonEmpty(images) &&
+                        PosterMenu(h, {
+                            key: `${prefix}-poster`,
+                            props: {
+                                label: video.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', video.poster.name]),
+                                ariaLabel: 'Video poster',
+                                items: Array.map(images, (asset) => ({ value: asset, label: asset.name })),
+                            },
+                            onEmit: { Picked: ({ value: poster }) => onChange({ ...video, poster }) },
+                        }),
+                    video.poster === undefined
+                        ? undefined
+                        : Button(h, { onPress: onChange(Struct.omit(video, ['poster'])) })
+                              .class('button', 'button-ghost')
+                              .children('Clear poster'),
+                    h.p.class('hint').children('Poster shows before playback. Videos with speech or meaningful audio need burned-in captions. Transcripts do not replace captions'),
+                );
+            },
+        }),
+    );
     return h.div.class('placement-fields').children(
         h.span(value.asset.name),
         Field(h, {

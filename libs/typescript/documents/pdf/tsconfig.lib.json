@@ -20,7 +20,7 @@
             "path": "../../data/errors"
         },
         {
-            "path": "../../web/ui"
+            "path": "../../web/ui/tsconfig.lib.json"
         },
         {
             "path": "../../developer/vite"

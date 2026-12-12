@@ -27,7 +27,8 @@ const Material = {
             const roles = scheme[mode];
             const conditions = viewing ?? scheme.viewing[mode];
             const { opaque, raised, ink, inkMuted, ring } = Record.map({ opaque: roles.canvas, raised: roles.elevated, ink: roles.foreground, inkMuted: roles.muted, ring: roles.accent }, (color) => fitGamut(color, space));
-            const [startBase, endBase] = [fitGamut(opaque.mix(raised, { ratio: Color.clampUnit(tintStops[0]) }), space), fitGamut(opaque.mix(raised, { ratio: Color.clampUnit(tintStops[1]) }), space)] as const;
+            const startBase = fitGamut(opaque.mix(raised, { ratio: Color.clampUnit(tintStops[0]) }), space);
+            const endBase = fitGamut(opaque.mix(raised, { ratio: Color.clampUnit(tintStops[1]) }), space);
             return Result.map(solveOverlay({ stops: [startBase, endBase], backdrops, inks: [ink, inkMuted, ring], level: targetLevel, view: conditions.view(), subject: `glass ${mode}` }), (alpha) => ({
                 start: startBase.withAlpha(alpha),
                 end: endBase.withAlpha(alpha),
