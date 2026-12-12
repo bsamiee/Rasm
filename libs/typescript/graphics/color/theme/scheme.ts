@@ -2,8 +2,8 @@ import { type Algorithms, defaults, spaces } from 'colorjs.io/fn';
 import { multiplyMatrices, skipNone, toPrecision } from 'colorjs.io/src/util.js';
 import { Array, Data, Effect, Function, Iterable, Number, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr, pipe } from 'effect';
 import { Color } from '#/color';
+import { Curve } from '#/curve';
 import { ColorError } from '#/errors';
-import { Interpolation } from '#/interpolation';
 import { Palette } from '#/theme/palette';
 import { Scale } from '#/theme/scale';
 import { Deficiency } from '#/vision/deficiency';
@@ -187,7 +187,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const foreground = solve(pole, promoted.body);
         const vivid = Record.map(lines, (line) => hued(line, promoted.text));
         const edge = hued(lines.accent, promoted.ui);
-        const span = Interpolation.curve([
+        const span = Curve.linear([
             Array.max(
                 Array.map(GROUNDS, (ground) => layers[ground]),
                 Order.mapInput(Number.Order, (ground) => viewing.distance(canvas, ground)),
@@ -195,7 +195,7 @@ class Roles extends Schema.Opaque<Roles>()(
             threshold,
         ]);
         const turn = (degrees: number) => hues.accent.withOklch({ hue: (hue) => hue + degrees }, space);
-        const arm = (seed: Color) => Interpolation.sample(Scale.solve(seed, { backdrops: behind, targets: [Array.headNonEmpty(ladder), Array.lastNonEmpty(ladder)], gamut, view }).stops, Interpolation.Sampling.cases.Count.make({ count: Record.size(Color.levels) }), { gamut });
+        const arm = (seed: Color) => Curve.sample(Scale.solve(seed, { backdrops: behind, targets: [Array.headNonEmpty(ladder), Array.lastNonEmpty(ladder)], gamut, view }).stops, { _tag: 'Count', count: Record.size(Color.levels) }, { gamut });
         return {
             candidate: (index: number) => Array.headNonEmpty(Scale.solve(turn(index * 180 * (3 - Math.sqrt(5))), { backdrops: behind, targets: [Array.getUnsafe(ladder, index % ladder.length)], gamut, view }).stops),
             roles: {
