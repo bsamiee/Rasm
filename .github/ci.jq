@@ -106,12 +106,7 @@ def plan($base; $files; $uprojects):
     | (rows | group_by(.runner) | map({key: .[0].runner, value: ([.[].hk? | (.steps[]?, .skip[]?)] | unique)}) | from_entries) as $skip_by_runner
     | [rows[] | select($fired[.when])] as $selected
     | [$selected[] | . as $row
-        | .hk |= (
-            if . == null then null
-            elif .kind == "skip" then "--skip-step \($skip_by_runner[$row.runner] | join(" "))"
-            else "--step \(.steps | join(" "))"
-            end
-          )
+        | .hk |= ((select(. != null) | ((select(.kind == "skip") | $skip_by_runner[$row.runner] | map("--skip-step \(.)")) // (.steps | map("--step \(.)"))) | join(" ")) // null)
         | del(.when)] as $built
     | {
         $base,

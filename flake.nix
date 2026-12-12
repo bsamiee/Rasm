@@ -581,6 +581,7 @@
 
               actions.packages = [
                 pkgs.jactionlint
+                pkgs.jq
                 pkgs.shellcheck
                 pkgs.gh-actions-lock
               ];

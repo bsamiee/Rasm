@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 // --- [CONSTANTS] ------------------------------------------------------------------------
 
-const MANIFEST = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'));
+const MANIFEST = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'tools.json'), 'utf8'));
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -113,9 +113,8 @@ const extractArchive = (archive, spec, destDir) => {
             extractConda(archive, destDir);
             return;
         case 'exe': {
-            const binDir = join(destDir);
-            mkdirSync(binDir, { recursive: true });
-            const target = join(binDir, spec.bin);
+            mkdirSync(destDir, { recursive: true });
+            const target = join(destDir, spec.bin);
             copyFileSync(archive, target);
             chmodSync(target, 0o755);
             return;
@@ -132,20 +131,36 @@ const writeStamp = (stampPath, key) => {
     writeFileSync(stampPath, `${key}\n`, 'utf8');
 };
 
-const installTool = async (name, spec, toolsRoot, downloadDir) => {
-    const stampPath = join(toolsRoot, '.stamps', `${name}.stamp`);
-    const key = `${spec.version}:${spec.hash}`;
-    if (stampIsFresh(stampPath, key)) {
-        return false;
+const clangsharpState = (toolsRoot, workspaceRoot) => {
+    const patchPath = join(workspaceRoot, '.config', 'patches', 'ClangSharp.patch');
+    const patchDigest = createHash('sha256').update(readFileSync(patchPath)).digest('hex');
+    return {
+        stampPath: join(toolsRoot, '.stamps', 'clangsharp.stamp'),
+        key: `${MANIFEST.tools['clangsharp-src'].version}:${patchDigest}`,
+        patchPath,
+    };
+};
+
+const needsTool = (name, spec, toolsRoot, workspaceRoot) => {
+    if (name === 'clangsharp-src') {
+        const { stampPath, key } = clangsharpState(toolsRoot, workspaceRoot);
+        return !stampIsFresh(stampPath, key);
     }
+    return !stampIsFresh(join(toolsRoot, '.stamps', `${name}.stamp`), `${spec.version}:${spec.hash}`);
+};
+
+const downloadTool = async (name, spec, downloadDir) => {
     const archivePath = join(downloadDir, `${name}-${spec.version}`);
     await downloadVerified(spec.url, spec.hash, archivePath);
+    return { name, spec, archivePath };
+};
+
+const extractTool = ({ name, spec, archivePath }, toolsRoot, downloadDir) => {
     const destDir = spec.format === 'exe' ? join(toolsRoot, 'bin') : spec.format === 'src' ? join(downloadDir, `${name}-src`) : join(toolsRoot, spec.dest);
     extractArchive(archivePath, spec, destDir);
     if (spec.format !== 'src') {
-        writeStamp(stampPath, key);
+        writeStamp(join(toolsRoot, '.stamps', `${name}.stamp`), `${spec.version}:${spec.hash}`);
     }
-    return true;
 };
 
 const parseToolchainChannel = (workspaceRoot) => {
@@ -177,20 +192,16 @@ const setupRust = (toolsRoot, workspaceRoot) => {
         execFileSync(rustupBin, ['default', channel], { env: rustEnv, stdio: 'inherit' });
         writeStamp(stampPath, channel);
     }
-    return { cargoBin: join(cargoHome, 'bin'), rustupHome };
+    return { channel, cargoBin: join(cargoHome, 'bin'), rustupHome };
 };
 
 const setupDotnetExtras = (toolsRoot, workspaceRoot, downloadDir) => {
     const dotnetExe = join(toolsRoot, 'dotnet', 'dotnet.exe');
-    const clangsharpStamp = join(toolsRoot, '.stamps', 'clangsharp.stamp');
-    const patchPath = join(workspaceRoot, '.config', 'patches', 'ClangSharp.patch');
-    const patchDigest = createHash('sha256').update(readFileSync(patchPath)).digest('hex');
-    const clangsharpKey = `${MANIFEST.tools['clangsharp-src'].version}:${patchDigest}`;
+    const { stampPath: clangsharpStamp, key: clangsharpKey, patchPath } = clangsharpState(toolsRoot, workspaceRoot);
     if (!stampIsFresh(clangsharpStamp, clangsharpKey)) {
         const srcDir = join(downloadDir, 'clangsharp-src-src');
-        const patchDir = srcDir;
-        execFileSync('git', ['apply', patchPath], { cwd: patchDir, stdio: 'inherit' });
-        execFileSync(dotnetExe, ['publish', join(patchDir, 'sources', 'ClangSharpPInvokeGenerator', 'ClangSharpPInvokeGenerator.csproj'), '-c', 'Release', '-p:PublishAot=false', '-o', join(toolsRoot, 'clangsharp')], {
+        execFileSync('git', ['apply', patchPath], { cwd: srcDir, stdio: 'inherit' });
+        execFileSync(dotnetExe, ['publish', join(srcDir, 'sources', 'ClangSharpPInvokeGenerator', 'ClangSharpPInvokeGenerator.csproj'), '-c', 'Release', '-p:PublishAot=false', '-o', join(toolsRoot, 'clangsharp')], {
             env: { ...process.env, DOTNET_ROOT: join(toolsRoot, 'dotnet'), DOTNET_NOLOGO: '1' },
             stdio: 'inherit',
         });
@@ -214,8 +225,11 @@ const main = async () => {
     const workspaceRoot = process.env.GITHUB_WORKSPACE || process.cwd();
     const downloadDir = mkdtempSync(join(process.env.RUNNER_TEMP || workspaceRoot, 'win-tools-'));
     try {
-        const selected = Object.entries(MANIFEST.tools).filter(([, spec]) => spec.env.includes('base') || spec.env.includes(targetEnv));
-        await Promise.all(selected.map(([name, spec]) => installTool(name, spec, toolsRoot, downloadDir)));
+        const pending = Object.entries(MANIFEST.tools).filter(([name, spec]) => (spec.env.includes('base') || spec.env.includes(targetEnv)) && needsTool(name, spec, toolsRoot, workspaceRoot));
+        const downloaded = await Promise.all(pending.map(([name, spec]) => downloadTool(name, spec, downloadDir)));
+        for (const item of downloaded) {
+            extractTool(item, toolsRoot, downloadDir);
+        }
         const pathEntries = [join(toolsRoot, 'node'), join(toolsRoot, 'bin'), join(toolsRoot, 'sqlite', 'bin'), join(toolsRoot, 'pkgconf', 'bin'), join(toolsRoot, 'make', 'bin')];
         const envEntries = [
             ['pnpm_config_manage_package_manager_versions', 'false'],
@@ -223,9 +237,9 @@ const main = async () => {
             ['PKG_CONFIG_PATH', join(toolsRoot, 'pkgconf', 'lib', 'pkgconfig')],
         ];
         if (targetEnv === 'ci-rust') {
-            const { cargoBin, rustupHome } = setupRust(toolsRoot, workspaceRoot);
+            const { channel, cargoBin, rustupHome } = setupRust(toolsRoot, workspaceRoot);
             pathEntries.unshift(cargoBin);
-            envEntries.push(['RUSTUP_HOME', rustupHome]);
+            envEntries.push(['RUSTUP_HOME', rustupHome], ['RUSTUP_TOOLCHAIN', channel]);
         }
         if (targetEnv === 'ci-dotnet') {
             setupDotnetExtras(toolsRoot, workspaceRoot, downloadDir);

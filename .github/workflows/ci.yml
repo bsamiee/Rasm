@@ -646,6 +646,8 @@ jobs:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   install: skip
                   dev-shell: .#ci-unreal
+            - name: Prepare Unreal workspace dependencies
+              run: nix run .#ci-unreal-setup -- pnpm
             - name: Run Unreal project tasks
               run: |-
                   scope=()

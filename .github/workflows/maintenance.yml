@@ -72,7 +72,7 @@ jobs:
               run: |-
                   jactionlint --strict-exit --online=strict --format github --show-doc-urls
                   gh-actions-lock --verify-local
-                  forge="$(nix eval --raw .#inputs.forge.outPath)"
+                  forge="$(nix flake archive --offline --json | jq -r '.inputs.forge.path')"
                   cmp -s .github/format.jq "${forge}/.github/format.jq"
                   cmp -s .github/diagnostics.jq "${forge}/.github/diagnostics.jq"
 

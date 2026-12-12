@@ -74,7 +74,7 @@ jobs:
                   else
                       nix flake update
                   fi
-                  forge="$(nix eval --raw .#inputs.forge.outPath)"
+                  forge="$(nix flake archive --offline --json | jq -r '.inputs.forge.path')"
                   cp "${forge}/.github/format.jq" .github/format.jq
                   cp "${forge}/.github/diagnostics.jq" .github/diagnostics.jq
             - name: Update workflow action pins and actions.lock
