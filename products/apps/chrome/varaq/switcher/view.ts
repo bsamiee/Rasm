@@ -327,7 +327,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                 .class('scrim-icons')
                 .children(
                     meta.groupColor === undefined ? undefined : h.span.attrs({ class: 'group-dot', 'data-group': meta.groupColor }),
-                    h.img.attrs({ class: 'favicon', src: browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: meta.url, size: '64' }).toString()}`), alt: '', width: '13', height: '13' }),
+                    meta.url.length === 0 ? undefined : h.img.attrs({ class: 'favicon', src: browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: meta.url, size: '64' }).toString()}`), alt: '', width: '13', height: '13' }),
                     meta.pinned && (active || !overlay) ? glyph('pin-glyph inline-pin', msg('pinned')) : undefined,
                     meta.asleep ? glyph('asleep-glyph inline-asleep', msg('asleep')) : undefined,
                 );

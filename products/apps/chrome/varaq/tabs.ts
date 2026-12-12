@@ -88,12 +88,13 @@ const Tabs = {
             { concurrency: 'unbounded' },
         );
         const groups = new Map(rawGroups.map((group) => [group.id, group] as const));
-        const normalized = Array.filterMap(rawTabs, ({ id, windowId, index, title, url = '', pinned, audible, mutedInfo, discarded, frozen, active, groupId, splitViewId, lastAccessed }) =>
+        const normalized = Array.filterMap(rawTabs, ({ id, windowId, index, title, url, pendingUrl, pinned, audible, mutedInfo, discarded, frozen, active, groupId, splitViewId, lastAccessed }) =>
             Result.fromNullishOr(id, Function.constVoid).pipe(
                 Result.map((tabId) => {
+                    const resolvedUrl = [url, pendingUrl].find((candidate) => candidate !== undefined && candidate.length > 0) ?? '';
                     const group = groups.get(groupId);
                     const flags = { pinned, audible: audible === true, muted: mutedInfo?.muted === true, asleep: discarded || frozen, active, groupId, groupTitle: group?.title ?? '', ...(group === undefined ? {} : { groupColor: group.color }) };
-                    return { id: tabId, windowId, index, title: title ?? url, url, ...Rank.parseUrl(url), ...flags, splitViewId: splitViewId ?? browser.tabs.SPLIT_VIEW_ID_NONE, lastAccessed };
+                    return { id: tabId, windowId, index, title: title ?? resolvedUrl, url: resolvedUrl, ...Rank.parseUrl(resolvedUrl), ...flags, splitViewId: splitViewId ?? browser.tabs.SPLIT_VIEW_ID_NONE, lastAccessed };
                 }),
             ),
         );
