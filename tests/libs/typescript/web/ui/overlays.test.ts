@@ -88,6 +88,19 @@ describe('awaited overlay requests', () => {
     );
 
     it.effect(
+        'tolerates invalid prompt regex patterns and removes overlay stack entries on interruption',
+        Effect.fnUntraced(function* () {
+            const play = yield* HtmlPlay.make(Overlay.Host, {});
+            const invalidPattern = yield* Effect.forkChild(Overlay.Prompt.open({ title: 'Tag', label: 'Tag', submit: 'Save', reject: 'Cancel', pattern: { source: '[unclosed', message: 'Bad regex' } }));
+            yield* Effect.yieldNow;
+            yield* play.expect(HtmlLocator.role('dialog', { name: 'Tag' })).toExist();
+            yield* Fiber.interrupt(invalidPattern);
+            yield* TestHost.settle;
+            yield* play.expect(HtmlLocator.role('dialog', { name: 'Tag' })).toBeAbsent();
+        }, Effect.provide(runtime)),
+    );
+
+    it.effect(
         'returns the original position of an enabled choice rather than renumbering disabled entries',
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(Overlay.Host, {});

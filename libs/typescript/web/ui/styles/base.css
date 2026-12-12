@@ -3,6 +3,7 @@
         --radius-inner: max(0px, var(--radius) - var(--space-3xs));
 
         font: var(--text-0) / var(--leading-0) var(--font-body);
+        text-box-edge: var(--text-box-edge);
         color: var(--color-foreground);
         letter-spacing: var(--tracking-0);
         tab-size: 4;

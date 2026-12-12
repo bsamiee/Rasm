@@ -60,12 +60,23 @@ const Choice = {
                                       props: { id: controlId, open: model.open, items: keyed.map(({ key, label, disabled: d }) => ({ value: key, label, disabled: d })), value: picked, required, disabled: field.disabled },
                                       onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Settled: () => undefined },
                                       view: (s) =>
-                                          h.div
-                                              .attr('data-overlay-anchor', '')
-                                              .children(
-                                                  field.control(s.trigger(h.button)).attr('data-choice-trigger', '').children(s.value(h.span), s.icon(h.span).attr('data-choice-icon', '')),
-                                                  s.mounted ? s.positioner(h.div).children(s.popup(h.div.attr('data-surface', 'elevated')).children(s.list(h.div).children(keyed.map((o) => s.item({ element: h.div.key(o.key), value: o.key }).children(s.itemText(h.div).children(o.label)))))) : undefined,
-                                              ),
+                                          h.div.attr('data-overlay-anchor', '').children(
+                                              field.control(s.trigger(h.button)).attr('data-choice-trigger', '').children(s.value(h.span), s.icon(h.span).attr('data-choice-icon', '')),
+                                              s.mounted
+                                                  ? s.positioner(h.div).children(
+                                                        s.popup(h.div.attr('data-surface', 'elevated')).children(
+                                                            s.list(h.div).children(
+                                                                keyed.map((o) => {
+                                                                    const descId = o.description === undefined ? undefined : h.id('choice-description', o.key);
+                                                                    return s
+                                                                        .item({ element: h.div.key(o.key).attr('aria-describedby', descId), value: o.key })
+                                                                        .children(s.itemText(h.div).children(o.label), o.description === undefined ? undefined : h.span.attrs({ id: descId, 'data-choice-description': '' }).children(o.description));
+                                                                }),
+                                                            ),
+                                                        ),
+                                                    )
+                                                  : undefined,
+                                          ),
                                   }),
                               )
                             : field.group(h.fieldset).children(

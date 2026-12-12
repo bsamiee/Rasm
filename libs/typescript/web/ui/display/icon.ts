@@ -13,11 +13,25 @@ const ESCAPE_CSS_URL = /["\\\n\r\f]/gu;
 
 const Nodes: Schema.Codec<IconNode> = Schema.Tuple([Schema.String, Schema.Record(Schema.String, Schema.UndefinedOr(Schema.Union([Schema.String, Schema.Finite])))]).pipe(Schema.mutable, Schema.Array, Schema.mutable);
 
-const Mask = Schema.TaggedStruct('Mask', { url: Schema.String });
+class Mask extends Schema.Opaque<Mask>()(Schema.TaggedStruct('Mask', { url: Schema.String })) {}
 
 const isSpriteSymbol = Schema.is(SpriteSymbol);
 
 const isMask = Schema.is(Mask);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const renderIcon = Match.type<IconNode | SpriteSymbol | Mask>().pipe(
+    Match.when(isSpriteSymbol, (symbol) => (h: Html.H<never>, common: Html.Attributes) => h.svg.attrs({ ...common, viewBox: symbol.viewBox.join(' ') }).children(h.use.attr('href', symbol.href))),
+    Match.when(isMask, (mask) => (h: Html.H<never>, common: Html.Attributes) => h.span.attrs({ ...common, 'data-icon-mask': '' }).style({ '--icon-mask': `url("${mask.url.replaceAll(ESCAPE_CSS_URL, (character) => `\\${character.charCodeAt(0).toString(16)} `)}")` })),
+    Match.orElse(
+        (nodes) => (h: Html.H<never>, common: Html.Attributes) =>
+            h.svg
+                .class('lucide')
+                .attrs({ ...LUCIDE, ...common })
+                .children(nodes.map(([tag, attributes]) => h.el(tag).attrs(Record.map(attributes, (value) => value?.toString())))),
+    ),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -32,23 +46,13 @@ const Icon = Object.assign(
         update: ($) => $.model,
         view: (h) => {
             const { icon, label, directional } = h.props;
-            const common = {
+            return renderIcon(icon)(h, {
                 'data-icon': '',
                 'data-directional': directional === true ? '' : undefined,
                 'aria-hidden': label === undefined ? 'true' : undefined,
                 role: label === undefined ? undefined : 'img',
                 'aria-label': label,
-            } as const;
-            return Match.value(icon).pipe(
-                Match.when(isSpriteSymbol, (symbol) => h.svg.attrs({ ...common, viewBox: symbol.viewBox.join(' ') }).children(h.use.attr('href', symbol.href))),
-                Match.when(isMask, (mask) => h.span.attrs({ ...common, 'data-icon-mask': '' }).style({ '--icon-mask': `url("${mask.url.replaceAll(ESCAPE_CSS_URL, (character) => `\\${character.charCodeAt(0).toString(16)} `)}")` })),
-                Match.orElse((nodes) =>
-                    h.svg
-                        .class('lucide')
-                        .attrs({ ...LUCIDE, ...common })
-                        .children(nodes.map(([tag, attributes]) => h.el(tag).attrs(Record.map(attributes, (value) => value?.toString())))),
-                ),
-            );
+            });
         },
     }),
     { Mask },

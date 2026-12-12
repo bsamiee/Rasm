@@ -15,6 +15,24 @@ const Model = Schema.Struct({ active: Schema.Option(Schema.Int), typeahead: Type
 
 const Message = UiSchema.TaggedEnum({ Focused: {}, Navigated: { key: Schema.String }, Typed: { key: Schema.String }, Pressed: { position: Schema.Int }, Chose: {}, Rested: {} });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const matchKeydown = Match.type<{ readonly event: Html.KeyPayload; readonly orientation: 'horizontal' | 'vertical'; readonly typing: boolean }>().pipe(
+    Match.when(
+        ({ event, orientation }) => ListNavigation.isKey(event, orientation),
+        ({ event }) => Message.Navigated({ key: event.key }),
+    ),
+    Match.when(
+        ({ event, typing }) => event.key === 'Enter' || (event.key === ' ' && !typing),
+        () => Message.Chose(),
+    ),
+    Match.when(
+        ({ event }) => Typeahead.isPrintable(event),
+        ({ event }) => Message.Typed({ key: event.key }),
+    ),
+    Match.orElse(() => undefined),
+);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Listbox = {
@@ -83,23 +101,7 @@ const Listbox = {
                         'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }),
                     })
                     .on('focus', Message.Focused())
-                    .on(
-                        'keydown',
-                        (event) =>
-                            Match.value(event).pipe(
-                                Match.when(
-                                    (next) => ListNavigation.isKey(next, orientation),
-                                    (next) => Message.Navigated({ key: next.key }),
-                                ),
-                                Match.when(
-                                    (next) => next.key === 'Enter' || (next.key === ' ' && !Typeahead.isTyping(model.typeahead)),
-                                    () => Message.Chose(),
-                                ),
-                                Match.when(Typeahead.isPrintable, (next) => Message.Typed({ key: next.key })),
-                                Match.orElse(() => undefined),
-                            ),
-                        { preventDefault: true },
-                    )
+                    .on('keydown', (event) => matchKeydown({ event, orientation, typing: Typeahead.isTyping(model.typeahead) }), { preventDefault: true })
                     .children(
                         Indexed.entries(h.props.items).map((entry, position) => {
                             const selected = Option.contains(model.active, position);

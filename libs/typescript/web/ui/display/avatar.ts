@@ -5,6 +5,10 @@ import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const SEGMENTER_CACHE_LIMIT = 32;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const segmenterCache = new Map<string, { readonly grapheme: Intl.Segmenter; readonly word: Intl.Segmenter }>();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -23,6 +27,10 @@ const Avatar = Html.component({
         const { locale } = h.reads;
         const tag = locale?.baseName ?? '';
         const { grapheme, word } = Option.getOrElse(Option.fromUndefinedOr(segmenterCache.get(tag)), () => {
+            const oldest = segmenterCache.size >= SEGMENTER_CACHE_LIMIT ? segmenterCache.keys().next() : undefined;
+            if (oldest !== undefined && oldest.done !== true) {
+                segmenterCache.delete(oldest.value);
+            }
             const resolved = tag === '' ? undefined : tag;
             const created = { grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }), word: new Intl.Segmenter(resolved, { granularity: 'word' }) };
             segmenterCache.set(tag, created);

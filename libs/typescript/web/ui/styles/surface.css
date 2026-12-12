@@ -51,4 +51,21 @@
             }
         }
     }
+
+    [data-scrim] {
+        pointer-events: none;
+        background: var(--scrim-bg, none);
+
+        &[data-scrim='bottom'] {
+            --scrim-bg: linear-gradient(0deg, var(--color-scrim), transparent);
+        }
+
+        &[data-scrim='top'] {
+            --scrim-bg: linear-gradient(180deg, var(--color-scrim), transparent);
+        }
+
+        &[data-scrim='radial'] {
+            --scrim-bg: radial-gradient(circle, var(--color-scrim), transparent);
+        }
+    }
 }

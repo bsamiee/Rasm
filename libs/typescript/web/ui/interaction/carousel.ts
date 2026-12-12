@@ -47,7 +47,7 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
                             Message.Rested({
                                 index: Array.min(
                                     Array.map(present, (element, index) => ({ index, distance: Math.abs(element.getBoundingClientRect()[edge] - origin) })),
-                                    Order.Struct({ distance: Order.Number, index: Order.Number }),
+                                    Order.Struct({ distance: Number.Order, index: Number.Order }),
                                 ).index,
                             }),
                         );
@@ -71,7 +71,7 @@ const Carousel = Html.component({
     init: ($) => ({ current: $.props.selected }),
     update: {
         Rested: ($, { index }) => $.set({ current: index }).emit(...(index === $.props.selected ? [] : [Events.Moved({ index })])),
-        Requested: ($, { index }) => $.set($.model).emit(Events.Moved({ index })),
+        Requested: ($, { index }) => $.emit(Events.Moved({ index })),
     },
     parts: (p, model) => {
         const { count, selected } = p.props;

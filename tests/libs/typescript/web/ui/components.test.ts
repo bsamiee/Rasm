@@ -9,7 +9,8 @@ import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
 import { Effect, Option, Result, Schema } from 'effect';
-import { Html } from 'effect/ui/html';
+import { Component } from 'effect/ui';
+import { Html, HtmlCommand } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 import { describe } from 'vitest';
@@ -41,6 +42,14 @@ const CustomField = Html.component({ name: 'CustomField', model: Schema.Null, me
             props: { label: 'Scale', description: 'Drawing scale ratio', path: ['sheet', 'scale'], required: true, errors: ['Required'] },
             view: (field) => field.root(h.div).children(field.label(h.label), field.description?.(h.p), field.error(h.div)?.children(field.errors.map((error) => h.p.key(error).children(error))), field.control(h.input).attrs({ type: 'text' })),
         }),
+});
+
+const NotesRef = Html.ref('FieldNotes', 'textarea');
+
+const FocusedNotes = Html.component({ name: 'FocusedNotes', model: Schema.Null, message: Schema.Never }).make({
+    init: ($) => $.set(null).run(HtmlCommand.focus(NotesRef, () => Component.noop)),
+    update: ($) => $.model,
+    view: (h) => Field.Parts(h, { props: { label: 'Notes' }, view: (field) => field.root(h.div).children(field.label(h.label), field.control(h.textarea).ref(NotesRef)) }),
 });
 
 const Material = Choice.of(Schema.Struct({ id: Schema.Int, finish: Schema.String }));
@@ -140,13 +149,34 @@ describe('accessible form controls', () => {
     );
 
     it.effect(
-        'opens the select popup, marks disabled options, and emits the selected typed object',
+        'attaches a typed ref to textarea controls as well as inputs',
+        Effect.fnUntraced(function* () {
+            const partsPlay = yield* HtmlPlay.make(FocusedNotes, {});
+            const partsControl = HtmlLocator.role('textbox', { name: 'Notes' });
+            assert.strictEqual(partsPlay.root.get(partsControl).tag, 'textarea');
+            yield* partsPlay.expect(partsControl).toBeFocused();
+
+            const fieldPlay = yield* HtmlPlay.make(Field, { label: 'Notes', type: 'textarea', ref: NotesRef, value: 'Initial' });
+            const fieldControl = HtmlLocator.role('textbox', { name: 'Notes' });
+            assert.strictEqual(fieldPlay.root.get(fieldControl).tag, 'textarea');
+            yield* fieldPlay.expect(fieldControl).toHaveValue('Initial');
+            yield* fieldPlay.type(fieldControl, 'Updated');
+            assert.deepStrictEqual(fieldPlay.root.emitted, [{ _tag: 'Edited', value: 'Updated' }]);
+        }, Effect.provide(TestHost.layer())),
+    );
+
+    it.effect(
+        'opens the select popup, renders option descriptions, marks disabled options, and emits the selected typed object',
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(Material, { label: 'Material', required: true, control: 'select', options, value: null, errors: ['Choose a finish'] });
             const select = HtmlLocator.role('combobox', { name: 'Material' });
             yield* play.expect(select).toHaveAttributes({ 'aria-required': 'true', 'aria-invalid': 'true', 'aria-expanded': 'false' });
             yield* play.click(select);
             yield* play.expect(select).toHaveAttribute('aria-expanded', 'true');
+            const limestone = HtmlLocator.role('option', { name: /Limestone/u });
+            const description = Locator.attr('data-choice-description');
+            yield* play.expect(description).toHaveText('Honed matte finish');
+            yield* play.expect(limestone).toHaveAttribute('aria-describedby', attribute(play.root.get(description), 'id'));
             yield* play.expect(HtmlLocator.role('option', { name: 'Marble' })).toHaveAttribute('aria-disabled', 'true');
             yield* play.click(HtmlLocator.role('option', { name: 'Steel' }));
             assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 9, finish: 'brushed' } }]);

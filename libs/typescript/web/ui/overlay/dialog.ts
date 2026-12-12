@@ -20,8 +20,8 @@ const Dialog = Object.assign(
         props: Schema.Struct({
             ...DialogProps.fields,
             title: Schema.String,
-            description: Schema.optionalKey(Schema.String),
-            refusal: Schema.optionalKey(Schema.String),
+            description: Schema.optional(Schema.String),
+            refusal: Schema.optional(Schema.String),
             presentation: Schema.optional(Presentation),
             surface: Schema.optional(Surface),
         }),

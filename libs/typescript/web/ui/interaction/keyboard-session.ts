@@ -1,9 +1,5 @@
 import { Array, Clock, Context, Duration, Effect, Layer, Option, Record, Ref, Schema, Stream } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Transition = { readonly state: typeof State.Type; readonly reveal: boolean; readonly step: boolean; readonly arm: Option.Option<Duration.Duration> };
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
@@ -15,7 +11,16 @@ const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ armDelay: Schema.Duration })) {}
-const State = Schema.TaggedUnion({ Idle: {}, Arming: { startedAt: Schema.Finite }, Holding: { revealedAt: Schema.Finite }, Latched: { query: Schema.String }, Committed: { reason: Schema.Literals(['tap', 'release', 'enter', 'click']) }, Cancelled: { reason: Schema.Literals(['escape', 'blur', 'external']) } });
+
+const State = Schema.TaggedUnion({
+    Idle: {},
+    Arming: { startedAt: Schema.Finite },
+    Holding: { revealedAt: Schema.Finite },
+    Latched: { query: Schema.String },
+    Committed: { reason: Schema.Literals(['tap', 'release', 'enter', 'click']) },
+    Cancelled: { reason: Schema.Literals(['escape', 'blur', 'external']) },
+});
+
 const Event = Schema.TaggedUnion({
     Invoked: { at: Schema.Finite },
     ArmElapsed: { at: Schema.Finite },
@@ -29,6 +34,7 @@ const Event = Schema.TaggedUnion({
     Cancelled: {},
     Reset: {},
 });
+
 const isActive = State.isAnyOf(['Arming', 'Holding', 'Latched']);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -45,17 +51,17 @@ class Layout extends Context.Service<Layout, { readonly map: Effect.Effect<Reado
         Effect.gen(function* () {
             const cached = yield* Ref.make<ReadonlyMap<string, string>>(ASCII_LAYOUT);
             const keyboard = Option.fromNullishOr(typeof navigator === 'undefined' ? undefined : navigator.keyboard);
-            if (Option.isSome(keyboard)) {
-                const host = keyboard.value;
-                yield* Ref.set(cached, yield* readKeyboardMap(host));
-                if (typeof host.addEventListener === 'function') {
+            yield* Option.match(keyboard, {
+                onNone: () => Effect.void,
+                onSome: Effect.fnUntraced(function* (host) {
+                    yield* Ref.set(cached, yield* readKeyboardMap(host));
                     yield* Stream.fromEventListener(host, 'layoutchange').pipe(
                         Stream.runForEach(() => Effect.flatMap(readKeyboardMap(host), (next) => Ref.set(cached, next))),
                         Effect.forkScoped,
                     );
                     yield* Effect.yieldNow;
-                }
-            }
+                }),
+            });
             const map = Ref.get(cached);
             return { map, character: (code) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) };
         }),
@@ -64,7 +70,7 @@ class Layout extends Context.Service<Layout, { readonly map: Effect.Effect<Reado
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stay = (state: typeof State.Type, flags: Partial<Omit<Transition, 'state'>> = {}): Transition => ({ state, reveal: flags.reveal ?? false, step: flags.step ?? false, arm: flags.arm ?? Option.none() });
+const stay = (state: typeof State.Type, flags: { readonly reveal?: boolean | undefined; readonly step?: boolean | undefined; readonly arm?: Option.Option<Duration.Duration> | undefined } = {}) => ({ state, reveal: flags.reveal ?? false, step: flags.step ?? false, arm: flags.arm ?? Option.none<Duration.Duration>() });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -74,21 +80,43 @@ const KeyboardSession = {
     Event,
     Layout,
     initial: State.cases.Idle.make({}),
-    transition: (state: typeof State.Type, event: typeof Event.Type, options: Options): Transition => {
+    transition: (state: typeof State.Type, event: typeof Event.Type, options: Options) => {
         const delayMs = Duration.toMillis(options.armDelay);
         return Event.match(event, {
             Reset: () => stay(State.cases.Idle.make({})),
             Invoked: ({ at }) =>
                 State.matchOrElse(
                     state,
-                    { Arming: ({ startedAt }) => (at - startedAt >= delayMs ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true, step: true }) : stay(state, { step: true })), Holding: () => stay(state, { step: true }), Latched: () => stay(State.cases.Holding.make({ revealedAt: at }), { step: true }) },
+                    {
+                        Arming: ({ startedAt }) => (at - startedAt >= delayMs ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true, step: true }) : stay(state, { step: true })),
+                        Holding: () => stay(state, { step: true }),
+                        Latched: () => stay(State.cases.Holding.make({ revealedAt: at }), { step: true }),
+                    },
                     () => (delayMs <= 0 ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true, step: true }) : stay(State.cases.Arming.make({ startedAt: at }), { step: true, arm: Option.some(options.armDelay) })),
                 ),
-            ArmElapsed: ({ at }) => State.matchOrElse(state, { Arming: () => stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true }) }, () => stay(state)),
+            ArmElapsed: ({ at }) => State.matchOrElse(state, { Arming: ({ startedAt }) => (at - startedAt >= delayMs ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true }) : stay(state)) }, () => stay(state)),
             ModifierReleased: () => State.matchOrElse(state, { Arming: () => stay(State.cases.Committed.make({ reason: 'tap' })), Holding: () => stay(State.cases.Committed.make({ reason: 'release' })) }, () => stay(state)),
-            Typed: ({ text }) => State.matchOrElse(state, { Arming: () => stay(State.cases.Latched.make({ query: text }), { reveal: true }), Holding: () => stay(State.cases.Latched.make({ query: text })), Latched: ({ query }) => stay(State.cases.Latched.make({ query: `${query}${text}` })) }, () => stay(state)),
+            Typed: ({ text }) =>
+                State.matchOrElse(
+                    state,
+                    {
+                        Arming: () => stay(State.cases.Latched.make({ query: text }), { reveal: true }),
+                        Holding: () => stay(State.cases.Latched.make({ query: text })),
+                        Latched: ({ query }) => stay(State.cases.Latched.make({ query: `${query}${text}` })),
+                    },
+                    () => stay(state),
+                ),
             QueryChanged: ({ query }) => State.matchOrElse(state, { Latched: () => stay(State.cases.Latched.make({ query })) }, () => stay(state)),
-            LatchedExplicitly: () => State.matchOrElse(state, { Holding: () => stay(State.cases.Latched.make({ query: '' })), Idle: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }), Arming: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }) }, () => stay(state)),
+            LatchedExplicitly: () =>
+                State.matchOrElse(
+                    state,
+                    {
+                        Holding: () => stay(State.cases.Latched.make({ query: '' })),
+                        Idle: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }),
+                        Arming: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }),
+                    },
+                    () => stay(state),
+                ),
             Committed: ({ reason }) => (isActive(state) ? stay(State.cases.Committed.make({ reason })) : stay(state)),
             Escaped: () => (isActive(state) ? stay(State.cases.Cancelled.make({ reason: 'escape' })) : stay(state)),
             Blurred: () => (isActive(state) ? stay(State.cases.Cancelled.make({ reason: 'blur' })) : stay(state)),
@@ -98,7 +126,10 @@ const KeyboardSession = {
     modifiersHeld: (
         event: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly shiftKey?: boolean | undefined },
         chord?: { readonly alt?: boolean | undefined; readonly ctrl?: boolean | undefined; readonly meta?: boolean | undefined; readonly shift?: boolean | undefined },
-    ): boolean => (chord === undefined ? event.altKey || event.ctrlKey || event.metaKey : (chord.alt !== true || event.altKey) && (chord.ctrl !== true || event.ctrlKey) && (chord.meta !== true || event.metaKey) && (chord.shift !== true || event.shiftKey === true)),
+    ): boolean =>
+        chord === undefined
+            ? event.altKey || event.ctrlKey || event.metaKey
+            : (chord.alt === true || chord.ctrl === true || chord.meta === true || chord.shift === true) && (chord.alt !== true || event.altKey) && (chord.ctrl !== true || event.ctrlKey) && (chord.meta !== true || event.metaKey) && (chord.shift !== true || event.shiftKey === true),
     arm: (delay: Duration.Duration): Effect.Effect<typeof Event.Type> =>
         Effect.sleep(delay).pipe(
             Effect.andThen(Clock.currentTimeMillis),

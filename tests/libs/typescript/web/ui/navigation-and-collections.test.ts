@@ -8,14 +8,33 @@ import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
-import { Effect, Option, Schema } from 'effect';
+import { Chunk, Effect, Fiber, Option, Ref, Schema, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
-import { describe } from 'vitest';
+import { describe, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const frameHost = vi.hoisted(() => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    const request = (cb: FrameRequestCallback): number => {
+        const id = callbacks.size + 1;
+        callbacks.set(id, cb);
+        return id;
+    };
+    if (!('requestAnimationFrame' in globalThis)) {
+        vi.stubGlobal('requestAnimationFrame', request);
+    }
+    return {
+        flush: () => {
+            const entries = [...callbacks.entries()];
+            callbacks.clear();
+            return entries.map(([, cb]) => cb(performance.now()));
+        },
+    };
+});
 
 const viewOptions = Viewport.Options.make({ step: 2, wheel: 0.01, bounds: { minimum: 0.5, maximum: 3 }, keys: true });
 
@@ -293,12 +312,63 @@ describe('viewport, carousel and section state', () => {
         }).given({ scale: 2, x: -40, y: 15, frame: { width: 100, height: 80 }, content: { width: 200, height: 140 } });
         scene.expect(Locator.attr('data-viewport')).toHaveAttributes({ tabindex: '0', 'data-pannable': '' });
         scene.expect(Locator.attr('data-viewport-surface')).toHaveStyle({ transform: 'translate3d(-40px, 15px, 0) scale(2)' });
-        scene.expect(HtmlLocator.role('group', { name: 'Zoom' })).toExist();
+        scene.expect(HtmlLocator.role('toolbar', { name: 'Zoom' })).toExist();
         const frameId = Schema.decodeUnknownSync(Schema.NonEmptyString)(scene.current.get(Locator.attr('data-viewport')).attrs?.['id']);
         assert.lengthOf(scene.current.all(Locator.attr('id', frameId)), 1);
-        scene.expect(HtmlLocator.role('button', { name: 'Zoom in' })).toHaveAttribute('aria-controls', frameId);
-        scene.expect(HtmlLocator.role('button', { name: 'Zoom out' })).toHaveAttribute('aria-controls', frameId);
+        scene.expect(HtmlLocator.role('button', { name: 'Zoom out' })).toHaveAttributes({ 'aria-controls': frameId, tabindex: '0' });
+        scene.expect(HtmlLocator.role('button', { name: 'Zoom in' })).toHaveAttributes({ 'aria-controls': frameId, tabindex: '-1' });
+        scene.expect(HtmlLocator.role('button', { name: 'Reset' })).toHaveAttributes({ 'aria-controls': frameId, tabindex: '-1' });
     });
+
+    it.live(
+        'emits exactly one Scale action per ctrl+wheel zoom gesture without double-scaling',
+        Effect.fnUntraced(function* () {
+            const target = Object.assign(new EventTarget(), {
+                getBoundingClientRect: () => ({ left: 10, top: 20, right: 210, bottom: 180, width: 200, height: 160, x: 10, y: 20, toJSON: () => ({}) }),
+                offsetWidth: 200,
+                offsetHeight: 160,
+                ownerDocument: { defaultView: null },
+            });
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    vi.stubGlobal('document', { createElement: () => target });
+                }),
+                () =>
+                    Effect.sync(() => {
+                        vi.unstubAllGlobals();
+                    }),
+            );
+            const node = document.createElement('div');
+            const previews = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
+            const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
+            const fiber = yield* Viewport.gestures(node, {
+                wheel: 0.02,
+                onPreview: (action) => Ref.update(previews, Chunk.append(action)),
+            }).pipe(
+                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action))),
+                Effect.forkScoped,
+            );
+            yield* Effect.sleep('20 millis');
+            const wheelEvent = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey: true, deltaY: -20, deltaMode: 0, clientX: 60, clientY: 50 });
+            target.dispatchEvent(wheelEvent);
+            yield* Effect.sync(frameHost.flush);
+            yield* Effect.sleep('170 millis');
+            yield* Effect.sync(frameHost.flush);
+            yield* Effect.sleep('20 millis');
+            yield* Fiber.interrupt(fiber);
+            const actions = Chunk.toReadonlyArray(yield* Ref.get(emitted));
+            const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
+            assert.isTrue(wheelEvent.defaultPrevented);
+            assert.lengthOf(previewActions, 1);
+            assert.lengthOf(actions, 1);
+            const [first] = actions;
+            assert.strictEqual(first?._tag, 'Scale');
+            if (first?._tag === 'Scale') {
+                assert.approximately(first.factor, Math.exp(0.4), 1e-6);
+                assert.deepStrictEqual(first.origin, { x: 50, y: 30 });
+            }
+        }, Effect.scoped),
+    );
 
     it.effect(
         'tells its parent about requested or newly rested slides without duplicate movement',

@@ -11,13 +11,19 @@ import { calculateSpaceScale } from 'utopia-core';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STACKING = ['raised', 'sticky'] as const;
+
 const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
+
 const SPACE_LABELS = ['xs', 's', 'm', 'l', 'xl'] as const;
+
+const ESCAPE_CSS_STRING = /["\\\n\r\f]/gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
+
 const Count = (minimum: number) => Schema.Int.check(Schema.isGreaterThanOrEqualTo(minimum));
+
 class FontStack extends Schema.Opaque<FontStack>()(Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(FontFallback) })) {}
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
@@ -52,39 +58,57 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     motion: Schema.Struct({ base: Schema.Duration, ratio: Ratio, steps: Count(2), bounce: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMaximum: true })) }).pipe(Schema.withConstructorDefault(Effect.succeed({ base: Duration.millis(100), ratio: 1.5, steps: 2, bounce: 0.2 }))),
     elevation: Schema.Struct({ levels: Count(3), ratio: Ratio, strength: Schema.Finite.check(Schema.isGreaterThan(0)) }).pipe(Schema.withConstructorDefault(Effect.succeed({ levels: 3, ratio: 2, strength: 0.125 }))),
     layers: Schema.NonEmptyArray(Schema.String)
-        .check(Schema.makeFilter((names) => STACKING.every((name) => new Set(names).has(name)), { expected: `stack levels including ${STACKING.join(', ')}` }))
+        .check(
+            Schema.makeFilter(
+                (names) => {
+                    const present = new Set(names);
+                    return STACKING.every((name) => present.has(name));
+                },
+                { expected: `stack levels including ${STACKING.join(', ')}` },
+            ),
+        )
         .pipe(Schema.withConstructorDefault(Effect.succeed([...STACKING]))),
     containers: Schema.Struct({ measure: Count(1), columns: Count(2) }).pipe(Schema.withConstructorDefault(Effect.succeed({ measure: 65, columns: 3 }))),
-    material: Schema.optionalKey(Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.FromInput), level: Schema.optionalKey(Color.Contrast), tintStops: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), saturate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))) })),
+    material: Schema.optionalKey(
+        Schema.Struct({
+            backdrops: Schema.NonEmptyArray(Color.FromInput),
+            level: Schema.optionalKey(Color.Contrast),
+            tintStops: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+            saturate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1.75))),
+        }),
+    ),
 }) {
-    static readonly #default = Function.memoize((self: typeof Theme) => self.make({}));
-    static readonly #defaultCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':root', properties: true, layer: 'tokens' }));
-    static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', properties: false, layer: 'tokens' }));
+    static readonly #defaultCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':root', declarations: 'registered', layer: 'tokens' }));
+    static readonly #shadowCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':host, :host > [popover]', declarations: 'inline', layer: 'tokens' }));
     static readonly #stack = ({ families, fallback }: FontStack): readonly string[] => (fallback === undefined ? families : [Array.headNonEmpty(families), `${Array.headNonEmpty(families)} fallback`, ...Array.tailNonEmpty(families)]);
     static readonly #family = (name: string): string => (GENERIC_FAMILIES.has(name) ? name : quote(name));
 
     static get default(): Theme {
-        return Theme.#default(Theme);
+        return defaultTheme(this);
     }
+
     mediaQueries(): readonly string[] {
         return Array.range(2, this.containers.columns).map((columns) => `--columns-${columns} (width >= ${columns * this.containers.measure}ch)`);
     }
+
     toShadowCss(): Result.Result<string, ColorError> {
         return Theme.#shadowCss(this);
     }
-    toCss({ selector = ':root', properties = true, layer = 'tokens' }: { readonly selector?: string | undefined; readonly properties?: boolean | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
-        return selector === ':root' && properties && layer === 'tokens' ? Theme.#defaultCss(this) : this.#renderCss({ selector, properties, layer });
+
+    toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'inline' | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
+        return selector === ':root' && declarations === 'registered' && layer === 'tokens' ? Theme.#defaultCss(this) : this.#renderCss({ selector, declarations, layer });
     }
 
-    #renderCss({ selector, properties, layer }: { readonly selector: string; readonly properties: boolean; readonly layer: string | null }): Result.Result<string, ColorError> {
+    #renderCss({ selector, declarations, layer }: { readonly selector: string; readonly declarations: 'registered' | 'inline'; readonly layer: string | null }): Result.Result<string, ColorError> {
         const motion = this.#motion();
         const lengths = [...this.#space().map(({ label, clamp }) => ({ prop: `--space-${label}`, value: clamp })), { prop: '--radius', value: `calc(var(--text-0) * ${this.radius})` }, { prop: '--focus-ring', value: `${this.focusRing}px` }];
         const times = Record.map(motion, ({ durations }, family) => durations.map((duration, index) => ({ prop: `--duration-${family}-${index + 1}`, value: `${Math.round(Duration.toMillis(duration))}ms` })));
         const timeDecls = Record.values(times).flat();
-        const colorCss = this.color.toCss({ layer: layer ?? undefined, selector, declarations: properties ? 'registered' : 'inline' });
-        const glass = this.material === undefined ? Result.succeed(undefined) : Material.glass({ scheme: this.color, backdrops: this.material.backdrops, level: this.material.level, tintStops: this.material.tintStops });
+        const colorCss = this.color.toCss({ layer: layer ?? undefined, selector, declarations });
+        const { material } = this;
+        const glass = material === undefined ? Result.succeed(undefined) : Result.map(Material.glass({ scheme: this.color, backdrops: material.backdrops, level: material.level, tintStops: material.tintStops }), (resolved) => ({ ...resolved, saturate: material.saturate }));
         return Result.map(Result.all({ colorCss, glass }), ({ colorCss: colors, glass: mat }) => {
-            const declarations = [
+            const tokens = [
                 ...lengths,
                 ...timeDecls,
                 ...Record.collect(motion, (family, { easing }) => ({ prop: `--ease-${family}`, value: easing })),
@@ -98,22 +122,23 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 }),
                 ...this.layers.map((name, index) => ({ prop: `--layer-${name}`, value: `${index + 1}` })),
                 { prop: '--measure', value: `${this.containers.measure}ch` },
-                ...(mat === undefined ? [] : [...Record.collect(mat.light, (role, light) => ({ prop: `--glass-${String.kebabCase(role)}`, value: `light-dark(${light.toCss()}, ${mat.dark[role].toCss()})` })), { prop: '--glass-saturate', value: `${this.material?.saturate ?? 1.75}` }]),
+                ...(mat === undefined ? [] : [...Record.collect(mat.light, (role, light) => ({ prop: `--glass-${String.kebabCase(role)}`, value: `light-dark(${light.toCss()}, ${mat.dark[role].toCss()})` })), { prop: '--glass-saturate', value: `${mat.saturate}` }]),
             ];
             const fallbacks = Record.getSomes(Record.fromIterableWith(Record.values(this.fonts), ({ families, fallback }) => [Array.headNonEmpty(families), Option.fromUndefinedOr(fallback)]));
-            const prelude = properties
-                ? [
-                      ...lengths.map(register('<length>', '0px')),
-                      ...timeDecls.map(register('<time>', '0s')),
-                      ...Record.collect(fallbacks, (family, fb) =>
-                          cssBlock('@font-face', [formatDecl({ prop: 'font-family', value: Theme.#family(`${family} fallback`) }), formatDecl({ prop: 'src', value: fb.local.map((n) => `local(${quote(n)})`).join(', ') }), ...Record.collect(fb.descriptors(), (prop, value) => formatDecl({ prop, value }))]),
-                      ),
-                      ...this.mediaQueries().map((query) => `@custom-media ${query};`),
-                  ]
-                : [];
+            const prelude =
+                declarations === 'registered'
+                    ? [
+                          ...lengths.map(register('<length>', '0px')),
+                          ...timeDecls.map(register('<time>', '0s')),
+                          ...Record.collect(fallbacks, (family, fb) =>
+                              cssBlock('@font-face', [formatDecl({ prop: 'font-family', value: Theme.#family(`${family} fallback`) }), formatDecl({ prop: 'src', value: fb.local.map((n) => `local(${quote(n)})`).join(', ') }), ...Record.collect(fb.descriptors(), (prop, value) => formatDecl({ prop, value }))]),
+                          ),
+                          ...this.mediaQueries().map((query) => `@custom-media ${query};`),
+                      ]
+                    : [];
             const reduced = times.spatial.map(({ prop }) => formatDecl({ prop, value: '0s' }));
-            const tokenRules = [cssBlock(selector, declarations.map(formatDecl)), cssBlock('@media (prefers-reduced-motion: reduce)', [cssBlock(selector, reduced)])];
-            return ['@layer reset, tokens, base, vendor, components, motion, app;', colors, ...prelude, ...(layer === null ? tokenRules : [cssBlock(`@layer ${layer}`, tokenRules)])].join('\n');
+            const tokenRules = [cssBlock(selector, tokens.map(formatDecl)), cssBlock('@media (prefers-reduced-motion: reduce)', [cssBlock(selector, reduced)])];
+            return [...(layer === null ? [] : ['@layer reset, tokens, base, vendor, components, motion, app;']), colors, ...prelude, ...(layer === null ? tokenRules : [cssBlock(`@layer ${layer}`, tokenRules)])].join('\n');
         });
     }
 
@@ -154,14 +179,20 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const defaultTheme = Function.memoize((ctor: typeof Theme) => ctor.make({}));
+
 const spaceLabel = (step: number): string => SPACE_LABELS[step + 1] ?? (step < -1 ? `${-step}xs` : `${step - 2}xl`);
+
 const formatDecl = ({ prop, value }: { readonly prop: string; readonly value: string }): string => `${prop}: ${value};`;
+
 const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(/^/gmu, '  ')).join('\n')}\n}`;
+
 const register =
     (syntax: string, initial: string) =>
     ({ prop }: { readonly prop: string }): string =>
         cssBlock(`@property ${prop}`, [`syntax: '${syntax}';`, 'inherits: true;', `initial-value: ${initial};`]);
-const quote = (text: string): string => `"${text.replaceAll(/["\\\n]/gu, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
+
+const quote = (text: string): string => `"${text.replaceAll(ESCAPE_CSS_STRING, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

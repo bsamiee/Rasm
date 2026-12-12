@@ -1,6 +1,5 @@
-import { Buffer } from 'node:buffer';
 import { Result } from 'effect';
-import { transform } from 'lightningcss';
+import { type Targets, transform } from 'lightningcss';
 import type { Plugin } from 'vite';
 import type { Theme } from '#/theme';
 
@@ -20,14 +19,21 @@ const CUSTOM_MEDIA_QUERY = /@media\b[^{;]*\(--/u;
 
 const LEADING_IMPORTS = /^(?:[\s\uFEFF]*(?:\/\*[\s\S]*?\*\/|@charset\s+[^;]+;|@import\s+[^;]+;))*/u;
 
+const DEFAULT_TARGETS = { chrome: 158 << 16 } as const satisfies Targets;
+
+const ENCODER = new TextEncoder();
+
+const DECODER = new TextDecoder();
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ThemePlugin = (theme: Theme): Plugin => {
+const ThemePlugin = (theme: Theme, options?: { readonly targets?: Targets | undefined }): Plugin => {
     const css = theme.toCss();
     const customMedia = theme
         .mediaQueries()
         .map((query) => `@custom-media ${query};`)
         .join('\n');
+    const targets = options?.targets ?? DEFAULT_TARGETS;
     return {
         name: '@rasm/web-ui/theme',
         enforce: 'pre',
@@ -37,14 +43,14 @@ const ThemePlugin = (theme: Theme): Plugin => {
             filter: { id: CSS_FILTER },
             handler: (code, id) =>
                 id !== RESOLVED && customMedia.length > 0 && CUSTOM_MEDIA_QUERY.test(code)
-                    ? Buffer.from(
+                    ? DECODER.decode(
                           transform({
                               filename: id,
-                              code: Buffer.from(code.replace(LEADING_IMPORTS, (prelude) => (prelude.length === 0 ? `${customMedia}\n` : `${prelude}\n${customMedia}\n`))),
+                              code: ENCODER.encode(code.replace(LEADING_IMPORTS, (prelude) => (prelude.length === 0 ? `${customMedia}\n` : `${prelude}\n${customMedia}\n`))),
                               drafts: { customMedia: true },
-                              targets: { chrome: 146 << 16 },
+                              targets,
                           }).code,
-                      ).toString('utf-8')
+                      )
                     : undefined,
         },
     };

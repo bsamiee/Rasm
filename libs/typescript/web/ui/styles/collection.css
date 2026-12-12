@@ -18,28 +18,45 @@
         }
     }
 
+    [data-menu-label] {
+        flex: 1 1 auto;
+        min-inline-size: 0;
+    }
+
     [role='option'] > [id] + [id] {
         display: block;
         color: var(--color-muted);
+    }
+
+    [data-focus-strip-item] {
+        border-radius: var(--radius);
     }
 
     [data-focus-strip] {
         position: relative;
         display: grid;
         place-items: center;
-    }
 
-    [data-focus-strip-item] {
-        position: absolute;
-        inset-inline-start: 50%;
-        border-radius: var(--radius);
-        scale: var(--item-scale, 1);
-        translate: calc(-50% + var(--item-x, 0px)) 0;
-        transition: var(--duration-spatial-2) var(--ease-spatial);
-        transition-property: translate, scale;
+        &[data-orientation='horizontal'] [data-focus-strip-item] {
+            position: absolute;
+            inset-inline-start: 50%;
+            scale: var(--item-scale, 1);
+            translate: calc(-50% + var(--item-x, 0px)) 0;
+            transition: var(--duration-spatial-2) var(--ease-spatial);
+            transition-property: translate, scale;
 
-        &:dir(rtl) {
-            translate: calc(50% + var(--item-x, 0px)) 0;
+            &:dir(rtl) {
+                translate: calc(50% + var(--item-x, 0px)) 0;
+            }
+        }
+
+        &[data-orientation='vertical'] {
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-3xs);
+            align-items: stretch;
+            overflow-block: auto;
+            overscroll-behavior-block: contain;
         }
     }
 

@@ -12,16 +12,11 @@ const sticky = Mount.make('AppShellSticky', { args: { selector: Schema.optionalK
     return Option.match(observed, {
         onNone: () => Effect.succeed(Component.noop),
         onSome: (measured) =>
-            Effect.addFinalizer(() =>
+            Effect.acquireRelease(Effect.succeed(host), (el) =>
                 Effect.sync(() => {
-                    host?.style.removeProperty(property);
+                    el?.style.removeProperty(property);
                 }),
             ).pipe(
-                Effect.andThen(
-                    Effect.sync(() => {
-                        host?.style.setProperty(property, `${measured.getBoundingClientRect().height}px`);
-                    }),
-                ),
                 Effect.andThen(
                     Resize.observe(measured).pipe(
                         Stream.runForEach(({ height }) =>

@@ -6,8 +6,15 @@ import { Input, Field as KitField } from 'effect/ui/kit';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Path = Schema.Array(Schema.PropertyKey);
+
 const FieldEvents = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Left: {} });
+
 const InputRef: Schema.Codec<Renderer.Ref<HTMLInputElement>, string> = Renderer.Ref;
+
+const TextAreaRef: Schema.Codec<Renderer.Ref<HTMLTextAreaElement>, string> = Renderer.Ref;
+
+const ControlRef = Schema.Union([InputRef, TextAreaRef]);
+
 const SharedProps = {
     id: Schema.optional(Schema.String),
     label: Schema.String,
@@ -18,6 +25,14 @@ const SharedProps = {
     filled: Schema.optional(Schema.Boolean),
     errors: Schema.String.pipe(Schema.Array, Schema.optional),
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const narrowRef = <Node>(ref: Renderer.Ref<HTMLInputElement> | Renderer.Ref<HTMLTextAreaElement>): Renderer.Ref<Node> => ({
+    name: ref.name,
+    key: ref.key,
+    at: (row) => narrowRef<Node>(ref.at(row)),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -60,7 +75,7 @@ const Field = Object.assign(
             name: Schema.optional(Schema.String),
             type: Schema.optional(Schema.Literals(['text', 'email', 'url', 'tel', 'search', 'password', 'textarea'])),
             autofocus: Schema.optional(Schema.Boolean),
-            ref: Schema.optional(InputRef),
+            ref: Schema.optional(ControlRef),
             value: Schema.String,
         }),
         model: Schema.Null,
@@ -76,18 +91,17 @@ const Field = Object.assign(
                 view: (field) => {
                     const attributes = { name, placeholder, autofocus: autofocus === true ? '' : undefined };
                     const inputEl = field.control(h.input).attrs({ ...attributes, type });
+                    const textareaEl = field.control(h.textarea).attrs(attributes);
                     return field.root(h.div).children(
                         field.label(h.label),
                         field.description?.(h.p),
                         field.error(h.div)?.children(field.errors.map((e) => h.p.key(e).children(e))),
                         type === 'textarea'
-                            ? field
-                                  .control(h.textarea)
-                                  .attrs(attributes)
+                            ? (ref === undefined ? textareaEl : textareaEl.ref(narrowRef<HTMLTextAreaElement>(ref)))
                                   .value(value)
                                   .on('input', ({ value: edited }) => FieldEvents.Edited({ value: edited }))
                                   .on('blur', FieldEvents.Left())
-                            : Input(h, { element: ref === undefined ? inputEl : inputEl.ref(ref), props: { value, disabled: field.disabled }, onUpdate: ({ value: edited }) => FieldEvents.Edited({ value: edited }) }).on('blur', FieldEvents.Left()),
+                            : Input(h, { element: ref === undefined ? inputEl : inputEl.ref(narrowRef<HTMLInputElement>(ref)), props: { value, disabled: field.disabled }, onUpdate: ({ value: edited }) => FieldEvents.Edited({ value: edited }) }).on('blur', FieldEvents.Left()),
                     );
                 },
             });
@@ -101,11 +115,7 @@ const Field = Object.assign(
                 Effect.map(
                     flow(
                         Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelector')),
-                        Option.flatMap((scope) => {
-                            const encoded = Formatter.formatJson(path);
-                            const escaped = typeof globalThis.CSS === 'object' && typeof globalThis.CSS.escape === 'function' ? globalThis.CSS.escape(encoded) : encoded.replaceAll(/["\\]/gu, globalThis.String.raw`\$&`);
-                            return Option.fromNullOr(scope.querySelector<HTMLElement>(`[data-field-path="${escaped}"]`));
-                        }),
+                        Option.flatMap((scope) => Option.fromNullOr(scope.querySelector<HTMLElement>(`[data-field-path="${CSS.escape(Formatter.formatJson(path))}"]`))),
                     ),
                 ),
                 Effect.flatMap(

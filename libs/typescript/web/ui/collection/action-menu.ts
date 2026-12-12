@@ -50,7 +50,7 @@ const ActionMenu = {
                 const { props } = h;
                 const entries = Indexed.entries(props.items).map(({ key, label, disabled, shortcut, tone }) => ({ value: key, label, disabled, shortcut, tone }));
                 return Menu(h, {
-                    props: { open: model.open, items: entries, disabled: props.disabled === true || props.items.every(({ disabled }) => disabled === true), side: props.side, align: props.align, sideOffset: props.sideOffset },
+                    props: { open: model.open, items: entries.map(({ value, label, disabled }) => ({ value, label, disabled })), disabled: props.disabled === true || props.items.every(({ disabled }) => disabled === true), side: props.side, align: props.align, sideOffset: props.sideOffset },
                     onEmit: {
                         RequestedOpen: () => Message.RequestedOpen(),
                         RequestedClose: () => Message.RequestedClose(),

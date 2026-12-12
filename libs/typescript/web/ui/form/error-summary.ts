@@ -34,7 +34,7 @@ const ErrorSummary = Object.assign(
         events: ErrorSummaryEvents,
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
-        init: ($) => (Option.isSome($.props.issue) ? $.set(null).run(HtmlCommand.focus(Root, () => Component.noop)) : null),
+        init: ($) => Option.match($.props.issue, { onNone: () => null, onSome: () => $.set(null).run(HtmlCommand.focus(Root, () => Component.noop)) }),
         update: {
             Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)),
             Selected: ($, { path }) => $.emit(ErrorSummaryEvents.Selected({ path })),
@@ -44,7 +44,7 @@ const ErrorSummary = Object.assign(
             const messages = Messages.builtin(h.reads.locale);
             return h.div
                 .ref(Root)
-                .attrs({ 'data-error-summary': '', role: 'alert', tabindex: '-1', hidden: Option.isNone(h.props.issue) ? '' : undefined })
+                .attrs({ 'data-error-summary': '', role: 'alert', tabindex: '-1', hidden: Option.match(h.props.issue, { onNone: () => '', onSome: () => undefined }) })
                 .children(
                     Option.map(h.props.issue, (issue) => [
                         h.h2.attr('data-error-summary-heading', '').children(h.props.heading ?? messages.problem),

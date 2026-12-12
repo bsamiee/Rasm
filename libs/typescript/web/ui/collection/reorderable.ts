@@ -41,19 +41,23 @@ const Reorderable = {
             update: {
                 Reconciled: ($) => {
                     const keys = $.props.items.map(key);
-                    const selected = keys.filter((k) => $.model.selected.includes(k));
-                    const focused = Option.filter($.model.focused, ({ key: cur }) => keys.includes(cur));
+                    const keySet: ReadonlySet<string> = new Set(keys);
+                    const selectedSet: ReadonlySet<string> = new Set($.model.selected);
+                    const selected = keys.filter((k) => selectedSet.has(k));
+                    const focused = Option.filter($.model.focused, ({ key: cur }) => keySet.has(cur));
                     return sameOrder(selected, $.model.selected) && Option.isSome(focused) === Option.isSome($.model.focused) ? $.model : $.evolve({ selected, focused });
                 },
                 Selected: ($, { keys }) => {
-                    const selected = $.props.items.filter((e) => keys.includes(key(e)));
+                    const keySet: ReadonlySet<string> = new Set(keys);
+                    const selected = $.props.items.filter((e) => keySet.has(key(e)));
                     return $.evolve({ selected: selected.map(key), moved: Option.none() }).emit(Events.Toggled({ selected }));
                 },
                 Reordered: ($, { from, to }) =>
                     Option.match(Array.get($.props.items, from), {
                         onNone: () => $.model,
                         onSome: (grabbed) => {
-                            const moving = $.model.selected.includes(key(grabbed)) ? new Set($.model.selected) : new Set([key(grabbed)]);
+                            const selectedSet: ReadonlySet<string> = new Set($.model.selected);
+                            const moving = selectedSet.has(key(grabbed)) ? selectedSet : new Set([key(grabbed)]);
                             return $.evolve({ moved: Option.none() }).emit(Events.Reordered({ items: place($.props.items, moving, to - chosen($.props.items, moving).indexOf(grabbed)) }));
                         },
                     }),
@@ -79,9 +83,9 @@ const Reorderable = {
                     const listed = p.part(sortable.list, (b) => b.attrs({ role: role.list, 'aria-label': p.props.label }));
                     const celled = p.part('div', (b) => b.attrs({ role: role.cell }));
                     const stop = (e: A, col: number) => (navigation === undefined ? Option.none<number>() : cellAt(key(e), col));
-                    const movedNote = Option.match(model.moved, {
-                        onNone: () => Option.none<string>(),
-                        onSome: (keys) => (sortable.moving === undefined ? Array.findFirstIndex(items, (e) => keys.includes(key(e))).pipe(Option.map((at) => messages.Moved({ label: chosen(items, new Set(keys)).map(label), position: at + 1, count: items.length }))) : Option.none()),
+                    const movedNote = Option.flatMap(model.moved, (keys) => {
+                        const movedSet: ReadonlySet<string> = new Set(keys);
+                        return sortable.moving === undefined ? Array.findFirstIndex(items, (e) => movedSet.has(key(e))).pipe(Option.map((at) => messages.Moved({ label: chosen(items, movedSet).map(label), position: at + 1, count: items.length }))) : Option.none();
                     });
                     const liveNote = Option.fromUndefinedOr(sortable.announcement).pipe(Option.flatMap((a) => Array.findFirst(items, (e) => key(e) === a.id).pipe(Option.map((e) => messages[a._tag]({ label: label(e), position: a.position, count: a.count })))));
                     return {
@@ -102,16 +106,31 @@ const Reorderable = {
                         actions: p.part((b) => b.attrs({ role: 'group', 'aria-label': messages.selected(selected.length) })),
                         move: p.part('button', (b, toward: 'earlier' | 'later') => {
                             const target = Option.flatMap(unavailable ? Option.none() : Option.all([start, finish]), ([first, last]) => {
-                                const step = toward === 'earlier' ? { ok: first > 0 || last >= selected.length, at: Math.max(0, first - 1) } : { ok: first < items.length - selected.length, at: first + 1 };
+                                const step = toward === 'earlier' ? { ok: first > 0 || last >= selected.length, at: Number.max(0, first - 1) } : { ok: first < items.length - selected.length, at: first + 1 };
                                 return step.ok ? Option.some(step.at) : Option.none();
                             });
                             return b
-                                .attrs({ type: 'button', 'aria-label': messages[arrows[orientation][Messages.direction(p.reads)][toward]], 'aria-disabled': Option.isNone(target) ? 'true' : undefined, 'data-disabled': Option.isNone(target) ? '' : undefined })
-                                .on('click', () => Option.match(target, { onNone: () => undefined, onSome: (at) => Message.Moved({ at }) }));
+                                .attrs({
+                                    type: 'button',
+                                    'aria-label': messages[arrows[orientation][Messages.direction(p.reads)][toward]],
+                                    'aria-disabled': Option.match(target, { onNone: () => 'true' as const, onSome: () => undefined }),
+                                    'data-disabled': Option.match(target, { onNone: () => '', onSome: () => undefined }),
+                                })
+                                .on('click', () =>
+                                    target.pipe(
+                                        Option.map((at) => Message.Moved({ at })),
+                                        Option.getOrUndefined,
+                                    ),
+                                );
                         }),
                         moveTo: p.part('select', (b) => {
                             const s = b.attr('aria-label', messages.moveTo).disabled(unavailable);
-                            return s.value(Option.match(start, { onNone: () => '', onSome: (at) => `${at}` })).on('change', ({ value }) => Option.match(Indexed.decode(value), { onNone: () => undefined, onSome: (at) => Message.Moved({ at }) }));
+                            return s.value(Option.match(start, { onNone: () => '', onSome: (at) => `${at}` })).on('change', ({ value }) =>
+                                Indexed.decode(value).pipe(
+                                    Option.map((at) => Message.Moved({ at })),
+                                    Option.getOrUndefined,
+                                ),
+                            );
                         }),
                         position: p.part('option', (b, at: number) => b.attr('value', `${at}`).children(messages.position({ position: at + 1, count: items.length }))),
                         status: p.part(sortable.status, (b) => b.attrs({ 'data-reorderable-status': '', 'data-visually-hidden': '' }).children(Option.getOrUndefined(movedNote) ?? Option.getOrUndefined(liveNote))),

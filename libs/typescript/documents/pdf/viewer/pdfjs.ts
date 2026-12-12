@@ -1,4 +1,4 @@
-import { Array, type Cause, Duration, Effect, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
+import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { AnnotationEditorType, getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
@@ -17,6 +17,10 @@ const TEXT_LAYER = { Off: 0, Selectable: 1, SelectableByPermission: 2 } as const
 const FIND_TYPES = { Find: '', Again: 'again', HighlightAll: 'highlightallchange' } as const;
 
 const EDITORS = { DISABLE: 'Disabled', NONE: 'None', FREETEXT: 'Text', HIGHLIGHT: 'Highlight', STAMP: 'Image', INK: 'Drawing', POPUP: 'Popup', SIGNATURE: 'Signature', COMMENT: 'Comment' } as const satisfies Record<keyof typeof AnnotationEditorType, string>;
+
+const VIEW_CHANGED_EVENTS = ['pagechanging', 'scalechanging', 'annotationeditormodechanged'] as const;
+
+const FIND_EVENTS = ['updatefindmatchescount', 'updatefindcontrolstate'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -61,6 +65,20 @@ const worker = Atom.make(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const classifyOpenError = Match.type<unknown>().pipe(
+    Match.when(
+        (cause: unknown) => cause instanceof PasswordException && cause.code === PasswordResponses.INCORRECT_PASSWORD,
+        () => ({ _tag: 'PasswordRejected' }) as const,
+    ),
+    Match.when(Match.instanceOf(PasswordException), () => ({ _tag: 'PasswordRequired' }) as const),
+    Match.when(
+        (cause: unknown) => cause instanceof ResponseException && cause.missing === true,
+        () => ({ _tag: 'Missing' }) as const,
+    ),
+    Match.when(Match.instanceOf(ResponseException), () => ({ _tag: 'Unavailable' }) as const),
+    Match.orElse(() => ({ _tag: 'Malformed' }) as const),
+);
+
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
 
 const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, subject: string) {
@@ -71,13 +89,7 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
     );
     return yield* Effect.tryPromise({
         try: () => task.promise,
-        catch: Match.type<unknown>().pipe(
-            Match.when((cause: unknown) => cause instanceof PasswordException && cause.code === PasswordResponses.INCORRECT_PASSWORD, PdfError.from({ _tag: 'PasswordRejected' }, subject)),
-            Match.when(Match.instanceOf(PasswordException), PdfError.from({ _tag: 'PasswordRequired' }, subject)),
-            Match.when((cause: unknown) => cause instanceof ResponseException && cause.missing === true, PdfError.from({ _tag: 'Missing' }, subject)),
-            Match.when(Match.instanceOf(ResponseException), PdfError.from({ _tag: 'Unavailable' }, subject)),
-            Match.orElse(PdfError.from({ _tag: 'Malformed' }, subject)),
-        ),
+        catch: (cause) => PdfError.from(classifyOpenError(cause), subject)(cause),
     });
 });
 
@@ -152,14 +164,16 @@ const Pdfjs = {
             Effect.sync(() => new components.PDFViewer(settings)),
             (created) => Effect.sync(() => created.setDocument(null)),
         );
-        const ready = { current: false };
-        yield* Resize.observe(container).pipe(
-            Stream.runForEach(() =>
-                Effect.sync(() => {
-                    if (ready.current) {
-                        Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update();
-                    }
-                }),
+        const ready = yield* Deferred.make<void>();
+        yield* Deferred.await(ready).pipe(
+            Effect.andThen(
+                Resize.observe(container).pipe(
+                    Stream.runForEach(() =>
+                        Effect.sync(() => {
+                            Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update();
+                        }),
+                    ),
+                ),
             ),
             Effect.forkScoped,
         );
@@ -202,7 +216,7 @@ const Pdfjs = {
                         try: () => {
                             viewer.setPageLabels(labels);
                             Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
-                            ready.current = true;
+                            Deferred.doneUnsafe(ready, Exit.void);
                             return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                         },
                         catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),
@@ -210,18 +224,23 @@ const Pdfjs = {
                 ),
             { signal },
         );
-        ['pagechanging', 'scalechanging', 'annotationeditormodechanged'].forEach((name) =>
-            eventBus.on(
-                name,
-                () =>
-                    Queue.offerAllUnsafe(
-                        updates,
-                        Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
+        yield* Effect.forEach(
+            VIEW_CHANGED_EVENTS,
+            (name) =>
+                Effect.sync(() =>
+                    eventBus.on(
+                        name,
+                        () =>
+                            Queue.offerAllUnsafe(
+                                updates,
+                                Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
+                            ),
+                        { signal },
                     ),
-                { signal },
-            ),
+                ),
+            { discard: true },
         );
-        ['updatefindmatchescount', 'updatefindcontrolstate'].forEach((name) => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: MatchesCount }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal }));
+        yield* Effect.forEach(FIND_EVENTS, (name) => Effect.sync(() => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: MatchesCount }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal })), { discard: true });
         eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
         linkService.setViewer(viewer);
         linkService.setDocument(document);

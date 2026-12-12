@@ -147,6 +147,13 @@ describe('theme contract', () => {
         assert.notInclude(token(shadowTokens, '--space-3xs'), 'NaN');
         assert.match(token(shadowTokens, '--glass-start'), /^light-dark\(/u);
         assert.match(token(shadowTokens, '--glass-hairline'), /^light-dark\(/u);
+        assert.strictEqual(shadowTokens['--glass-saturate'], '1.75');
+
+        const unlayered = staticTheme.toCss({ declarations: 'inline', layer: null }).pipe(Result.getOrThrow, parse);
+        assert.deepStrictEqual(rules(unlayered.nodes, 'layer'), []);
+        assert.deepStrictEqual(rules(unlayered.nodes, 'property'), []);
+        assert.deepStrictEqual(rules(unlayered.nodes, 'custom-media'), []);
+        assert.strictEqual(rootTokens(unlayered.nodes)['--space-s'], '1rem');
     });
 
     it('lets [data-surface="glass"] inherit Theme --glass-* tokens without clobbering them', () => {
@@ -251,14 +258,15 @@ describe('localization and appearance', () => {
         'parameterizes atom, initial, and Root via Appearance.fromStore',
         Effect.fnUntraced(function* () {
             const custom = Appearance.fromStore(KeyValueStore.layerMemory);
-            assert.strictEqual(custom.initial({ cookies: { Appearance: '"dark"' } })[1], 'dark');
-            assert.strictEqual(custom.initial({ cookies: {} })[1], 'light dark');
+            assert.strictEqual(custom.initial('dark')[1], 'dark');
+            assert.strictEqual(custom.initial()[1], 'light dark');
+            assert.strictEqual(Appearance.fromCookies({ cookies: { Appearance: '"dark"' } }), 'dark');
             yield* Effect.gen(function* () {
                 const registry = yield* AtomRegistry.AtomRegistry;
                 assert.strictEqual(registry.get(custom.atom.atom), 'dark');
                 registry.set(custom.atom.atom, 'light');
                 assert.strictEqual(registry.get(custom.atom.atom), 'light');
-            }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [custom.initial({ cookies: { Appearance: '"dark"' } })] })));
+            }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [custom.initial('dark')] })));
         }),
     );
 });
@@ -351,6 +359,8 @@ describe('focus strip math', () => {
         assert.deepStrictEqual(stayed, { start: 0, end: 5, beforeCount: 0, afterCount: 5 });
         const shifted = FocusStrip.window({ count: 10, active: 6, slots: 5, mode: 'spatial-anchor', previous: stayed });
         assert.deepStrictEqual(shifted, { start: 2, end: 7, beforeCount: 2, afterCount: 3 });
+        assert.deepStrictEqual(FocusStrip.Window.make(shifted), shifted);
+        assert.strictEqual(FocusStrip.slotsFor({ availableWidth: 1040, heroWidth: 224, neighborScale: 0.825, padding: 24, gap: 12, bounds: { minimum: 1, maximum: 5 } }), 5);
     });
 
     it('selects deterministic heirs on removal, steps in RTL, and page-jumps via step', () => {
@@ -372,6 +382,10 @@ describe('keyboard session fsm and layout service', () => {
         assert.isTrue(armed.step);
         const tapped = KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ModifierReleased.make({}), options);
         assert.deepStrictEqual(tapped.state, { _tag: 'Committed', reason: 'tap' });
+
+        const tooEarly = KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ArmElapsed.make({ at: 150 }), options);
+        assert.deepStrictEqual(tooEarly.state, armed.state);
+        assert.isFalse(tooEarly.reveal);
 
         const held = KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ArmElapsed.make({ at: 180 }), options);
         assert.strictEqual(held.state._tag, 'Holding');
@@ -397,6 +411,7 @@ describe('keyboard session fsm and layout service', () => {
         assert.isFalse(KeyboardSession.modifiersHeld({ altKey: false, ctrlKey: false, metaKey: false }));
         assert.isTrue(KeyboardSession.modifiersHeld({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: true }, { alt: true, shift: true }));
         assert.isFalse(KeyboardSession.modifiersHeld({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }, { alt: true, shift: true }));
+        assert.isFalse(KeyboardSession.modifiersHeld({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }, {}));
     });
 
     it.effect(
