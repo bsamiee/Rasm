@@ -63,13 +63,14 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
             finish();
         }
     };
-    if (prior instanceof HTMLElement || prior instanceof SVGElement || prior instanceof MathMLElement) {
-        on('beforetoggle', (e) => {
-            if (e.newState === 'closed' && doc.activeElement === host) {
+    on('beforetoggle', (e) => {
+        if (e.newState === 'closed' && doc.activeElement === host) {
+            focus();
+            if (prior instanceof HTMLElement || prior instanceof SVGElement) {
                 prior.focus({ preventScroll: true });
             }
-        });
-    }
+        }
+    });
     END_EVENTS.forEach((type) => on(type, onEnd));
     on(
         'pointerdown',

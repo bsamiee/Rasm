@@ -36,6 +36,7 @@ const ActionCombobox = makeCombobox({ value: ActionId });
 const Model = Schema.Struct({
     mode: Message.Mode,
     ready: Schema.Boolean,
+    focused: Schema.Boolean,
     hostTabId: Schema.Int,
     pool: Schema.Struct({ open: Schema.Array(Rank.Tab), closed: Schema.Array(Rank.Closed), hostWindowId: Schema.Int }),
     session: KeyboardSession.State,
@@ -163,6 +164,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
     init: ($) => ({
         mode: $.props.mode,
         ready: false,
+        focused: false,
         hostTabId: -1,
         pool: { open: [], closed: [], hostWindowId: -1 },
         session: $.props.mode === 'popup' ? initSession('Latched') : KeyboardSession.initial,
@@ -175,7 +177,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
     subscriptions: ({ model, props }) => [
         PortSubscription,
         HtmlSubscription.onWindow('focus', Msg.FocusedWindow()),
-        model.mode === 'overlay' && HtmlSubscription.onWindow('blur', Msg.Cancelled({ reason: 'blur' })),
+        model.mode === 'overlay' && model.focused && !KeyboardSession.State.guards.Arming(model.session) && HtmlSubscription.onWindow('blur', Msg.Cancelled({ reason: 'blur' })),
         HtmlSubscription.onDocument(
             'keydown',
             (p) => {
@@ -251,12 +253,12 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             Incoming: ({ event }) =>
                 Message.ViewIn.match(event, {
                     Init: ({ hostTabId, hostWindowId, by, phase, tabs, closed }) => {
-                        const base = { ...$.model, hostTabId, pool: { open: tabs, closed, hostWindowId }, session: initSession($.model.mode === 'popup' ? 'Latched' : phase), query: '', ready: false };
+                        const base = { ...$.model, hostTabId, pool: { open: tabs, closed, hostWindowId }, session: initSession($.model.mode === 'popup' ? 'Latched' : phase), query: '', ready: false, focused: false };
                         const keys = searchModel(base).map(({ entry }) => Rank.entryKey(entry));
                         const activeId = Array.match(keys, { onEmpty: () => undefined, onNonEmpty: (p) => p[(((by > 0 && tabs[0]?.id !== hostTabId ? by - 1 : by) % p.length) + p.length) % p.length] });
                         const strip = reduceStrip(base, FocusStrip.Action.Synced({ activeId }));
                         const painted = HtmlCommand.waitForPaint(() => Msg.Painted());
-                        return $.set({ ...base, strip }).run(painted, focusQuery, ...scrollIfPopup($.model.mode, strip.activeId));
+                        return $.set({ ...base, strip }).run(painted, ...(phase === 'Arming' && $.model.mode === 'overlay' ? [] : [focusQuery]), ...scrollIfPopup($.model.mode, strip.activeId));
                     },
                     Step: ({ by }) => step(by, 'external'),
                     Reveal: () => applySession(KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })),
@@ -280,7 +282,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             ResolveKey: ({ code }) => $.run(Command.map(ResolveKey.make({ code }), Option.match({ onNone: () => Component.noop, onSome: (char) => (PRINTABLE.test(char) ? Msg.TypedChar({ char }) : Component.noop) }))),
             Committed: ({ key, reason }) => commit(key.pipe(Option.orElse(() => $.model.strip.activeId)), reason),
             Cancelled: ({ reason }) => cancel(reason),
-            FocusedWindow: () => $.run(Option.match($.model.actions, { onNone: () => focusQuery, onSome: () => focusActions })),
+            FocusedWindow: () => $.evolve({ focused: true }).run(Option.match($.model.actions, { onNone: () => focusQuery, onSome: () => focusActions })),
             ActionsChanged: ({ query }) => $.evolve({ actions: query }).run(...Option.match(query, { onNone: () => Option.match($.model.actions, { onNone: () => [], onSome: () => [focusQuery] }), onSome: () => Option.match($.model.actions, { onNone: () => [focusActions], onSome: () => [] }) })),
             ToggleSplit: () => findEntry($.model.strip.activeId).pipe(Option.match({ onNone: () => $.model, onSome: ({ entry }) => Rank.Entry.match(entry, { Closed: () => $.model, Open: ({ tab }) => runAction(tab.splitViewId === Rank.SPLIT_VIEW_ID_NONE ? 'split' : 'unsplit') }) })),
             RanAction: ({ action }) => runAction(action),
@@ -360,7 +362,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             .on('input', ({ value }) => Msg.QueryEdited({ query: value }))
             .on('pointerdown', Msg.QueryEdited({ query: model.query }));
         const actionBtn = h.button
-            .attrs({ class: 'kbd-chip', type: 'button', 'aria-label': msg('actions'), 'aria-expanded': `${actionsOpen}` })
+            .attrs({ class: 'kbd-chip', type: 'button', 'aria-label': `${msg('actions')} ⌘K`, 'aria-expanded': `${actionsOpen}` })
             .on('click', Msg.ActionsChanged({ query: actionsOpen ? Option.none() : Option.some('') }))
             .children('⌘K');
         const sheet = Option.match(model.actions, {

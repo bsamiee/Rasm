@@ -88,6 +88,8 @@
             --ring: Highlight;
             --ink: CanvasText;
             --ink-muted: CanvasText;
+            --scrim-ink: CanvasText;
+            --scrim-ink-muted: CanvasText;
             --hairline: CanvasText;
             --scrim-tint: Canvas;
             --sweep-bg: Highlight;
@@ -402,7 +404,7 @@
             --scrim-pad: 0;
             --shadow-key: transparent;
 
-            inline-size: min(440px, 100vi);
+            inline-size: 440px;
             max-block-size: 600px;
             background: var(--glass-opaque);
 
@@ -440,6 +442,10 @@
                 background: var(--tint);
                 border-radius: 6px;
             }
+        }
+
+        @media (prefers-contrast: more), (forced-colors: active) {
+            background: Canvas;
         }
     }
 
