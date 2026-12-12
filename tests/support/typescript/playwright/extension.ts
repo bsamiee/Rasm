@@ -773,33 +773,24 @@ class Extension {
             yield* clearWorker;
             const before = yield* this.#targets('service_worker');
             if (before.some(({ url }) => url.startsWith(prefix))) {
-                const versionIds = yield* Effect.gen({ self: this }, function* () {
-                    const inspector = yield* Effect.acquireDisposable(Effect.promise(() => this.#context.newPage()));
-                    yield* Effect.promise(() => inspector.goto(`${prefix}manifest.json`));
-                    const session = yield* this.#cdp(inspector);
-                    const versions = new Set<string>();
-                    const firstRunning = yield* Deferred.make<void>();
-                    const onUpdated = ({ versions: list }: { readonly versions: readonly { readonly versionId: string; readonly scriptURL: string; readonly runningStatus: string }[] }) => {
-                        list.filter(({ scriptURL, runningStatus }) => scriptURL.startsWith(prefix) && runningStatus === 'running').forEach(({ versionId }) => {
-                            versions.add(versionId);
-                        });
-                        if (versions.size > 0) {
-                            Deferred.doneUnsafe(firstRunning, Exit.void);
-                        }
-                    };
-                    session.on('ServiceWorker.workerVersionUpdated', onUpdated);
-                    yield* Effect.addFinalizer(() => Effect.sync(() => session.off('ServiceWorker.workerVersionUpdated', onUpdated)));
-                    yield* Effect.promise(() => session.send('ServiceWorker.enable'));
-                    yield* Deferred.await(firstRunning).pipe(Effect.timeoutOption('2 seconds'));
-                    const found = [...versions];
-                    yield* Effect.forEach(found, (versionId) => Effect.promise(() => session.send('ServiceWorker.stopWorker', { versionId })), { discard: true });
-                    return found;
-                }).pipe(Effect.scoped);
-                if (versionIds.length === 0) {
-                    const session = yield* this.#cdp(page);
-                    yield* Effect.promise(() => session.send('ServiceWorker.enable'));
-                    yield* Effect.promise(() => session.send('ServiceWorker.stopAllWorkers'));
-                }
+                const session = yield* this.#cdp(page);
+                const versions = new Set<string>();
+                const firstRunning = yield* Deferred.make<void>();
+                const onUpdated = ({ versions: list }: { readonly versions: readonly { readonly versionId: string; readonly scriptURL: string; readonly runningStatus: string }[] }) => {
+                    list.filter(({ scriptURL, runningStatus }) => scriptURL.startsWith(prefix) && runningStatus === 'running').forEach(({ versionId }) => {
+                        versions.add(versionId);
+                    });
+                    if (versions.size > 0) {
+                        Deferred.doneUnsafe(firstRunning, Exit.void);
+                    }
+                };
+                session.on('ServiceWorker.workerVersionUpdated', onUpdated);
+                yield* Effect.addFinalizer(() => Effect.sync(() => session.off('ServiceWorker.workerVersionUpdated', onUpdated)));
+                yield* Effect.promise(() => session.send('ServiceWorker.enable'));
+                yield* Deferred.await(firstRunning).pipe(Effect.timeoutOption('500 millis'));
+                const candidates = [...new Set([...versions, ...Array.range(0, 9).map(String)])];
+                yield* Effect.forEach(candidates, (versionId) => Effect.tryPromise({ try: () => session.send('ServiceWorker.stopWorker', { versionId }), catch: Function.constVoid }).pipe(Effect.ignore), { concurrency: 'unbounded', discard: true });
+                yield* Effect.tryPromise({ try: () => session.send('ServiceWorker.stopAllWorkers'), catch: Function.constVoid }).pipe(Effect.ignore);
             }
             yield* this.#targets('service_worker').pipe(
                 Effect.filterOrFail(
