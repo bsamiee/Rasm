@@ -417,9 +417,6 @@ catalogs:
     '@u1f992/gs-wasm':
       specifier: 0.5.0
       version: 0.5.0
-    '@use-gesture/vanilla':
-      specifier: 10.3.1
-      version: 10.3.1
     '@uswriting/exiftool':
       specifier: 1.0.9
       version: 1.0.9
@@ -582,6 +579,9 @@ catalogs:
     kura-pdf-wasm:
       specifier: 1.4.1
       version: 1.4.1
+    lightningcss:
+      specifier: 1.33.0
+      version: 1.33.0
     lucide:
       specifier: 1.89.0
       version: 1.89.0
@@ -666,9 +666,6 @@ catalogs:
     postcss:
       specifier: 8.5.34
       version: 8.5.34
-    postcss-custom-media:
-      specifier: 12.0.4
-      version: 12.0.4
     postcss-selector-parser:
       specifier: 7.2.1
       version: 7.2.1
@@ -830,7 +827,7 @@ patchedDependencies:
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@libpdf/core@0.5.4': 086d36efc920501c973d45097efcb29372b52a287502f6282a2503d9e6aaea60
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
-  '@projectwallace/stylelint-plugin@1.1.1': 4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099
+  '@projectwallace/stylelint-plugin@1.1.1': c2576fbb704920f632213be3bfd6c980ac6c83ff011e3cbef482a7f6825c6ea0
   '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
   '@types/opentype.js@1.3.10': 05a078795b95ff191d0e451f9682b122b3d6ed3e0743c967ca30ffd38ad60517
@@ -894,7 +891,7 @@ importers:
         version: 1.66.0-alpha-2026-12-10
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
-        version: 1.1.1(patch_hash=4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099)(stylelint@18.2.0)
+        version: 1.1.1(patch_hash=c2576fbb704920f632213be3bfd6c980ac6c83ff011e3cbef482a7f6825c6ea0)(stylelint@18.2.0)
       '@rasm/claude-harness':
         specifier: workspace:*
         version: link:libs/typescript/ai/claude-harness
@@ -2635,18 +2632,12 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../graphics/iconography
-      '@use-gesture/vanilla':
+      lightningcss:
         specifier: 'catalog:'
-        version: 10.3.1
+        version: 1.33.0
       motion-dom:
         specifier: 'catalog:'
         version: 15.0.2
-      postcss:
-        specifier: 'catalog:'
-        version: 8.5.34
-      postcss-custom-media:
-        specifier: 'catalog:'
-        version: 12.0.4(postcss@8.5.34)
       utopia-core:
         specifier: 'catalog:'
         version: 1.6.0
@@ -5262,6 +5253,9 @@ importers:
       '@rasm/web-extension':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/extension
+      '@types/chrome':
+        specifier: 'catalog:'
+        version: 0.3.10
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -5313,6 +5307,9 @@ importers:
       '@napi-rs/canvas':
         specifier: 'catalog:'
         version: 1.2.1
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/media
@@ -5322,12 +5319,24 @@ importers:
       '@uswriting/exiftool':
         specifier: 'catalog:'
         version: 1.0.9
+      '@vitest/browser-playwright':
+        specifier: 'catalog:'
+        version: 5.2.0-beta.1(playwright@1.66.0-alpha-2026-12-10)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(vitest@5.2.0-beta.1)
+      axe-core:
+        specifier: 'catalog:'
+        version: 4.14.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      html-validate:
+        specifier: 'catalog:'
+        version: 11.28.0(vitest@5.2.0-beta.1)
       thumbhash:
         specifier: 'catalog:'
         version: 0.1.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
@@ -5343,6 +5352,9 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/iconography
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
@@ -5352,12 +5364,24 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      '@vitest/browser-playwright':
+        specifier: 'catalog:'
+        version: 5.2.0-beta.1(playwright@1.66.0-alpha-2026-12-10)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(vitest@5.2.0-beta.1)
+      axe-core:
+        specifier: 'catalog:'
+        version: 4.14.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      html-validate:
+        specifier: 'catalog:'
+        version: 11.28.0(vitest@5.2.0-beta.1)
       postcss:
         specifier: 'catalog:'
         version: 8.5.34
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
@@ -11100,12 +11124,6 @@ packages:
     resolution: {integrity: sha512-hJL7ZqsTEKokyELaulRWFQZJGe+sGOZMASi8oEUDruE5wqX3/DPYiup9jVToVDrOcpe0E7hCRqfClTMQ0Ooarg==}
     hasBin: true
 
-  '@use-gesture/core@10.3.1':
-    resolution: {integrity: sha512-WcINiDt8WjqBdUXye25anHiNxPc0VOrlT8F6LLkU6cycrOGUDyY/yyFmsg3k8i5OLvv25llc0QC45GhR/C8llw==}
-
-  '@use-gesture/vanilla@10.3.1':
-    resolution: {integrity: sha512-lT4scGLu59ovA3zmtUonukAGcA0AdOOh+iwNDS05Bsu7Lq9aZToDHhI6D8Q2qvsVraovtsLLYwPrWdG/noMAKw==}
-
   '@uswriting/exiftool@1.0.9':
     resolution: {integrity: sha512-tziE5oH/Wf4gJ/g/ZVGBxCjnoHz27SxXRZ4KoFa4c0qN/6uBfvBFEQ272dq7LxbzhXkvGqHdmDyNJe/WUZCV5A==}
 
@@ -13501,12 +13519,6 @@ packages:
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
-
-  postcss-custom-media@12.0.4:
-    resolution: {integrity: sha512-ycmk10nx6vzRmzpcZXKU471Fbhsq583yRHGg1cA5HTZBEJob0Su83jTpw3KkPzfJrSXSP/TiL6bgWUuE4797Cw==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      postcss: ^8.4
 
   postcss-safe-parser@7.1.0:
     resolution: {integrity: sha512-1WzZxRLaAFwEh6Do+zyGpjWV3nGJNxxhuh7Ubu/q1ICImMgZJnLwhoaEpRbG4pJppp2Y1ncL9ffA2f+LhrefQg==}
@@ -18133,7 +18145,7 @@ snapshots:
 
   '@projectwallace/css-parser@0.20.0': {}
 
-  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099)(stylelint@18.2.0)':
+  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=c2576fbb704920f632213be3bfd6c980ac6c83ff011e3cbef482a7f6825c6ea0)(stylelint@18.2.0)':
     dependencies:
       '@projectwallace/css-analyzer': 10.1.0
       '@projectwallace/css-layer-tree': 2.2.0
@@ -19853,12 +19865,6 @@ snapshots:
       - supports-color
 
   '@u1f992/gs-wasm@0.5.0': {}
-
-  '@use-gesture/core@10.3.1': {}
-
-  '@use-gesture/vanilla@10.3.1':
-    dependencies:
-      '@use-gesture/core': 10.3.1
 
   '@uswriting/exiftool@1.0.9':
     dependencies:
@@ -22313,14 +22319,6 @@ snapshots:
   porter2@2.0.0: {}
 
   possible-typed-array-names@1.1.0: {}
-
-  postcss-custom-media@12.0.4(postcss@8.5.34):
-    dependencies:
-      '@csstools/cascade-layer-name-parser': 3.0.3(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
-      '@csstools/css-parser-algorithms': 4.0.3(@csstools/css-tokenizer@4.0.3)
-      '@csstools/css-tokenizer': 4.0.3
-      '@csstools/media-query-list-parser': 5.0.3(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
-      postcss: 8.5.34
 
   postcss-safe-parser@7.1.0(postcss@8.5.34):
     dependencies:
