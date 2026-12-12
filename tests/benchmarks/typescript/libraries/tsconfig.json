@@ -1,6 +1,7 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
+        "lib": ["esnext", "dom"],
         "noEmit": true,
         "types": ["node"]
     },
@@ -58,6 +59,12 @@
         },
         {
             "path": "../../../../libs/typescript/typography/typesetting"
+        },
+        {
+            "path": "../../../../libs/typescript/web/ui/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../products/apps/chrome/varaq/tsconfig.lib.json"
         }
     ]
 }
