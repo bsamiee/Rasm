@@ -32,7 +32,9 @@ const makeWriter = Effect.fn('makeWriter')(function* <A, E, R>(
     const pending = yield* Ref.make(Record.empty<string, A>());
     const flush = Effect.gen(function* () {
         const written = yield* Ref.get(pending);
-        yield* Effect.when(write(written), Effect.succeed(!Record.isEmptyRecord(written)));
+        if (!Record.isEmptyRecord(written)) {
+            yield* write(written);
+        }
         yield* Ref.update(
             pending,
             Record.filter((row, key) => written[key] !== row),
