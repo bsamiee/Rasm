@@ -15,7 +15,6 @@
         "./bench/environment": "./bench/environment.ts",
         "./bench/heap": "./bench/heap.ts",
         "./bench/oracle": "./bench/oracle.ts",
-        "./bench/prng": "./bench/prng.ts",
         "./bench/provider.config": "./bench/provider.config.ts",
         "./bench/sink": "./bench/sink.ts",
         "./containers": "./containers.ts",

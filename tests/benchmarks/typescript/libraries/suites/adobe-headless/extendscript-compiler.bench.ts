@@ -1,14 +1,14 @@
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { runInNewContext } from 'node:vm';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
-import { Sink } from '@rasm/testing/bench/sink';
 import { type Options, parse } from 'acorn';
-import { Array, Effect, Number, Option, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { Array, Effect, Option, Schema } from 'effect';
+import { describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,22 +18,24 @@ const ES3: Options = { ecmaVersion: 3, allowReserved: 'never', preserveParens: t
 
 const lower = (source: string) => ExtendScript.lower(source, 'preflight.ts');
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeEscaped = Schema.decodeUnknownSync(Schema.String);
+const decodeReply = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/extendscript compiler pipeline', () => {
-    it('lowers press preflight scripts of increasing size to strict ES3 and injects the actual host and compatibility bundles', async ({ bench }) => {
+    it('lowers press preflight scripts of increasing size to strict ES3 and injects the actual host and compatibility bundles', async ({ bench, random }) => {
         const [host, shim, sham] = await Promise.all([
             bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'),
             bundleScript.call({ id: import.meta.filename }, fileURLToPath(import.meta.resolve('es5-shim/es5-shim.js'))),
             bundleScript.call({ id: import.meta.filename }, fileURLToPath(import.meta.resolve('es5-shim/es5-sham.js'))),
         ]);
         const fragments = { host, shim, sham };
-        const workloads = [5, 100, 500].map((kilobytes) => {
-            const rng = Prng.lcg(2026);
+        const rows = Array.map(Array.make(5, 100, 500), (kilobytes) => {
+            const rng = random.fork(String(kilobytes));
             const page = (index: number) => ({
                 label: `Proof-${index} — Packaging`,
-                bounds: index % 13 === 0 ? undefined : [0, 0, rng.nextInt(400, 850), rng.nextInt(600, 1150)],
+                bounds: index % 13 === 0 ? undefined : [0, 0, rng.int(400, 850), rng.int(600, 1150)],
                 default: index % 3 === 0 ? 'spot' : 'process',
                 links: Array.makeBy(4, (link) => ({ path: `/assets/press-${index}-${link}.tif`, missing: (index + link) % 11 === 0 })),
             });
@@ -60,29 +62,19 @@ describe('@rasm/extendscript compiler pipeline', () => {
                 area: (bounds?.[2] ?? 0) * (bounds?.[3] ?? 0),
                 links: links.filter(({ missing }) => missing).map(({ path }) => path),
             }));
-            return { kilobytes, source, expected };
+            return [
+                BenchmarkCase.async(bench, `extendscript.lower ${kilobytes} KiB preflight script`, {
+                    work: () => Effect.runPromise(lower(source)),
+                    validate: ({ code, origin }) => parse(code, ES3).body.length > 0 && Option.isSome(origin(code.slice(0, code.indexOf('Proof-0')).split('\n').length)),
+                    fingerprint: ({ code, map }) => [code, map],
+                }),
+                BenchmarkCase.async(bench, `extendscript.lower+shim+host ${kilobytes} KiB preflight script`, {
+                    work: () => Effect.runPromise(lower(source).pipe(Effect.map(({ code }) => ExtendScript.wrap(code, fragments)))),
+                    validate: (script) => parse(script, ES3).body.length === 1 && isDeepStrictEqual(decodeReply(decodeURIComponent(decodeEscaped(runInNewContext(script)))), { _tag: 'Value', value: { result: expected } }),
+                }),
+            ];
         });
-
-        const wrap = (code: string) => ExtendScript.wrap(code, fragments);
-        await Promise.all(
-            workloads.map(async ({ source, expected, kilobytes }) => {
-                const bytes = Buffer.byteLength(source);
-                Oracle.verify('extendscript.input.scale', Number.between(bytes, { minimum: kilobytes * 1024 * 0.8, maximum: kilobytes * 1024 * 1.2 }), `${bytes} bytes`);
-                const lowered = await Effect.runPromise(lower(source));
-                const script = wrap(lowered.code);
-                Oracle.verify('extendscript.es3.ast', parse(lowered.code, ES3).body.length > 0 && parse(script, ES3).body.length === 1);
-                const proofLine = lowered.code.slice(0, lowered.code.indexOf('Proof-0')).split('\n').length;
-                Oracle.verify('extendscript.source-map', Option.isSome(lowered.origin(proofLine)));
-                const escaped = Schema.decodeUnknownSync(Schema.String)(runInNewContext(script));
-                const decoded = Schema.decodeSync(Schema.fromJsonString(Schema.Json))(decodeURIComponent(escaped));
-                expect(decoded).toEqual({ _tag: 'Value', value: { result: expected } });
-            }),
-        );
-        const registrations = workloads.map(({ source, kilobytes }) => [
-            bench(`extendscript.lower ${kilobytes} KiB preflight script`, () => Effect.runPromise(lower(source).pipe(Effect.map(({ code }) => Sink.consume(code))))),
-            bench(`extendscript.lower+shim+host ${kilobytes} KiB preflight script`, () => Effect.runPromise(lower(source).pipe(Effect.map(({ code }) => Sink.consume(wrap(code)))))),
-        ]);
-        const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 });

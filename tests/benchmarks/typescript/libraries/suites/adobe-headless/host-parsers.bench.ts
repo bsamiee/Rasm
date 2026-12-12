@@ -1,17 +1,21 @@
 import { Buffer } from 'node:buffer';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { layer } from '@effect/platform-node/NodeServices';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { Palette } from '@rasm/color/theme/palette';
 import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
-import { Sink } from '@rasm/testing/bench/sink';
-import { Array, Effect, FileSystem, Option, type Path, Result } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { Array, Effect, Equivalence, FileSystem, Option, type Path, Result, Schema, Struct } from 'effect';
+import { describe, it } from 'vitest';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const isSameSwatches = Schema.toEquivalence(Schema.Array(Palette.Swatch));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +48,7 @@ describe('Adobe headless host settings parsers (.psp, 8BPF, .indk, .kys)', () =>
             Effect.gen(function* () {
                 const fs = yield* FileSystem.FileSystem;
                 const temp = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-bench-adobe-' });
-                const fixtures = yield* Effect.forEach([25, 400], (count) =>
+                const fixtures = yield* Effect.forEach(Array.make(25, 400), (count) =>
                     Effect.gen(function* () {
                         const root = join(temp, String(count));
                         const prefsRoot = join(root, 'Preferences');
@@ -117,34 +121,23 @@ describe('Adobe headless host settings parsers (.psp, 8BPF, .indk, .kys)', () =>
                         };
                     }),
                 );
-                yield* Effect.forEach(
-                    fixtures,
-                    (fixture) =>
-                        Effect.gen(function* () {
-                            const [photoshop, indesign, illustrator] = yield* Effect.all([fixture.photoshop, fixture.indesign, fixture.illustrator]);
-                            expect(photoshop).toEqual(fixture.expectedPhotoshop);
-                            expect(indesign).toEqual(fixture.expectedInDesign);
-                            expect(illustrator).toEqual(fixture.expectedIllustrator);
-                        }),
-                    { discard: true },
-                );
                 const run = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>());
-                const registrations = fixtures.map(({ count, photoshop, indesign, illustrator }) => [
-                    bench(`photoshop.psp+xml+8BPF ${count} tools`, async () => Sink.consume(await run(photoshop))),
-                    bench(`indesign.indk XML ${count} shortcuts`, async () => Sink.consume(await run(indesign))),
-                    bench(`illustrator.prefs+kys dictionaries ${count} tools`, async () => Sink.consume(await run(illustrator))),
+                const rows = Array.map(fixtures, ({ count, photoshop, indesign, illustrator, expectedPhotoshop, expectedInDesign, expectedIllustrator }) => [
+                    BenchmarkCase.async(bench, `photoshop.psp+xml+8BPF ${count} tools`, { work: () => run(photoshop), validate: (shortcuts) => isDeepStrictEqual(shortcuts, expectedPhotoshop) }),
+                    BenchmarkCase.async(bench, `indesign.indk XML ${count} shortcuts`, { work: () => run(indesign), validate: (shortcuts) => isDeepStrictEqual(shortcuts, expectedInDesign) }),
+                    BenchmarkCase.async(bench, `illustrator.prefs+kys dictionaries ${count} tools`, { work: () => run(illustrator), validate: (shortcuts) => isDeepStrictEqual(shortcuts, expectedIllustrator) }),
                 ]);
-                const results = yield* Effect.promise(() => bench.compare(...registrations.flat()));
-                Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+                const results = yield* Effect.promise(() => bench.compare(...rows.flat()));
+                Oracle.scale(results, rows);
             }).pipe(Effect.scoped, Effect.provide(layer)),
         );
     });
 
-    it('round-trips Adobe ASE and ACO swatch libraries through the production binary codecs', async ({ bench }) => {
-        const palettes = [25, 400].map((count) => {
-            const rng = Prng.lcg(2026);
-            const channel = () => rng.nextInt(0, 256) / 256;
-            return Palette.make({
+    it('round-trips Adobe ASE and ACO swatch libraries through the production binary codecs', async ({ bench, random }) => {
+        const rows = Array.map(Array.make(25, 400), (count) => {
+            const rng = random.fork(String(count));
+            const channel = () => rng.int(0, 256) / 256;
+            const palette = Palette.make({
                 swatches: Array.makeBy(count, (index) =>
                     Palette.Swatch.make({
                         name: `Press swatch ${index} — Épreuve`,
@@ -152,19 +145,26 @@ describe('Adobe headless host settings parsers (.psp, 8BPF, .indk, .kys)', () =>
                     }),
                 ),
             });
+            const aco = Result.getOrThrow(palette.toAco(2));
+            return [
+                BenchmarkCase.sync(bench, `adobe.ase encode+decode ${count} swatches`, {
+                    work: () => Result.getOrThrow(exchange.ase(palette)),
+                    validate: ({ swatches }) => isSameSwatches(swatches, palette.swatches),
+                    fingerprint: Struct.get('swatches'),
+                }),
+                BenchmarkCase.sync(bench, `adobe.aco v2 encode+decode ${count} swatches`, {
+                    work: () => Result.getOrThrow(exchange.aco(palette)),
+                    validate: (decoded) =>
+                        Equivalence.Array(Equivalence.String)(decoded.swatches.map(Struct.get('name')), palette.swatches.map(Struct.get('name'))) &&
+                        decoded.toAco(2).pipe(
+                            Result.getSuccess,
+                            Option.exists((bytes) => isDeepStrictEqual(bytes, aco)),
+                        ),
+                    fingerprint: Struct.get('swatches'),
+                }),
+            ];
         });
-        palettes.forEach((palette) => {
-            const ase = Result.getOrThrow(exchange.ase(palette));
-            const aco = Result.getOrThrow(exchange.aco(palette));
-            expect(ase.swatches).toEqual(palette.swatches);
-            expect(aco.swatches.map(({ name }) => name)).toEqual(palette.swatches.map(({ name }) => name));
-            expect(Result.getOrThrow(aco.toAco(2))).toEqual(Result.getOrThrow(palette.toAco(2)));
-        });
-        const registrations = palettes.map((palette) => [
-            bench(`adobe.ase encode+decode ${palette.swatches.length} swatches`, () => Sink.consume(Result.getOrThrow(exchange.ase(palette)).swatches)),
-            bench(`adobe.aco v2 encode+decode ${palette.swatches.length} swatches`, () => Sink.consume(Result.getOrThrow(exchange.aco(palette)).swatches)),
-        ]);
-        const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 });

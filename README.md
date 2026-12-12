@@ -197,9 +197,10 @@ Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/
 |  [02]   | Python imaging         | `nx bench rasm-imaging-bench`        | `.artifacts/pytest-benchmark/rasm-imaging-bench/`     |
 |  [03]   | .NET libraries         | `nx bench Rasm.Libraries.Benchmarks` | `.artifacts/dotnet/bench/Rasm.Libraries.Benchmarks/`  |
 |  [04]   | Blender Darkroom queue | `nx bench rasm-darkroom-bench`       | `.artifacts/bench/blender/rasm-darkroom-bench/bench/` |
-|  [05]   | TypeScript libraries   | `nx bench @rasm/bench-libraries`     | Console report (`@rasm/bench-{libraries,stylelint}`)  |
-|  [06]   | Nx workspace           | `nx bench @rasm/bench-nx`            | `.artifacts/bench/nx/`                                |
-|  [07]   | Adobe hosts            | `nx bench @rasm/bench-adobe`         | `.artifacts/bench/adobe/`                             |
+|  [05]   | TypeScript libraries   | `nx bench @rasm/bench-libraries`     | `.artifacts/vitest/@rasm/bench-libraries/bench/`      |
+|  [06]   | Stylelint rules        | `nx bench @rasm/bench-stylelint`     | `.artifacts/vitest/@rasm/bench-stylelint/bench/`      |
+|  [07]   | Nx workspace           | `nx bench @rasm/bench-nx`            | `.artifacts/bench/nx/`                                |
+|  [08]   | Adobe hosts            | `nx bench @rasm/bench-adobe`         | `.artifacts/bench/adobe/`                             |
 
 Runs compare with the committed baseline of their platform and architecture, failing on a regression or a missing benchmark:
 - First runs on a platform and architecture without a baseline record one

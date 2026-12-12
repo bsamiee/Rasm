@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto';
-import { PDF, rgb } from '@libpdf/core';
+import { CryptoKeySigner, PDF, rgb } from '@libpdf/core';
 import createQpdf from '@neslinesli93/qpdf-wasm';
 import { Assembly } from '@rasm/pdf/assembly';
 import { Kura } from '@rasm/pdf/conformance/kura';
@@ -9,18 +9,18 @@ import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
 import { Signatures } from '@rasm/pdf/protection/signatures';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { BenchEnvironment } from '@rasm/testing/bench/environment';
 import { HeapProfiler } from '@rasm/testing/bench/heap';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
-import { Sink } from '@rasm/testing/bench/sink';
+import { Integer, Utf8String } from 'asn1js';
 import { Array, Cause, DateTime, Effect, ManagedRuntime, Number, Option, Record, Struct } from 'effect';
-import { describe, it, onTestFinished } from 'vitest';
-import { PdfIdentity } from '#/suites/documents/identity';
+import { AttributeTypeAndValue, Certificate, RelativeDistinguishedNames, Time } from 'pkijs';
+import { describe, it, onTestFinished, type RandomSource } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PAGE_COUNTS = [10, 100];
+const PAGE_COUNTS = Array.make(10, 100);
 const SHEET = { width: 1200, height: 860 };
 const SPACING = Imposition.Spacing.make({ bleed: 0, gutter: 0, margin: 0 });
 const SIGNING_TIME = DateTime.toDateUtc(DateTime.makeUnsafe('2025-01-01T00:00:00Z'));
@@ -31,11 +31,11 @@ const textDigest = (lines: readonly string[]) => hash('sha256', lines.join(' ').
 
 const samePages = (actual: readonly { readonly text: string }[], expected: readonly string[]) => actual.length === expected.length && Array.zip(actual, expected).every(([page, text]) => textDigest([page.text]) === textDigest([text]));
 
-const buildSpecPdf = Effect.fnUntraced(function* (pages: number) {
-    const rng = Prng.lcg(101);
+const buildSpecPdf = Effect.fnUntraced(function* (pages: number, random: RandomSource) {
+    const source = random.fork(`${pages}p`);
     const sheets = Array.makeBy(pages, (pageIndex) =>
         Array.makeBy(8, (row) => {
-            const code = (rng.nextUint32() % 9000) + 1000;
+            const code = source.int(1000, 9999);
             const section = `S${pageIndex + 1}.${row + 1}`;
             return [`${section} L${code} steel gauge`, `${section} R${code + 7} detail note`];
         }),
@@ -90,34 +90,12 @@ const mergeAndLinearize = (bytes: Uint8Array) =>
         ),
     );
 
-const qpdfCheck = Effect.fnUntraced(function* (bytes: Uint8Array) {
-    const qpdf = yield* Effect.promise(() =>
-        createQpdf({
-            print: () => undefined,
-            printErr: () => undefined,
-            quit: (_, thrown) => {
-                throw thrown;
-            },
-            thisProgram: 'qpdf',
-        }),
-    );
-    qpdf.FS.writeFile('document.pdf', bytes);
-    return qpdf.callMain(['document.pdf', '--check']);
-});
-
-const pageCount = (bytes: Uint8Array) =>
+const describeOutput = (bytes: Uint8Array) =>
     Document.open(bytes).pipe(
         Effect.map((doc) => doc.countPages()),
         Effect.scoped,
+        Effect.map((pageCount) => ({ bytes, pageCount, intact: /startxref\s+\d+\s+%%EOF\s*$/u.test(new TextDecoder().decode(bytes.subarray(-512))) })),
     );
-
-const trailer = (bytes: Uint8Array) => /startxref\s+\d+\s+%%EOF\s*$/u.test(new TextDecoder().decode(bytes.subarray(-512)));
-
-const outputFacts = (bytes: Uint8Array) => pageCount(bytes).pipe(Effect.map((pages) => [pages, trailer(bytes)]));
-
-const verifyPdf = Effect.fnUntraced(function* (label: string, bytes: Uint8Array, pages: number) {
-    Oracle.verify(label, (yield* pageCount(bytes)) === pages && trailer(bytes));
-});
 
 const archive = Effect.fnUntraced(function* (bytes: Uint8Array) {
     const converted = yield* Kura.use((kura) => kura.convert(bytes, Option.some('2b')));
@@ -128,40 +106,29 @@ const archive = Effect.fnUntraced(function* (bytes: Uint8Array) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/pdf multi-regime workloads', () => {
-    it('libpdf content-stream parsing', async ({ bench }) => {
-        const fixtures = await Effect.runPromise(Effect.forEach(PAGE_COUNTS, buildSpecPdf));
-        const verify = Effect.fnUntraced(function* ({ bytes, pages, text }: (typeof fixtures)[number]) {
-            const parsed = yield* parseContent(bytes);
-            Oracle.verify(`libpdf.parse.${pages}`, parsed.every(({ lines }) => lines >= 8) && samePages(parsed, text));
-        });
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
-        const registrations = fixtures.map(({ bytes, pages }) =>
-            bench(`libpdf.content-parse ${pages}p`, async () => {
-                const parsed = await Effect.runPromise(parseContent(bytes));
-                Sink.consume(parsed.map(({ text, lines }) => [text, lines]));
+    it('libpdf content-stream parsing', async ({ bench, random }) => {
+        const fixtures = await Effect.runPromise(Effect.forEach(PAGE_COUNTS, (pages) => buildSpecPdf(pages, random)));
+        const registrations = Array.map(fixtures, ({ bytes, pages, text }) => [
+            BenchmarkCase.async(bench, `libpdf.content-parse ${pages}p`, {
+                work: () => Effect.runPromise(parseContent(bytes)),
+                validate: (parsed) => parsed.every(({ lines }) => lines >= 8) && samePages(parsed, text),
+                fingerprint: (parsed) => parsed.map((page) => [page.text, page.lines]),
             }),
-        );
-        const results = await bench.compare(...registrations);
+        ]);
+        const results = await bench.compare(...registrations.flat());
         Oracle.scale(results, registrations);
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
     });
 
-    it('MuPDF geometric text and painted-object inventory after WASM initialization', async ({ bench }) => {
-        const fixtures = await Effect.runPromise(Effect.forEach([4, 32], buildSpecPdf));
-        const verify = Effect.fnUntraced(function* ({ bytes, pages, text }: (typeof fixtures)[number]) {
-            const result = yield* extractAndInspect(bytes);
-            const inventoriesValid = result.every(({ bounds, strokes, painted, transparent }) => bounds.length >= 8 && bounds.every((area) => area > 0 && globalThis.Number.isFinite(area)) && strokes >= 9 && painted && transparent);
-            Oracle.verify(`mupdf.inspect.${pages}`, inventoriesValid && samePages(result, text));
-        });
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
-        const registrations = fixtures.map(({ bytes, pages }) =>
-            bench(`mupdf.extract+inventory warm ${pages}p`, async () => {
-                const parsed = await Effect.runPromise(extractAndInspect(bytes));
-                Sink.consume(parsed.map(({ text, bounds, strokes, painted, transparent }) => [text, Number.sumAll(bounds), strokes, painted, transparent]));
+    it('MuPDF geometric text and painted-object inventory after WASM initialization', async ({ bench, random }) => {
+        const fixtures = await Effect.runPromise(Effect.forEach(Array.make(4, 32), (pages) => buildSpecPdf(pages, random)));
+        const registrations = Array.map(fixtures, ({ bytes, pages, text }) => [
+            BenchmarkCase.async(bench, `mupdf.extract+inventory warm ${pages}p`, {
+                work: () => Effect.runPromise(extractAndInspect(bytes)),
+                validate: (inspected) => inspected.every(({ bounds, strokes, painted, transparent }) => bounds.length >= 8 && bounds.every((area) => area > 0 && globalThis.Number.isFinite(area)) && strokes >= 9 && painted && transparent) && samePages(inspected, text),
+                fingerprint: (inspected) => inspected.map((page) => [page.text, Number.sumAll(page.bounds), page.strokes, page.painted, page.transparent]),
             }),
-        );
-        const results = await bench.compare(...registrations);
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
+        ]);
+        const results = await bench.compare(...registrations.flat());
         Oracle.scale(results, registrations);
         const repetitions = 10;
         const run = Effect.forEach(
@@ -171,70 +138,114 @@ describe('@rasm/pdf multi-regime workloads', () => {
         ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, 'closed MuPDF documents')));
         await Effect.runPromise(
             BenchEnvironment.measureAllocations()
-                ? HeapProfiler.measure({ before: Effect.void, run, after: Effect.void, clear: Effect.sync(Sink.clear) }, repetitions * fixtures.length).pipe(
-                      Effect.tap(({ retainedArrayBufferBytes }) => Effect.sync(() => Oracle.verify('mupdf retained ArrayBuffers after document close', retainedArrayBufferBytes <= 0, `${retainedArrayBufferBytes} bytes`))),
-                  )
+                ? HeapProfiler.measure({ run }, repetitions * fixtures.length).pipe(Effect.tap(({ retainedArrayBufferBytes }) => Effect.sync(() => Oracle.verify('mupdf retained ArrayBuffers after document close', retainedArrayBufferBytes <= 0, `${retainedArrayBufferBytes} bytes`))))
                 : Effect.void,
         );
     });
 
-    it('libpdf booklet and qpdf assembly linearization', async ({ bench }) => {
-        const fixtures = await Effect.runPromise(Effect.forEach(PAGE_COUNTS, buildSpecPdf));
-        const verify = Effect.fnUntraced(function* ({ bytes, pages, text }: (typeof fixtures)[number]) {
-            const booklet = yield* imposeBooklet(bytes);
-            const linearized = yield* mergeAndLinearize(bytes);
-            yield* verifyPdf(`booklet.${pages}`, booklet, 2 * Math.ceil(pages / 4));
-            const imposed = yield* parseContent(booklet);
-            Oracle.verify(`booklet.text.${pages}`, textDigest(imposed.map(Struct.get('text'))) === textDigest(text));
-            yield* verifyPdf(`assembly.${pages}`, linearized, pages * 2);
-            Oracle.verify(`qpdf.linearized.${pages}`, /\/Linearized\s+1\b/u.test(new TextDecoder().decode(linearized.subarray(0, 1024))) && (yield* qpdfCheck(linearized)) === 0);
-            return { pages, bytes, linearized };
-        });
-        const prepared = await Effect.runPromise(Effect.forEach(fixtures, verify));
-        const registrations = prepared.map(({ bytes, pages, linearized }) => ({
-            imposition: bench(`libpdf.imposition+open ${pages}p`, async () => Sink.consume(await Effect.runPromise(imposeBooklet(bytes).pipe(Effect.flatMap(outputFacts))))),
-            linearize: bench(`mupdf.merge+qpdf.linearize+open (fresh WASM) ${pages}p`, async () => Sink.consume(await Effect.runPromise(mergeAndLinearize(bytes).pipe(Effect.flatMap(outputFacts))))),
-            check: bench(`qpdf.check (fresh WASM) ${pages * 2}p`, async () => Sink.consume(await Effect.runPromise(qpdfCheck(linearized)))),
+    it('libpdf booklet and qpdf assembly linearization', async ({ bench, random }) => {
+        const fixtures = await Effect.runPromise(
+            Effect.forEach(
+                PAGE_COUNTS,
+                Effect.fnUntraced(function* (pages: number) {
+                    const { bytes, text } = yield* buildSpecPdf(pages, random);
+                    const imposed = yield* imposeBooklet(bytes).pipe(Effect.flatMap(parseContent));
+                    Oracle.verify(`booklet.text.${pages}`, textDigest(imposed.map(Struct.get('text'))) === textDigest(text));
+                    return { pages, bytes, linearized: yield* mergeAndLinearize(bytes) };
+                }),
+            ),
+        );
+        const registrations = Array.map(fixtures, ({ bytes, pages, linearized }) => ({
+            scaled: [
+                BenchmarkCase.async(bench, `libpdf.imposition+open ${pages}p`, {
+                    work: () => Effect.runPromise(imposeBooklet(bytes).pipe(Effect.flatMap(describeOutput))),
+                    validate: ({ pageCount, intact }) => pageCount === 2 * Math.ceil(pages / 4) && intact,
+                    fingerprint: ({ pageCount, intact }) => [pageCount, intact],
+                }),
+                BenchmarkCase.async(bench, `mupdf.merge+qpdf.linearize+open (fresh WASM) ${pages}p`, {
+                    work: () => Effect.runPromise(mergeAndLinearize(bytes).pipe(Effect.flatMap(describeOutput))),
+                    validate: ({ bytes: output, pageCount, intact }) => pageCount === pages * 2 && intact && /\/Linearized\s+1\b/u.test(new TextDecoder().decode(output.subarray(0, 1024))),
+                    fingerprint: ({ pageCount, intact }) => [pageCount, intact],
+                }),
+            ],
+            check: BenchmarkCase.async(bench, `qpdf.check (fresh WASM) ${pages * 2}p`, {
+                work: () =>
+                    Effect.runPromise(
+                        Effect.gen(function* () {
+                            const qpdf = yield* Effect.promise(() =>
+                                createQpdf({
+                                    print: () => undefined,
+                                    printErr: () => undefined,
+                                    quit: (_, thrown) => {
+                                        throw thrown;
+                                    },
+                                    thisProgram: 'qpdf',
+                                }),
+                            );
+                            qpdf.FS.writeFile('document.pdf', linearized);
+                            return qpdf.callMain(['document.pdf', '--check']);
+                        }),
+                    ),
+                validate: (status) => status === 0,
+            }),
         }));
-        const results = await bench.compare(...registrations.flatMap(Record.values));
-        Oracle.scale(
-            results,
-            registrations.map(({ imposition }) => imposition),
-        );
-        Oracle.scale(
-            results,
-            registrations.map(({ linearize }) => linearize),
-        );
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
+        const results = await bench.compare(...registrations.flatMap(({ scaled, check }) => [...scaled, check]));
+        Oracle.scale(results, Array.map(registrations, Struct.get('scaled')));
     });
 
-    it('PAdES B-B signature preparation and signing', async ({ bench }) => {
-        const fixtures = await Effect.runPromise(Effect.forEach(PAGE_COUNTS, buildSpecPdf));
-        const { der, signer } = await Effect.runPromise(PdfIdentity());
-        const sign = (bytes: Uint8Array) => Signatures.sign(bytes, { signer, fieldName: 'Approval', level: 'B-B', signingTime: SIGNING_TIME });
-        const verify = Effect.fnUntraced(function* ({ bytes, pages }: (typeof fixtures)[number]) {
-            const signed = yield* sign(bytes);
-            yield* verifyPdf(`pades.pages.${pages}`, signed, pages);
-            const fields = yield* Signatures.list(signed);
-            const report = yield* Signatures.verify(signed, { anchors: [der] });
-            Oracle.verify(
-                `pades.signature.${pages}`,
-                fields.length === 1 &&
-                    fields.some((field) => Signatures.Field.guards.Signed(field) && field.field === 'Approval' && field.subFilter === 'ETSI.CAdES.detached' && field.byteRange[0] === 0 && field.byteRange[2] + field.byteRange[3] === signed.length) &&
-                    Signatures.History.guards.Valid(report.history) &&
-                    report.signatures.length === 1 &&
-                    report.signatures.every(({ intact, chain }) => intact && chain === 'Trusted'),
-            );
-        });
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
-        const registrations = fixtures.map(({ bytes, pages }) => bench(`libpdf.pades-b-b+open ${pages}p`, async () => Sink.consume(await Effect.runPromise(sign(bytes).pipe(Effect.flatMap(outputFacts))))));
-        const results = await bench.compare(...registrations);
+    it('PAdES B-B signature preparation and signing', async ({ bench, random }) => {
+        const identity = await Effect.runPromise(
+            Effect.gen(function* () {
+                const keys = yield* Effect.promise(() => crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']));
+                const name = new RelativeDistinguishedNames({ typesAndValues: [new AttributeTypeAndValue({ type: '2.5.4.3', value: new Utf8String({ value: 'Rasm Benchmark Signer' }) })] });
+                const certificate = new Certificate({
+                    version: 2,
+                    serialNumber: new Integer({ value: 1 }),
+                    issuer: name,
+                    subject: name,
+                    notBefore: new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2020-01-01T00:00:00Z')) }),
+                    notAfter: new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2040-01-01T00:00:00Z')) }),
+                });
+                yield* Effect.promise(() => certificate.subjectPublicKeyInfo.importKey(keys.publicKey));
+                yield* Effect.promise(() => certificate.sign(keys.privateKey, 'SHA-256'));
+                const der = new Uint8Array(certificate.toSchema().toBER());
+                return { der, signer: new CryptoKeySigner(keys.privateKey, der, 'RSA', 'RSASSA-PKCS1-v1_5') };
+            }),
+        );
+        const sign = (bytes: Uint8Array) => Signatures.sign(bytes, { signer: identity.signer, fieldName: 'Approval', level: 'B-B', signingTime: SIGNING_TIME });
+        const fixtures = await Effect.runPromise(
+            Effect.forEach(
+                PAGE_COUNTS,
+                Effect.fnUntraced(function* (pages: number) {
+                    const { bytes } = yield* buildSpecPdf(pages, random);
+                    const signed = yield* sign(bytes);
+                    const fields = yield* Signatures.list(signed);
+                    const report = yield* Signatures.verify(signed, { anchors: [identity.der] });
+                    Oracle.verify(
+                        `pades.signature.${pages}`,
+                        fields.length === 1 &&
+                            fields.some((field) => Signatures.Field.guards.Signed(field) && field.field === 'Approval' && field.subFilter === 'ETSI.CAdES.detached' && field.byteRange[0] === 0 && field.byteRange[2] + field.byteRange[3] === signed.length) &&
+                            Signatures.History.guards.Valid(report.history) &&
+                            report.signatures.length === 1 &&
+                            report.signatures.every(({ intact, chain }) => intact && chain === 'Trusted'),
+                    );
+                    return { pages, bytes };
+                }),
+            ),
+        );
+        const registrations = Array.map(fixtures, ({ bytes, pages }) => [
+            BenchmarkCase.async(bench, `libpdf.pades-b-b+open ${pages}p`, {
+                work: () => Effect.runPromise(sign(bytes).pipe(Effect.flatMap(describeOutput))),
+                validate: ({ pageCount, intact }) => pageCount === pages && intact,
+                fingerprint: ({ pageCount, intact }) => [pageCount, intact],
+            }),
+        ]);
+        const results = await bench.compare(...registrations.flat());
         Oracle.scale(results, registrations);
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
     });
 
-    it('PDF/A-2b conversion and validation: fresh Kura instance vs cached service', async ({ bench }) => {
-        const fixtures = await Effect.runPromise(Effect.forEach([2, 12], buildSpecPdf));
+    it('PDF/A-2b conversion and validation: fresh Kura instance vs cached service', async ({ bench, random }) => {
+        const fixtures = await Effect.runPromise(Effect.forEach(Array.make(2, 12), (pages) => buildSpecPdf(pages, random)));
         const runtime = ManagedRuntime.make(Kura.layerWasm);
         onTestFinished(() => runtime.dispose());
 
@@ -242,28 +253,19 @@ describe('@rasm/pdf multi-regime workloads', () => {
             'fresh-instance': (bytes: Uint8Array) => Effect.runPromise(archive(bytes).pipe(Effect.provide(Kura.layerWasm))),
             warm: (bytes: Uint8Array) => runtime.runPromise(archive(bytes)),
         };
-        const verify = Effect.fnUntraced(function* ({ bytes, pages }: (typeof fixtures)[number]) {
-            yield* Effect.forEach(Record.values(regimes), (run) =>
-                Effect.promise(() => run(bytes)).pipe(
-                    Effect.tap((converted) => verifyPdf(`pdfa.pages.${pages}`, converted.bytes, pages)),
-                    Effect.tap((converted) => Effect.sync(() => Oracle.verify(`pdfa.conformance.${pages}`, converted.compliant))),
-                ),
-            );
-        });
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
-        const registrations = fixtures.map(({ bytes, pages }) =>
+        const registrations = Array.map(fixtures, ({ bytes, pages }) =>
             Record.map(regimes, (run, regime) =>
-                bench(`kura.pdfa2b ${regime} ${pages}p`, async () => {
-                    const converted = await run(bytes);
-                    Sink.consume([await Effect.runPromise(outputFacts(converted.bytes)), converted.compliant, converted.findings.length]);
+                BenchmarkCase.async(bench, `kura.pdfa2b ${regime} ${pages}p`, {
+                    work: () => run(bytes).then(({ bytes: converted, compliant, findings }) => Effect.runPromise(describeOutput(converted).pipe(Effect.map((output) => ({ ...output, compliant, findings: findings.length }))))),
+                    validate: ({ pageCount, intact, compliant }) => pageCount === pages && intact && compliant,
+                    fingerprint: ({ pageCount, intact, compliant, findings }) => [[pageCount, intact], compliant, findings],
                 }),
             ),
         );
         const results = await bench.compare(...registrations.flatMap(Record.values));
         Oracle.scale(
             results,
-            registrations.map(({ warm }) => warm),
+            Array.map(registrations, ({ warm }) => [warm]),
         );
-        await Effect.runPromise(Effect.forEach(fixtures, verify));
     });
 });

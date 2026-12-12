@@ -1,10 +1,10 @@
-import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Sink } from '@rasm/testing/bench/sink';
 import { Array, DateTime, Formatter, Option, pipe, Record, Schema, Struct } from 'effect';
 import { describe, it } from 'vitest';
 
@@ -18,7 +18,7 @@ const SCENARIOS = [
     { count: 120, kind: 'dialog', container: '["AXDialog","Document properties"]' },
     { count: 1000, kind: 'panel', container: '["AXFloatingWindow","Object inspector"]' },
     { count: 5000, kind: 'window', container: '[{"key":{"document":{"type":"com.adobe.indesign-document"}},"role":"AXWindow"}]' },
-] satisfies readonly (Pick<typeof Element.Observation.Encoded, 'kind' | 'container'> & { readonly count: number })[];
+] satisfies Array.NonEmptyReadonlyArray<Pick<typeof Element.Observation.Encoded, 'kind' | 'container'> & { readonly count: number }>;
 const INITIAL_BUILD = '22.1.0.19';
 const REGIMES = {
     cold: { build: INITIAL_BUILD, minute: 0, offset: [0, 0], suffix: '' },
@@ -76,49 +76,56 @@ const observation = ({ count, kind, container }: (typeof SCENARIOS)[number], reg
     });
 };
 
-const verify = ([changes, map]: ReturnType<InterfaceMap['observe']>, { count, container }: (typeof SCENARIOS)[number], regime: keyof typeof REGIMES) => {
-    const { build, minute, suffix } = REGIMES[regime];
-    const cold = minute === 0;
-    const entry = pipe(map.containers, Record.get(container), Option.getOrThrow);
-    const { controls } = entry;
-    const counts = Array.groupBy(changes, Struct.get('_tag'));
-    const matched = Array.countBy(
-        Array.makeBy(count, (index) => index),
-        (index) =>
-            Option.exists(
-                Record.get(controls, locatorOf(index, regime)),
-                ({ stats, retired, label }) =>
-                    Option.contains(stats.since, INITIAL_BUILD) && Option.contains(stats.verified, build) && DateTime.toEpochMillis(stats.first) === START && stats.seen === (cold ? 1 : 2) && Option.isNone(retired) && Option.exists(label, ({ text }) => text === labelOf(index, regime, '<private>')),
-            ),
-    );
-    const relabeled = changes.flatMap((change) => (change._tag === 'Relabeled' ? [[change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)]] : []));
-    const expectedRelabeled = Array.makeBy(count, (index) => index).flatMap((index) => (!cold && index % 17 === 0 ? [[locatorOf(index, regime), labelOf(index, 'cold', '<private>'), labelOf(index, regime, '<private>')]] : []));
-    const oldPositional = Array.makeBy(count, (index) => index).filter(isPositional);
-    const removed = oldPositional.filter((index) => !Record.has(controls, locatorOf(index, 'cold'))).length;
-    const serialized = pipe(entry, ENCODE, Formatter.formatJson);
-    Oracle.verify(`interface-map.${regime}.controls`, Record.size(controls) === count && matched === count);
-    Oracle.verify(`interface-map.${regime}.changes`, (counts.Appeared?.length ?? 0) === (cold ? count + 1 : 0) && (counts.Relabeled?.length ?? 0) === (cold ? 0 : Math.ceil(count / 17)) && (counts.Retired?.length ?? 0) === 0);
-    Oracle.verify(`interface-map.${regime}.relabel-oracle`, Formatter.formatJson(relabeled) === Formatter.formatJson(expectedRelabeled));
-    Oracle.verify(`interface-map.${regime}.paired`, removed === (suffix === '' ? 0 : oldPositional.length));
-    Oracle.verify(`interface-map.${regime}.redaction`, !serialized.includes(USER.username) && !serialized.includes(DOCUMENT_NAME) && Option.exists(map.known, ({ build: known }) => Option.contains(known, build)));
-    return hash('sha256', Formatter.formatJson([map.application.builds, serialized, changes.map(Struct.pick(['_tag', 'at']))]));
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/macos-automation InterfaceMap observation and positional pairing', () => {
     it.for(Record.keys(REGIMES))('%s observation across 120, 1000, and 5000 controls', async (regime, { bench }) => {
-        const cases = SCENARIOS.map((scenario) => {
+        const { build, minute, suffix } = REGIMES[regime];
+        const cold = minute === 0;
+        const rows = Array.map(SCENARIOS, (scenario) => {
+            const { count, container } = scenario;
             const initial = observation(scenario, 'cold');
             const [, baseline] = InterfaceMap.empty.observe(initial, USER);
             const read = regime === 'cold' ? initial : observation(scenario, regime);
             const previous = regime === 'cold' ? InterfaceMap.empty : baseline;
-            const observe = () => previous.observe(read, USER);
-            return { scenario, observe, digest: verify(observe(), scenario, regime) };
+            return [
+                BenchmarkCase.sync(bench, `interface-map.observe ${regime} ${count} controls`, {
+                    work: () => previous.observe(read, USER),
+                    validate: ([changes, map]) => {
+                        const entry = pipe(map.containers, Record.get(container), Option.getOrThrow);
+                        const { controls } = entry;
+                        const counts = Array.groupBy(changes, Struct.get('_tag'));
+                        const matched = Array.countBy(
+                            Array.makeBy(count, (index) => index),
+                            (index) =>
+                                Option.exists(
+                                    Record.get(controls, locatorOf(index, regime)),
+                                    ({ stats, retired, label }) =>
+                                        Option.contains(stats.since, INITIAL_BUILD) && Option.contains(stats.verified, build) && DateTime.toEpochMillis(stats.first) === START && stats.seen === (cold ? 1 : 2) && Option.isNone(retired) && Option.exists(label, ({ text }) => text === labelOf(index, regime, '<private>')),
+                                ),
+                        );
+                        const relabeled = changes.flatMap((change) => (change._tag === 'Relabeled' ? [[change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)]] : []));
+                        const expectedRelabeled = Array.makeBy(count, (index) => index).flatMap((index) => (!cold && index % 17 === 0 ? [[locatorOf(index, regime), labelOf(index, 'cold', '<private>'), labelOf(index, regime, '<private>')]] : []));
+                        const oldPositional = Array.makeBy(count, (index) => index).filter(isPositional);
+                        const removed = oldPositional.filter((index) => !Record.has(controls, locatorOf(index, 'cold'))).length;
+                        const serialized = pipe(entry, ENCODE, Formatter.formatJson);
+                        return (
+                            Record.size(controls) === count &&
+                            matched === count &&
+                            (counts.Appeared?.length ?? 0) === (cold ? count + 1 : 0) &&
+                            (counts.Relabeled?.length ?? 0) === (cold ? 0 : Math.ceil(count / 17)) &&
+                            (counts.Retired?.length ?? 0) === 0 &&
+                            isDeepStrictEqual(relabeled, expectedRelabeled) &&
+                            removed === (suffix === '' ? 0 : oldPositional.length) &&
+                            !serialized.includes(USER.username) &&
+                            !serialized.includes(DOCUMENT_NAME) &&
+                            Option.exists(map.known, ({ build: known }) => Option.contains(known, build))
+                        );
+                    },
+                }),
+            ];
         });
-        const registrations = cases.map(({ scenario, observe }) => bench(`interface-map.observe ${regime} ${scenario.count} controls`, () => Sink.consume(observe())));
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
-        cases.forEach(({ scenario, observe, digest }) => Oracle.verify(`interface-map.${regime}.digest`, verify(observe(), scenario, regime) === digest));
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 });

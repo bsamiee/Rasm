@@ -9,18 +9,13 @@ import { Raster } from '@rasm/color/image/raster';
 import { Pigment } from '@rasm/color/spectral/pigment';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
 import { type PlainColorObject, spaces, to } from 'colorjs.io/fn';
-import { Array, Effect, FileSystem, Formatter, Number, Option, Result, Schema, Struct } from 'effect';
-import { describe, it } from 'vitest';
+import { Array, Effect, FileSystem, Number, Option, Result, Schema, Struct } from 'effect';
+import { describe, it, type RandomSource } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RASTER_SIZES = [
-    { width: 256, height: 256 },
-    { width: 1024, height: 1024 },
-    { width: 2560, height: 1440 },
-];
+const RASTER_SIZES = Array.make({ width: 256, height: 256 }, { width: 1024, height: 1024 }, { width: 2560, height: 1440 });
 const PERMUTATION = [2, 1, 0, 3];
 const ICC_DIRECTORY = join(import.meta.dirname, 'fixtures');
 const ICC_PROBES = [
@@ -36,11 +31,7 @@ const ICC_PROBES = [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rasters = () =>
-    RASTER_SIZES.map(({ width, height }) => {
-        const rng = Prng.lcg(101);
-        return Raster.make({ width, height, space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: Uint8Array.from({ length: width * height * 4 }, () => rng.nextByte()) });
-    });
+const rasters = (random: RandomSource) => Array.map(RASTER_SIZES, ({ width, height }) => Raster.make({ width, height, space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${width}x${height}`).bytes(width * height * 4) }));
 
 const gradeP3 = (color: Color) => {
     const [l = 0, c = 0, h = 0] = color.to(spaces.OKLCH).coords.map((coord) => coord ?? 0);
@@ -63,46 +54,45 @@ const verifyMap = (source: Raster, output: Raster, { transform, tolerance }: { r
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/color', () => {
-    it('raster channel layout scaling', async ({ bench }) => {
-        const cases = rasters().map((input) =>
+    it('raster channel layout scaling', async ({ bench, random }) => {
+        const rows = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `raster.reorder ${input.width}x${input.height} RGBA→BGRA`, {
                 work: () => input.reorder(['b', 'g', 'r', 'a']),
                 validate: (output) => alphaPreserved(input, output) && output.channels.order.join('') === 'bgra' && output.data.every((channel, index) => channel === input.data[index - (index % 4) + Array.getUnsafe(PERMUTATION, index % 4)]),
                 fingerprint: Struct.get('data'),
             }),
-        );
-        const results = await bench.compare(...cases);
-        Oracle.scale(results, cases);
+        ]);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
-    it('raster color space conversion scaling', { timeout: 900_000 }, async ({ bench }) => {
-        const registrations = rasters().map((input) =>
+    it('raster color space conversion scaling', { timeout: 900_000 }, async ({ bench, random }) => {
+        const rows = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `raster.map ${input.width}x${input.height} sRGB→P3`, {
                 work: () => input.map(spaces.P3, (plain) => to(plain, spaces.P3)),
                 validate: (output) => verifyMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 1 }),
                 fingerprint: Struct.get('data'),
             }),
-        );
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        ]);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
-    it('3D LUT image application scaling', { timeout: 900_000 }, async ({ bench }) => {
+    it('3D LUT image application scaling', { timeout: 900_000 }, async ({ bench, random }) => {
         const lut = Result.getOrThrow(Lut.of(gradeP3, { input: spaces.sRGB, output: spaces.P3, size: 33 }));
-        const registrations = rasters().map((input) =>
+        const rows = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `lut.apply 33³ ${input.width}x${input.height} sRGB→P3 grade`, {
                 work: () => lut.apply(input),
                 validate: (output) => verifyMap(input, output, { transform: gradeP3, tolerance: 3 }),
                 fingerprint: Struct.get('data'),
             }),
-        );
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        ]);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
-    it('3D LUT synthesis and gamut surface queries', async ({ bench }) => {
-        const rng = Prng.lcg(404);
-        const queries = Array.makeBy(10_000, () => ({ lightness: rng.nextUnit(), hue: rng.nextUnit() * 360 }));
+    it('3D LUT synthesis and gamut surface queries', async ({ bench, random }) => {
+        const queries = Array.makeBy(10_000, () => ({ lightness: random.next(), hue: random.float(0, 360) }));
         const levels = Array.makeBy(33, (index) => index / 32);
         const surface = Array.prepend(
             Array.flatMap(levels, (r) => Array.flatMap(levels, (g): PlainColorObject[] => levels.flatMap((b) => (r === 0 || r === 1 || g === 0 || g === 1 || b === 0 || b === 1 ? [{ space: spaces.sRGB, coords: [r, g, b], alpha: 1 }] : [])))),
@@ -111,14 +101,14 @@ describe('@rasm/color', () => {
         const resolution = Schema.decodeSync(GamutBoundary.Resolution)(72);
         const boundary = GamutBoundary.fromSurface(surface, resolution);
         Oracle.verify('gamut.surface envelope', boundary.volume() > 0 && boundary.maxChroma(0, 0) === 0 && boundary.maxChroma(1, 0) === 0 && boundary.maxChroma(0.5, 30) > 0);
-        const probes = Array.makeBy(32, () => Color.of(spaces.sRGB, [rng.nextUnit(), rng.nextUnit(), rng.nextUnit()]));
-        const cases = [17, 33, 65].map((size) =>
+        const probes = Array.makeBy(32, () => Color.of(spaces.sRGB, [random.next(), random.next(), random.next()]));
+        const cases = Array.map(Array.make(17, 33, 65), (size) => [
             BenchmarkCase.sync(bench, `lut.build ${size}³ sRGB→P3 grade`, {
                 work: () => Result.getOrThrow(Lut.of(gradeP3, { input: spaces.sRGB, output: spaces.P3, size })),
                 validate: (lut) => lut.lattice.data.length === size ** 3 * 3 && lut.lattice.data.every(globalThis.Number.isFinite) && lut.deviation.max < 0.03 && probes.every((color) => lut.apply(color).deltaE(gradeP3(color), 'OK') < 0.03),
                 fingerprint: (lut) => lut.lattice.data,
             }),
-        );
+        ]);
         const scan = (gamut: GamutBoundary, count: number) => queries.slice(0, count).map(({ lightness, hue }) => gamut.maxChroma(lightness, hue));
         const reference = queries.map(({ lightness, hue }) => {
             const position = (hue / 360) * boundary.hues.length;
@@ -136,24 +126,23 @@ describe('@rasm/color', () => {
             return at(lower) * (1 - position + lower) + at(lower + 1) * (position - lower);
         });
         const verify = (values: readonly number[], count: number) => values.length === count && Number.sumAll(values) > count * 0.05 && values.every((value, index) => value >= 0 && Math.abs(value - Array.getUnsafe(reference, index)) < 1e-8);
-        const scans = [1000, 10_000].map((count) => BenchmarkCase.sync(bench, `gamut.maxChroma ${count} queries`, { work: () => scan(boundary, count), validate: (values) => verify(values, count), fingerprint: (values) => values }));
+        const scans = Array.map(Array.make(1000, 10_000), (count) => [BenchmarkCase.sync(bench, `gamut.maxChroma ${count} queries`, { work: () => scan(boundary, count), validate: (values) => verify(values, count) })]);
         const results = await bench.compare(
-            ...cases,
+            ...cases.flat(),
             BenchmarkCase.sync(bench, 'gamut.surface 33³ + 10k chroma queries', {
                 work: () => {
                     const gamut = GamutBoundary.fromSurface(surface, resolution);
                     return scan(gamut, queries.length);
                 },
                 validate: (values) => verify(values, queries.length),
-                fingerprint: (values) => values,
             }),
-            ...scans,
+            ...scans.flat(),
         );
         Oracle.scale(results, cases);
         Oracle.scale(results, scans);
     });
 
-    it('ICC profile decode and Display P3 print proof', { timeout: 900_000 }, async ({ bench }) => {
+    it('ICC profile decode and Display P3 print proof', { timeout: 900_000 }, async ({ bench, random }) => {
         const [p3Bytes, cmykBytes] = await Effect.runPromise(FileSystem.FileSystem.use((fs) => Effect.all([fs.readFile(join(ICC_DIRECTORY, 'DisplayP3-v4.icc')), fs.readFile(join(ICC_DIRECTORY, 'FOGRA39L_coated.icc'))])).pipe(Effect.provide(layer)));
         const p3 = Result.getOrThrow(IccProfile.decode(p3Bytes));
         const cmyk = Result.getOrThrow(IccProfile.decode(cmykBytes));
@@ -163,10 +152,9 @@ describe('@rasm/color', () => {
         const whiteInk = press.convertChannels([1, 1, 1]).pipe(Result.getOrThrow, Number.sumAll);
         const blackInk = press.convertChannels([0, 0, 0]).pipe(Result.getOrThrow, Number.sumAll);
         Oracle.verify('ICC proof device endpoints', press.inputChannels === 3 && press.outputChannels === 4 && display.inputChannels === 4 && display.outputChannels === 3 && blackInk > whiteInk + 0.5);
-        const rng = Prng.lcg(505);
         const swatches = Array.makeBy(10_000, (index) =>
             Option.match(proofProbe(index), {
-                onNone: () => [rng.nextUnit(), rng.nextUnit(), rng.nextUnit()],
+                onNone: () => [random.next(), random.next(), random.next()],
                 onSome: ({ rgb }) => rgb.map((channel) => channel / 255),
             }),
         );
@@ -176,14 +164,14 @@ describe('@rasm/color', () => {
                 return [...ink, ...Result.getOrThrow(display.convertChannels(ink))];
             });
         const reference = proof(swatches.length);
-        const conversionCases = rasters().map((input) =>
+        const conversionCases = Array.map(rasters(random), (input) => [
             BenchmarkCase.sync(bench, `icc.convertBuffer ${input.width}x${input.height} sRGB→P3`, {
                 work: () => Result.getOrThrow(srgbToP3.convertBuffer(input)),
                 validate: (output) => Schema.is(Raster)(output) && verifyMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 3 }),
                 fingerprint: Struct.get('data'),
             }),
-        );
-        const proofCases = [1000, 10_000].map((count) =>
+        ]);
+        const proofCases = Array.map(Array.make(1000, 10_000), (count) => [
             BenchmarkCase.sync(bench, `icc.proof P3→CMYK→P3 ${count} colors`, {
                 work: () => proof(count),
                 validate: (colors) =>
@@ -197,9 +185,8 @@ describe('@rasm/color', () => {
                                 onSome: ({ proof: expected }) => channels.every((value, offset) => Math.abs(value * 255 - Array.getUnsafe(expected, offset)) <= 3),
                             }),
                     ),
-                fingerprint: (colors) => colors,
             }),
-        );
+        ]);
         const results = await bench.compare(
             BenchmarkCase.sync(bench, 'icc.decode ICC v4 Display P3 matrix profile', {
                 work: () => Result.getOrThrow(IccProfile.decode(p3Bytes)),
@@ -211,21 +198,20 @@ describe('@rasm/color', () => {
                 validate: (profile) => profile.version.major === 2 && profile.header.profileClass === 'prtr' && profile.header.dataSpace === 'CMYK' && profile.header.pcs === 'LAB',
                 fingerprint: (profile) => [profile.version.major, profile.header.dataSpace, profile.header.pcs, profile.header.profileClass],
             }),
-            ...conversionCases,
-            ...proofCases,
+            ...conversionCases.flat(),
+            ...proofCases.flat(),
         );
         Oracle.scale(results, conversionCases);
         Oracle.scale(results, proofCases);
     });
 
-    it('spectral pigment recipes', async ({ bench }) => {
+    it('spectral pigment recipes', async ({ bench, random }) => {
         const palette = Array.make(Pigment.fromColor(Color.of(spaces.sRGB, [0.95, 0.95, 0.94])), Pigment.fromColor(Color.of(spaces.sRGB, [0.95, 0.78, 0.08])), Pigment.fromColor(Color.of(spaces.sRGB, [0.08, 0.28, 0.76])));
-        const rng = Prng.lcg(606);
         const targets = Array.makeBy(200, () => {
-            const weights = Array.map(palette, () => 0.05 + rng.nextUnit());
+            const weights = Array.map(palette, () => random.float(0.05, 1.05));
             return { spectrum: Pigment.mix(Schema.decodeSync(Pigment.Mixture)(Array.zip(palette, weights))).reflectance(), concentrations: weights.map((weight) => weight / Number.sumAll(weights)) };
         });
-        const registrations = [10, 200].map((count) =>
+        const rows = Array.map(Array.make(10, 200), (count) => [
             BenchmarkCase.sync(bench, `pigment.recipe ${count} measured target spectra`, {
                 work: () => targets.slice(0, count).map((target) => Result.getOrThrow(Pigment.recipe(target.spectrum, palette))),
                 validate: (recipes) =>
@@ -238,10 +224,10 @@ describe('@rasm/color', () => {
                             distance < 1e-4 &&
                             color.deltaE(Array.getUnsafe(targets, index).spectrum.color()) < 1e-4,
                     ),
-                fingerprint: (recipes) => Formatter.formatJson(recipes.map(Struct.get('concentrations'))),
+                fingerprint: (recipes) => recipes.map(Struct.get('concentrations')),
             }),
-        );
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        ]);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 });

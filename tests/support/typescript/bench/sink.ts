@@ -1,6 +1,6 @@
-import { ok } from 'node:assert/strict';
+import { AssertionError } from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { serialize } from 'node:v8';
+import { inspect } from 'node:util';
 import { Option } from 'effect';
 
 // --- [STATE] ---------------------------------------------------------------------------
@@ -10,23 +10,18 @@ const state = { value: Option.none<unknown>() };
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Sink = {
-    consume: <A>(value: A): A => {
+    consume: (value: unknown): void => {
         state.value = Option.some(value);
-        return value;
     },
-
-    digest: (value: unknown): string => hash('sha256', serialize(value), 'hex'),
 
     clear: (): void => {
         state.value = Option.none();
     },
 
     capture: (): string => {
-        const { value } = state;
-        ok(Option.isSome(value), 'Benchmark work oracle failed for "output capture"');
-        const digest = Sink.digest(value.value);
+        const value = Option.getOrThrowWith(state.value, () => new AssertionError({ message: 'Benchmark work oracle failed for "output capture"' }));
         Sink.clear();
-        return digest;
+        return hash('sha256', inspect(value, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, customInspect: false }));
     },
 };
 

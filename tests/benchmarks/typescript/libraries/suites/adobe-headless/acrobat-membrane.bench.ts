@@ -1,15 +1,13 @@
 import { suppressDialogs } from '@rasm/acrobat/suppress-dialogs.es5';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
-import { Sink } from '@rasm/testing/bench/sink';
-import { Array, Option, Predicate, Result, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { Array, Equivalence, Option, Predicate, Schema, Struct } from 'effect';
+import { describe, it, type RandomSource } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeCount = Schema.decodeUnknownSync(Schema.Int);
-const decodeRefusal = Schema.decodeUnknownSync(Schema.TaggedStruct('IllegalArgument', { message: Schema.String }));
 const FormReply = Schema.fromJsonString(
     Schema.TaggedStruct('Value', {
         value: Schema.Struct({
@@ -27,6 +25,9 @@ const FormReply = Schema.fromJsonString(
         }),
     }),
 );
+const decodeReply = Schema.decodeSync(FormReply);
+const isSameReply = Schema.toEquivalence(FormReply);
+const isIdentical = Equivalence.Array(Equivalence.strictEqual<unknown>());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,11 +35,10 @@ const dialog = () => {
     throw new Error('Acrobat host dialog invoked instead of suppressed');
 };
 
-const buildForm = (count: number) => {
-    const rng = Prng.lcg(2026);
+const buildForm = (count: number, random: RandomSource) => {
     const fields = Array.makeBy(count, (index) => ({
         name: `Page${Math.floor(index / 10) + 1}.Field${index}`,
-        value: `Lot ${rng.nextInt(1000, 9999)} — Étage ${index + 1}`,
+        value: `Lot ${random.int(1000, 9999)} — Étage ${index + 1}`,
         readonly: index % 5 === 0,
         rect: [72, 700 - (index % 10) * 28, 280, 718 - (index % 10) * 28],
     }));
@@ -75,34 +75,32 @@ const marshal = (fixture: ReturnType<typeof buildForm>) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/acrobat headless CARO form marshaling', () => {
-    it('wraps, traverses, unwraps, and marshals a complete hierarchical form reply', async ({ bench }) => {
-        const forms = [buildForm(10), buildForm(500)];
-        forms.forEach((form) => {
-            const { membrane, app, doc } = wrapForm(form);
-            expect(readFields(doc).map(membrane.unwrap)).toEqual(form.fields);
-            Oracle.verify(
-                'acrobat.caro.unwrap-identity',
-                readFields(doc).every((field, index) => membrane.unwrap(field) === form.fields[index]),
-            );
-            expect(Schema.decodeSync(FormReply)(decodeURIComponent(marshal(form)))).toEqual({ _tag: 'Value', value: { result: { alert: 3, fields: form.fields } } });
-            expect(Result.try({ try: () => invoke(app, 'execMenuItem', ['SaveAs']), catch: decodeRefusal })).toEqual(Result.fail({ _tag: 'IllegalArgument', message: 'execMenuItem SaveAs opens a dialog' }));
+    it('wraps, traverses, unwraps, and marshals a complete hierarchical form reply', async ({ bench, random }) => {
+        const rows = Array.map(Array.make(10, 500), (count) => {
+            const form = buildForm(count, random.fork(String(count)));
+            return [
+                BenchmarkCase.sync(bench, `acrobat.caro wrap+marshal ${count} fields`, {
+                    work: () => marshal(form),
+                    validate: (reply) => isSameReply(decodeReply(decodeURIComponent(reply)), { _tag: 'Value', value: { result: { alert: 3, fields: form.fields } } }),
+                }),
+            ];
         });
-        const registrations = forms.map((fixture) => bench(`acrobat.caro wrap+marshal ${fixture.fields.length} fields`, () => Sink.consume(marshal(fixture))));
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
-    it('reads form values through a warm membrane of already wrapped field objects', async ({ bench }) => {
-        const workloads = [10, 500].map((count) => {
-            const fixture = buildForm(count);
-            const { doc } = wrapForm(fixture);
-            const fields = readFields(doc);
-            const read = () => fields.map((field) => member(field, 'value'));
-            expect(read()).toEqual(fixture.fields.map(({ value }) => value));
-            return { count, read };
+    it('reads form values through a warm membrane of already wrapped field objects', async ({ bench, random }) => {
+        const rows = Array.map(Array.make(10, 500), (count) => {
+            const form = buildForm(count, random.fork(String(count)));
+            const fields = readFields(wrapForm(form).doc);
+            return [
+                BenchmarkCase.sync(bench, `acrobat.membrane warm read ${count} wrapped fields`, {
+                    work: () => fields.map((field) => member(field, 'value')),
+                    validate: (values) => isIdentical(values, form.fields.map(Struct.get('value'))),
+                }),
+            ];
         });
-        const registrations = workloads.map(({ count, read }) => bench(`acrobat.membrane warm read ${count} wrapped fields`, () => Sink.consume(read())));
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 });

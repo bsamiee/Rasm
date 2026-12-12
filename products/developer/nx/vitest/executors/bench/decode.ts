@@ -1,11 +1,11 @@
 import { Suite } from '@rasm/nx/benchmark/suite';
-import { Array, Function, Match, Record, Result, Schema, Struct } from 'effect';
+import { Array, Function, Match, Result, Schema, Struct } from 'effect';
 import type { TestCase } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Entry = Suite.fields.benchmarks.value;
-const ExtraMeta = Entry.mapFields((fields) => ({ metrics: Schema.optionalKey(fields.metrics), digest: fields.digest, digests: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }));
+const Meta = Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ const decodeBenchmarks = (testCase: TestCase, artifactMode: boolean): Suite['ben
         Match.when({ state: 'skipped' }, ({ note }) => [{ name: prefix, metrics: {}, skipped: true, ...(note !== undefined && { skipReason: note }) }]),
         Match.when({ state: 'pending' }, () => failed('benchmark did not finish')),
         Match.orElse(() =>
-            Result.match(Schema.decodeUnknownResult(ExtraMeta)(testCase.meta()), {
+            Result.match(Schema.decodeUnknownResult(Meta)(testCase.meta()), {
                 onFailure: (error) => failed(error.message),
                 onSuccess: (meta) =>
                     Array.match(
@@ -26,20 +26,17 @@ const decodeBenchmarks = (testCase: TestCase, artifactMode: boolean): Suite['ben
                             group.tasks
                                 .filter(({ fromStore }) => fromStore !== true)
                                 .map((task) => {
-                                    const digest = meta.digests?.[task.name] ?? meta.digest;
+                                    const reported = meta.benchmarks?.[task.name];
                                     return {
                                         name: artifactMode ? task.name : `${prefix} > ${group.name} > ${task.name}`,
                                         metrics: artifactMode
                                             ? {}
                                             : {
-                                                  ...Record.mapKeys(
-                                                      Record.filter(meta.metrics ?? {}, (_, key) => key.lastIndexOf('/') > 0 && key.slice(0, key.lastIndexOf('/')) === task.name),
-                                                      (key) => key.slice(key.lastIndexOf('/') + 1),
-                                                  ),
+                                                  ...reported?.metrics,
                                                   latency_ns: { samples: task.latency.samples?.map((ms) => ms * 1e6), unit: 'ns', polarity: 'lower', budget: 'latency' },
                                                   throughput_ops: { samples: task.throughput.samples, unit: 'ops/s', polarity: 'higher', budget: 'latency' },
                                               },
-                                        ...(digest !== undefined && { digest }),
+                                        ...(reported?.digest !== undefined && { digest: reported.digest }),
                                     };
                                 }),
                         ),

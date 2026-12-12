@@ -1,6 +1,5 @@
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
 import { MedialAxis } from '@rasm/vector/decomposition/medial-axis';
 import { Triangulation } from '@rasm/vector/decomposition/triangulation';
 import { Stroke } from '@rasm/vector/painting/stroke';
@@ -11,7 +10,7 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Region } from '@rasm/vector/region';
-import { Array, Equivalence, Formatter, Number, Option, Predicate, Result, Schema } from 'effect';
+import { Array, Equivalence, Number, Option, Predicate, Result, Schema } from 'effect';
 import { describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -62,11 +61,11 @@ const normalized = (hits: readonly (readonly number[])[]) => hits.map((ids) => i
 
 describe('@rasm/vector', () => {
     it('polygon and curved architectural path hot paths', async ({ bench }) => {
-        const fixtures = [
+        const fixtures = Array.make(
             { label: '400-edge polygon', expected: [-100, -100, 200, 200], path: Path.fromPolygons([Array.makeBy(400, (index) => Point.polar((2 * Math.PI * index) / 400, 100))]) },
             { label: '500-room mixed cubic/quad plan', expected: [-2, 0, 698, 436], path: Schema.decodeSync(Path.Svg)(plan(500)) },
-        ];
-        const registrations = fixtures.map(({ label, expected, path }) => {
+        );
+        const rows = Array.map(fixtures, ({ label, expected, path }) => {
             const originalLength = PathMeasure.of(path).length;
             return [
                 BenchmarkCase.sync(bench, `path.bounds ${label}`, { work: () => bounds(path), validate: (box) => boxValues(box).every((value, index) => close(value, Array.getUnsafe(expected, index))) && box.width > 0 && box.height > 0, fingerprint: boxValues }),
@@ -82,7 +81,7 @@ describe('@rasm/vector', () => {
                             close(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c))
                         );
                     },
-                    fingerprint: (output) => Formatter.formatJson(pathShape(output)),
+                    fingerprint: pathShape,
                 }),
                 BenchmarkCase.sync(bench, `path.flatten ${label}`, {
                     work: () => path.flatten(TOLERANCE),
@@ -103,22 +102,22 @@ describe('@rasm/vector', () => {
                             ) - originalLength,
                         ) <
                             originalLength * 0.01,
-                    fingerprint: (output) => Formatter.formatJson(pathShape(output)),
+                    fingerprint: pathShape,
                 }),
             ];
         });
-        const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
     it('SVG parse and analytic path measure', async ({ bench }) => {
-        const registrations = [50, 500].map((rooms) => {
+        const rows = Array.map(Array.make(50, 500), (rooms) => {
             const source = plan(rooms);
             const expected = PathMeasure.of(Schema.decodeSync(Path.Svg)(plan(1))).length * rooms;
-            return BenchmarkCase.sync(bench, `path.svg-parse + measure ${rooms} rooms`, { work: () => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, validate: (length) => close(length, expected), fingerprint: (length) => length });
+            return [BenchmarkCase.sync(bench, `path.svg-parse + measure ${rooms} rooms`, { work: () => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, validate: (length) => close(length, expected) })];
         });
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
     it('curve-preserving unions and differences', async ({ bench }) => {
@@ -126,7 +125,7 @@ describe('@rasm/vector', () => {
         const clusterArea = 5 * Math.PI * radius ** 2 - 4 * lensArea(radius, radius, 15);
         const chord = (from: number, to: number) => chordPrimitive(radius, to) - chordPrimitive(radius, from);
         const cutArea = clusterArea - chord(-10, -8) - 4 * chord(5, 7);
-        const registrations = [50, 1000].map((count) => {
+        const rows = Array.map(Array.make(50, 1000), (count) => {
             const disks = diskField(count);
             const expected = (clusterArea * count) / 5;
             const union = Region.unionAll(disks);
@@ -139,12 +138,12 @@ describe('@rasm/vector', () => {
                 ),
             );
             return [
-                BenchmarkCase.sync(bench, `region.union ${count} overlapping Bézier disks`, { work: () => Math.abs(Region.unionAll(disks).path.signedArea()), validate: (area) => close(area, expected, 1e-5 * expected), fingerprint: (area) => area }),
-                BenchmarkCase.sync(bench, `region.difference ${count} disk cutouts`, { work: () => Math.abs(union.combine(cutters, 'difference').path.signedArea()), validate: (area) => close(area, (cutArea * count) / 5, 1e-5 * expected) && area > 0 && area < expected, fingerprint: (area) => area }),
+                BenchmarkCase.sync(bench, `region.union ${count} overlapping Bézier disks`, { work: () => Math.abs(Region.unionAll(disks).path.signedArea()), validate: (area) => close(area, expected, 1e-5 * expected) }),
+                BenchmarkCase.sync(bench, `region.difference ${count} disk cutouts`, { work: () => Math.abs(union.combine(cutters, 'difference').path.signedArea()), validate: (area) => close(area, (cutArea * count) / 5, 1e-5 * expected) && area > 0 && area < expected }),
             ];
         });
-        const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
     it('curve-preserving stroke offset', { timeout: 900_000 }, async ({ bench }) => {
@@ -152,18 +151,18 @@ describe('@rasm/vector', () => {
         const outer = 10 + stroke.width / 2;
         const inner = 10 - stroke.width / 2;
         const reference = 5 * Math.PI * (outer ** 2 - inner ** 2) - 4 * (lensArea(outer, outer, 15) - 2 * lensArea(outer, inner, 15) + lensArea(inner, inner, 15));
-        const registrations = [50, 1000].map((count) => {
+        const rows = Array.map(Array.make(50, 1000), (count) => {
             const source = Path.concat(...diskField(count).map(({ path }) => path));
             const expected = (reference * count) / 5;
-            return BenchmarkCase.sync(bench, `stroke.outline ${count} curved contours`, { work: () => Math.abs(stroke.outline(Path.make({ contours: source.contours })).path.signedArea()), validate: (area) => close(area, expected, 1e-5 * expected) && area > count, fingerprint: (area) => area });
+            return [BenchmarkCase.sync(bench, `stroke.outline ${count} curved contours`, { work: () => Math.abs(stroke.outline(Path.make({ contours: source.contours })).path.signedArea()), validate: (area) => close(area, expected, 1e-5 * expected) && area > count })];
         });
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
     it('polygon fill rules, Minkowski sums and triangulation', async ({ bench }) => {
         const sweep = Region.of(rect(0, 0, { width: 2, height: 2 }));
-        const registrations = [5, 50].map((count) => {
+        const rows = Array.map(Array.make(5, 50), (count) => {
             const columns = 10;
             const width = columns * 20 + 20;
             const height = Math.ceil(count / columns) * 20 + 20;
@@ -173,8 +172,8 @@ describe('@rasm/vector', () => {
             const area = width * height - count * 100;
             const expandedArea = (width + 2) * (height + 2) - count * (10 - 2) ** 2;
             return [
-                BenchmarkCase.sync(bench, `region.resolve evenodd ${count} holes`, { work: () => Region.of(path, 'evenodd').resolve().path.signedArea(), validate: (result) => close(Math.abs(result), area), fingerprint: (result) => result }),
-                BenchmarkCase.sync(bench, `region.minkowski ${count} holes`, { work: () => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), validate: (result) => close(result, expandedArea) && result > area, fingerprint: (result) => result }),
+                BenchmarkCase.sync(bench, `region.resolve evenodd ${count} holes`, { work: () => Region.of(path, 'evenodd').resolve().path.signedArea(), validate: (result) => close(Math.abs(result), area) }),
+                BenchmarkCase.sync(bench, `region.minkowski ${count} holes`, { work: () => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), validate: (result) => close(result, expandedArea) && result > area }),
                 BenchmarkCase.sync(bench, `triangulation ${count} holes`, {
                     work: () => Triangulation.of(region, TOLERANCE),
                     validate: (result) =>
@@ -201,41 +200,44 @@ describe('@rasm/vector', () => {
                 }),
             ];
         });
-        const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
-    it('medial-axis and Hilbert spatial index', async ({ bench }) => {
-        const queryRng = Prng.lcg(77);
-        const queries = Array.makeBy(10_000, () => Box.make({ x: queryRng.nextUnit() * 950, y: queryRng.nextUnit() * 950, width: 35, height: 35 }));
-        const axisCases = [1, 20].map((count) => {
+    it('medial-axis and Hilbert spatial index', async ({ bench, random }) => {
+        const queries = Array.makeBy(10_000, () => Box.make({ x: random.float(0, 950), y: random.float(0, 950), width: 35, height: 35 }));
+        const axisCases = Array.map(Array.make(1, 20), (count) => {
             const region = Region.of(Path.concat(...Array.makeBy(count, (index) => rect(index * 100, 0, { width: 80, height: 20 }))));
-            return BenchmarkCase.sync(bench, `medial-axis ${count} floorplan bays`, {
-                work: () => Result.getOrThrow(MedialAxis.of(region)),
-                validate: (result) =>
-                    result.branches.length === count &&
-                    result.disks.length === count * 2 &&
-                    close(PathMeasure.of(result.skeleton).length, count * (80 - 20)) &&
-                    Option.exists(result.radius, ({ min, max }) => close(min, 10) && close(max, 10)) &&
-                    result.disks.every(({ center, radius }) => close(radius, 10) && close(center.y, 10) && (close(center.x % 100, 10) || close(center.x % 100, 70))),
-                fingerprint: (result) => result.skeleton.contours,
-            });
+            return [
+                BenchmarkCase.sync(bench, `medial-axis ${count} floorplan bays`, {
+                    work: () => Result.getOrThrow(MedialAxis.of(region)),
+                    validate: (result) =>
+                        result.branches.length === count &&
+                        result.disks.length === count * 2 &&
+                        close(PathMeasure.of(result.skeleton).length, count * (80 - 20)) &&
+                        Option.exists(result.radius, ({ min, max }) => close(min, 10) && close(max, 10)) &&
+                        result.disks.every(({ center, radius }) => close(radius, 10) && close(center.y, 10) && (close(center.x % 100, 10) || close(center.x % 100, 70))),
+                    fingerprint: (result) => result.skeleton.contours,
+                }),
+            ];
         });
-        const indexCases = [500, 10_000].map((count) => {
-            const rng = Prng.lcg(55);
-            const boxes = Array.makeBy(count, () => Box.make({ x: rng.nextUnit() * 1000, y: rng.nextUnit() * 1000, width: 2 + rng.nextUnit() * 18, height: 2 + rng.nextUnit() * 18 }));
+        const indexCases = Array.map(Array.make(500, 10_000), (count) => {
+            const source = random.fork(`features ${count}`);
+            const boxes = Array.makeBy(count, () => Box.make({ x: source.float(0, 1000), y: source.float(0, 1000), width: source.float(2, 20), height: source.float(2, 20) }));
             const indexed = boxes.map((box, id) => ({ box, id }));
             const expected = queries.map((query) => indexed.filter(({ box }) => box.intersects(query)).map(({ id }) => id));
-            return BenchmarkCase.sync(bench, `spatial-index build + 10k bbox queries on ${count} features`, {
-                work: () => {
-                    const index = SpatialIndex.of(boxes);
-                    return queries.map((box) => index.search(box));
-                },
-                validate: (actual) => expected.some(Array.isReadonlyArrayNonEmpty) && Equivalence.Array(Equivalence.Array(Equivalence.Number))(normalized(actual), expected),
-                fingerprint: normalized,
-            });
+            return [
+                BenchmarkCase.sync(bench, `spatial-index build + 10k bbox queries on ${count} features`, {
+                    work: () => {
+                        const index = SpatialIndex.of(boxes);
+                        return queries.map((box) => index.search(box));
+                    },
+                    validate: (actual) => expected.some(Array.isReadonlyArrayNonEmpty) && Equivalence.Array(Equivalence.Array(Equivalence.Number))(normalized(actual), expected),
+                    fingerprint: normalized,
+                }),
+            ];
         });
-        const results = await bench.compare(...axisCases, ...indexCases);
+        const results = await bench.compare(...axisCases.flat(), ...indexCases.flat());
         Oracle.scale(results, axisCases);
         Oracle.scale(results, indexCases);
     });

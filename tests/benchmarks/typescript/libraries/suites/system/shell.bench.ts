@@ -1,11 +1,11 @@
-import { hash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import type { Script } from '@rasm/shell/syntax/script';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Sink } from '@rasm/testing/bench/sink';
-import { Array, Effect, Formatter, Layer, Option, Record, Struct } from 'effect';
+import { Array, Effect, Layer, Option, Record, Struct } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
 import { describe, it } from 'vitest';
@@ -34,18 +34,6 @@ const fixture = (lines: number, tail: string) => {
     };
 };
 
-const analyze = (script: Script) => Effect.map(script.invocations, (invocations) => ({ script, invocations: invocations.flatMap(({ leaves }) => leaves) }));
-
-const verify = ({ script, invocations }: Effect.Success<ReturnType<typeof analyze>>, expected: ReturnType<typeof fixture>) => {
-    const { tree } = script;
-    const count = tree.links.size;
-    const argv = Array.getSomes(invocations.map((invocation) => invocation.argv));
-    Oracle.verify('shell.ast-shape', tree.syntax.stmts.length === expected.lines && tree.nodes('ArithmExp').length === expected.blocks && count > expected.lines);
-    Oracle.verify('shell.argv', argv.length === expected.argv.length && hash('sha256', Formatter.formatJson(argv)) === hash('sha256', Formatter.formatJson(expected.argv)), Formatter.formatJson(argv.slice(0, 2)));
-    Oracle.verify('shell.arguments', invocations.filter((invocation) => invocation.runs('cp')).length === expected.blocks && invocations.filter((invocation) => invocation.runs('cp')).every((invocation) => invocation.has('-R') && invocation.arguments.operands.length === 2));
-    return hash('sha256', Formatter.formatJson([count, argv]));
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/shell WASM AST and invocation analysis', () => {
@@ -53,31 +41,24 @@ describe('@rasm/shell WASM AST and invocation analysis', () => {
         const shell = await Effect.runPromise(Shell.use(Effect.succeed).pipe(Effect.provide(SHELL_LAYER)));
         const posix = Dialect.posix(binary, ENVIRONMENT);
         const selected = new Dialect(Struct.assign(posix, { variant, builtins: new Set(['printf']), variables: new Map(Record.toEntries(Record.map(ENVIRONMENT, Option.some))) }));
-        const cases = await Promise.all(
-            [10, 500].map(async (lines) => {
-                const expected = fixture(lines, tail);
-                const read = () => shell.read(expected.source, { dialect: selected });
-                const resolve = () => Effect.runPromise(read().pipe(Effect.flatMap(analyze)));
-                const digest = verify(await resolve(), expected);
-                return { lines, expected, read, resolve, digest };
-            }),
-        );
-        const registrations = cases.map(({ lines, read, resolve }) => [
-            bench(`${name} parse+index ${lines} lines`, async () => {
-                const { tree } = await Effect.runPromise(read());
-                return Sink.consume([tree.links.size, tree.syntax]);
-            }),
-            bench(`${name} parse+expand+arguments ${lines} lines`, async () => {
-                const { script, invocations } = await resolve();
-                return Sink.consume([script.tree.links.size, invocations.map(({ argv }) => Option.getOrThrow(argv))]);
-            }),
-        ]);
-        const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
-        await Promise.all(
-            cases.map(async ({ expected, resolve, digest }) => {
-                Oracle.verify('shell.replay-digest', verify(await resolve(), expected) === digest);
-            }),
-        );
+        const rows = Array.map(Array.make(10, 500), (lines) => {
+            const expected = fixture(lines, tail);
+            const read = () => shell.read(expected.source, { dialect: selected });
+            const isShaped = ({ tree }: Script) => tree.syntax.stmts.length === expected.lines && tree.nodes('ArithmExp').length === expected.blocks && tree.links.size > expected.lines;
+            return [
+                BenchmarkCase.async(bench, `${name} parse+index ${lines} lines`, { work: () => Effect.runPromise(read()), validate: isShaped, fingerprint: ({ tree }) => [tree.links.size, tree.syntax] }),
+                BenchmarkCase.async(bench, `${name} parse+expand+arguments ${lines} lines`, {
+                    work: () => Effect.runPromise(read().pipe(Effect.flatMap((script) => Effect.map(script.invocations, (invocations) => ({ script, invocations: invocations.flatMap(({ leaves }) => leaves) }))))),
+                    validate: ({ script, invocations }) => {
+                        const argv = Array.getSomes(invocations.map(Struct.get('argv')));
+                        const copies = invocations.filter((invocation) => invocation.runs('cp'));
+                        return isShaped(script) && argv.length === invocations.length && isDeepStrictEqual(argv, expected.argv) && copies.length === expected.blocks && copies.every((invocation) => invocation.has('-R') && invocation.arguments.operands.length === 2);
+                    },
+                    fingerprint: ({ script, invocations }) => [script.tree.links.size, Array.getSomes(invocations.map(Struct.get('argv')))],
+                }),
+            ];
+        });
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 });

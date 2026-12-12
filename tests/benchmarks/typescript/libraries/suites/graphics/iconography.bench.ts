@@ -13,7 +13,6 @@ import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { BenchEnvironment } from '@rasm/testing/bench/environment';
 import { HeapProfiler } from '@rasm/testing/bench/heap';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Sink } from '@rasm/testing/bench/sink';
 import { Array, Cause, Effect, FileSystem, Layer, ManagedRuntime, Option, Record, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
@@ -104,21 +103,21 @@ describe('@rasm/iconography', () => {
         const sources = await runtime.runPromise(readCorpus);
         const optimize = (count: number) => runtime.runPromise(Effect.forEach(sources.slice(0, count), ({ source }) => Master.parse(source).pipe(Effect.flatMap((master) => master.optimize()))));
         const optimized = await optimize(sources.length);
-        const parseCases = [10, 50].map((count) =>
+        const parseCases = Array.map(Array.make(10, 50), (count) => [
             BenchmarkCase.async(bench, `svgo parse + optimize ${count} Material Symbols`, {
                 work: () => optimize(count),
                 validate: (output) => output.length === count && output.every((master, index) => master.digest === Array.getUnsafe(optimized, index).digest && master.viewBox.width > 0 && master.viewBox.height > 0),
                 fingerprint: (output) => output.map(Struct.get('digest')).join(''),
             }),
-        );
-        const results = await bench.compare(...parseCases);
+        ]);
+        const results = await bench.compare(...parseCases.flat());
         Oracle.scale(results, parseCases);
     });
 
     it('Material Symbols themed measurement and native raster', { timeout: 300_000 }, async ({ bench }) => {
         await using runtime = ManagedRuntime.make(RENDER_LAYER);
         const [icons, theme] = await runtime.runPromise(Effect.all([corpus, Schema.decodeEffect(Theme)({ color: '#1a2b3c' })]));
-        const rasterCases = [24, 128, 512].map((size) =>
+        const rasterCases = Array.map(Array.make(24, 128, 512), (size) => [
             BenchmarkCase.async(bench, `resvg.measure + png 50 symbols at ${size}px`, {
                 work: () =>
                     runtime.runPromise(
@@ -144,8 +143,8 @@ describe('@rasm/iconography', () => {
                     images.every(({ bounds }) => Option.isSome(bounds)),
                 fingerprint: (images) => images.map(({ bounds, bytes }) => [Option.map(bounds, ({ x, y, width, height }) => [x, y, width, height]), bytes]),
             }),
-        );
-        const results = await bench.compare(...rasterCases);
+        ]);
+        const results = await bench.compare(...rasterCases.flat());
         Oracle.scale(results, rasterCases);
         const nativeRun = Effect.tryPromise({
             try: (signal) =>
@@ -157,9 +156,7 @@ describe('@rasm/iconography', () => {
         });
         await Effect.runPromise(
             BenchEnvironment.measureAllocations()
-                ? HeapProfiler.measure({ before: Effect.void, run: nativeRun, after: Effect.void, clear: Effect.sync(Sink.clear) }, 2 * icons.length).pipe(
-                      Effect.tap(({ externalAndArrayBufferBytes }) => Effect.sync(() => Oracle.verify('resvg native retained memory across 100 renders', externalAndArrayBufferBytes <= 0, `${externalAndArrayBufferBytes} retained bytes`))),
-                  )
+                ? HeapProfiler.measure({ run: nativeRun }, 2 * icons.length).pipe(Effect.tap(({ externalAndArrayBufferBytes }) => Effect.sync(() => Oracle.verify('resvg native retained memory across 100 renders', externalAndArrayBufferBytes <= 0, `${externalAndArrayBufferBytes} retained bytes`))))
                 : Effect.void,
         );
     });
@@ -170,7 +167,7 @@ describe('@rasm/iconography', () => {
         const icon = Icon.of(Array.getUnsafe(entries, 0).master);
         const icoSizes = Array.make(16, 32, 64, 128, 256);
         const icnsTypes: Array.NonEmptyReadonlyArray<keyof typeof Icns.types> = ['icp4', 'icp5', 'ic07', 'ic08', 'ic09', 'ic10'];
-        const spriteCases = [10, 50].map((count) =>
+        const spriteCases = Array.map(Array.make(10, 50), (count) => [
             BenchmarkCase.async(bench, `sprite-sheet.build ${count} symbols`, {
                 work: () =>
                     runtime.runPromise(
@@ -182,9 +179,9 @@ describe('@rasm/iconography', () => {
                 validate: (sheet) => Record.keys(sheet.symbols).length === count && entries.slice(0, count).every(({ name }) => sheet.symbols[name]?.id === `ic-${name}` && sheet.svg.includes(`id="ic-${name}"`)),
                 fingerprint: (sheet) => sheet.svg,
             }),
-        );
+        ]);
         const results = await bench.compare(
-            ...spriteCases,
+            ...spriteCases.flat(),
             BenchmarkCase.async(bench, 'ICO render + pack + decode 5 resolutions', {
                 work: () => runtime.runPromise(Renderer.use((renderer) => renderer.ico(icon, { sizes: icoSizes })).pipe(Effect.flatMap(Ico.decode))),
                 validate: (output) => output.length === icoSizes.length && output.every(({ width, height }, index) => width === Array.getUnsafe(icoSizes, index) && height === width),

@@ -3,7 +3,6 @@ import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Prng } from '@rasm/testing/bench/prng';
 import { Array, ByteSize, DateTime, Duration, Equivalence, Option, Record, Schema } from 'effect';
 import { describe, it } from 'vitest';
 
@@ -106,51 +105,45 @@ const validRanks = (ranks: ReturnType<typeof Search.rank>) =>
 
 describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workloads', () => {
     it('Unicode-folded typo-tolerant search across 10k and 100k identifiers', { timeout: 900_000 }, async ({ bench }) => {
-        const cases = [10_000, 100_000].map((count) => {
+        const cases = Array.map(Array.make(10_000, 100_000), (count) => {
             const corpus = buildCorpus(count);
             return { count, corpus, index: indexCorpus(corpus) };
         });
         const displayNames = new Map(FEATURED.map(({ id, names }) => [id, Array.getUnsafe(names, 0)]));
         const expectedHits = LOOKUPS.map(({ expected, ranges }) => expected.map((id) => ({ id, name: Option.getOrThrow(Option.fromUndefinedOr(displayNames.get(id))), ranges })));
-        const registrations = cases.map(({ count, corpus, index }) => [
-            BenchmarkCase.sync(bench, `search.index+rank ${count} identifiers`, { work: () => Search.rank(indexCorpus(corpus)), validate: validRanks, fingerprint: (ranks) => ranks }),
-            BenchmarkCase.sync(bench, `search.rank warm ${count} identifiers`, { work: () => Search.rank(index), validate: validRanks, fingerprint: (ranks) => ranks }),
+        const registrations = Array.map(cases, ({ count, corpus, index }) => [
+            BenchmarkCase.sync(bench, `search.index+rank ${count} identifiers`, { work: () => Search.rank(indexCorpus(corpus)), validate: validRanks }),
+            BenchmarkCase.sync(bench, `search.rank warm ${count} identifiers`, { work: () => Search.rank(index), validate: validRanks }),
             BenchmarkCase.sync(bench, `search.highlight warm ${count} identifiers`, {
                 work: () => Search.highlight(index),
                 validate: (hits) => Equivalence.Array(Equivalence.Array(Equivalence.Struct({ id: Equivalence.String, name: Equivalence.String, ranges: Equivalence.Array(Equivalence.Array(Equivalence.Number)) })))(hits, expectedHits),
-                fingerprint: (hits) => hits,
             }),
         ]);
         const results = await bench.compare(...registrations.flat());
-        Array.zip(Array.getUnsafe(registrations, 0), Array.getUnsafe(registrations, registrations.length - 1)).forEach((pair) => Oracle.scale(results, pair));
+        Oracle.scale(results, registrations);
     });
 
-    it('locale formatting, zero padding, and RTL digit rewriting across 50k values', { timeout: 900_000 }, async ({ bench }) => {
-        const rng = Prng.lcg(303);
-        const values = Array.makeBy(50_000, () => (rng.nextInt(-20_000_000, 20_000_000) + 0.375) / 100);
+    it('locale formatting, zero padding, and RTL digit rewriting across 50k values', { timeout: 900_000 }, async ({ bench, random }) => {
+        const values = Array.makeBy(50_000, () => (random.int(-20_000_000, 20_000_000) + 0.375) / 100);
         const cases = Record.keys(MIXED_EXAMPLES).map((locales) => {
-            const formatter = new Format({ locales });
             const native = new Intl.NumberFormat(locales, NUMBER_OPTIONS);
             const digits = Schema.decodeSync(Digits.System)(native.resolvedOptions().numberingSystem);
-            return [1000, values.length].map((count) => {
-                const batch = values.slice(0, count);
+            return { locales, formatter: new Format({ locales }), native, digits };
+        });
+        const registrations = Array.map(Array.make(1000, values.length), (count) => {
+            const batch = values.slice(0, count);
+            return cases.map(({ locales, formatter, native, digits }) => {
                 const padded = new Intl.NumberFormat(locales, { useGrouping: false, minimumIntegerDigits: String(count).length });
                 const plain = new Intl.NumberFormat(locales, { useGrouping: false });
                 const expected = batch.map((value, index) => [native.format(value), padded.format(index), plain.format(index)]);
-                return { locales, count, formatter, digits, batch, expected };
-            });
-        });
-        const registrations = cases.map((localeCases) =>
-            localeCases.map(({ locales, count, formatter, digits, batch, expected }) =>
-                BenchmarkCase.sync(bench, `format.number+numeral ${locales} ${count} values`, {
+                return BenchmarkCase.sync(bench, `format.number+numeral ${locales} ${count} values`, {
                     work: () => batch.map((value, index) => [formatter.number(value), formatter.numeral(index, batch.length), digits.format(String(index))]),
                     validate: (actual) => sameRows(actual, expected),
-                    fingerprint: (actual) => actual,
-                }),
-            ),
-        );
+                });
+            });
+        });
         const results = await bench.compare(...registrations.flat());
-        registrations.forEach((series) => Oracle.scale(results, series));
+        Oracle.scale(results, registrations);
     });
 
     it('mixed architectural schedule quantities, sizes, durations, and dates', async ({ bench }) => {
@@ -173,11 +166,13 @@ describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workload
                 ];
             });
             Oracle.verify(`format.mixed.${locales} reference`, Equivalence.Array(Equivalence.String)(Array.getUnsafe(expected, 0), MIXED_EXAMPLES[locales]));
-            return [100, samples.length].map((count) => ({ locales, formatter, values: samples.slice(0, count), count, reference: expected.slice(0, count) }));
+            return { locales, formatter, expected };
         });
-        const registrations = cases.map((localeCases) =>
-            localeCases.map(({ locales, formatter, values, count, reference }) =>
-                BenchmarkCase.sync(bench, `format.mixed ${locales} ${count} values`, {
+        const registrations = Array.map(Array.make(100, samples.length), (count) => {
+            const values = samples.slice(0, count);
+            return cases.map(({ locales, formatter, expected }) => {
+                const reference = expected.slice(0, count);
+                return BenchmarkCase.sync(bench, `format.mixed ${locales} ${count} values`, {
                     work: () =>
                         values.map((value, index) => [
                             formatter.bytes(ByteSize.bytes(BigInt(Math.round(Math.abs(value) * 1000)))),
@@ -186,11 +181,10 @@ describe('@rasm/search and @rasm/format CAD/BIM lookup and presentation workload
                             formatter.date(BASE_INSTANT, DateTime.add(BASE_INSTANT, { days: (index % 14) + 1 })),
                         ]),
                     validate: (actual) => sameRows(actual, reference),
-                    fingerprint: (actual) => actual,
-                }),
-            ),
-        );
+                });
+            });
+        });
         const results = await bench.compare(...registrations.flat());
-        registrations.forEach((series) => Oracle.scale(results, series));
+        Oracle.scale(results, registrations);
     });
 });

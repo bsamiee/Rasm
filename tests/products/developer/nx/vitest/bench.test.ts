@@ -109,7 +109,7 @@ describe('benchmark runs', () => {
             "it('metered', ({ bench, task }) => {",
             "    const churn = Number(env['FIXTURE_CHURN'] ?? '0');",
             "    const alloc = Number(env['FIXTURE_ALLOC'] ?? '0');",
-            "    Object.assign(task.meta, { digest: 'ok', metrics: { 'kernel/churn_bytes': { samples: [churn, churn, churn, churn, churn, churn], unit: 'bytes', budget: 'ceiling' }, 'kernel/leaked_handles': { samples: [alloc, alloc, alloc, alloc, alloc, alloc], budget: 'zero-tolerance' } } });",
+            "    Object.assign(task.meta, { benchmarks: { kernel: { digest: 'ok', metrics: { churn_bytes: { samples: [churn, churn, churn, churn, churn, churn], unit: 'bytes', budget: 'ceiling' }, leaked_handles: { samples: [alloc, alloc, alloc, alloc, alloc, alloc], budget: 'zero-tolerance' } } } } });",
             "    return bench('kernel', () => 1 + 1).run({ iterations: 6, time: 1, warmupIterations: 0, warmupTime: 0 });",
             '});',
         ].join('\n');

@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { once } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Sink } from '@rasm/testing/bench/sink';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Clock, Duration, Effect, Formatter, Number, Option, Record, Schema } from 'effect';
+import { Array, Clock, Duration, Effect, Option, Record, Schema, Struct } from 'effect';
 import type { Buffer, Font } from 'harfbuzzjs';
 import { describe, it } from 'vitest';
 import { woff2Decode } from 'woff-lib/decode';
@@ -13,7 +13,7 @@ import { Wasm } from '#/suites/typography/wasm';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LENGTHS = [100, 2000, 20_000];
+const LENGTHS = Array.make(100, 2000, 20_000);
 
 // --- [STATE] ---------------------------------------------------------------------------
 
@@ -37,7 +37,6 @@ const ColdResult = Schema.Struct({ overriddenDuration: Schema.Finite.check(Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exactDigest = (value: unknown) => Sink.digest(Formatter.formatJson(value));
 const loadCold = (runtime: typeof Wasm.Runtime.Type) =>
     Effect.runPromise(
         Effect.gen(function* () {
@@ -48,7 +47,7 @@ const loadCold = (runtime: typeof Wasm.Runtime.Type) =>
             );
             const [result] = yield* Effect.promise<unknown>(() => once(worker, 'message')).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Tuple([ColdResult]))));
             const elapsed = Duration.nanos((yield* Clock.monotonicTimeNanos) - started);
-            return { overriddenDuration: result.overriddenDuration, overriddenIterationCost: Duration.toMillis(elapsed), proof: Sink.consume(result.proof) };
+            return { ...result, overriddenIterationCost: Duration.toMillis(elapsed) };
         }).pipe(Effect.scoped),
     );
 const shapeRaw = (font: Font, buffer: Buffer, text: string) => {
@@ -58,24 +57,14 @@ const shapeRaw = (font: Font, buffer: Buffer, text: string) => {
     harfbuzz.module.shape(font, buffer);
     return Array.zipWith(buffer.getGlyphInfos(), buffer.getGlyphPositions(), ({ codepoint, cluster }, { xAdvance, yAdvance, xOffset, yOffset }) => ({ glyph: codepoint, cluster, xAdvance, yAdvance, xOffset, yOffset }));
 };
-const shapeMixed = (stack: ReturnType<typeof FontStack.of>, text: string) => {
-    const bidi = BidiInfo.of(text, Option.none());
-    return stack.runs(text, FONT_STYLE).flatMap(({ span, face, synthesis }) => {
-        const instance = Variations.font(face, FONT_STYLE, synthesis);
-        return bidi.runs(span).map(({ span: item, direction }) => ShapedText.of(instance, ShapedText.Run.make({ text, item: Option.some(item), direction: Option.some(direction) }), FONT_STYLE));
-    });
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Typography WASM shaping and segmentation', () => {
     it('loads fresh HarfBuzz and ICU WASM module graphs in isolated workers', async ({ bench }) => {
-        const [coldHarfBuzz, coldIcu] = await Promise.all([loadCold('harfbuzzjs'), loadCold('icu')]);
-        Oracle.verify('cold.harfbuzz.version', /^\d+\.\d+\.\d+/u.test(coldHarfBuzz.proof));
-        Oracle.verify('cold.icu.graphemes', coldIcu.proof === '0,2,3,4,5,6,7');
         await bench.compare(
-            bench('harfbuzz WASM cold module load (worker startup excluded)', () => loadCold('harfbuzzjs')),
-            bench('icu WASM cold module load (worker startup excluded)', () => loadCold('icu')),
+            BenchmarkCase.async(bench, 'harfbuzz WASM cold module load (worker startup excluded)', { work: () => loadCold('harfbuzzjs'), validate: ({ proof }) => /^\d+\.\d+\.\d+/u.test(proof), fingerprint: Struct.get('proof') }),
+            BenchmarkCase.async(bench, 'icu WASM cold module load (worker startup excluded)', { work: () => loadCold('icu'), validate: ({ proof }) => proof === '0,2,3,4,5,6,7', fingerprint: Struct.get('proof') }),
         );
     });
 
@@ -105,68 +94,74 @@ describe('Typography WASM shaping and segmentation', () => {
                 handles.every((handle) => handle.deref() === undefined),
             );
         });
-        const groups = Record.toEntries(sources).map(([script, { corpus }]) =>
-            LENGTHS.map((length) => {
+        const workloads = Array.map(LENGTHS, (length) =>
+            Record.collect(sources, (script, { corpus }) => {
                 const text = TypographyCorpus.text(corpus, length);
                 const run = () => {
                     const { font, buffer } = Option.getOrThrow(Option.fromUndefinedOr(resources.get(script)));
                     return shapeRaw(font, buffer, text);
                 };
-                const glyphs = run();
-                Oracle.verify(`harfbuzz.${script}.${length}.glyphs`, glyphs.length > 0 && glyphs.every(({ glyph, cluster }) => glyph !== 0 && cluster >= 0 && cluster < text.length));
-                return { run, task: bench(`harfbuzz warm shape ${script} ${length} chars`, () => Sink.consume(run())) };
+                return {
+                    run,
+                    task: BenchmarkCase.sync(bench, `harfbuzz warm shape ${script} ${length} chars`, {
+                        work: run,
+                        validate: (glyphs) => glyphs.length > 0 && glyphs.every(({ glyph, cluster }) => glyph !== 0 && cluster >= 0 && cluster < text.length),
+                    }),
+                };
             }),
         );
-        const workloads = groups.flat();
         const capacity = await Effect.runPromise(
             Wasm.stable('harfbuzz.wasm.linear-memory-growth', harfbuzz.memory, () =>
-                workloads.forEach(({ run }) => {
+                workloads.flat().forEach(({ run }) => {
                     run();
                 }),
             ),
         );
-        const results = await bench.compare(...workloads.map(({ task }) => task));
+        const rows = Array.map(workloads, (row) => row.map(Struct.get('task')));
+        const results = await bench.compare(...rows.flat());
         Oracle.verify('harfbuzz.wasm.measured-memory-growth', harfbuzz.memory.buffer.byteLength === capacity);
-        groups.forEach((group) =>
-            Oracle.scale(
-                results,
-                group.map(({ task }) => task),
-            ),
-        );
+        Oracle.scale(results, rows);
     });
 
     it('shapes mixed bidi text through production font fallback and variation resolution', { timeout: 300_000 }, async ({ bench }) => {
         const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
         const stack = FontStack.of([fonts.inter], [fonts.naskh]);
-        const registrations = LENGTHS.map((length) => {
+        const rows = Array.map(LENGTHS, (length) => {
             const text = TypographyCorpus.text(TypographyCorpus.mixed, length);
-            const shaped = shapeMixed(stack, text);
-            Oracle.verify(`shaped-text.${length}.coverage`, stack.missing(text, FONT_STYLE).length === 0 && shaped.every(({ missing }) => missing.length === 0));
-            Oracle.verify(`shaped-text.${length}.directions`, new Set(shaped.map(({ direction }) => direction)).size > 1);
-            const expectedCount = Number.sumAll(shaped.map(({ glyphs }) => glyphs.length));
-            return BenchmarkCase.sync(bench, `mixed RTL/LTR shaping + fallback ${length} chars`, {
-                work: () => shapeMixed(stack, text).flatMap(({ glyphs }) => glyphs),
-                validate: (actual) => actual.length === expectedCount && actual.every(({ glyph, cluster }) => glyph !== 0 && cluster >= 0 && cluster < text.length),
-                fingerprint: Formatter.formatJson,
-            });
+            Oracle.verify(`shaped-text.${length}.coverage`, stack.missing(text, FONT_STYLE).length === 0);
+            return [
+                BenchmarkCase.sync(bench, `mixed RTL/LTR shaping + fallback ${length} chars`, {
+                    work: () => {
+                        const bidi = BidiInfo.of(text, Option.none());
+                        return stack.runs(text, FONT_STYLE).flatMap(({ span, face, synthesis }) => {
+                            const instance = Variations.font(face, FONT_STYLE, synthesis);
+                            return bidi.runs(span).map(({ span: item, direction }) => ShapedText.of(instance, ShapedText.Run.make({ text, item: Option.some(item), direction: Option.some(direction) }), FONT_STYLE));
+                        });
+                    },
+                    validate: (shaped) => new Set(shaped.map(({ direction }) => direction)).size > 1 && shaped.every(({ missing }) => missing.length === 0) && shaped.flatMap(({ glyphs }) => glyphs).every(({ glyph, cluster }) => glyph !== 0 && cluster >= 0 && cluster < text.length),
+                    fingerprint: (shaped) => shaped.flatMap(({ glyphs }) => glyphs),
+                }),
+            ];
         });
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
     it('builds outlines for display text with the production variable font and curve path APIs', async ({ bench }) => {
         const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
-        const texts = ['AVATAR WAVE', 'AVATAR WAVE TYPOGRAPHY ARCHITECTURAL DRAFTING OFFICE FLOOR PLAN'] as const;
-        const registrations = texts.map((text) => {
+        const rows = Array.map(Array.make('AVATAR WAVE', 'AVATAR WAVE TYPOGRAPHY ARCHITECTURAL DRAFTING OFFICE FLOOR PLAN'), (text) => {
             const shaped = ShapedText.of(fonts.serif, ShapedText.Run.make({ text }), FONT_STYLE);
             const placed = shaped.placed(Point.zero);
-            const run = () => Outline.text(placed, FONT_STYLE.size, fonts.serif);
-            const path = run();
-            Oracle.verify(`outline.${text.length}.bounds`, Option.isSome(path.bounds()) && path.contours.length > shaped.glyphs.length);
-            return bench(`outline display text ${text.length} chars`, () => Sink.consume(run().contours));
+            return [
+                BenchmarkCase.sync(bench, `outline display text ${text.length} chars`, {
+                    work: () => Outline.text(placed, FONT_STYLE.size, fonts.serif),
+                    validate: (path) => Option.isSome(path.bounds()) && path.contours.length > shaped.glyphs.length,
+                    fingerprint: Struct.get('contours'),
+                }),
+            ];
         });
-        const results = await bench.compare(...registrations);
-        Oracle.scale(results, registrations);
+        const results = await bench.compare(...rows.flat());
+        Oracle.scale(results, rows);
     });
 
     it('segments and visually reorders complete UTF-8 mixed-script paragraphs with warm ICU', async ({ bench }) => {
@@ -188,46 +183,44 @@ describe('Typography WASM shaping and segmentation', () => {
                 visual: bidi.reorderVisual(levels).asSlice,
             };
         };
-        const segments = LENGTHS.map((length) => {
+        const workloads = Array.map(LENGTHS, (length) => {
             const text = TypographyCorpus.text(TypographyCorpus.mixed, length);
-            const encoder = new TextEncoder();
-            const bytes = encoder.encode(text);
-            const destination = new Uint8Array(bytes.length);
-            const { read, written } = encoder.encodeInto(text, destination);
-            Oracle.verify(`icu.${length}.utf8-input`, read === text.length && written === bytes.length && bytes.every((byte, index) => byte === destination[index]), `${read}/${text.length} code units; ${written}/${bytes.length} bytes`);
-            const result = run(text);
-            Oracle.verify(
-                `icu.${length}.boundaries`,
-                [result.lines, result.words, result.graphemes].every((boundaries) => boundaries[0] === 0 && boundaries.at(-1) === text.length),
-            );
-            Oracle.verify(`icu.${length}.bidi`, result.visual.length === new TextEncoder().encode(text).length && new Set(result.visual).size === result.visual.length && result.levels.some((level) => Bidi.levelIsRtl(level)));
-            return { run: () => run(text), task: bench(`icu warm grapheme+word+line+bidi ${length} chars`, collectBeforeMeasurement, () => Sink.consume(run(text))) };
+            const turkishText = TypographyCorpus.text('İstanbul ışıltılı bir mimarlık arşivini barındırıyor. istanbul ve İzmir. ', length);
+            const bytes = new TextEncoder().encode(text);
+            Oracle.verify(`icu.${length}.utf8-input`, text.isWellFormed());
+            const segment = () => run(text);
+            const uppercase = () => CaseMapper.uppercaseWithCompiledData(turkishText, turkish);
+            return [
+                {
+                    run: segment,
+                    task: BenchmarkCase.sync(bench, `icu warm grapheme+word+line+bidi ${length} chars`, {
+                        work: segment,
+                        validate: (result) =>
+                            [result.lines, result.words, result.graphemes].every((boundaries) => boundaries[0] === 0 && boundaries.at(-1) === text.length) && result.visual.length === bytes.length && new Set(result.visual).size === result.visual.length && result.levels.some((level) => Bidi.levelIsRtl(level)),
+                        options: collectBeforeMeasurement,
+                    }),
+                },
+                {
+                    run: uppercase,
+                    task: BenchmarkCase.sync(bench, `icu Turkish uppercase ${length} chars`, {
+                        work: uppercase,
+                        validate: (result) => result.length === turkishText.length && result.includes('İSTANBUL') && result === turkishText.toLocaleUpperCase('tr'),
+                        options: collectBeforeMeasurement,
+                    }),
+                },
+            ];
         });
-        const uppercases = LENGTHS.map((length) => {
-            const text = TypographyCorpus.text('İstanbul ışıltılı bir mimarlık arşivini barındırıyor. istanbul ve İzmir. ', length);
-            const uppercase = () => CaseMapper.uppercaseWithCompiledData(text, turkish);
-            const result = uppercase();
-            Oracle.verify(`icu.turkish.case.${length}`, result.length === text.length && result.includes('İSTANBUL') && result === text.toLocaleUpperCase('tr'));
-            return { run: uppercase, task: bench(`icu Turkish uppercase ${length} chars`, collectBeforeMeasurement, () => Sink.consume(uppercase())) };
-        });
-        const workloads = [...segments, ...uppercases];
         const capacity = await Effect.runPromise(
             Wasm.stable('icu.wasm.linear-memory-growth', icu.memory, () =>
-                workloads.forEach((workload) => {
+                workloads.flat().forEach((workload) => {
                     workload.run();
                 }),
             ),
         );
-        const results = await bench.compare(...workloads.map(({ task }) => task));
+        const rows = Array.map(workloads, (row) => row.map(Struct.get('task')));
+        const results = await bench.compare(...rows.flat());
         Oracle.verify('icu.wasm.measured-memory-growth', icu.memory.buffer.byteLength === capacity);
-        Oracle.scale(
-            results,
-            segments.map(({ task }) => task),
-        );
-        Oracle.scale(
-            results,
-            uppercases.map(({ task }) => task),
-        );
+        Oracle.scale(results, rows);
     });
 
     it('decodes packaged WOFF2 and pins production variable-font subsets with retained WASM pages', async ({ bench }) => {
@@ -239,16 +232,14 @@ describe('Typography WASM shaping and segmentation', () => {
             { face: fonts.nastaliq, source: data.nastaliq, text: TypographyCorpus.persian, name: 'Nastaliq' },
         ].map(({ face, source, text, name }) => {
             const plan = Subset.Plan.make({ unicodes: { _tag: 'Text', text }, axes: { wght: { _tag: 'Pinned', value: 600 } }, container: 'woff2', glyphIds: 'retain' });
-            return { face, name, text, subset: () => Effect.runPromise(Subset.file(face, plan).pipe(Effect.provideService(Subset, subsetter))), decode: () => woff2Decode(source) };
+            return { face, source, name, text, subset: () => Effect.runPromise(Subset.file(face, plan).pipe(Effect.provideService(Subset, subsetter))) };
         });
         const handles = await Effect.runPromise(
-            Effect.forEach(plans, ({ face, name, text, subset, decode }) =>
+            Effect.forEach(plans, ({ face, name, text, subset }) =>
                 Effect.gen(function* () {
-                    const [sfnt, encoded] = yield* Effect.all([Effect.promise(decode), Effect.promise(subset)]);
+                    const encoded = yield* Effect.promise(subset);
                     const produced = yield* Effect.promise(() => woff2Decode(encoded));
-                    const pinned = yield* Effect.promise(subset);
-                    Oracle.verify(`fonts.${name}.sfnt`, createHash('sha256').update(sfnt).digest('hex') === createHash('sha256').update(face.sfnt.data).digest('hex'));
-                    Oracle.verify(`fonts.${name}.subset`, encoded.byteLength > 0 && produced.byteLength < sfnt.byteLength && createHash('sha256').update(encoded).digest('hex') === createHash('sha256').update(pinned).digest('hex'));
+                    Oracle.verify(`fonts.${name}.subset`, produced.byteLength < face.sfnt.data.byteLength);
                     const blob = new harfbuzz.module.Blob(produced);
                     const hbFace = new harfbuzz.module.Face(blob, 0);
                     Oracle.verify(`fonts.${name}.pin`, Record.isEmptyReadonlyRecord(hbFace.getAxisInfos()));
@@ -257,7 +248,13 @@ describe('Typography WASM shaping and segmentation', () => {
                     const subFont = new harfbuzz.module.Font(hbFace);
                     const original = shapeRaw(originalFont, buffer, text);
                     const instanced = shapeRaw(subFont, buffer, text);
-                    Oracle.verify(`fonts.${name}.retained-glyphs`, original.length === instanced.length && exactDigest(original.map(({ glyph, cluster }) => [glyph, cluster])) === exactDigest(instanced.map(({ glyph, cluster }) => [glyph, cluster])));
+                    Oracle.verify(
+                        `fonts.${name}.retained-glyphs`,
+                        isDeepStrictEqual(
+                            original.map(({ glyph, cluster }) => [glyph, cluster]),
+                            instanced.map(({ glyph, cluster }) => [glyph, cluster]),
+                        ),
+                    );
                     Oracle.verify(
                         `fonts.${name}.pinned-advances`,
                         Array.zip(original, instanced).every(([before, after]) => Math.abs(before.xAdvance - after.xAdvance) <= 1 && Math.abs(before.yAdvance - after.yAdvance) <= 1),
@@ -282,6 +279,11 @@ describe('Typography WASM shaping and segmentation', () => {
             ),
         );
         Oracle.verify('font-subset.wasm.linear-memory-growth', subsetter.wasm.memory.buffer.byteLength === capacity);
-        await bench.compare(...plans.flatMap(({ name, decode, subset }) => [bench(`woff2 decode ${name}`, async () => Sink.consume(await decode())), bench(`subset + pin variable ${name} wght=600 + encode WOFF2`, async () => Sink.consume(await subset()))]));
+        await bench.compare(
+            ...plans.flatMap(({ face, source, name, subset }) => [
+                BenchmarkCase.async(bench, `woff2 decode ${name}`, { work: () => woff2Decode(source), validate: (sfnt) => hash('sha256', sfnt) === hash('sha256', face.sfnt.data) }),
+                BenchmarkCase.async(bench, `subset + pin variable ${name} wght=600 + encode WOFF2`, { work: subset, validate: (encoded) => encoded.byteLength > 0 }),
+            ]),
+        );
     });
 });

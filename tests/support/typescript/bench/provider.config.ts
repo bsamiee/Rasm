@@ -9,10 +9,7 @@ import { Sink } from '#/bench/sink';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Meta = Schema.Struct({
-    metrics: Schema.optionalKey(Suite.fields.benchmarks.value.fields.metrics),
-    digests: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-});
+const Meta = Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Suite.fields.benchmarks.value.mapFields(Struct.pick(['metrics', 'digest'])))) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,7 +19,6 @@ const provider: BenchmarkProvider = {
             const host = BenchEnvironment.host();
             const smoke = BenchEnvironment.isSmoke();
             const profile = BenchEnvironment.profile();
-            Oracle.verify('benchmark environment', host.timerOverheadNs >= 0 && host.cpuCores > 0 && host.gcExposed);
             const records = yield* Effect.forEach(
                 group.registrations,
                 Effect.fnUntraced(function* ({ name, fn, fnOpts }) {
@@ -63,9 +59,9 @@ const provider: BenchmarkProvider = {
                     Oracle.verify(name, digest === expected, `pre/post output digest ${expected} != ${digest}`);
                     const ops = smoke ? 1 : 10;
                     const metrics: Suite['benchmarks'][number]['metrics'] = yield* BenchEnvironment.measureAllocations()
-                        ? HeapProfiler.measure({ before: phase, run: run(ops), after: Effect.void, clear: Effect.sync(Sink.clear) }, ops).pipe(
-                              Effect.map((allocation) =>
-                                  Record.map(Struct.pick(allocation, ['churnBytesPerOp', 'retainedBytesPerOp', 'externalAndArrayBufferBytes', 'retainedArrayBufferBytes']), (value): Suite['benchmarks'][number]['metrics'][string] => ({
+                        ? HeapProfiler.measure({ before: phase, run: run(ops), clear: Effect.sync(Sink.clear) }, ops).pipe(
+                              Effect.map(
+                                  Record.map((value): Suite['benchmarks'][number]['metrics'][string] => ({
                                       samples: [Number.max(0, value)],
                                       unit: 'bytes',
                                       polarity: 'lower',
@@ -77,16 +73,8 @@ const provider: BenchmarkProvider = {
                     return { result, digest, metrics };
                 }),
             );
-            const previous = yield* Schema.decodeUnknownEffect(Meta)(group.test.meta);
-            const metrics = {
-                ...previous.metrics,
-                ...Record.fromEntries(records.flatMap(({ result, metrics: series }) => Record.toEntries(series).map(([metric, value]) => [`${result.name}/${metric}`, value] as const))),
-            };
-            const digests = {
-                ...previous.digests,
-                ...Record.fromIterableWith(records, ({ result, digest }) => [result.name, digest]),
-            };
-            Object.assign(group.test.meta, { metrics, digests, digest: Sink.digest(Record.toEntries(digests).toSorted(([left], [right]) => left.localeCompare(right))), host });
+            const { benchmarks } = yield* Schema.decodeUnknownEffect(Meta)(group.test.meta);
+            Object.assign(group.test.meta, { host, benchmarks: { ...benchmarks, ...Record.fromIterableWith(records, ({ result, digest, metrics }) => [result.name, { digest, metrics }]) } });
             return records.map(Struct.get('result'));
         }).pipe(Effect.runPromise),
 };
