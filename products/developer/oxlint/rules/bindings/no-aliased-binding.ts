@@ -54,8 +54,10 @@ const noAliasedBinding = defineRule({
         },
         'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }) => {
             const { id, init } = node;
-            const isConstant = Scopes.resolve(context.sourceCode, init)?.references.every((reference) => reference.init || !reference.isWrite()) ?? init.name !== 'undefined';
-            if (id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isConstant) {
+            const variable = Scopes.resolve(context.sourceCode, init);
+            const isConstant = variable?.references.every((reference) => reference.init || !reference.isWrite()) ?? init.name !== 'undefined';
+            const isNarrowedImport = variable?.defs[0]?.type === 'ImportBinding' && Nodes.closest(node, (ancestor): ancestor is ESTree.IfStatement => ancestor.type === 'IfStatement' && Scopes.reads(variable).some((read) => Nodes.contains(ancestor.test, read))) !== undefined;
+            if (id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isConstant && !isNarrowedImport) {
                 context.report({ node, messageId: 'aliased', data: { name: init.name, alias: id.name } });
             }
         },

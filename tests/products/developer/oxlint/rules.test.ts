@@ -13,6 +13,7 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
             `const { a: omitted, ...rest } = source; export { rest };`,
             `const read = (a) => { const { a: own } = other; return a === own; };`,
             `type Target = State; const Target = make(State); type Names = keyof typeof table; type Listed = Set<string>;`,
+            `import { port } from 'x'; if (port !== null) { const own = port; run(() => own.close()); }`,
         ],
         invalid: [
             {
