@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -37,7 +38,6 @@ using Catch::Matchers::WithinRel;
 using rasm::rhino::scene::base_of;
 using rasm::rhino::scene::Candidate;
 using rasm::rhino::scene::Clock;
-using rasm::rhino::scene::Declutter_scratch;
 using rasm::rhino::scene::define;
 using rasm::rhino::scene::ease;
 using rasm::rhino::scene::empty_view;
@@ -773,7 +773,7 @@ TEST_CASE("A drag retains its authored rows and press-time values across live re
     CHECK_THAT(evaluate(press, program), WithinAbs(8.0, 0.0));
 }
 
-TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle across cell seams and epoch wrap", "[unit][display]") {
+TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle", "[unit][display]") {
     const auto candidate = [](double px, double py, double width, std::int32_t priority, Verdict verdict = Verdict::pending) {
         return Candidate{.anchor = {.at = ON_2dPoint{px, py}, .box = ON_BoundingBox{ON_3dPoint{px, py, 0.0}, ON_3dPoint{px + width, py + width, 0.0}}}, .priority = priority, .verdict = verdict};
     };
@@ -801,16 +801,10 @@ TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle across
             current.verdict = overlaps ? Verdict::refused : Verdict::accepted;
         }
     }
-    Declutter_scratch scratch{};
-    scratch.epoch = std::numeric_limits<std::uint32_t>::max() - 1U;
-    for (const auto pass : std::views::indices(3U)) {
-        auto actual = original;
-        scratch.board.assign(actual.begin(), actual.end());
-        REQUIRE(resolve_candidates(scratch));
-        CAPTURE(pass);
-        REQUIRE(std::ranges::equal(actual, expected, {}, &Candidate::verdict, &Candidate::verdict));
-        scratch.board.clear();
-    }
+    auto actual = original;
+    std::vector<std::reference_wrapper<Candidate>> board{actual.begin(), actual.end()};
+    resolve_candidates(board);
+    REQUIRE(std::ranges::equal(actual, expected, {}, &Candidate::verdict, &Candidate::verdict));
 }
 
 }

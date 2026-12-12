@@ -395,6 +395,7 @@ auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
     });
     return require(end.transform([&rows](std::uint32_t at) { return std::cmp_equal(at, rows.primitives.size()); }).value_or(false), Refusal::invalid).transform([&rows, &range, &holding] {
         rows.owners = holding | std::views::transform([&range](std::uint32_t part) { return std::views::repeat(part, range(part).count); }) | std::views::join | std::ranges::to<std::vector>();
+        rows.rulers = indices_of(rows.primitives) | std::views::filter([&rows](std::uint32_t primitive) { return as<rasm_rhino_ruler>(rows.primitives[primitive]).has_value(); }) | std::ranges::to<std::vector>();
         return std::move(rows);
     });
 }

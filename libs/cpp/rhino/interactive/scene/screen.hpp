@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstdint>
-#include <expected>
+#include <functional>
+#include <span>
 
 #include "rhino/interactive/scene/model.hpp"
 
@@ -37,14 +37,13 @@ inline constexpr Correspondence point_styles{
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
-auto add_candidates(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const Look& look, double depth, Verdict verdict) -> void;
+auto add_candidates(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const ON_4iRect& port, Clock::time_point now) -> void;
 
-auto resolve_candidates(Declutter_scratch& scratch) -> std::expected<void, Refusal>;
+auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void;
 
-auto declutter(State& state, const List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame)
-    -> std::expected<void, Refusal>;
+auto declutter(const State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now) -> void;
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Clock::time_point now) -> void;
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
 auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run;
 

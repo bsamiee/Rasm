@@ -65,17 +65,11 @@ inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { retur
 template <typename Element, std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
     requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
 auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> bool {
-    array.Empty();
     const auto count = static_cast<std::size_t>(std::ranges::size(range));
-    if (count > 0U) {
-        if (!std::in_range<int>(count) || array.Reserve(count) == nullptr) {
-            return false;
-        }
-        for (const auto& element : range) {
-            array.Append(std::invoke(projection, element));
-        }
-    }
-    return true;
+    const bool held = std::in_range<int>(count) && (count == 0U || array.Reserve(count) != nullptr);
+    array.SetCount(held ? static_cast<int>(count) : 0);
+    std::ranges::transform(range | std::views::take(array.Count()), array.Array(), projection);
+    return held;
 }
 
 template <std::ranges::sized_range Range,
@@ -102,22 +96,7 @@ auto transcoded(
 }
 
 inline auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
-    std::wstring_view units{text.Array(), static_cast<std::size_t>(text.Length())};
-    std::vector<std::uint16_t> codes(2U * units.size());
-    std::span<std::uint16_t> output{codes};
-    auto masked = ON_UnicodeErrorParameters::MaskErrors;
-    while (!units.empty()) {
-        ON__UINT32 point{};
-        const int consumed = ON_DecodeWideChar(units.data(), static_cast<int>(units.size()), &masked, &point);
-        if (consumed <= 0) {
-            break;
-        }
-        const int count = ON_EncodeUTF16(point, output.data());
-        output = output.subspan(static_cast<std::size_t>(count));
-        units.remove_prefix(static_cast<std::size_t>(consumed));
-    }
-    codes.resize(codes.size() - output.size());
-    return codes;
+    return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
 }
 
 // --- [SCALARS]

@@ -117,9 +117,8 @@ private:
         if (list_.interaction.focused == reader.part()) {
             draw_primitives(reader, canvas, placed, look_with(reader, part.style, rasm_rhino_style_state_focused, now_));
         }
-        if (part.frame_kind == rasm_rhino_frame_kind_screen) {
-            add_candidates(reader, pipeline_, canvas, look, 0.0, Verdict::accepted);
-        }
+        std::ranges::for_each(part.frame_kind == rasm_rhino_frame_kind_screen ? selection_.port : std::nullopt,
+                              [&](const ON_4iRect& port) { add_candidates(reader, pipeline_, canvas, port, now_); });
         draw_primitives(reader, canvas, placed, look);
     }
 
@@ -251,13 +250,10 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
     if (!view || viewport == nullptr || magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden)) {
         return {};
     }
-    const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
     Evaluation& evaluation = evaluation_for(list, view->serial);
     fit_to_port(list, evaluation, selection, view->dpi * list.rows->scale);
     refresh(list, evaluation, *view, now);
-    if (const auto ready = evaluation.frame != frame ? declutter(state, list, pipeline, *viewport, *view, now, frame) : std::expected<void, Refusal>{}; !ready) {
-        return ready;
-    }
+    declutter(state, list, pipeline, *viewport, *view, now);
     const bool front = pipeline.DepthMode() == DM_ALWAYS_IN_FRONT;
     for (const Pass pass : magic_enum::enum_values<Pass>()) {
         auto members = indices_of(parts_of(list, selection))
@@ -280,7 +276,7 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
             in_front(pipeline, pass == Pass::front, drawn);
         }
     }
-    in_front(pipeline, true, [&] { draw_labels(list, evaluation, pipeline, *view, selection, now); });
+    in_front(pipeline, true, [&] { draw_labels(list, evaluation, pipeline, selection, now); });
     if (CRhinoView* const window = pipeline.GetRhinoView(); window != nullptr && is_animating(list, evaluation, now)) {
         window->Redraw();
     }

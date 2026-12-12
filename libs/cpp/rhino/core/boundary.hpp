@@ -1,6 +1,11 @@
 #pragma once
 
+#import <Foundation/NSException.h>
+#include <os/log.h>
+
+#include <algorithm>
 #include <concepts>
+#include <exception>
 #include <functional>
 #include <new>
 #include <optional>
@@ -12,64 +17,79 @@
 
 namespace rasm::rhino {
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+[[gnu::cold]] inline auto logged(NSException* _Nonnull caught) noexcept -> rasm_rhino_status {
+    os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", caught.name, caught.reason);
+    return rasm_rhino_status_failed;
+}
+
+[[gnu::cold]] inline auto logged(const std::exception& caught, rasm_rhino_status status) noexcept -> rasm_rhino_status {
+    os_log_error(OS_LOG_DEFAULT, "%{public}s", caught.what());
+    return status;
+}
+
+[[gnu::cold]] inline auto logged() noexcept -> rasm_rhino_status {
+    os_log_error(OS_LOG_DEFAULT, "exception of an unknown type");
+    return rasm_rhino_status_failed;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::invocable OnAlloc, std::invocable OnOther, std::invocable Operation>
-auto pooled_catch(OnAlloc&& on_alloc, OnOther&& on_other, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
+template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
+auto pooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
     @autoreleasepool {
         try {
             return std::invoke(std::forward<Operation>(operation));
-        } catch (const std::bad_alloc&) {
-            return std::invoke(std::forward<OnAlloc>(on_alloc));
+        } catch (NSException* caught) {
+            return std::invoke(std::forward<Recover>(recover), logged(caught));
+        } catch (const std::bad_alloc& caught) {
+            return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_out_of_memory));
+        } catch (const std::exception& caught) {
+            return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_failed));
         } catch (...) {
-            return std::invoke(std::forward<OnOther>(on_other));
+            return std::invoke(std::forward<Recover>(recover), logged());
         }
     }
 }
 
 template <std::invocable Operation>
 auto contain(Operation&& operation) noexcept -> void {
-    const auto ignore = [] static noexcept {};
-    pooled_catch(ignore, ignore, [&operation] {
-        if constexpr (std::is_void_v<std::invoke_result_t<Operation&>>) {
-            std::invoke(std::forward<Operation>(operation));
-        } else {
-            const auto _ = std::invoke(std::forward<Operation>(operation));
-        }
-    });
+    pooled_catch([](rasm_rhino_status) static noexcept {},
+                 [&operation] {
+                     if constexpr (std::is_void_v<std::invoke_result_t<Operation&>>) {
+                         std::invoke(std::forward<Operation>(operation));
+                     } else {
+                         const auto _ = std::invoke(std::forward<Operation>(operation));
+                     }
+                 });
 }
 
 template <typename Fallback, std::invocable Operation>
-    requires(!std::invocable<Fallback&>)
 auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
-    const auto recover = [&fallback] noexcept -> std::invoke_result_t<Operation&> { return std::forward<Fallback>(fallback); };
-    return pooled_catch(recover, recover, std::forward<Operation>(operation));
+    return pooled_catch(
+        [&fallback](rasm_rhino_status) -> std::invoke_result_t<Operation&> {
+            if constexpr (std::invocable<Fallback&>) {
+                return std::invoke(std::forward<Fallback>(fallback));
+            } else {
+                return std::forward<Fallback>(fallback);
+            }
+        },
+        std::forward<Operation>(operation));
 }
 
-template <std::invocable Fallback, std::invocable Operation>
-    requires std::same_as<std::invoke_result_t<Fallback&>, std::invoke_result_t<Operation&>>
-auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
-    const auto recover = [&fallback] -> std::invoke_result_t<Operation&> { return std::invoke(std::forward<Fallback>(fallback)); };
-    return pooled_catch(recover, recover, std::forward<Operation>(operation));
+template <typename... Lent, std::invocable<Lent&...> Work>
+auto boundary(Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
+    return pooled_catch(std::identity{}, [&] { return (lent && ...) ? status_of(std::invoke(std::forward<Work>(work), *lent...)) : rasm_rhino_status_invalid; });
 }
 
-template <std::invocable Operation>
-auto boundary(Operation&& operation) noexcept -> rasm_rhino_status {
-    return pooled_catch([] static noexcept { return rasm_rhino_status_out_of_memory; },
-                        [] static noexcept { return rasm_rhino_status_failed; },
-                        [&operation] { return status_of(std::invoke(std::forward<Operation>(operation))); });
-}
-
-template <typename Out, std::invocable Operation>
+template <typename Out, typename... Lent, std::invocable<Lent&...> Work>
     requires std::is_trivially_copyable_v<Out>
-auto boundary(std::optional<Out&> out, Operation&& operation) noexcept -> rasm_rhino_status {
-    if (!out) {
-        return rasm_rhino_status_invalid;
-    }
-    *out = Out{};
-    return pooled_catch([] static noexcept { return rasm_rhino_status_out_of_memory; },
-                        [] static noexcept { return rasm_rhino_status_failed; },
-                        [&out, &operation] { return status_of(std::invoke(std::forward<Operation>(operation)), *out); });
+auto boundary(std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
+    return pooled_catch(std::identity{}, [&] {
+        std::ranges::for_each(out, [](Out& held) static noexcept { held = Out{}; });
+        return (out && ... && lent) ? status_of(std::invoke(std::forward<Work>(work), *lent...), *out) : rasm_rhino_status_invalid;
+    });
 }
 
 }

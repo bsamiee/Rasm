@@ -149,9 +149,7 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     }
     list.interaction = next;
     list.revision += 1U;
-    if (!list.interaction.pressed && list.pending != nullptr) {
-        define(list, std::exchange(list.pending, nullptr));
-    }
+    settle(list);
 }
 
 auto set_list_values(State& state, rasm_rhino_handle handle, std::uint32_t first, std::span<const double> given, rasm_rhino_transition transition, Clock::time_point now)
