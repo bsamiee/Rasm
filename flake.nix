@@ -188,25 +188,28 @@
             python315
             python313
           ];
-          pythonForManifest =
-            manifest:
-            platform.lib.envs.selectPython (lib.importTOML manifest).project.requires-python interpreters;
-          python = pythonForManifest ./pyproject.toml;
-          blenderPython = pythonForManifest blenderManifest;
-          pythonEnv = primary: uvOptions: {
-            inherit primary;
-            secondary = lib.remove primary interpreters;
-            uv = {
-              package = pkgs.local.uv;
-              cacheDir = "${cache}/uv";
-            }
-            // lib.optionalAttrs isDarwin {
-              compiler = llvm.stdenv.cc;
-              sdk = pkgs.apple-sdk_27.sdkroot;
-              deploymentTarget = macosxDeploymentTarget;
-            }
-            // uvOptions;
-          };
+          pythonEnv =
+            path: uvOptions:
+            let
+              manifest = lib.importTOML path;
+              primary = platform.lib.envs.selectPython manifest.project.requires-python interpreters;
+            in
+            {
+              inherit primary;
+              secondary = lib.remove primary interpreters;
+              uv = {
+                inherit (manifest.tool.uv) environments;
+                package = pkgs.local.uv;
+                cacheDir = "${cache}/uv";
+              }
+              // lib.optionalAttrs isDarwin {
+                compiler = llvm.stdenv.cc;
+                sdk = pkgs.apple-sdk_27.sdkroot;
+                deploymentTarget = macosxDeploymentTarget;
+              }
+              // uvOptions;
+            };
+          python = pythonEnv ./pyproject.toml { };
           cache = "@root@/.cache";
           artifacts = "@root@/.artifacts";
           colimaHome = "${cache}/colima";
@@ -484,7 +487,7 @@
               };
 
               python-min = {
-                python.primary = python;
+                python = { inherit (python) primary; };
                 setup.python = "uv python find >/dev/null";
               };
 
@@ -514,7 +517,7 @@
                     pkgs.openblas
                     pkgs.openssl
                   ];
-                python = pythonEnv python { };
+                inherit python;
                 watchFiles = [ "pyproject.toml" ];
                 packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
                 variables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
@@ -522,7 +525,7 @@
 
               blender = {
                 nativeLibs = blenderNative;
-                python = pythonEnv blenderPython {
+                python = pythonEnv blenderManifest {
                   project = blenderRoot;
                   step = "blender";
                 };
