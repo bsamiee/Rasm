@@ -21,6 +21,7 @@ const baseSettings = {
     squashMergeCommitTitle: 'PR_TITLE',
     squashMergeCommitMessage: 'PR_BODY',
 } as const;
+const mainBranch = { branchPattern: 'main' } as const;
 const identities = {
     release: { accountId: 'chrome-web-store', displayName: 'Chrome Web Store publishing', roles: [], variables: { CHROME_WEB_STORE_PUBLISHER: 'ead12e33-919c-497e-b162-59d21db1294a' } },
     deploy: { accountId: 'deploy', displayName: 'Stack deploys', roles: ['roles/browser', 'roles/serviceusage.serviceUsageAdmin', 'roles/iam.workloadIdentityPoolAdmin', 'roles/iam.serviceAccountAdmin'], variables: {} },
@@ -48,7 +49,7 @@ const readFleet = Effect.flatMap(
         [
             'nix',
             'eval',
-            '--no-write-lock-file',
+            '--no-update-lock-file',
             '--inputs-from',
             '.',
             '--json',
@@ -58,7 +59,7 @@ const readFleet = Effect.flatMap(
                 { inventory, nixosInventory, ... }:
                 let
                     inherit (inventory) hosts network;
-                    servers = builtins.removeAttrs hosts (builtins.filter (name: !(builtins.getAttr name hosts).deploy) (builtins.attrNames hosts));
+                    servers = builtins.removeAttrs hosts (builtins.filter (name: !hosts.\${name}.deploy) (builtins.attrNames hosts));
                 in {
                     inherit (network) domain;
                     inherit (network.tailnet) serverTags;
@@ -88,7 +89,6 @@ const managed = <E extends string, D extends string>(
         description,
         project,
         secrets = description,
-        visibility = 'public',
         configs,
         branches = {},
         deployments,
@@ -96,7 +96,6 @@ const managed = <E extends string, D extends string>(
         readonly description: string;
         readonly project: string;
         readonly secrets?: string;
-        readonly visibility?: 'public' | 'private';
         readonly configs: readonly E[];
         readonly branches?: Readonly<Record<string, E>>;
         readonly deployments: Record.ReadonlyRecord<D, { readonly branchPattern: string } | { readonly tagPattern: string }>;
@@ -111,9 +110,9 @@ const managed = <E extends string, D extends string>(
         {
             name,
             description,
-            visibility,
+            visibility: 'public',
             ...baseSettings,
-            ...(visibility === 'public' ? { securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } } } : {}),
+            securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } },
         },
         { protect: true },
     );
@@ -185,9 +184,9 @@ class Repository extends Data.Class<{
                 project,
                 configs: Repository.configs,
                 deployments: {
-                    release: { branchPattern: 'main' },
-                    deploy: { branchPattern: 'main' },
-                    pins: { branchPattern: 'main' },
+                    release: mainBranch,
+                    deploy: mainBranch,
+                    pins: mainBranch,
                 },
             });
             const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
@@ -235,17 +234,16 @@ class Repository extends Data.Class<{
                 secrets: 'macOS machine and Home Manager toolchain secrets',
                 configs: ['dev', 'ci'],
                 branches: { dev_machine: 'dev' },
-                deployments: { pins: { branchPattern: 'main' } },
+                deployments: { pins: mainBranch },
             });
             const zirbana = managed('zirbana', {
                 description: 'Declare whole backends: machines, networking, parts, apps, daemons, workers',
                 project: 'zirbana',
                 secrets: 'Zirbana development and CI secrets',
-                visibility: 'public',
                 configs: ['dev', 'ci'],
                 deployments: {
-                    pins: { branchPattern: 'main' },
-                    registry: { branchPattern: 'main' },
+                    pins: mainBranch,
+                    registry: mainBranch,
                     release: { tagPattern: 'v*' },
                 },
             });
@@ -275,13 +273,7 @@ class Repository extends Data.Class<{
                 ),
             };
             const cacheBucket = new R2Bucket('rasm-ci-cache', { accountId, name: 'rasm-ci-cache' });
-            const cacheCredentials = R2Credentials('rasm-ci-cache-r2', { buckets: [cacheBucket], access: ['Read', 'Write'], title: 'rasm-ci-cache R2' });
-            const cacheTargets = {
-                rasm: { repository, doppler, held, prefix: 'cargo' },
-                zirbana: { ...zirbana, prefix: 'zirbana-cargo' },
-            };
-            const cacheSecrets = { AWS_ACCESS_KEY_ID: cacheCredentials.accessKeyId, AWS_SECRET_ACCESS_KEY: cacheCredentials.secretAccessKey };
-            const cacheVariables = { RUNS_ON_S3_BUCKET_CACHE: cacheBucket.name, RUNS_ON_S3_BUCKET_ENDPOINT: cacheCredentials.endpoint.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: 'auto' };
+            const { endpoint: cacheEndpoint, accessKeyId: cacheKey, secretAccessKey: cacheSecret } = R2Credentials('rasm-ci-cache-r2', { buckets: [cacheBucket], access: ['Read', 'Write'], title: 'rasm-ci-cache R2' });
             const ciCache = {
                 bucket: cacheBucket.name,
                 lifecycle: new R2BucketLifecycle('rasm-ci-cache-lifecycle', {
@@ -289,8 +281,15 @@ class Repository extends Data.Class<{
                     bucketName: cacheBucket.name,
                     rules: [abortUploads(Duration.days(1)), { id: 'expire-14d', enabled: true, conditions: { prefix: '' }, deleteObjectsTransition: { condition: { type: 'Age', maxAge: Duration.toSeconds(Duration.days(14)) } } }],
                 }).id,
-                secrets: Record.map(cacheTargets, ({ doppler: targetProject, held: configs }, key) => Record.map(cacheSecrets, (value, secretName) => new Secret(`${key}-ci-cache-${secretName}`, { project: targetProject, config: configs.ci, name: secretName, value }).name)),
-                variables: Record.map(cacheTargets, ({ repository: targetRepo, prefix }) => Record.map(cacheVariables, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository: targetRepo, variableName, value }).variableName)),
+                secrets: {
+                    zirbana: Record.map({ AWS_ACCESS_KEY_ID: cacheKey, AWS_SECRET_ACCESS_KEY: cacheSecret }, (value, secretName) => new Secret(`zirbana-ci-cache-${secretName}`, { project: zirbana.doppler, config: zirbana.held.ci, name: secretName, value }).name),
+                },
+                variables: {
+                    zirbana: Record.map(
+                        { RUNS_ON_S3_BUCKET_CACHE: cacheBucket.name, RUNS_ON_S3_BUCKET_ENDPOINT: cacheEndpoint.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: 'auto' },
+                        (value, variableName) => new github.ActionsVariable(`zirbana-cargo-${variableName}`, { repository: zirbana.repository, variableName, value }).variableName,
+                    ),
+                },
             };
             const owners = projects.getIamPolicyOutput({ project: cloud }, { dependsOn: apis }).policyData.apply(Schema.decodeUnknownPromise(Policy));
             const pins = getSecretsOutput({ project: forge.doppler, config: forge.held.ci }).map.apply(Schema.decodeUnknownPromise(Pins));
@@ -329,7 +328,7 @@ class Repository extends Data.Class<{
                     dispatch: new Webhook(`${project}-deploy`, { project: doppler, url: interpolate`https://api.github.com/repos/${fullName}/dispatches`, authentication: { type: 'Bearer', token: secret(token) }, payload: '{"event_type":"deploy"}', enabledConfigs: [held.deploy] }).slug,
                 },
                 environments: Record.map(environments, Struct.get('pattern')),
-                feed: new R2CustomDomain(feed.domain, { accountId, bucketName: bucket.name, domain: feed.domain, enabled: true, zoneId: getZoneOutput({ filter: { name: feed.zone } }).zoneId }).domain,
+                feed: new R2CustomDomain(feed.domain, { accountId, bucketName: bucket.name, domain: feed.domain, enabled: true, zoneId: feed.zone === domain ? zoneId : getZoneOutput({ filter: { name: feed.zone } }).zoneId }).domain,
                 feedSecrets,
                 fleet,
                 nixCache,

@@ -62,18 +62,13 @@ def triggers: {
     unreal: ["\\.(uproject|uplugin)$", "^products/developer/nx/unreal/"]
 } | map_values(join("|"));
 
-def selectors: {
-    java: ["java"],
-    ts: ["ts_test", "ts"],
-    python: ["ts_test", "node_workspace", "python"],
-    dotnet: ["ts_test", "node_workspace", "cpp", "dotnet"],
-    cpp: ["ts_test", "node_workspace", "cpp", "cpp_test"],
-    rust: ["ts_test", "node_workspace", "rust"],
-    rust_darwin: ["ts_test", "node_workspace", "cpp", "dotnet", "rust"],
-    browser: ["ts_test", "node_workspace", "browser"],
-    apple: ["ts_test", "node_workspace", "cpp", "apple"],
-    unreal: ["cpp", "unreal"]
-};
+def selectors:
+    ({
+        ts: ["ts"], python: ["python"], rust: ["rust"], browser: ["browser"],
+        dotnet: ["cpp", "dotnet"], cpp: ["cpp", "cpp_test"], apple: ["cpp", "apple"],
+        rust_darwin: ["cpp", "dotnet", "rust"]
+    } | map_values(. + ["ts_test", "node_workspace"]))
+    + {java: ["java"], unreal: ["cpp", "unreal"]};
 
 def rows: [
     {name: "Lint", slug: "lint", when: "lint", runner: "ubuntu-26.04", env: "ci-lint", timeout: 10, deps: ["ast-grep"], hk: ["ast-grep", "check-symlinks", "editorconfig-checker", "file-names", "lib-folders", "typescript-paths", "hk", "jactionlint", "jactionlint-config", "oxfmt", "pkl-format", "ryl", "shellcheck", "shfmt", "tombi", "tombi-format"]},

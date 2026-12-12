@@ -30,18 +30,21 @@
 
       # --- [INPUTS] -----------------------------------------------------------------------
 
-      nightlyChannel = (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
-      nightlyDate = lib.removePrefix "nightly-" nightlyChannel;
+      relative = path: lib.removePrefix "${toString ./.}/" (toString path);
+      rustManifest = ./rust-toolchain.toml;
+      minimalRust = {
+        inherit ((lib.importTOML rustManifest).toolchain) channel;
+        profile = "minimal";
+      };
+      rustWatch.watchFiles = [ (relative rustManifest) ];
       rustcSrcHash = "sha256-z2lW9nSBYwm0ojVueBMXi1/Ax+40asRa4AkkB/46he4=";
-      blenderRoot = "libs/python/blender";
-      blenderManifest = "${blenderRoot}/pyproject.toml";
-      blenderLock = "${blenderRoot}/uv.lock";
-      blenderWorkspace = lib.importTOML (./. + "/${blenderLock}");
+      blenderLock = ./libs/python/blender/uv.lock;
+      blenderManifest = dirOf blenderLock + "/pyproject.toml";
+      blenderRoot = relative (dirOf blenderLock);
+      blenderWorkspace = lib.importTOML blenderLock;
       blenderMembers = map (
         { source, ... }:
-        lib.removePrefix "${toString ./.}/" (
-          toString (./. + "/${blenderRoot}/${source.editable or source.directory or source.virtual}")
-        )
+        relative (dirOf blenderLock + "/${source.editable or source.directory or source.virtual}")
       ) (lib.filter (pkg: lib.elem pkg.name blenderWorkspace.manifest.members) blenderWorkspace.package);
       projectName = (lib.importJSON ./package.json).name;
       systems = [
@@ -70,17 +73,24 @@
           blender = blenderMembers;
           default = [ "." ];
         };
-        routeWatches = [ blenderLock ];
+        routeWatches = [ (relative blenderLock) ];
       };
 
       perSystem =
-        { pkgs, system, ... }:
+        {
+          config,
+          pkgs,
+          system,
+          ...
+        }:
         let
           inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
 
           # --- [TOOLS] ----------------------------------------------------------------------
 
-          dotnetSdk = forge.lib.envs.mkDotnetSdk pkgs;
+          dotnetSdk = pkgs.local.dotnet-sdk;
+          llvm = pkgs.llvmPackages_23;
+          linuxX64 = isLinux && pkgs.stdenv.hostPlatform.isx86_64;
           macosSdk = "/usr/bin/env -u SDKROOT /usr/bin/xcrun --sdk macosx --show-sdk-path";
           nodeShell = [
             "workspace"
@@ -175,7 +185,7 @@
             manifest:
             forge.lib.envs.selectPython (lib.importTOML manifest).project.requires-python interpreters;
           python = pythonForManifest ./pyproject.toml;
-          blenderPython = pythonForManifest (./. + "/${blenderManifest}");
+          blenderPython = pythonForManifest blenderManifest;
           pythonEnv = primary: uvOptions: {
             inherit primary;
             secondary = lib.remove primary interpreters;
@@ -184,7 +194,7 @@
               cacheDir = "${cache}/uv";
             }
             // lib.optionalAttrs isDarwin {
-              compiler = pkgs.llvmPackages_23.stdenv.cc;
+              compiler = llvm.stdenv.cc;
               sdk = pkgs.apple-sdk_27.sdkroot;
               deploymentTarget = macosxDeploymentTarget;
             }
@@ -196,37 +206,43 @@
           # --- [RUST_SOURCE] ----------------------------------------------------------------
 
           rustcSrc = forge.lib.envs.fetchRustcSource pkgs {
-            date = nightlyDate;
+            date = lib.removePrefix "nightly-" minimalRust.channel;
             hash = rustcSrcHash;
           };
 
           # --- [GRAMMARS] -------------------------------------------------------------------
 
+          grammarNames = [
+            "python"
+            "rust"
+          ];
+          grammarFor = name: ./tools/ast-grep/grammars + "/${name}.js";
           grammars = forge.lib.envs.mkTreeSitterGrammars pkgs {
             prebuilt = lib.genAttrs [ "swift" "c-sharp" "tsx" ] (
               name: pkgs.tree-sitter-grammars."tree-sitter-${name}"
             );
-            custom = lib.genAttrs [ "python" "rust" ] (name: {
-              grammarJs = ./tools/ast-grep/grammars + "/${name}.js";
+            custom = lib.genAttrs grammarNames (name: {
+              grammarJs = grammarFor name;
             });
           };
 
           # --- [CPP] ------------------------------------------------------------------------
 
-          cppTools =
-            with pkgs;
-            [
-              cmake
-              ninja
-              local.llvm23-sysroot
-              local.vcpkg
-            ]
-            ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+          nativeBuild = with pkgs; [
+            cmake
+            ninja
+            pkgconf
+          ];
+          cppLlvm = with pkgs; [
+            local.llvm23-sysroot
+            sqlite
+          ];
+          cppTools = [ pkgs.local.vcpkg ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
           cppEnvId =
             let
               id = builtins.hashString "sha256" (
                 builtins.toJSON {
-                  tools = map toString cppTools;
+                  tools = map toString (nativeBuild ++ cppLlvm ++ cppTools);
                   inherit macosxDeploymentTarget;
                 }
               );
@@ -370,32 +386,23 @@
                 };
               };
 
-              rust-min = {
-                rust = {
-                  channel = nightlyChannel;
-                  profile = "minimal";
-                };
-                watchFiles = [ "rust-toolchain.toml" ];
+              rust-min = rustWatch // {
+                rust = minimalRust;
               };
-
-              rust-src = {
-                rust = {
-                  channel = nightlyChannel;
-                  profile = "minimal";
+              rust-src = rustWatch // {
+                rust = minimalRust // {
                   components = [ "rust-src" ];
                 };
-                watchFiles = [ "rust-toolchain.toml" ];
               };
 
-              rust = {
+              rust = rustWatch // {
                 rust = {
-                  default = ./rust-toolchain.toml;
+                  default = rustManifest;
                   stable = {
                     channel = "stable";
                     profile = "minimal";
                   };
                 };
-                watchFiles = [ "rust-toolchain.toml" ];
                 packages = [
                   pkgs.cargo-deny
                   pkgs.cargo-edit
@@ -428,14 +435,20 @@
                   pkgs.tree-sitter
                 ];
                 variables.AST_GREP_TRUST_DIR = "${cache}/ast-grep";
-                watchFiles = [
-                  "tools/ast-grep/grammars/python.js"
-                  "tools/ast-grep/grammars/rust.js"
-                ];
+                watchFiles = map (name: relative (grammarFor name)) grammarNames;
                 setup.ast-grep = ''
                   ${lib.getExe' pkgs.coreutils "mkdir"} -p "$AST_GREP_TRUST_DIR"
                   ${lib.getExe' pkgs.coreutils "ln"} -sft "$AST_GREP_TRUST_DIR" "${grammars}/share/ast-grep/"*.so
-                  ast-grep outline --custom-languages trust --lang yaml sgconfig.yml >/dev/null
+                  # ast-grep's trust command requires a TTY, including for previously approved paths.
+                  config=$(${lib.getExe' pkgs.coreutils "realpath"} sgconfig.yml)
+                  approved=$(${lib.getExe pkgs.jq} -cn --arg config "$config" '[$config]')
+                  trust="$AST_GREP_TRUST_DIR/trusted-configs.json"
+                  if [[ ! -f "$trust" || $(<"$trust") != "$approved" ]]; then
+                    temporary=$(${lib.getExe' pkgs.coreutils "mktemp"} "$trust.XXXXXX")
+                    trap '${lib.getExe' pkgs.coreutils "rm"} -f -- "$temporary"' EXIT
+                    printf '%s\n' "$approved" > "$temporary"
+                    ${lib.getExe' pkgs.coreutils "mv"} -f -- "$temporary" "$trust"
+                  fi
                 '';
               };
 
@@ -495,9 +508,7 @@
                   ];
                 python = pythonEnv python { };
                 watchFiles = [ "pyproject.toml" ];
-                packages = lib.optional (
-                  isDarwin || (isLinux && pkgs.stdenv.hostPlatform.isx86_64)
-                ) pkgs.local.fontspector;
+                packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
                 variables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
               };
 
@@ -507,11 +518,9 @@
                   project = blenderRoot;
                   step = "blender";
                 };
-                packages = lib.optional (
-                  isLinux && pkgs.stdenv.hostPlatform.isx86_64
-                ) pkgs.local.blender-daily-linux;
-                watchFiles = [ blenderManifest ];
-                variables = lib.optionalAttrs (isDarwin || (isLinux && pkgs.stdenv.hostPlatform.isx86_64)) {
+                packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
+                watchFiles = [ (relative blenderManifest) ];
+                variables = lib.optionalAttrs (isDarwin || linuxX64) {
                   BLENDER_BUILD_HASH =
                     if isDarwin then
                       {
@@ -557,31 +566,20 @@
                 pkgs.local.ilspycmd
               ];
 
-              native-build.packages = [
-                pkgs.cmake
-                pkgs.ninja
-                pkgs.pkgconf
-              ];
+              native-build.packages = nativeBuild;
 
               cpp-llvm = {
-                packages = [
-                  pkgs.local.llvm23-sysroot
-                  pkgs.sqlite
-                ];
+                packages = cppLlvm;
                 variables.CLANG_NO_DEFAULT_CONFIG = "1";
               };
 
               cpp = {
-                packages = [
-                  pkgs.local.vcpkg
-                  pkgs.gersemi
-                ]
-                ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+                packages = [ pkgs.gersemi ] ++ cppTools;
                 watchFiles = [
                   "vcpkg.json"
                   ".config/cmake/ports"
                 ]
-                ++ map (file: lib.removePrefix "${toString ./.}/" (toString file)) ports;
+                ++ map relative ports;
                 variables = {
                   VCPKG_ROOT = pkgs.local.vcpkg.root;
                   VCPKG_DEFAULT_BINARY_CACHE = "${vcpkgState}/archives";
@@ -648,8 +646,8 @@
               ]
               ++ lib.optional isDarwin pkgs.local.sparkle-tools;
 
-              apple = {
-                packages = lib.optionals isDarwin [
+              apple = lib.optionalAttrs isDarwin {
+                packages = [
                   pkgs.swiftlint
                   pkgs.local.metal-analyzer
                   pkgs.local.app-store-connect
@@ -658,14 +656,14 @@
                   pkgs.local.lima
                   pkgs.docker-credential-helpers
                 ];
-                variables = lib.optionalAttrs isDarwin {
+                variables = {
                   COLIMA_HOME = colimaHome;
                   COLIMA_CACHE_HOME = "${colimaHome}/downloads";
                   COLIMA_PROFILE = projectName;
                   DOCKER_HOST = "unix://${colimaHome}/${projectName}/docker.sock";
                   TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";
                 };
-                setup = lib.optionalAttrs isDarwin {
+                setup = {
                   swift-analyzer = {
                     dir = "products/developer/nx/swift/analyzer";
                     run = "node build.mjs";
@@ -725,7 +723,6 @@
                 ]
                 ++ lib.optional isDarwin "apple";
 
-              blender = ciShells.ci-blender;
               editor = [
                 "workspace"
                 "editor"
@@ -735,6 +732,9 @@
           };
 
           # --- [OUTPUTS] ------------------------------------------------------------------
+
+          devShells.blender = config.devShells.ci-blender;
+          apps.blender-setup = config.apps.ci-blender-setup;
 
           packages.hk-config =
             let
@@ -776,7 +776,7 @@
             in
             pkgs.runCommandLocal "editor-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
               mkdir -p "$out/bin"
-              ln -s ${lib.getExe' pkgs.llvmPackages_23.clang-tools "clangd"} "$out/bin/clangd"
+              ln -s ${lib.getExe' llvm.clang-tools "clangd"} "$out/bin/clangd"
               ln -s ${lib.getExe pkgs.local.ruff} "$out/bin/ruff"
               makeWrapper ${lib.getExe pkgs.local.ty} "$out/bin/ty" \
                 --prefix PATH : ${lib.makeBinPath ([ pkgs.local.uv ] ++ interpreters)} \

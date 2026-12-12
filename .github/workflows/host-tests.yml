@@ -86,6 +86,7 @@ jobs:
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  install: skip
                   dev-shell: ci-dotnet-macos
             - name: Set up a writable SDK for the Metal workload
               if: ${{ inputs.suite == 'metal' }}
@@ -233,6 +234,7 @@ jobs:
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  install: ${{ case(inputs.suite == 'blender-ui', 'skip', 'auto') }}
                   dev-shell: ci-blender
             - name: Prepare Blender host test workspace
               run: nix run .#ci-blender-setup -- pnpm blender

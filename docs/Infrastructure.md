@@ -6,7 +6,7 @@ Cloud resources, local containers, and fleet operations.
 
 [Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program uses the Forge revision pinned in `flake.lock` for deployed VPS addresses, Traefik route hosts, and tailnet tags.
 
-- Run `nx dry-run @rasm/infra` in the `ci-deploy` environment to preview with provider refresh
+- From the repository root, run `nix develop .#ci-deploy --command pnpm exec nx dry-run @rasm/infra --skip-nx-cache` to preview with provider refresh. The command selects the existing cloud stack and requires the deploy Doppler config and Google Application Default Credentials
 - The Deploy workflow applies the selected main commit to the existing stack, then runs `nx dry-run @rasm/infra --configuration=converged`
 - Set `PULUMI_RESULT_FILE` to append a JSON Lines record of the stack, checkout revision, operation, timestamps, and resource counts from each successful invocation
 - Deploy the portfolio Cloudflare stack with `nx deploy @rasm/portfolio --configuration=release`
@@ -46,7 +46,8 @@ Forge declares service ports, Traefik routes, Tailscale enrollment, and machine 
 - Niks3 on Lucky serves signed Nix paths from its R2 bucket. Pulumi publishes `NIKS3_SERVER_URL` to Rasm, Forge, and zirbana
 - Nx Cache on Derby stores task results in RustFS and accepts separate read-only and read-write service tokens
 - Rasm CI caches dependency directories through GitHub Actions cache. Zirbana uses RunsOn with the existing `rasm-ci-cache` R2 bucket on default-branch pushes when credentials are available
-- The R2 package cache expires objects after 14 days and aborts incomplete multipart uploads after a day. Actions variables supply the bucket and endpoint, and Doppler config `ci` supplies the bucket-scoped credentials
+- The R2 package cache expires objects after 14 days and aborts incomplete multipart uploads after a day. Zirbana's Actions variables supply the bucket and endpoint. Its Doppler `ci` config supplies the bucket-scoped credentials
+- Retire Rasm's four RunsOn Actions variables and two Doppler credential copies after the Actions cache workflow reaches `main` and older CI runs finish. The cloud preview should preserve the bucket, lifecycle, token, and zirbana wiring
 
 ## [05]-[GOOGLE_CLOUD]
 
