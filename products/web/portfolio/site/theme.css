@@ -1,13 +1,4 @@
-@import '@rasm/web-ui/styles/reset.css';
-@import '@rasm/web-ui/styles/base.css';
-@import '@rasm/web-ui/styles/surface.css';
-@import '@rasm/web-ui/styles/motion.css';
-@import '@rasm/web-ui/styles/form.css';
-@import '@rasm/web-ui/styles/collection.css';
-@import '@rasm/web-ui/styles/interaction.css';
-@import '@rasm/web-ui/styles/display.css';
-@import '@rasm/web-ui/styles/navigation.css';
-@import '@rasm/web-ui/styles/overlay.css';
+@import '@rasm/web-ui/styles/index.css';
 @import '@rasm/web-media/view/picture.css';
 
 /* --- [TOKENS] ----------------------------------------------------------------------- */
@@ -52,7 +43,12 @@
         scroll-padding-block-start: calc(var(--sticky-height) + var(--space-m));
     }
 
-    :is(h1, h2, h3, h4, p, figcaption, .caption, .site-name, .chapter-meta, .work-index [data-section-nav-link]) {
+    :is(h1, h2, h3, h4, p, figcaption) {
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+    }
+
+    :is(.caption, .site-name, .chapter-meta, .work-index [data-section-nav-link]) {
         min-inline-size: 0;
         overflow-wrap: anywhere;
     }
@@ -120,7 +116,12 @@
         color: var(--color-accent);
     }
 
-    :is(.caption, .hint, .quiet-link, .button, [data-overlay-anchor] > button, .work-index [data-section-nav-link]) {
+    :is(.caption, .hint, .quiet-link, .button) {
+        font-size: var(--text--1);
+        line-height: var(--leading--1);
+    }
+
+    :is([data-overlay-anchor] > button, .work-index [data-section-nav-link]) {
         font-size: var(--text--1);
         line-height: var(--leading--1);
     }
@@ -757,11 +758,19 @@
             background: var(--color-foreground-hover);
         }
 
-        :is(.button-ghost, .button-outline, [data-overlay-anchor] > button):hover:not(:disabled, [data-disabled], [aria-disabled='true']) {
+        :is(.button-ghost, .button-outline):hover:not(:disabled, [data-disabled], [aria-disabled='true']) {
             background: var(--color-hover);
         }
 
-        :is(.icon-button, .plain-link, .quiet-link, .overview-trigger, .work-index > a, .carousel-toolbar > .button:not(:disabled, [aria-disabled='true'])):hover {
+        [data-overlay-anchor] > button:hover:not(:disabled, [data-disabled], [aria-disabled='true']) {
+            background: var(--color-hover);
+        }
+
+        :is(.icon-button, .plain-link, .quiet-link, .overview-trigger):hover {
+            color: var(--color-accent);
+        }
+
+        :is(.work-index > a, .carousel-toolbar > .button:not(:disabled, [aria-disabled='true'])):hover {
             color: var(--color-accent);
         }
 

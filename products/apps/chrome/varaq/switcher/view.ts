@@ -1,7 +1,7 @@
 import { Query } from '@rasm/search/query';
 import { Scripting } from '@rasm/web-extension/scripting';
+import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { Picture } from '@rasm/web-media/view/picture';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Array, Duration, Effect, Function, Layer, Number, Option, Predicate, Queue, Record, Result, Schema, Stream } from 'effect';
@@ -33,7 +33,7 @@ const SPLIT_GAP = 4;
 const DEFAULT_STRIP_WIDTH = 1040;
 const POPUP_MAX_SLOTS = 200;
 const SESSION_OPTIONS = KeyboardSession.Options.make({ armDelay: Duration.millis(Defaults.armDelayMs) });
-const DECORATIVE_ALT = Picture.Alt.cases.Decorative.make({});
+const DECORATIVE_ALT = Alt.cases.Decorative.make({});
 const PRINTABLE = /^[\p{L}\p{Nd}/:.\-_]$/u;
 const DIGIT_KEY = /^Digit(?<digit>[1-9])$/u;
 const BARE_MODIFIERS = new Set(['Alt', 'Control', 'Meta', 'Shift']);

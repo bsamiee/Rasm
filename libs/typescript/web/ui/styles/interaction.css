@@ -1,5 +1,3 @@
-/* --- [INTERACTION] ------------------------------------------------------------------ */
-
 @layer components {
     [data-viewport] {
         display: grid;
@@ -29,7 +27,6 @@
         overflow-inline: auto;
         overflow-block: hidden;
         overscroll-behavior-inline: contain;
-        overscroll-behavior-block: auto;
         scroll-snap-type: inline mandatory;
         scrollbar-width: none;
 

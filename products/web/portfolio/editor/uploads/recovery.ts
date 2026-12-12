@@ -1,5 +1,5 @@
 import type { Overlay } from '@rasm/web-ui/overlay/host';
-import { Array } from 'effect';
+import { Array, Function, Result } from 'effect';
 import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
@@ -30,7 +30,7 @@ const UploadRecovery = <Msg>(
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;
-    const queuedAssetIds = new Set(Array.getSomes(queued.map((item) => EditorState.pendingAsset(item.status))));
+    const queuedAssetIds = new Set(Array.filterMap(queued, (item) => Result.fromOption(EditorState.pendingAsset(item.status), Function.constVoid)));
     return h.section
         .class('upload-recovery')
         .attr('data-stack', 'xs')

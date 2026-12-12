@@ -26,6 +26,7 @@ const AppearanceChoice = Html.component({
     update: { Changed: ($, { preference }) => $.run(Appearance.atom.set(preference)) },
     view: (h) =>
         Appearance.Root(h, {
+            props: { preference: h.reads.preference },
             slots: {
                 content: PreferenceChoice(h, {
                     props: { label: 'Appearance', options: Array.map(Appearance.Preference.literals, (value) => ({ value, label: APPEARANCES[value] })), value: h.reads.preference },

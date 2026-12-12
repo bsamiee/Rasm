@@ -183,12 +183,12 @@ describe('reordering and roving focus', () => {
         'moves disjoint selections as one contiguous stable block',
         Effect.fnUntraced(function* () {
             const story = yield* Story.make(Reorder, { items: rows, role: 'list', label: 'Sheets' });
-            story.send({ _tag: 'Toggled', key: 'D', checked: true }).emitted({ _tag: 'Toggled', selected: ['D'] });
-            story.send({ _tag: 'Toggled', key: 'B', checked: true }).emitted({ _tag: 'Toggled', selected: ['B', 'D'] });
+            story.send({ _tag: 'Selected', keys: ['D'] }).emitted({ _tag: 'Toggled', selected: ['D'] });
+            story.send({ _tag: 'Selected', keys: ['D', 'B'] }).emitted({ _tag: 'Toggled', selected: ['B', 'D'] });
             story.send({ _tag: 'Moved', at: 2 }).emitted({ _tag: 'Reordered', items: ['A', 'C', 'B', 'D', 'E'] });
             story.send({ _tag: 'Reordered', from: 2, to: 0 }).emitted({ _tag: 'Reordered', items: ['C', 'A', 'B', 'D', 'E'] });
             story.send({ _tag: 'Reordered', from: 3, to: 0 }).emitted({ _tag: 'Reordered', items: ['B', 'D', 'A', 'C', 'E'] });
-            story.send({ _tag: 'Toggled', key: 'B', checked: false }).emitted({ _tag: 'Toggled', selected: ['D'] });
+            story.send({ _tag: 'Selected', keys: ['D'] }).emitted({ _tag: 'Toggled', selected: ['D'] });
             assert.deepStrictEqual(story.current.model.selected, ['D']);
         }),
     );
@@ -201,7 +201,7 @@ describe('reordering and roving focus', () => {
                 elements: Html.vocabulary,
                 view: (p, h) =>
                     h.div(
-                        p.list(h.div).children(rows.map((item) => p.row({ element: h.div.key(item), item }).children(p.select(h.button, item)))),
+                        p.list(h.div).children(rows.map((item) => p.row({ element: h.div.key(item), item }).children(p.select(h, { item, view: (checkbox) => checkbox.root(h.button) })))),
                         p.actions(h.div).children(p.move(h.button, 'earlier'), p.move(h.button, 'later'), p.moveTo(h.select).children(p.positions.map((at) => p.position(h.option.key(`${at}`), at)))),
                     ),
             },

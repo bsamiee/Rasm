@@ -85,12 +85,11 @@ const Compositions = <Msg>(
                             entry.compositions.map((candidate) =>
                                 list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
                                     list.cell(h.div.class('sequence-cell'), candidate, 0).children(
-                                        list.select(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', ''), candidate).children(
-                                            h.span
-                                                .class('checkbox-box')
-                                                .attr('data-center', '')
-                                                .children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } })),
-                                        ),
+                                        list.select(h, {
+                                            item: candidate,
+                                            view: (checkbox) =>
+                                                checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } }))),
+                                        }),
                                         list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item: candidate }).children(Icon(h, { key: `composition-handle-${candidate.id}`, props: { icon: GripVertical } })),
                                         Button(h, { onPress: onSelect(candidate.id) })
                                             .class('sequence-item', 'caption')

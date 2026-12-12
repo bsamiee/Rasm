@@ -557,6 +557,7 @@ catalog:
     '@vitejs/devtools-vite': 0.9.1
     '@vitejs/devtools-vitest': 0.9.1
     cf: 1.0.0 # Worker configuration and binding definitions, Worker type generation, and R2 object commands
+    lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
     miniflare: 5.20261207.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
     postcss: 8.5.34
     postcss-custom-media: 12.0.4 # Custom media lowered in every stylesheet Vite processes, from definitions one plugin prepends

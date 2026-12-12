@@ -12,8 +12,6 @@ import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const TransitionPhase = Schema.Literals(['closed', 'arming-open', 'open', 'closing']);
-
 const MediaFigureProps = Schema.Struct({
     placement: Schema.toType(Placement),
     active: Schema.Boolean,
@@ -23,7 +21,7 @@ const MediaFigureProps = Schema.Struct({
 });
 
 const MediaFigureModel = Schema.Struct({
-    phase: TransitionPhase,
+    phase: Schema.Literals(['closed', 'arming-open', 'open', 'closing']),
     nearby: Schema.Boolean,
     visible: Schema.Boolean,
 });

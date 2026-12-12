@@ -2,7 +2,7 @@ import { parse, posix, resolve } from 'node:path';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { MasterFile } from '@rasm/iconography/source/master-file';
-import { Array, Cause, Duration, Effect, Exit, Layer, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, Exit, Function, Layer, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Mime } from 'effect/http';
 import { normalizePath, type Plugin, type ResolvedConfig, type ViteDevServer } from 'vite';
@@ -70,7 +70,7 @@ const siteAssets = ({
                           { name: 'color-scheme', content: `only ${ColorScheme.mode(colors.light.background)}` },
                       ]
                     : [...Record.collect(hex, (mode, pair) => ({ name: 'theme-color', content: pair.background, media: `(prefers-color-scheme: ${mode})` })), { name: 'color-scheme', content: Record.keys(hex).join(' ') }];
-            const sources = Array.getSomes(family.masters.map(Struct.get('sourcePath'))).map(normalizePath);
+            const sources = Array.filterMap(family.masters, ({ sourcePath }) => Result.fromOption(sourcePath, Function.constVoid)).map(normalizePath);
             state.watched = state.watched.union(new Set(sources));
             state.watcher?.add(sources);
             return {

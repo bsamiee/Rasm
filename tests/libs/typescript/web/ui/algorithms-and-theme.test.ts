@@ -109,7 +109,7 @@ describe('theme contract', () => {
             '--layer-raised': '2',
             '--layer-sticky': '3',
             '--measure': '42ch',
-            '--shadow-3': '0 calc(var(--text-0) * 0.5) calc(var(--text-0) * 1) var(--color-shadow)',
+            '--shadow-3': '0 calc(var(--text-0) * 0.5) calc(var(--text-0) * 1) var(--color-shadow-key), 0 0 calc(var(--text-0) * 2) var(--color-shadow-ambient)',
         });
         assert.strictEqual(tokens['--space-s'], 'clamp(1rem, 0.9167rem + 0.4167vw, 1.25rem)');
         assert.strictEqual(tokens['--space-3xs-l'], 'clamp(0.125rem, -1.5rem + 8.125vw, 5rem)');
@@ -152,25 +152,29 @@ describe('theme contract', () => {
     it('lets [data-surface="glass"] inherit Theme --glass-* tokens without clobbering them', () => {
         const surfaceCss = readFileSync(fileURLToPath(import.meta.resolve('@rasm/web-ui/styles/surface.css')), 'utf-8');
         const root = parse(surfaceCss);
-        const directDecls: Declaration[] = [];
-        const allDecls: Declaration[] = [];
+        const directDecls = new Set<Declaration>();
+        const allDecls = new Set<Declaration>();
         root.walkRules(/data-surface=['"]glass['"]/u, (rule) => {
-            directDecls.push(...rule.nodes.filter((node): node is Declaration => node.type === 'decl'));
+            rule.nodes
+                .filter((node): node is Declaration => node.type === 'decl')
+                .forEach((decl) => {
+                    directDecls.add(decl);
+                });
             rule.walkDecls((decl) => {
-                allDecls.push(decl);
+                allDecls.add(decl);
             });
         });
-        assert.isNotEmpty(directDecls);
+        assert.isNotEmpty([...directDecls]);
         assert.deepStrictEqual(
-            allDecls.filter((decl) => decl.prop.startsWith('--glass-')).map((decl) => decl.prop),
+            [...allDecls].filter((decl) => decl.prop.startsWith('--glass-')).map((decl) => decl.prop),
             [],
         );
-        const direct = Record.fromEntries(directDecls.map(({ prop, value }) => [prop, value] as const));
+        const direct = Record.fromEntries([...directDecls].map(({ prop, value }) => [prop, value] as const));
         assert.include(token(direct, 'color'), 'var(--glass-ink,');
         assert.include(token(direct, 'border'), 'var(--glass-hairline,');
         assert.include(token(direct, 'box-shadow'), 'var(--glass-specular,');
         assert.include(token(direct, 'background'), 'var(--glass-start,');
-        assert.isTrue(allDecls.filter((decl) => decl.prop === 'background').some((decl) => decl.value.includes('var(--glass-opaque,')));
+        assert.isTrue([...allDecls].filter((decl) => decl.prop === 'background').some((decl) => decl.value.includes('var(--glass-opaque,')));
     });
 
     it('geometrically spaces motion durations and removes only spatial motion under reduced motion', () => {
@@ -417,11 +421,11 @@ describe('keyboard session fsm and layout service', () => {
             const target = new EventTarget();
             const maps = [new Map([['KeyQ', 'a']]), new Map([['KeyQ', 'q']])];
             const refreshed = yield* Deferred.make<void>();
-            const calls: number[] = [];
+            const calls = new Set<number>();
             const fakeKeyboard = Object.assign(target, {
                 getLayoutMap: () => {
-                    const index = calls.length;
-                    calls.push(index);
+                    const index = calls.size;
+                    calls.add(index);
                     const next = maps[Math.min(index, maps.length - 1)] ?? new Map();
                     return Promise.resolve(next).then((resolved) => {
                         if (index === 1) {
@@ -447,7 +451,7 @@ describe('keyboard session fsm and layout service', () => {
                 Effect.gen(function* () {
                     const first = yield* layout.character('KeyQ');
                     const second = yield* layout.character('KeyQ');
-                    const countBeforeChange = calls.length;
+                    const countBeforeChange = calls.size;
                     target.dispatchEvent(new Event('layoutchange'));
                     yield* Deferred.await(refreshed);
                     yield* Effect.yieldNow;
@@ -456,7 +460,7 @@ describe('keyboard session fsm and layout service', () => {
                 }),
             ).pipe(Effect.provide(KeyboardSession.Layout.browser));
             assert.deepStrictEqual(result, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
-            assert.strictEqual(calls.length, 2);
+            assert.strictEqual(calls.size, 2);
         }, Effect.scoped),
     );
 });

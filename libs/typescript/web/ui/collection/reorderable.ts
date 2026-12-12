@@ -1,86 +1,65 @@
-import { Array, Equivalence, Number, Option, pipe, Schema, Struct } from 'effect';
-import { UiSchema, View } from 'effect/ui';
+import { Array, Equivalence, Number, Option, Schema, Struct } from 'effect';
+import { type Component, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { SortableList, SortableListProps } from 'effect/ui/kit';
-import { decodePosition } from '#/collection/position';
+import { Checkbox, CheckboxGroup, DirectionProvider, SortableList, SortableListProps } from 'effect/ui/kit';
+import { Indexed } from '#/collection/indexed';
 import { SpatialNavigation } from '#/interaction/spatial-navigation';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const roles = {
-    list: { list: 'list', row: 'listitem', cell: undefined, named: false, navigable: false },
-    grid: { list: 'grid', row: 'row', cell: 'gridcell', named: true, navigable: true },
-} as const;
-
-const steps = { earlier: -1, later: 1 } as const;
-
-const arrows = {
-    vertical: { ltr: { earlier: 'moveUp', later: 'moveDown' }, rtl: { earlier: 'moveUp', later: 'moveDown' } },
-    horizontal: { ltr: { earlier: 'moveLeft', later: 'moveRight' }, rtl: { earlier: 'moveRight', later: 'moveLeft' } },
-} as const;
-
+const roles = { list: { list: 'list', row: 'listitem', cell: undefined, named: false, navigable: false }, grid: { list: 'grid', row: 'row', cell: 'gridcell', named: true, navigable: true } } as const;
+const arrows = { vertical: { ltr: { earlier: 'moveUp', later: 'moveDown' }, rtl: { earlier: 'moveUp', later: 'moveDown' } }, horizontal: { ltr: { earlier: 'moveLeft', later: 'moveRight' }, rtl: { earlier: 'moveRight', later: 'moveLeft' } } } as const;
 const sameOrder = Array.makeEquivalence(Equivalence.String);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Model = Schema.Struct({ selected: Schema.Array(Schema.String), moved: Schema.String.pipe(Schema.Array, Schema.Option), focused: Schema.Option(Schema.Struct({ key: Schema.String, column: Schema.Int })) });
-
-const Message = UiSchema.TaggedEnum({ Toggled: { key: Schema.String, checked: Schema.Boolean }, Reordered: { from: Schema.Int, to: Schema.Int }, Moved: { at: Schema.Int }, Picked: {}, Navigated: { index: Schema.Int }, Reconciled: {} });
+const Message = UiSchema.TaggedEnum({ Selected: { keys: Schema.Array(Schema.String) }, Reordered: { from: Schema.Int, to: Schema.Int }, Moved: { at: Schema.Int }, Picked: {}, Navigated: { index: Schema.Int }, Reconciled: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Reorderable = {
     of: <A, I>({ item, key, label }: { readonly item: Schema.Codec<A, I>; readonly key: (item: A) => string; readonly label: (item: A) => string }) => {
         const Events = UiSchema.TaggedEnum({ Reordered: { items: Schema.Array(item) }, Toggled: { selected: Schema.Array(item) } });
-        const chosen = (items: readonly A[], selected: ReadonlySet<string>) => items.filter((entry) => selected.has(key(entry)));
+        const chosen = (items: readonly A[], selected: ReadonlySet<string>) => items.filter((e) => selected.has(key(e)));
         const place = (items: readonly A[], moving: ReadonlySet<string>, at: number) => {
-            const rest = items.filter((entry) => !moving.has(key(entry)));
+            const rest = items.filter((e) => !moving.has(key(e)));
             const [before, after] = Array.splitAt(rest, Number.clamp(at, { minimum: 0, maximum: rest.length }));
             return [...before, ...chosen(items, moving), ...after];
         };
         return Html.component({
             name: 'Reorderable',
-            props: Schema.Struct({
-                items: Schema.Array(item),
-                role: Schema.Literals(Struct.keys(roles)),
-                label: Schema.String,
-                disabled: SortableListProps.fields.disabled,
-                orientation: SortableListProps.fields.orientation,
-            }),
+            props: Schema.Struct({ items: Schema.Array(item), role: Schema.Literals(Struct.keys(roles)), label: Schema.String, disabled: SortableListProps.fields.disabled, orientation: SortableListProps.fields.orientation }),
             model: Model,
             message: Message,
             events: Events,
-            reads: { locale: { provider: Messages.Locale, optional: true } },
+            reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } },
         }).make({
             init: () => ({ selected: [], moved: Option.none(), focused: Option.none() }),
-            onPropsChange: (props, previous) => (sameOrder(props.items.map(key), previous.items.map(key)) ? undefined : Message.Reconciled()),
+            onPropsChange: (props, prev) => (sameOrder(props.items.map(key), prev.items.map(key)) ? undefined : Message.Reconciled()),
             update: {
                 Reconciled: ($) => {
                     const keys = $.props.items.map(key);
-                    const present = new Set(keys);
-                    const held = new Set($.model.selected);
-                    const selected = keys.filter((entry) => held.has(entry));
-                    const focused = Option.filter($.model.focused, ({ key: current }) => present.has(current));
+                    const selected = keys.filter((k) => $.model.selected.includes(k));
+                    const focused = Option.filter($.model.focused, ({ key: cur }) => keys.includes(cur));
                     return sameOrder(selected, $.model.selected) && Option.isSome(focused) === Option.isSome($.model.focused) ? $.model : $.evolve({ selected, focused });
                 },
-                Toggled: ($, { key: toggled, checked }) => {
-                    const held = new Set($.model.selected);
-                    const selected = $.props.items.map(key).filter((entry) => (entry === toggled ? checked : held.has(entry)));
-                    return $.evolve({ selected, moved: Option.none() }).emit(Events.Toggled({ selected: chosen($.props.items, new Set(selected)) }));
+                Selected: ($, { keys }) => {
+                    const selected = $.props.items.filter((e) => keys.includes(key(e)));
+                    return $.evolve({ selected: selected.map(key), moved: Option.none() }).emit(Events.Toggled({ selected }));
                 },
                 Reordered: ($, { from, to }) =>
                     Option.match(Array.get($.props.items, from), {
                         onNone: () => $.model,
                         onSome: (grabbed) => {
-                            const held = new Set($.model.selected);
-                            const moving = held.has(key(grabbed)) ? held : new Set([key(grabbed)]);
+                            const moving = $.model.selected.includes(key(grabbed)) ? new Set($.model.selected) : new Set([key(grabbed)]);
                             return $.evolve({ moved: Option.none() }).emit(Events.Reordered({ items: place($.props.items, moving, to - chosen($.props.items, moving).indexOf(grabbed)) }));
                         },
                     }),
                 Moved: ($, { at }) => $.evolve({ moved: Option.some($.model.selected) }).emit(Events.Reordered({ items: place($.props.items, new Set($.model.selected), at) })),
                 Picked: ($) => $.evolve({ moved: Option.none() }),
-                Navigated: ($, { index }) => $.evolve({ focused: Option.map(Array.get($.props.items, index % $.props.items.length), (entry) => ({ key: key(entry), column: Math.floor(index / $.props.items.length) })) }),
+                Navigated: ($, { index }) => $.evolve({ focused: Option.map(Array.get($.props.items, index % $.props.items.length), (e) => ({ key: key(e), column: Math.floor(index / $.props.items.length) })) }),
             },
             parts: (p, model) => {
                 const messages = Messages.builtin(p.reads.locale);
@@ -89,115 +68,63 @@ const Reorderable = {
                 const role = roles[p.props.role];
                 const marked = new Set(model.selected);
                 const selected = chosen(items, marked);
-                const start = Array.findFirstIndex(items, (entry) => marked.has(key(entry)));
+                const start = Array.findFirstIndex(items, (e) => marked.has(key(e)));
+                const finish = Array.findLastIndex(items, (e) => marked.has(key(e)));
                 const unavailable = p.props.disabled === true || Option.isNone(start);
-                const positions = unavailable ? [] : Array.range(0, items.length - selected.length);
                 const order = new Map(Array.map(itemKeys, (id, at) => [id, at] as const));
-                const cellAt = (held: string, column: number) => Option.fromUndefinedOr(order.get(held)).pipe(Option.map((at) => column * items.length + at));
-                const stop = (entry: A, column: number) => cellAt(key(entry), column).pipe(Option.filter(() => role.navigable));
-                const focused = model.focused.pipe(
-                    Option.flatMap(({ key: held, column }) => cellAt(held, column)),
-                    Option.getOrElse(() => 0),
-                );
-                return p.child(SortableList, {
-                    props: { items: itemKeys, disabled: p.props.disabled, orientation },
-                    onEmit: ({ from, to }) => Message.Reordered({ from, to }),
-                    parts: (sortable) =>
-                        p.child(SpatialNavigation, {
-                            props: { focused },
-                            onEmit: { Moved: ({ index }) => Message.Navigated({ index }), Activated: () => undefined },
-                            parts: (navigation) => {
-                                const picked = p.part('button', (builder) => builder.on('click', Message.Picked()));
-                                const listed = p.part(sortable.list, (builder) => builder.attrs({ role: role.list, 'aria-label': p.props.label }));
-                                const celled = p.part('div', (builder) => builder.attrs({ role: role.cell }));
-                                return {
-                                    dragging: sortable.dragging,
-                                    selected,
-                                    positions,
-                                    list: View.wrapPart(listed, <B extends View.PartTarget<string>>(element: B) => listed(role.navigable ? navigation.grid(element) : element)),
-                                    row: View.wrapPart(sortable.item, <B extends Parameters<typeof sortable.item>[0]['element'] & { readonly attrs: (attributes: Html.Attributes) => B }>({ element, item: entry }: { readonly element: B; readonly item: A }) =>
-                                        sortable.item({ element: element.attrs({ role: role.row, 'aria-label': role.named ? label(entry) : undefined }), id: key(entry) }),
-                                    ),
-                                    cell: View.wrapPart(celled, <B extends View.PartTarget<'div'>>(element: B, entry: A, column: number) =>
-                                        celled(
-                                            stop(entry, column).pipe(
-                                                Option.match({
-                                                    onNone: () => element,
-                                                    onSome: (at) => navigation.item(element, at),
-                                                }),
-                                            ),
-                                        ),
-                                    ),
-                                    widget: View.wrapPart(navigation.widget, <B extends View.PartTarget<string>>(element: B, entry: A, column: number) =>
-                                        stop(entry, column).pipe(
-                                            Option.match({
-                                                onNone: () => element,
-                                                onSome: (at) => navigation.widget(element, at),
-                                            }),
-                                        ),
-                                    ),
-                                    select: p.part('button', (builder, entry: A) => {
-                                        const checked = marked.has(key(entry));
-                                        return builder
-                                            .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${checked}`, 'aria-label': messages.select({ label: label(entry) }), 'data-checked': checked ? '' : undefined, 'data-unchecked': checked ? undefined : '' })
-                                            .disabled(p.props.disabled === true)
-                                            .on('click', Message.Toggled({ key: key(entry), checked: !checked }));
-                                    }),
-                                    handle: View.wrapPart(sortable.handle, <B extends Parameters<typeof sortable.handle>[0]['element'] & { readonly attrs: (attributes: Html.Attributes) => B }>({ element, item: entry }: { readonly element: B; readonly item: A }) =>
-                                        sortable.handle({ element: picked(element.attrs({ 'aria-label': messages.reorder({ label: label(entry) }) })), id: key(entry) }),
-                                    ),
-                                    actions: p.part((builder) => builder.attrs({ role: 'group', 'aria-label': messages.selected(selected.length) })),
-                                    move: p.part('button', (builder, toward: keyof typeof steps) => {
-                                        const target = start.pipe(
-                                            Option.map((at) => at + steps[toward]),
-                                            Option.filter((at) => p.props.disabled !== true && !sameOrder(place(items, marked, at).map(key), itemKeys)),
-                                        );
-                                        return builder.attrs({ type: 'button', 'aria-label': messages[arrows[orientation][p.reads.locale?.getTextInfo().direction ?? 'ltr'][toward]], 'aria-disabled': Option.isNone(target) ? 'true' : undefined, 'data-disabled': Option.isNone(target) ? '' : undefined }).on('click', () =>
-                                            target.pipe(
-                                                Option.map((at) => Message.Moved({ at })),
-                                                Option.getOrUndefined,
-                                            ),
-                                        );
-                                    }),
-                                    moveTo: p.part('select', (builder) =>
-                                        builder
-                                            .attr('aria-label', messages.moveTo)
-                                            .disabled(unavailable)
-                                            .value(Option.match(start, { onNone: () => '', onSome: (at) => `${at}` }))
-                                            .on('change', ({ value }) =>
-                                                pipe(
-                                                    decodePosition(value),
-                                                    Option.map((at) => Message.Moved({ at })),
-                                                    Option.getOrUndefined,
-                                                ),
-                                            ),
-                                    ),
-                                    position: p.part('option', (builder, at: number) => builder.attr('value', `${at}`).children(messages.position({ position: at + 1, count: items.length }))),
-                                    status: p.part(sortable.status, (builder) =>
-                                        builder.attrs({ 'data-reorderable-status': '', 'data-visually-hidden': '' }).children(
-                                            pipe(
-                                                Option.filter(model.moved, () => sortable.moving === undefined),
-                                                Option.flatMap((keys) => {
-                                                    const moved = new Set(keys);
-                                                    return Option.map(
-                                                        Array.findFirstIndex(items, (entry) => moved.has(key(entry))),
-                                                        (at) => messages.Moved({ label: chosen(items, moved).map(label), position: at + 1, count: items.length }),
-                                                    );
-                                                }),
-                                                Option.orElse(() =>
-                                                    Option.flatMap(Option.fromUndefinedOr(sortable.announcement), (announcement) =>
-                                                        Option.map(
-                                                            Array.findFirst(items, (entry) => key(entry) === announcement.id),
-                                                            (entry) => messages[announcement._tag]({ label: label(entry), position: announcement.position, count: announcement.count }),
-                                                        ),
-                                                    ),
-                                                ),
-                                                Option.getOrUndefined,
-                                            ),
-                                        ),
-                                    ),
-                                };
-                            },
+                const cellAt = (held: string, col: number) => Option.fromUndefinedOr(order.get(held)).pipe(Option.map((at) => col * items.length + at));
+                const focused = Option.match(model.focused, { onNone: () => 0, onSome: ({ key: held, column }) => Option.getOrElse(cellAt(held, column), () => 0) });
+                const build = (sortable: Component.Headless.Parts<typeof SortableList>, navigation?: Component.Headless.Parts<typeof SpatialNavigation>) => {
+                    const picked = p.part('button', (b) => b.on('click', Message.Picked()));
+                    const listed = p.part(sortable.list, (b) => b.attrs({ role: role.list, 'aria-label': p.props.label }));
+                    const celled = p.part('div', (b) => b.attrs({ role: role.cell }));
+                    const stop = (e: A, col: number) => (navigation === undefined ? Option.none<number>() : cellAt(key(e), col));
+                    const movedNote = Option.match(model.moved, {
+                        onNone: () => Option.none<string>(),
+                        onSome: (keys) => (sortable.moving === undefined ? Array.findFirstIndex(items, (e) => keys.includes(key(e))).pipe(Option.map((at) => messages.Moved({ label: chosen(items, new Set(keys)).map(label), position: at + 1, count: items.length }))) : Option.none()),
+                    });
+                    const liveNote = Option.fromUndefinedOr(sortable.announcement).pipe(Option.flatMap((a) => Array.findFirst(items, (e) => key(e) === a.id).pipe(Option.map((e) => messages[a._tag]({ label: label(e), position: a.position, count: a.count })))));
+                    return {
+                        dragging: sortable.dragging,
+                        selected,
+                        positions: unavailable ? [] : Array.range(0, items.length - selected.length),
+                        list: View.wrapPart(listed, <B extends View.PartTarget<'div'>>(el: B) => listed(navigation === undefined ? el : navigation.grid(el))),
+                        row: View.wrapPart(sortable.item, <B extends Parameters<typeof sortable.item>[0]['element'] & { readonly attrs: (a: Html.Attributes) => B }>({ element, item: e }: { readonly element: B; readonly item: A }) =>
+                            sortable.item({ element: element.attrs({ role: role.row, 'aria-label': role.named ? label(e) : undefined }), id: key(e) }),
+                        ),
+                        cell: View.wrapPart(celled, <B extends View.PartTarget<'div'>>(el: B, e: A, col: number) => celled(navigation === undefined ? el : Option.match(stop(e, col), { onNone: () => el, onSome: (at) => navigation.item(el, at) }))),
+                        widget: <B extends View.PartTarget<string>>(el: B, e: A, col: number) => (navigation === undefined ? el : Option.match(stop(e, col), { onNone: () => el, onSome: (at) => navigation.widget(el, at) })),
+                        select: <Msg>(h: Html.H<Msg>, { item: e, view }: { readonly item: A; readonly view: (cb: { readonly checked: boolean; readonly root: View.Part<'button', [], never>; readonly indicator: View.Part<'span', [], never> }) => View.Content<Msg> }) =>
+                            Checkbox(h, { key: `select-${key(e)}`, props: { value: key(e), disabled: p.props.disabled }, view: (cb) => view({ checked: cb.checked, root: p.part(cb.root, (b) => b.attr('aria-label', messages.select({ label: label(e) }))), indicator: cb.indicator }) }),
+                        handle: View.wrapPart(sortable.handle, <B extends Parameters<typeof sortable.handle>[0]['element'] & { readonly attrs: (a: Html.Attributes) => B }>({ element, item: e }: { readonly element: B; readonly item: A }) =>
+                            sortable.handle({ element: picked(element.attrs({ 'aria-label': messages.reorder({ label: label(e) }) })), id: key(e) }),
+                        ),
+                        actions: p.part((b) => b.attrs({ role: 'group', 'aria-label': messages.selected(selected.length) })),
+                        move: p.part('button', (b, toward: 'earlier' | 'later') => {
+                            const target = Option.flatMap(unavailable ? Option.none() : Option.all([start, finish]), ([first, last]) => {
+                                const step = toward === 'earlier' ? { ok: first > 0 || last >= selected.length, at: Math.max(0, first - 1) } : { ok: first < items.length - selected.length, at: first + 1 };
+                                return step.ok ? Option.some(step.at) : Option.none();
+                            });
+                            return b
+                                .attrs({ type: 'button', 'aria-label': messages[arrows[orientation][Messages.direction(p.reads)][toward]], 'aria-disabled': Option.isNone(target) ? 'true' : undefined, 'data-disabled': Option.isNone(target) ? '' : undefined })
+                                .on('click', () => Option.match(target, { onNone: () => undefined, onSome: (at) => Message.Moved({ at }) }));
+                        }),
+                        moveTo: p.part('select', (b) => {
+                            const s = b.attr('aria-label', messages.moveTo).disabled(unavailable);
+                            return s.value(Option.match(start, { onNone: () => '', onSome: (at) => `${at}` })).on('change', ({ value }) => Option.match(Indexed.decode(value), { onNone: () => undefined, onSome: (at) => Message.Moved({ at }) }));
+                        }),
+                        position: p.part('option', (b, at: number) => b.attr('value', `${at}`).children(messages.position({ position: at + 1, count: items.length }))),
+                        status: p.part(sortable.status, (b) => b.attrs({ 'data-reorderable-status': '', 'data-visually-hidden': '' }).children(Option.getOrUndefined(movedNote) ?? Option.getOrUndefined(liveNote))),
+                    };
+                };
+                return p.child(CheckboxGroup, {
+                    props: { value: model.selected, disabled: p.props.disabled },
+                    onEmit: { Updated: ({ value }) => Message.Selected({ keys: value }) },
+                    parts: () =>
+                        p.child(SortableList, {
+                            props: { items: itemKeys, disabled: p.props.disabled, orientation },
+                            onEmit: ({ from, to }) => Message.Reordered({ from, to }),
+                            parts: (sortable) => (role.navigable ? p.child(SpatialNavigation, { props: { focused }, onEmit: { Moved: ({ index }) => Message.Navigated({ index }), Activated: () => undefined }, parts: (navigation) => build(sortable, navigation) }) : build(sortable)),
                         }),
                 });
             },

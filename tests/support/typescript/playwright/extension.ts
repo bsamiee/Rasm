@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { env } from 'node:process';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { type BrowserContext, type CDPSession, chromium, type ConsoleMessage, expect, type Frame, type Page, test, type WebError, type Worker } from '@playwright/test';
-import { Array, Cause, Deferred, Duration, Effect, Exit, Formatter, MutableRef, Option, Predicate, Record, Schedule, Schema, Scope, UndefinedOr } from 'effect';
+import { Array, Cause, Deferred, Duration, Effect, Exit, Formatter, Function, MutableRef, Option, Predicate, Record, Result, Schedule, Schema, Scope, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -105,17 +105,20 @@ class Extension {
                 Effect.gen(function* () {
                     const { name } = yield* Effect.flatMap(Effect.fromNullishOr(configFile), (file) => Schema.decodeUnknownEffect(Named)(readJsonFile(join(dirname(file), 'package.json'))));
                     const graph = readCachedProjectGraph();
-                    const nodes = Array.getSomes((graph.dependencies[name] ?? []).map(({ target }) => Option.fromNullishOr(graph.nodes[target])));
+                    const nodes = Array.filterMap(graph.dependencies[name] ?? [], ({ target }) => Result.fromOption(Option.fromNullishOr(graph.nodes[target]), Function.constVoid));
                     const outputs = nodes.flatMap((node) =>
                         Record.keys(Record.filter(node.data.targets ?? {}, (target) => target.outputs !== undefined)).flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node).map((at) => ({ folder: join(workspaceRoot, at), root: join(workspaceRoot, node.data.root) }))),
                     );
-                    const builds = Array.getSomes(
-                        Array.dedupeWith(outputs, (one, other) => one.folder === other.folder).map((output) =>
-                            Option.liftPredicate(join(output.folder, 'manifest.json'), existsSync).pipe(
-                                Option.flatMap((file) => Schema.decodeOption(Unpacked)(readFileSync(file, 'utf-8'))),
-                                Option.map((manifest) => ({ ...output, manifest })),
+                    const builds = Array.filterMap(
+                        Array.dedupeWith(outputs, (one, other) => one.folder === other.folder),
+                        (output) =>
+                            Result.fromOption(
+                                Option.liftPredicate(join(output.folder, 'manifest.json'), existsSync).pipe(
+                                    Option.flatMap((file) => Schema.decodeOption(Unpacked)(readFileSync(file, 'utf-8'))),
+                                    Option.map((manifest) => ({ ...output, manifest })),
+                                ),
+                                Function.constVoid,
                             ),
-                        ),
                     );
                     const built = yield* Option.filter(Array.head(builds), () => builds.length === 1).pipe(Effect.fromOption(() => new Cause.UnknownError(builds, `${name} reads ${builds.length} unpacked Manifest V3 extensions from the outputs its dependencies declare, and a suite loads exactly one`)));
                     yield* Effect.promise(() => use(built));
@@ -187,13 +190,13 @@ class Extension {
         zeroErrors: [
             ({ context, extension }, use) =>
                 Effect.gen(function* () {
-                    const captured: string[] = [];
+                    const captured = MutableRef.make<readonly string[]>([]);
                     const onWebError = (error: WebError) => {
-                        captured.push(`pageerror (${error.page()?.url() ?? 'unknown'}): ${error.error().message}`);
+                        MutableRef.update(captured, Array.append(`pageerror (${error.page()?.url() ?? 'unknown'}): ${error.error().message}`));
                     };
                     const onConsole = (message: ConsoleMessage) => {
                         if (message.type() === 'error') {
-                            captured.push(`console.error: ${message.text()}`);
+                            MutableRef.update(captured, Array.append(`console.error: ${message.text()}`));
                         }
                     };
                     const off = () => {
@@ -205,7 +208,7 @@ class Extension {
                     yield* Effect.addFinalizer(() => Effect.sync(off));
                     yield* Effect.promise(() => use());
                     off();
-                    expect([...captured, ...extension.#errors], 'unexpected uncaught pageerror, console.error, or service worker runtime error').toEqual([]);
+                    expect([...MutableRef.get(captured), ...extension.#errors], 'unexpected uncaught pageerror, console.error, or service worker runtime error').toEqual([]);
                 }).pipe(Effect.scoped, Effect.runPromise),
             { auto: true },
         ],
@@ -240,36 +243,32 @@ class Extension {
                 if (key in globalThis) {
                     return;
                 }
-                const events: { readonly kind: string; readonly channel: string; readonly payload: unknown }[] = [];
-                const waiters: { readonly id: number; readonly matches: (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) => boolean; readonly resolve: (entry: unknown) => void }[] = [];
-                const cursor = [0];
+                const state: { events: readonly { readonly kind: string; readonly channel: string; readonly payload: unknown }[]; cursor: number } = { events: [], cursor: 0 };
+                const waiters = new Map<number, { readonly matches: (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) => boolean; readonly resolve: (entry: unknown) => void }>();
                 const summarize = (value: unknown): unknown => {
-                    if (value instanceof Blob) {
-                        return { _blob: true, type: value.type, size: value.size };
-                    }
-                    if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-                        return { _bytes: value.byteLength };
+                    if (value instanceof Blob || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+                        return value instanceof Blob ? { _blob: true, type: value.type, size: value.size } : { _bytes: value.byteLength };
                     }
                     if (globalThis.Array.isArray(value)) {
                         return value.map(summarize);
                     }
-                    if (typeof value === 'object' && value !== null) {
-                        return Reflect.ownKeys(value).reduce<Record<string, unknown>>((acc, prop) => {
-                            if (typeof prop === 'string') {
-                                Reflect.set(acc, prop, summarize(Reflect.get(value, prop)));
-                            }
-                            return acc;
-                        }, {});
-                    }
-                    return value;
+                    return typeof value === 'object' && value !== null
+                        ? Reflect.ownKeys(value).reduce<Record<string, unknown>>((acc, prop) => {
+                              if (typeof prop === 'string') {
+                                  Reflect.set(acc, prop, summarize(Reflect.get(value, prop)));
+                              }
+                              return acc;
+                          }, {})
+                        : value;
                 };
                 const record = (kind: string, channel: string, payload: unknown) => {
                     const entry = { kind, channel, payload: summarize(payload) };
-                    events.push(entry);
-                    const hit = waiters.findIndex((waiter) => waiter.matches(entry));
-                    if (hit !== -1) {
-                        cursor[0] = events.length;
-                        waiters.splice(hit, 1)[0]?.resolve(entry);
+                    state.events = [...state.events, entry];
+                    const matched = globalThis.Array.from(waiters).find(([, waiter]) => waiter.matches(entry));
+                    if (matched !== undefined) {
+                        state.cursor = state.events.length;
+                        waiters.delete(matched[0]);
+                        matched[1].resolve(entry);
                     }
                 };
                 const observePort = (port: chrome.runtime.Port) => {
@@ -291,27 +290,22 @@ class Extension {
                     return port;
                 });
                 Reflect.set(globalThis, key, {
-                    list: () => [...events],
+                    list: () => [...state.events],
                     clear: () => {
-                        events.length = 0;
-                        cursor[0] = 0;
+                        state.events = [];
+                        state.cursor = 0;
                     },
-                    cancel: (id: number) => {
-                        const hit = waiters.findIndex((waiter) => waiter.id === id);
-                        if (hit !== -1) {
-                            waiters.splice(hit, 1);
-                        }
-                    },
+                    cancel: (id: number) => waiters.delete(id),
                     wait: (wanted: { readonly kind?: string; readonly channel?: string; readonly tag?: string }, id: number) => {
                         const matches = (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) =>
                             (wanted.kind === undefined || entry.kind === wanted.kind) && (wanted.channel === undefined || entry.channel === wanted.channel) && (wanted.tag === undefined || (typeof entry.payload === 'object' && entry.payload !== null && '_tag' in entry.payload && entry.payload._tag === wanted.tag));
-                        const hit = events.findIndex((entry, index) => index >= (cursor[0] ?? 0) && matches(entry));
+                        const hit = state.events.findIndex((entry, index) => index >= state.cursor && matches(entry));
                         if (hit !== -1) {
-                            cursor[0] = hit + 1;
-                            return Promise.resolve(events[hit]);
+                            state.cursor = hit + 1;
+                            return Promise.resolve(state.events[hit]);
                         }
                         const { promise, resolve } = Promise.withResolvers<unknown>();
-                        waiters.push({ id, matches, resolve });
+                        waiters.set(id, { matches, resolve });
                         return promise;
                     },
                 });
@@ -537,7 +531,7 @@ class Extension {
             const { targetId } = yield* this.#tabbed(page);
             const prefix = `chrome-extension://${this.#id}/`;
             const discovered = yield* Deferred.make<Page>();
-            const cleanups: (() => void)[] = [];
+            const cleanups = new Set<() => void>();
             const check = (candidate: Page) => {
                 if (candidate.url().startsWith(prefix)) {
                     Deferred.doneUnsafe(discovered, Exit.succeed(candidate));
@@ -547,7 +541,7 @@ class Extension {
                 check(candidate);
                 const onNav = () => check(candidate);
                 candidate.on('framenavigated', onNav);
-                cleanups.push(() => {
+                cleanups.add(() => {
                     candidate.off('framenavigated', onNav);
                 });
             };
@@ -589,9 +583,9 @@ class Extension {
     evaluate(page: Page, expression: string) {
         return Effect.gen({ self: this }, function* () {
             const session = yield* this.#cdp(page);
-            const worlds: { readonly id: number; readonly origin: string }[] = [];
+            const worlds = new Set<{ readonly id: number; readonly origin: string }>();
             const onContext = ({ context }: { readonly context: { readonly id: number; readonly origin: string } }) => {
-                worlds.push(context);
+                worlds.add(context);
             };
             session.on('Runtime.executionContextCreated', onContext);
             yield* Effect.addFinalizer(() => Effect.sync(() => session.off('Runtime.executionContextCreated', onContext)));

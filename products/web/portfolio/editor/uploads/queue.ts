@@ -1,6 +1,6 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Choice } from '@rasm/web-ui/form/choice';
-import { Array, ByteSize, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ByteSize, Function, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import type { Html } from 'effect/ui/html';
 import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
@@ -101,7 +101,7 @@ const Uploads = <Msg>(
             .class('uploads')
             .attr('data-stack', 'xs')
             .children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Asset.mediaTypes.map(Mime.getExtension)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.filterMap(Asset.mediaTypes, (type) => Result.fromOption(Mime.getExtension(type), Function.constVoid)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
                     props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },

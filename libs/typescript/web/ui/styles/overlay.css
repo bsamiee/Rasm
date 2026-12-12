@@ -1,5 +1,3 @@
-/* --- [OVERLAY] ---------------------------------------------------------------------- */
-
 @layer components {
     [data-overlay-anchor] {
         display: contents;
@@ -14,23 +12,24 @@
     [data-overlay-popup] {
         display: grid;
         gap: var(--space-2xs);
-        max-inline-size: var(--measure);
+        max-inline-size: min(100%, var(--measure));
+        max-block-size: 100%;
         padding: var(--space-s);
         overflow: auto;
         overscroll-behavior: contain;
 
-        &[data-overlay-presentation='sheet'] {
+        &:is([data-overlay-presentation='sheet'], [data-overlay-presentation='fullscreen']) {
             grid-template-rows: auto minmax(0, 1fr) auto;
-            inline-size: min(100%, var(--measure));
+            inline-size: 100%;
             block-size: 100%;
+        }
+
+        &[data-overlay-presentation='sheet'] {
             border-radius: 0;
         }
 
         &[data-overlay-presentation='fullscreen'] {
-            grid-template-rows: auto minmax(0, 1fr) auto;
-            inline-size: 100%;
             max-inline-size: none;
-            block-size: 100%;
         }
 
         &[data-overlay-presentation='command'] {
@@ -47,52 +46,37 @@
         padding: var(--space-s);
 
         &[data-overlay-presentation='sheet'] {
-            justify-items: end;
+            place-items: center end;
             padding: 0;
         }
 
         &[data-overlay-presentation='command'] {
-            align-items: start;
-            padding-block-start: var(--space-l);
-        }
-
-        > [data-overlay-popup] {
-            max-inline-size: min(100%, var(--measure));
-            max-block-size: 100%;
-
-            &[data-overlay-presentation='fullscreen'] {
-                max-inline-size: none;
-            }
+            place-items: start center;
+            padding-block: var(--space-l) var(--space-s);
         }
     }
 
     [data-overlay-title] {
-        font-size: var(--text-1);
-        line-height: var(--leading-1);
+        font: var(--text-1) / var(--leading-1) var(--font-body);
         letter-spacing: var(--tracking-1);
         overflow-wrap: anywhere;
     }
 
-    [data-overlay-description],
-    [data-overlay-refusal],
-    [data-overlay-choice-description] {
-        font-size: var(--text-0);
-        line-height: var(--leading-0);
+    :is([data-overlay-description], [data-overlay-refusal], [data-overlay-choice-description], [data-overlay-toast-description]) {
+        display: block;
         color: var(--color-muted);
-        letter-spacing: var(--tracking-0);
         overflow-wrap: anywhere;
     }
 
-    [data-overlay-actions] {
+    :is([data-overlay-actions], [data-overlay-dismiss]) {
         display: flex;
         gap: var(--space-2xs);
+        align-items: baseline;
         justify-content: flex-end;
         margin-block-start: var(--space-s);
     }
 
-    [data-overlay-accept],
-    [data-overlay-reject],
-    [data-overlay-close] {
+    :is([data-overlay-accept], [data-overlay-reject], [data-overlay-close], [data-overlay-choices] button) {
         padding-block: var(--space-3xs);
         padding-inline: var(--space-xs);
         border: 1px solid var(--color-control-border);
@@ -105,26 +89,15 @@
         border-color: var(--color-accent);
     }
 
-    [data-overlay-dismiss] {
-        display: flex;
-        gap: var(--space-2xs);
-        align-items: baseline;
-        justify-content: flex-end;
-    }
-
     [data-overlay-choices] {
         display: grid;
         gap: var(--space-3xs);
 
         button {
-            display: grid;
-            gap: var(--space-3xs);
             inline-size: 100%;
             padding-block: var(--space-2xs);
-            padding-inline: var(--space-xs);
             text-align: start;
-            border: 1px solid var(--color-border);
-            border-radius: var(--radius);
+            border-color: var(--color-border);
         }
     }
 
@@ -148,9 +121,5 @@
 
     [data-overlay-toast-title] {
         font-weight: 600;
-    }
-
-    [data-overlay-toast-description] {
-        color: var(--color-muted);
     }
 }

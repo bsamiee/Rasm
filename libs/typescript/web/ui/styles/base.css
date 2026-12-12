@@ -1,12 +1,11 @@
-/* --- [BASE] ------------------------------------------------------------------------- */
-
 @layer base {
-    body {
-        font-family: var(--font-body);
-        font-size: var(--text-0);
-        line-height: var(--leading-0);
+    :root {
+        --radius-inner: max(0px, var(--radius) - var(--space-3xs));
+
+        font: var(--text-0) / var(--leading-0) var(--font-body);
         color: var(--color-foreground);
         letter-spacing: var(--tracking-0);
+        tab-size: 4;
         background: var(--color-canvas);
     }
 
@@ -17,15 +16,9 @@
     :focus-visible {
         outline: var(--focus-ring) solid var(--color-border-focused);
         outline-offset: var(--focus-ring);
-
-        @media (forced-colors: active) {
-            outline: var(--focus-ring) solid CanvasText;
-        }
     }
 
-    [data-disabled],
-    [aria-disabled='true'],
-    :disabled {
+    :is([data-disabled], [aria-disabled='true'], :disabled) {
         color: var(--color-disabled);
         cursor: not-allowed;
     }
@@ -34,26 +27,12 @@
         background: var(--color-highlight);
     }
 
-    [data-visually-hidden]:not([data-visually-hidden='focusable']),
-    [data-visually-hidden='focusable']:not(:focus) {
+    :is([data-visually-hidden]:not([data-visually-hidden='focusable']), [data-visually-hidden='focusable']:not(:focus)) {
         position: absolute;
         inline-size: 1px;
         block-size: 1px;
         overflow: hidden;
         white-space: nowrap;
         clip-path: inset(50%);
-    }
-
-    [popover] {
-        position: fixed;
-        inset: auto;
-        overflow: visible;
-        color: var(--color-foreground);
-        background: transparent;
-        border: 0;
-
-        &:not(:popover-open) {
-            display: none;
-        }
     }
 }

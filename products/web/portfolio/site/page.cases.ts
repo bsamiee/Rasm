@@ -26,43 +26,6 @@ const set = Asset.Stored.cases.pdf.make({
 });
 const film = Asset.Stored.cases.video.make({ id: Asset.Id.make('b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e'), name: 'walkthrough.mp4', size: 8192, mime: 'video/mp4', width: 1920, height: 1080 });
 
-const placedEncoded = {
-    session: 'signedOut',
-    published: {
-        assets: { [drawing.id]: Api.locate(drawing), [set.id]: Api.locate(set), [film.id]: Api.locate(film) },
-        portfolio: {
-            hero: { kind: 'image', assetId: drawing.id, role: 'photograph', framing: { mode: 'cover', x: 20, y: 80 }, alt: 'Reading room' },
-            entries: [
-                {
-                    id: library,
-                    kind: 'project',
-                    title: 'Harbour Library',
-                    cover: { kind: 'image', assetId: drawing.id, role: 'drawing' },
-                    compositions: [
-                        {
-                            id: sheets[0],
-                            scale: 'medium',
-                            align: 'left',
-                            items: [
-                                { kind: 'pdf', assetId: set.id, page: 2, caption: 'Section' },
-                                { kind: 'video', assetId: film.id, poster: { assetId: drawing.id } },
-                            ],
-                        },
-                    ],
-                },
-            ],
-        },
-    },
-} as const;
-
-const storedEncoded = {
-    session: 'signedOut',
-    published: {
-        assets: {},
-        portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] },
-    },
-} as const;
-
 const baseProps = SiteState.Bootstrap.make({
     session: 'signedOut',
     published: {
@@ -87,8 +50,47 @@ const SiteCases = Case.make(Site, {
     visitor: { props: baseProps, layer },
     signedIn: { props: SiteState.Bootstrap.make({ ...baseProps, session: 'signedIn' }), layer },
     empty: { props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: {}, portfolio: Portfolio.make({}) } }), layer },
-    storedBlanks: { props: Schema.decodeSync(SiteState.Bootstrap)(storedEncoded), layer },
-    storedPlacements: { props: Schema.decodeSync(SiteState.Bootstrap)(placedEncoded), layer },
+    storedBlanks: {
+        props: Schema.decodeSync(SiteState.Bootstrap)({
+            session: 'signedOut',
+            published: {
+                assets: {},
+                portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] },
+            },
+        }),
+        layer,
+    },
+    storedPlacements: {
+        props: Schema.decodeSync(SiteState.Bootstrap)({
+            session: 'signedOut',
+            published: {
+                assets: { [drawing.id]: Api.locate(drawing), [set.id]: Api.locate(set), [film.id]: Api.locate(film) },
+                portfolio: {
+                    hero: { kind: 'image', assetId: drawing.id, role: 'photograph', framing: { mode: 'cover', x: 20, y: 80 }, alt: 'Reading room' },
+                    entries: [
+                        {
+                            id: library,
+                            kind: 'project',
+                            title: 'Harbour Library',
+                            cover: { kind: 'image', assetId: drawing.id, role: 'drawing' },
+                            compositions: [
+                                {
+                                    id: sheets[0],
+                                    scale: 'medium',
+                                    align: 'left',
+                                    items: [
+                                        { kind: 'pdf', assetId: set.id, page: 2, caption: 'Section' },
+                                        { kind: 'video', assetId: film.id, poster: { assetId: drawing.id } },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        }),
+        layer,
+    },
     carouselControls: {
         props: SiteState.Bootstrap.make({
             session: 'signedOut',

@@ -1,36 +1,40 @@
-import { Array, Effect, Option, Schema } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { Html } from 'effect/ui/html';
+import { Resize } from '#/interaction/resize';
 import { SkipLink } from '#/navigation/skip-link';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sticky = Mount.make('AppShellSticky', { args: { selector: Schema.optionalKey(Schema.String), property: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.Literals(['parent', 'document'])) } }, (node: HTMLElement, { selector, property = '--app-shell-sticky', target = 'document' }) =>
-    Effect.acquireRelease(
-        Effect.sync(() => {
-            const observed = selector === undefined ? Option.some(node) : Option.fromNullOr(node.querySelector<HTMLElement>(selector));
-            const host = target === 'parent' ? node.parentElement : node.ownerDocument.documentElement;
-            const apply = (blockSize: number) => host?.style.setProperty(property, `${blockSize}px`);
-            return Option.map(observed, (measured) => {
-                const observer = new ResizeObserver((entries) => {
-                    entries.forEach(({ borderBoxSize }) => {
-                        const size = Option.match(Array.head(borderBoxSize), { onNone: () => measured.getBoundingClientRect().height, onSome: ({ blockSize }) => blockSize });
-                        apply(size);
-                    });
-                });
-                apply(measured.getBoundingClientRect().height);
-                observer.observe(measured);
-                return observer;
-            });
-        }),
-        (observer) =>
-            observer.pipe(
-                Option.map((held) => Effect.sync(() => held.disconnect())),
-                Effect.transposeOption,
-                Effect.asVoid,
+const sticky = Mount.make('AppShellSticky', { args: { selector: Schema.optionalKey(Schema.String), property: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.Literals(['parent', 'document'])) } }, (node: HTMLElement, { selector, property = '--app-shell-sticky', target = 'document' }) => {
+    const observed = selector === undefined ? Option.some(node) : Option.fromNullOr(node.querySelector<HTMLElement>(selector));
+    const host = target === 'parent' ? node.parentElement : node.ownerDocument.documentElement;
+    return Option.match(observed, {
+        onNone: () => Effect.succeed(Component.noop),
+        onSome: (measured) =>
+            Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                    host?.style.removeProperty(property);
+                }),
+            ).pipe(
+                Effect.andThen(
+                    Effect.sync(() => {
+                        host?.style.setProperty(property, `${measured.getBoundingClientRect().height}px`);
+                    }),
+                ),
+                Effect.andThen(
+                    Resize.observe(measured).pipe(
+                        Stream.runForEach(({ height }) =>
+                            Effect.sync(() => {
+                                host?.style.setProperty(property, `${height}px`);
+                            }),
+                        ),
+                    ),
+                ),
+                Effect.as(Component.noop),
             ),
-    ).pipe(Effect.as(Component.noop)),
-);
+    });
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

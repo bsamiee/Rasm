@@ -1,5 +1,6 @@
 import { MediaAsset } from '@rasm/web-media/asset';
 import { captureModel } from '@rasm/web-media/ingest/capture-model';
+import { Alt } from '@rasm/web-media/view/alt';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Gallery } from '@rasm/web-media/view/gallery';
 import { Lightbox } from '@rasm/web-media/view/lightbox';
@@ -63,7 +64,7 @@ it('selects the original HDR image on high-dynamic-range displays even when only
 });
 
 it('defers offscreen media, uses automatic sizes, hides decorative alternatives and issues no preload', () => {
-    const props = { ...picture, priority: 'deferred' as const, alt: Picture.Alt.cases.Decorative.make({}) };
+    const props = { ...picture, priority: 'deferred' as const, alt: Alt.cases.Decorative.make({}) };
     const scene = HtmlScene.start(Picture, props);
     scene.expect(Locator.tag('img')).toHaveAttributes({ alt: '', loading: 'lazy', decoding: 'async', fetchpriority: false });
 
@@ -162,6 +163,7 @@ it('gives gallery tiles keyboard-accessible names and opens the selected asset f
         yield* play.expect(named).toHaveAttribute('tabindex', '0');
         yield* play.click(named);
         const other = HtmlLocator.role('button', { name: /2.*2/u });
+        yield* play.focus(other);
         yield* play.keydown(other, 'Enter');
         return play.root.emitted;
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise);

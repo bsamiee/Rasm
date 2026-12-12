@@ -1,7 +1,7 @@
 import { Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { DialogDismissReason, DialogProps, Dialog as KitDialog } from 'effect/ui/kit';
+import { Button, DialogDismissReason, DialogProps, Dialog as KitDialog } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -36,33 +36,32 @@ const Dialog = Object.assign(
         view: (h) => {
             const { title, description, refusal, presentation = 'modal', surface = 'elevated' } = h.props;
             const status = h.id('refusal');
+            const closeLabel = Messages.builtin(h.reads.locale).close;
             return KitDialog(h, {
                 props: Struct.pick(h.props, Struct.keys(DialogProps.fields)),
                 onEmit: { RequestedClose: (event) => (refusal === undefined ? event : undefined), RequestedOpen: () => undefined, Settled: (event) => event },
                 view: (dialog) =>
                     h.div.children(
-                        dialog
-                            .portal(h.div)
-                            ?.children(
-                                dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
-                                dialog
-                                    .viewport(h.div.attrs({ 'data-overlay-viewport': '', 'data-overlay-presentation': presentation }))
-                                    .children(
-                                        dialog
-                                            .popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-surface': surface }))
-                                            .children(
-                                                dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
-                                                description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),
-                                                h.slots.body,
-                                                h.div
-                                                    .attr('data-overlay-dismiss', '')
-                                                    .children(
-                                                        h.output.attrs({ id: status, 'data-overlay-refusal': '' }).children(refusal),
-                                                        dialog.close(h.button.attrs({ 'data-overlay-close': '', 'aria-disabled': refusal === undefined ? undefined : 'true', 'aria-describedby': status })).children(Messages.builtin(h.reads.locale).close),
-                                                    ),
-                                            ),
+                        dialog.portal(h.div)?.children(
+                            dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
+                            dialog.viewport(h.div.attrs({ 'data-overlay-viewport': '', 'data-overlay-presentation': presentation })).children(
+                                dialog.popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-surface': surface })).children(
+                                    dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
+                                    description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),
+                                    h.slots.body,
+                                    h.div.attr('data-overlay-dismiss', '').children(
+                                        refusal === undefined ? undefined : h.output.attrs({ id: status, 'data-overlay-refusal': '' }).children(refusal),
+                                        (refusal === undefined
+                                            ? Button(h, { element: dialog.close(h.button.attr('data-overlay-close', '')) })
+                                            : Button(h, {
+                                                  element: h.button.attrs({ 'data-overlay-close': '', 'aria-describedby': status }),
+                                                  props: { disabled: true, focusableWhenDisabled: true },
+                                              })
+                                        ).children(closeLabel),
                                     ),
+                                ),
                             ),
+                        ),
                     ),
             });
         },

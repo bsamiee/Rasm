@@ -3,6 +3,7 @@ import { Messages } from '@rasm/web-ui/messages';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
+import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -40,12 +41,12 @@ const Gallery = Html.component({
                                 .item(h.div.key(`${at}`), at)
                                 .attrs({
                                     role: 'button',
-                                    'aria-label': Picture.Alt.match(still.alt, { Decorative: () => position({ position: at + 1, count: items.length }), Described: ({ text }) => text }),
+                                    'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: at + 1, count: items.length }), Described: ({ text }) => text }),
                                     'data-media-gallery-tile': '',
                                 })
                                 .style({ '--media-ratio': `${ratio}` })
                                 .on('click', Events.Opened({ index: at }))
-                                .children(Picture(h, { key: `picture-${at}`, props: { ...still, alt: Picture.Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${row})`, priority: 'deferred' } }));
+                                .children(Picture(h, { key: `picture-${at}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${row})`, priority: 'deferred' } }));
                         }),
                     ),
         });

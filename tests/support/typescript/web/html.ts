@@ -15,6 +15,7 @@ const validator = new HtmlValidate({
     rules: {
         'no-inline-style': 'off',
         'no-conditional-comment': 'off',
+        'prefer-native-element': ['error', { exclude: ['radio', 'checkbox'] }],
         'rasm/no-conditional-comment': 'error',
         'valid-id': ['error', { relaxed: true }],
         'id-pattern': ['error', { pattern: /^(?:--|-?[\p{L}_])[\p{L}\p{N}_-]*$/u }],

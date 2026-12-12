@@ -123,7 +123,10 @@ const Pdfjs = {
         const { url, initialPage, initialScale = DEFAULTS.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
         const unavailable = PdfError.from({ _tag: 'Unavailable' }, 'PDF viewer');
         const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
-        const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
+        const [document, components, { Resize }] = yield* Effect.all(
+            [open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable }), Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/resize'), catch: unavailable })],
+            { concurrency: 'unbounded' },
+        );
         const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.from({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(
             Effect.tapError(Effect.logWarning),
             Effect.orElseSucceed(() => null),
@@ -149,9 +152,16 @@ const Pdfjs = {
             Effect.sync(() => new components.PDFViewer(settings)),
             (created) => Effect.sync(() => created.setDocument(null)),
         );
-        const resizeObserver = yield* Effect.acquireRelease(
-            Effect.sync(() => new ResizeObserver(() => Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update())),
-            (observer) => Effect.sync(() => observer.disconnect()),
+        const ready = { current: false };
+        yield* Resize.observe(container).pipe(
+            Stream.runForEach(() =>
+                Effect.sync(() => {
+                    if (ready.current) {
+                        Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update();
+                    }
+                }),
+            ),
+            Effect.forkScoped,
         );
         yield* Option.fromUndefinedOr(gestures).pipe(
             Option.map(({ wheel, bounds = DEFAULTS.bounds, drawingDelay }) => {
@@ -192,7 +202,7 @@ const Pdfjs = {
                         try: () => {
                             viewer.setPageLabels(labels);
                             Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
-                            resizeObserver.observe(container);
+                            ready.current = true;
                             return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                         },
                         catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),

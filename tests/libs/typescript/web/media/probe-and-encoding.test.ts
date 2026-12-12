@@ -7,8 +7,8 @@ import { probe } from '@rasm/web-media/ingest/probe';
 import { wasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
 import { Placeholder } from '@rasm/web-media/placeholder';
 import { Rendition } from '@rasm/web-media/rendition';
+import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { Picture } from '@rasm/web-media/view/picture';
 import { Array, ByteSize, Duration, Effect, Layer, Number, Option, Ref, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { HtmlLocator, HtmlScene, TestHtmlHost } from 'effect/ui/html/testing';
@@ -328,11 +328,11 @@ it.live('passes resizeWidth only when uncropped in Encoder.transcode and omits r
     });
 });
 
-it('renders BitmapCanvas with Picture.Alt semantics, Load transitions, and no inline object-fit override', () => {
+it('renders BitmapCanvas with Alt semantics, Load transitions, and no inline object-fit override', () => {
     const first = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' });
     const second = new ArrayBuffer(4);
-    const describedAlt = Picture.Alt.cases.Described.make({ text: 'Preview of tab' });
-    const decorativeAlt = Picture.Alt.cases.Decorative.make({});
+    const describedAlt = Alt.cases.Described.make({ text: 'Preview of tab' });
+    const decorativeAlt = Alt.cases.Decorative.make({});
     const described = HtmlScene.start(BitmapCanvas, { source: first, subject: 'tab-1', alt: describedAlt });
     described.expect(HtmlLocator.role('img', { name: 'Preview of tab' })).toHaveAttributes({ 'data-bitmap-canvas': '', 'data-status': 'pending', 'aria-hidden': false, style: false });
 
@@ -371,7 +371,7 @@ it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via
     const transferred = vi.fn<(bitmap: ImageBitmap | null) => void>();
     const decode = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>((source) => (source === firstSource ? firstGate.promise : secondGate.promise));
     vi.stubGlobal('createImageBitmap', decode);
-    const alt = Picture.Alt.cases.Decorative.make({});
+    const alt = Alt.cases.Decorative.make({});
     return Effect.gen(function* () {
         const { host, container, canvases, getContext } = canvasHost({ transferFromImageBitmap: transferred });
         const models = yield* Effect.scoped(

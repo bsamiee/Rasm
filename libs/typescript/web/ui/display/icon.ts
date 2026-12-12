@@ -1,5 +1,5 @@
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
-import { Record, Schema } from 'effect';
+import { Match, Record, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import type { IconNode } from 'lucide';
 
@@ -39,16 +39,16 @@ const Icon = Object.assign(
                 role: label === undefined ? undefined : 'img',
                 'aria-label': label,
             } as const;
-            if (isSpriteSymbol(icon)) {
-                return h.svg.attrs({ ...common, viewBox: icon.viewBox.join(' ') }).children(h.use.attr('href', icon.href));
-            }
-            if (isMask(icon)) {
-                return h.span.attrs({ ...common, 'data-icon-mask': '' }).style({ '--icon-mask': `url("${icon.url.replaceAll(ESCAPE_CSS_URL, (character) => `\\${character.charCodeAt(0).toString(16)} `)}")` });
-            }
-            return h.svg
-                .class('lucide')
-                .attrs({ ...LUCIDE, ...common })
-                .children(icon.map(([tag, attributes]) => h.el(tag).attrs(Record.map(attributes, (value) => value?.toString()))));
+            return Match.value(icon).pipe(
+                Match.when(isSpriteSymbol, (symbol) => h.svg.attrs({ ...common, viewBox: symbol.viewBox.join(' ') }).children(h.use.attr('href', symbol.href))),
+                Match.when(isMask, (mask) => h.span.attrs({ ...common, 'data-icon-mask': '' }).style({ '--icon-mask': `url("${mask.url.replaceAll(ESCAPE_CSS_URL, (character) => `\\${character.charCodeAt(0).toString(16)} `)}")` })),
+                Match.orElse((nodes) =>
+                    h.svg
+                        .class('lucide')
+                        .attrs({ ...LUCIDE, ...common })
+                        .children(nodes.map(([tag, attributes]) => h.el(tag).attrs(Record.map(attributes, (value) => value?.toString())))),
+                ),
+            );
         },
     }),
     { Mask },

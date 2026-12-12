@@ -4,6 +4,7 @@ import { Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { Rendition } from '#/rendition';
+import { Alt } from '#/view/alt';
 import { Load } from '#/view/media-load';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,8 +19,6 @@ const loads = {
 } as const satisfies Record<string, { readonly lazy: boolean; readonly fetchpriority: 'high' | 'low' | undefined; readonly decoding: 'async' | undefined; readonly preload: boolean }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const Alt = Schema.TaggedUnion({ Decorative: {}, Described: { text: Schema.NonEmptyString } });
 
 const Priority = Schema.Literals(Struct.keys(loads));
 
@@ -125,7 +124,7 @@ const Picture = Object.assign(
                       );
         },
     }),
-    { Alt, Priority, Still },
+    { Priority, Still },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -17,9 +17,9 @@ const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
 
 const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int } }, (node: HTMLElement, _, changes) => {
     const slides = () => Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${slide}]`));
-    const offset = (element: HTMLElement) => {
-        const edge = node.matches(':dir(rtl)') ? 'right' : 'left';
-        return element.getBoundingClientRect()[edge] - node.getBoundingClientRect()[edge];
+    const metrics = () => {
+        const edge = node.matches(':dir(rtl)') ? ('right' as const) : ('left' as const);
+        return { edge, origin: node.getBoundingClientRect()[edge] };
     };
     return Stream.merge(
         changes.pipe(
@@ -28,7 +28,8 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
                 Array.get(slides(), selected).pipe(
                     Option.map((target) =>
                         Effect.sync(() => {
-                            node.scrollTo({ left: node.scrollLeft + offset(target), behavior: count === 0 ? 'instant' : 'auto' });
+                            const { edge, origin } = metrics();
+                            node.scrollTo({ left: node.scrollLeft + target.getBoundingClientRect()[edge] - origin, behavior: count === 0 ? 'instant' : 'auto' });
                         }),
                     ),
                     Effect.transposeOption,
@@ -40,15 +41,17 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
             Stream.filterMap(() =>
                 Array.match(slides(), {
                     onEmpty: () => Result.failVoid,
-                    onNonEmpty: (present) =>
-                        Result.succeed(
+                    onNonEmpty: (present) => {
+                        const { edge, origin } = metrics();
+                        return Result.succeed(
                             Message.Rested({
                                 index: Array.min(
-                                    Array.map(present, (element, index) => ({ index, distance: Math.abs(offset(element)) })),
+                                    Array.map(present, (element, index) => ({ index, distance: Math.abs(element.getBoundingClientRect()[edge] - origin) })),
                                     Order.Struct({ distance: Order.Number, index: Order.Number }),
                                 ).index,
                             }),
-                        ),
+                        );
+                    },
                 }),
             ),
         ),
@@ -85,15 +88,7 @@ const Carousel = Html.component({
             last: selected === count - 1,
             root: p.part((b) => b.attrs({ 'aria-roledescription': messages.carousel, 'data-carousel': '' })),
             viewport: p.part('div', (b) => b.attrs({ id: p.id('viewport'), 'data-carousel-viewport': '' }).onMount(Track({ selected }))),
-            slide: p.part((b, index: number) =>
-                b.attrs({
-                    role: 'group',
-                    'aria-roledescription': messages.slide,
-                    'aria-label': messages.position({ position: index + 1, count }),
-                    [slide]: '',
-                    inert: index === model.current ? undefined : '',
-                }),
-            ),
+            slide: p.part((b, index: number) => b.attrs({ role: 'group', 'aria-roledescription': messages.slide, 'aria-label': messages.position({ position: index + 1, count }), [slide]: '', inert: index === model.current ? undefined : '' })),
             status: p.part((b) => b.attr('role', 'status').children(messages.position({ position: model.current + 1, count }))),
             previous: step(messages.previous, -1),
             next: step(messages.next, 1),

@@ -16,27 +16,6 @@ interface Reached {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BEFORE = 'https://page.test/before';
-const HIDDEN = { where: 'a chrome:// page, which activeTab never opens', reason: 'unreadable', badge: '✕', clipboard: BEFORE, reach: ({ tab }: Reached) => tab.goto('chrome://version/') } as const;
-const REFUSING = {
-    where: 'a page whose clipboard refuses the link',
-    reason: 'uncopied',
-    badge: '✕',
-    clipboard: BEFORE,
-    reach: ({ tab, extension }: Reached) =>
-        tab.goto('https://page.test/refused').then(() =>
-            extension.worker.evaluate(() => {
-                navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write refused', 'NotAllowedError'));
-            }),
-        ),
-} as const;
-const DRAWN = {
-    where: 'an SVG document that is the first page its tab shows, which takes no toast',
-    reason: 'unconfirmed',
-    badge: '✓',
-    clipboard: 'https://image.test/mark.svg',
-    reach: ({ tab, context }: Reached) => context.route('https://image.test/mark.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><circle cx="48" cy="48" r="40"/></svg>' })).then(() => tab.goto('https://image.test/mark.svg')),
-} as const;
-const FAILURES = [HIDDEN, REFUSING, DRAWN] as const;
 const messages = Schema.decodeSync(
     Schema.fromJsonString(
         Schema.Struct({
@@ -68,7 +47,30 @@ it('copies on the first action after its service worker stopped', async ({ page,
     await expect.poll(copied).toBe('https://page.test/after-idle');
 });
 
-FAILURES.forEach(({ where, reason, badge, clipboard, reach }) =>
+(
+    [
+        { where: 'a chrome:// page, which activeTab never opens', reason: 'unreadable', badge: '✕', clipboard: BEFORE, reach: ({ tab }: Reached) => tab.goto('chrome://version/') },
+        {
+            where: 'a page whose clipboard refuses the link',
+            reason: 'uncopied',
+            badge: '✕',
+            clipboard: BEFORE,
+            reach: ({ tab, extension }: Reached) =>
+                tab.goto('https://page.test/refused').then(() =>
+                    extension.worker.evaluate(() => {
+                        navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write refused', 'NotAllowedError'));
+                    }),
+                ),
+        },
+        {
+            where: 'an SVG document that is the first page its tab shows, which takes no toast',
+            reason: 'unconfirmed',
+            badge: '✓',
+            clipboard: 'https://image.test/mark.svg',
+            reach: ({ tab, context }: Reached) => context.route('https://image.test/mark.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><circle cx="48" cy="48" r="40"/></svg>' })).then(() => tab.goto('https://image.test/mark.svg')),
+        },
+    ] as const
+).forEach(({ where, reason, badge, clipboard, reach }) =>
     it(`leaves ${clipboard} on the clipboard and marks the toolbar button with ${badge} and the ${reason} reason until the tab loads another page on ${where}`, async ({ page, context, open, copied, extension }) => {
         await open('/before', '<p>Before</p>');
         await extension.act(page);

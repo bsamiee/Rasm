@@ -1,55 +1,42 @@
-/* --- [MOTION] ----------------------------------------------------------------------- */
-
 @layer motion {
-    :root {
-        --view-transition-heading: 1;
+    :root:dir(rtl) {
+        --vt-dir: -1;
+    }
 
-        &:dir(rtl) {
-            --view-transition-heading: -1;
+    :active-view-transition-type(directional-previous) {
+        --vt-rev: -1;
+    }
+
+    :is([popover], [data-open], [data-closed]) {
+        transition: var(--duration-effects-2) var(--ease-effects);
+        transition-property: opacity, translate, overlay, display;
+        transition-behavior: allow-discrete;
+    }
+
+    [popover]:popover-open {
+        @starting-style {
+            opacity: 0;
         }
     }
 
-    [popover] {
-        transition:
-            opacity var(--duration-effects-2) var(--ease-effects),
-            translate var(--duration-spatial-2) var(--ease-spatial),
-            overlay var(--duration-effects-2) var(--ease-effects) allow-discrete,
-            display var(--duration-effects-2) var(--ease-effects) allow-discrete;
-
-        &:popover-open {
-            @starting-style {
-                opacity: 0;
-            }
-        }
-    }
-
-    [data-open],
-    [data-closed] {
-        transition:
-            opacity var(--duration-effects-2) var(--ease-effects),
-            translate var(--duration-spatial-2) var(--ease-spatial);
-    }
-
-    [data-starting-style],
-    [data-ending-style] {
+    :is([data-starting-style], [data-ending-style]) {
         opacity: 0;
+        translate: calc(var(--shift-x, 0) * var(--space-3xs)) calc(var(--shift-y, 0) * var(--space-3xs));
 
         &[data-side='top'] {
-            translate: 0 var(--space-3xs);
+            --shift-y: 1;
         }
 
         &[data-side='bottom'] {
-            translate: 0 calc(var(--space-3xs) * -1);
+            --shift-y: -1;
         }
 
-        &[data-side='left'],
-        &[data-side='inline-start'] {
-            translate: var(--space-3xs) 0;
+        &:is([data-side='left'], [data-side='inline-start']) {
+            --shift-x: 1;
         }
 
-        &[data-side='right'],
-        &[data-side='inline-end'] {
-            translate: calc(var(--space-3xs) * -1) 0;
+        &:is([data-side='right'], [data-side='inline-end']) {
+            --shift-x: -1;
         }
     }
 
@@ -58,35 +45,20 @@
         animation-timing-function: var(--ease-spatial);
     }
 
-    :active-view-transition-type(directional-next, directional-previous) {
-        &::view-transition-old(.directional) {
-            animation-name: directional-leave;
-        }
-
-        &::view-transition-new(.directional) {
-            animation-name: directional-enter;
-        }
+    :active-view-transition-type(directional-next, directional-previous)::view-transition-old(.directional) {
+        animation: directional-slide var(--duration-spatial-2) var(--ease-spatial);
     }
 
-    :active-view-transition-type(directional-previous) {
-        --view-transition-heading: -1;
+    :active-view-transition-type(directional-next, directional-previous)::view-transition-new(.directional) {
+        --vt-sign: 1;
 
-        &:dir(rtl) {
-            --view-transition-heading: 1;
-        }
+        animation: directional-slide var(--duration-spatial-2) var(--ease-spatial) reverse;
     }
 
-    @keyframes directional-leave {
+    @keyframes directional-slide {
         100% {
             opacity: 0;
-            translate: calc(var(--view-transition-heading) * -25%) 0;
-        }
-    }
-
-    @keyframes directional-enter {
-        0% {
-            opacity: 0;
-            translate: calc(var(--view-transition-heading) * 25%) 0;
+            translate: calc(var(--vt-sign, -1) * var(--vt-dir, 1) * var(--vt-rev, 1) * 25%) 0;
         }
     }
 }

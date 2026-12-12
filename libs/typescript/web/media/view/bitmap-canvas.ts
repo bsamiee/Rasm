@@ -3,8 +3,8 @@ import { Mount } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaError } from '#/errors';
 import { Encoder } from '#/ingest/encoder';
+import { Alt } from '#/view/alt';
 import { Load } from '#/view/media-load';
-import { Picture } from '#/view/picture';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
 
 const BitmapCanvas = Html.component({
     name: 'BitmapCanvas',
-    props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Picture.Alt }),
+    props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Alt }),
     model: Load,
     message: Load.Message,
 }).make({
@@ -50,7 +50,7 @@ const BitmapCanvas = Html.component({
             .attrs({
                 'data-bitmap-canvas': '',
                 'data-status': status,
-                ...Picture.Alt.match(alt, {
+                ...Alt.match(alt, {
                     Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }),
                     Described: ({ text }): Html.Attributes => ({ role: 'img', 'aria-label': text }),
                 }),

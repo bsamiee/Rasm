@@ -1,7 +1,15 @@
-import { Array, Option, Record, Schema, Struct } from 'effect';
+import { Option, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
+import { makeRadioGroup, makeSelect } from 'effect/ui/kit';
+import { Indexed } from '#/collection/indexed';
 import { Field } from '#/form/field';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const SelectControl = makeSelect({ value: Schema.String });
+const RadioControl = makeRadioGroup({ value: Schema.String });
+const Model = Schema.Struct({ open: Schema.Boolean });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -9,6 +17,7 @@ const Choice = {
     of: <A, I>(value: Schema.Codec<A, I>) => {
         const equivalent = Schema.toEquivalence(value);
         const ChoiceEvents = UiSchema.TaggedEnum({ Changed: { value } });
+        const ChoiceMessage = UiSchema.TaggedEnum({ Changed: { value }, SetOpen: { open: Schema.Boolean } });
         return Html.component({
             name: 'Choice',
             props: Schema.Struct({
@@ -22,69 +31,65 @@ const Choice = {
                 value: Schema.NullOr(value),
                 errors: Schema.String.pipe(Schema.Array, Schema.optional),
             }),
-            model: Schema.Null,
-            message: ChoiceEvents,
+            model: Model,
+            message: ChoiceMessage,
             events: ChoiceEvents,
         }).make({
-            init: () => null,
-            update: ($, message) => $.emit(message),
-            view: (h) => {
-                const { control = 'radios', options, value: chosen } = h.props;
-                const name = h.id('options');
-                const keyed = options.map((option, index) => ({ ...option, key: `${index}` }));
-                const byKey = Record.fromIterableWith(keyed, (option) => [option.key, option.value]);
-                const picked = Option.fromNullOr(chosen).pipe(
-                    Option.flatMap((current) => Array.findFirst(keyed, (option) => equivalent(option.value, current))),
-                    Option.map(({ key }) => key),
-                );
-                const changed = (key: string) =>
-                    Record.get(byKey, key).pipe(
-                        Option.map((next) => ChoiceEvents.Changed({ value: next })),
+            init: () => ({ open: false }),
+            update: { Changed: ($, { value: chosen }) => $.evolve({ open: false }).emit(ChoiceEvents.Changed({ value: chosen })), SetOpen: ($, { open }) => $.evolve({ open }) },
+            view: (h, model) => {
+                const { control = 'radios', options, value: chosen, required, disabled } = h.props;
+                const keyed = Indexed.entries(options);
+                const picked = Indexed.findKey(options, equivalent, chosen);
+                const controlId = h.id('control');
+                const emitKey = (key: string) =>
+                    Indexed.resolve(options, key).pipe(
+                        Option.map((next) => ChoiceMessage.Changed({ value: next })),
                         Option.getOrUndefined,
                     );
                 return Field.Parts(h, {
-                    props: { ...Struct.pick(h.props, ['label', 'description', 'path', 'required', 'disabled', 'errors']), filled: chosen !== null },
+                    props: { ...Struct.pick(h.props, ['label', 'description', 'path', 'required', 'disabled', 'errors']), id: control === 'select' ? controlId : undefined, filled: chosen !== null },
                     view: (field) => {
-                        const notes = [field.description?.(h.p), field.error(h.div)?.children(field.errors.map((error) => h.p.key(error).children(error)))];
+                        const notes = [field.description?.(h.p), field.error(h.div)?.children(field.errors.map((e) => h.p.key(e).children(e)))];
                         return control === 'select'
                             ? field.root(h.div).children(
                                   field.label(h.label),
                                   notes,
-                                  field
-                                      .control(h.select)
-                                      .value(Option.getOrElse(picked, () => ''))
-                                      .on('change', ({ value: key }) => changed(key))
-                                      .children(
-                                          Option.isNone(picked) ? h.option.key('unpicked').attrs({ value: '', disabled: '', hidden: '' }) : undefined,
-                                          keyed.map((option) =>
-                                              h.option
-                                                  .key(option.key)
-                                                  .attrs({ value: option.key, disabled: option.disabled === true ? '' : undefined })
-                                                  .children(option.label),
-                                          ),
-                                      ),
+                                  SelectControl(h, {
+                                      key: 'select',
+                                      props: { id: controlId, open: model.open, items: keyed.map(({ key, label, disabled: d }) => ({ value: key, label, disabled: d })), value: picked, required, disabled: field.disabled },
+                                      onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Settled: () => undefined },
+                                      view: (s) =>
+                                          h.div
+                                              .attr('data-overlay-anchor', '')
+                                              .children(
+                                                  field.control(s.trigger(h.button)).attr('data-choice-trigger', '').children(s.value(h.span), s.icon(h.span).attr('data-choice-icon', '')),
+                                                  s.mounted ? s.positioner(h.div).children(s.popup(h.div.attr('data-surface', 'elevated')).children(s.list(h.div).children(keyed.map((o) => s.item({ element: h.div.key(o.key), value: o.key }).children(s.itemText(h.div).children(o.label)))))) : undefined,
+                                              ),
+                                  }),
                               )
                             : field.group(h.fieldset).children(
                                   field.legend(h.legend),
                                   notes,
-                                  h.div.attr('data-choice', '').children(
-                                      keyed.map((option, index) => {
-                                          const descriptionId = option.description === undefined ? undefined : h.id('choice-description', option.key);
-                                          return h.label
-                                              .key(option.key)
-                                              .attr('data-choice-option', '')
-                                              .children(
-                                                  field
-                                                      .member(h.input)
-                                                      .attrs({ type: 'radio', name, value: option.key, 'data-field-path': index === 0 ? field.encodedPath : undefined, 'aria-describedby': descriptionId })
-                                                      .disabled(option.disabled === true)
-                                                      .checked(Option.contains(picked, option.key))
-                                                      .on('change', ({ value: key }) => changed(key)),
-                                                  h.span.attr('data-choice-label', '').children(option.label),
-                                                  option.description === undefined ? undefined : h.span.attrs({ id: descriptionId, 'data-choice-description': '' }).children(option.description),
-                                              );
-                                      }),
-                                  ),
+                                  RadioControl(h, {
+                                      key: 'radios',
+                                      props: { value: picked, items: keyed.map(({ key, disabled: d }) => ({ value: key, disabled: d })), disabled, required, invalid: field.invalid },
+                                      onEmit: { Picked: ({ value: next }) => emitKey(next) },
+                                      view: (r) =>
+                                          r.root(h.div.attr('data-choice', '')).children(
+                                              keyed.map((o, i) => {
+                                                  const labelId = h.id('choice-label', o.key);
+                                                  const descId = o.description === undefined ? undefined : h.id('choice-description', o.key);
+                                                  return r
+                                                      .radio({ element: h.button.key(o.key).attrs({ 'data-choice-option': '', 'data-field-path': i === 0 ? field.encodedPath : undefined, 'aria-labelledby': labelId, 'aria-describedby': descId }), value: o.key })
+                                                      .children(
+                                                          h.span.attr('data-choice-indicator', '').children(r.indicator({ element: h.span, value: o.key })),
+                                                          h.span.attrs({ id: labelId, 'data-choice-label': '' }).children(o.label),
+                                                          o.description === undefined ? undefined : h.span.attrs({ id: descId, 'data-choice-description': '' }).children(o.description),
+                                                      );
+                                              }),
+                                          ),
+                                  }),
                               );
                     },
                 });

@@ -1,14 +1,15 @@
-import { Array, Option, pipe, Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Menu, MenuProps } from 'effect/ui/kit';
-import { decodePosition } from '#/collection/position';
+import { Indexed } from '#/collection/indexed';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Model = Schema.Struct({ open: Schema.Boolean });
 
 const Tone = Schema.Literals(['neutral', 'danger']);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ActionMenu = {
@@ -47,17 +48,15 @@ const ActionMenu = {
             },
             view: (h, model) => {
                 const { props } = h;
-                const entries = props.items.map(({ label, disabled, shortcut, tone }, position) => ({ value: `${position}`, label, disabled, shortcut, tone }));
+                const entries = Indexed.entries(props.items).map(({ key, label, disabled, shortcut, tone }) => ({ value: key, label, disabled, shortcut, tone }));
                 return Menu(h, {
                     props: { open: model.open, items: entries, disabled: props.disabled === true || props.items.every(({ disabled }) => disabled === true), side: props.side, align: props.align, sideOffset: props.sideOffset },
                     onEmit: {
                         RequestedOpen: () => Message.RequestedOpen(),
                         RequestedClose: () => Message.RequestedClose(),
                         Picked: ({ value }) =>
-                            pipe(
-                                decodePosition(value),
-                                Option.flatMap((position) => Array.get(props.items, position)),
-                                Option.map((picked) => Message.PickedItem({ value: picked.value })),
+                            Indexed.resolve(props.items, value).pipe(
+                                Option.map((picked) => Message.PickedItem({ value: picked })),
                                 Option.getOrUndefined,
                             ),
                         Highlighted: () => undefined,

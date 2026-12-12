@@ -1,4 +1,4 @@
-import { type Cause, Effect, Predicate, Queue, Schema, Stream, UndefinedOr } from 'effect';
+import { type Cause, Effect, Predicate, Queue, Result, Schema, SchemaAST, Stream, UndefinedOr } from 'effect';
 import { ExtensionError } from '#/errors';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,7 +24,37 @@ const Scripting = {
         }
         return yield* Effect.all({ zoom, results: execute(entry.args === undefined ? { ...base, func: entry.func } : { ...base, func: entry.func, args: entry.args }) }, { concurrency: 'unbounded' });
     }),
-    port: Effect.fn('Scripting.port')(function* <Incoming extends Schema.Top, Outgoing extends Schema.Top = Incoming>(port: chrome.runtime.Port, incoming: Incoming, { outgoing, capacity = 64 }: { readonly outgoing?: Outgoing; readonly capacity?: number } = {}) {
+    port: Effect.fn('Scripting.port')(function* <
+        P extends {
+            readonly name: string;
+            readonly onMessage: {
+                readonly addListener: (callback: (message: unknown) => void) => void;
+                readonly removeListener: (callback: (message: unknown) => void) => void;
+            };
+            readonly onDisconnect: {
+                readonly addListener: (callback: () => void) => void;
+                readonly removeListener: (callback: () => void) => void;
+            };
+            readonly postMessage: (message: unknown) => void;
+            readonly disconnect: () => void;
+        },
+        Incoming extends Schema.Top,
+        Outgoing extends Schema.Top = Incoming,
+    >(
+        port: P,
+        incoming: Incoming,
+        {
+            outgoing,
+            capacity = 64,
+            onDecodeError,
+            validateOutgoing = false,
+        }: {
+            readonly outgoing?: Outgoing;
+            readonly capacity?: number;
+            readonly onDecodeError?: (message: unknown, cause: Schema.SchemaError) => void;
+            readonly validateOutgoing?: boolean;
+        } = {},
+    ) {
         const queue = yield* Queue.bounded<unknown, Cause.Done>(capacity);
         const onMessage = (message: unknown): void => {
             Queue.offerUnsafe(queue, message);
@@ -46,11 +76,22 @@ const Scripting = {
                 }),
         );
         const decode = Schema.decodeUnknownEffect(incoming);
-        const encode = outgoing === undefined ? (message: Outgoing['Type']) => Effect.succeed<unknown>(message) : Schema.encodeEffect(outgoing);
+        const encode = outgoing !== undefined && (validateOutgoing || SchemaAST.toType(outgoing.ast) !== outgoing.ast) ? Schema.encodeEffect(outgoing) : undefined;
+        const post = (payload: unknown): Effect.Effect<void, ExtensionError> => Effect.try({ try: () => port.postMessage(payload), catch: ExtensionError.from({ _tag: 'Unavailable' }, port.name) }).pipe(Effect.asVoid);
         return {
             port,
-            messages: Stream.mapEffect(Stream.fromQueue(queue), (message) => decode(message)),
-            send: (message: Outgoing['Type']) => Effect.flatMap(encode(message), (payload) => Effect.try({ try: () => port.postMessage(payload), catch: ExtensionError.from({ _tag: 'Unavailable' }, port.name) }).pipe(Effect.asVoid)),
+            messages: Stream.filterMapEffect(Stream.fromQueue(queue), (message) =>
+                decode(message).pipe(
+                    Effect.map(Result.succeed),
+                    Effect.catch((error) =>
+                        UndefinedOr.match(onDecodeError, {
+                            onUndefined: () => Effect.logWarning('Dropped malformed port message').pipe(Effect.annotateLogs({ port: port.name, error })),
+                            onDefined: (report) => Effect.sync(() => report(message, error)),
+                        }).pipe(Effect.as(Result.failVoid)),
+                    ),
+                ),
+            ),
+            send: encode === undefined ? (message: Outgoing['Type']) => post(message) : (message: Outgoing['Type']) => Effect.flatMap(encode(message), post),
         };
     }),
 } as const;

@@ -32,12 +32,14 @@ describe('dismissible surfaces', () => {
             yield* play.expect(close).toHaveAttribute('aria-disabled', 'true');
             yield* play.expect(Locator.attr('data-overlay-refusal')).toHaveText('Wait for export');
             yield* play.fire(close, 'click');
+            yield* play.expectIgnored();
             assert.deepStrictEqual(
                 play.root.emitted.filter((event) => event._tag === 'RequestedClose'),
                 [],
             );
             play.root.setProps({ open: true, title: 'Export drawing', description: 'A render is in progress' });
             yield* play.expect(close).toHaveAttribute('aria-disabled', false);
+            yield* play.expect(Locator.attr('data-overlay-refusal')).toBeAbsent();
             yield* play.click(close);
             assert.deepStrictEqual(
                 play.root.emitted.filter((event) => event._tag === 'RequestedClose'),
@@ -93,6 +95,8 @@ describe('awaited overlay requests', () => {
             yield* Effect.yieldNow;
             yield* play.expect(HtmlLocator.role('dialog', { name: 'Sheet' })).toExist();
             yield* play.expect(HtmlLocator.role('button', { name: 'A0' })).toBeDisabled();
+            yield* play.expect(HtmlLocator.role('button', { name: 'A0' })).toHaveAttribute('autofocus', false);
+            yield* play.expect(HtmlLocator.role('button', { name: 'A1' })).toHaveAttribute('autofocus', '');
             yield* play.expect(Locator.attr('data-overlay-choice-description')).toHaveText('Standard detail');
             yield* play.click(HtmlLocator.role('button', { name: /^A2/u }));
             assert.deepStrictEqual(yield* Fiber.join(result), Option.some(2));

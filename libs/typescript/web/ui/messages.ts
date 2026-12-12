@@ -1,221 +1,128 @@
 import { Locale } from '@rasm/format/locale';
-import { Array, Option, pipe, Record, Schema, String } from 'effect';
+import { Array, Function, Match, Option, pipe, Record, Schema, String, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
+import { DirectionProvider } from 'effect/ui/kit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Count = (count: string) => string;
-
-type Plural = Partial<Record.ReadonlyRecord<Exclude<Intl.LDMLPluralRule, 'other'>, Count>> & { readonly other: Count };
-
-type Message = string | Plural | { template(values: object): string }['template'];
-
-type Shape<Table> = { readonly [Key in keyof Table]: Table[Key] extends string ? string : Table[Key] extends Plural ? Plural : Table[Key] };
-
-type Value = string | number | readonly string[];
-
-type Resolve<M> = M extends string ? string : M extends (values: infer Values) => string ? (values: { readonly [Key in keyof Values]: Value }) => string : (count: number) => string;
-
-type Messages<Table> = { readonly [Key in keyof Table]: Resolve<Table[Key]> };
-
-type Labelled = Record.ReadonlyRecord<'label', string>;
-
+type Plural = Partial<Record.ReadonlyRecord<Exclude<Intl.LDMLPluralRule, 'other'>, (count: string) => string>> & { readonly other: (count: string) => string };
+type Message = string | Plural | { template(values: Record.ReadonlyRecord<string, string>): string }['template'];
 type Placed = Record.ReadonlyRecord<'label' | 'position' | 'count', string>;
+type Shape<T> = { readonly [K in keyof T]: T[K] extends string ? string : T[K] extends Plural ? Plural : T[K] };
+type ResolvedEntry<M> = M extends string ? string : M extends (values: infer Values) => string ? (values: { readonly [Key in keyof Values]: string | number | readonly string[] }) => string : (count: number) => string;
+interface Resolved extends Struct.Lambda {
+    <M extends Message>(message: M): ResolvedEntry<M>;
+    readonly '~lambda.out': ResolvedEntry<this['~lambda.in']>;
+}
+interface At<I extends 0 | 1 | 2> extends Struct.Lambda {
+    <T extends readonly [Message, Message, Message]>(t: T): T[I];
+    readonly '~lambda.out': this['~lambda.in'] extends readonly [Message, Message, Message] ? this['~lambda.in'][I] : never;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-function make<const Table extends Record.ReadonlyRecord<string, Message>>(source: string, row: Table, translations: Record.ReadonlyRecord<string, Shape<NoInfer<Table>>>): (locale?: Intl.Locale) => Messages<Table>;
-function make(source: string, row: Record.ReadonlyRecord<string, Message>, translations: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Message>>): (locale?: Intl.Locale) => Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)> {
+const numberFormat = Function.memoize((locale: Intl.Locale) => new Intl.NumberFormat(locale));
+const pluralRules = Function.memoize((locale: Intl.Locale) => new Intl.PluralRules(locale));
+const listFormat = Function.memoize((locale: Intl.Locale) => new Intl.ListFormat(locale, { type: 'conjunction' }));
+const pick = <I extends 0 | 1 | 2>(index: I) => Struct.lambda<At<I>>((tuple) => tuple[index]);
+
+const make = <const Table extends Record.ReadonlyRecord<string, Message>>(source: string, row: Table, translations: Record.ReadonlyRecord<string, Shape<NoInfer<Table>>>) => {
     const fallback = { locale: new Intl.Locale(source), row };
     const rows = Record.mapKeys(translations, (tag) => new Intl.Locale(tag).baseName);
-    const cache = new Map<string, Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)>>();
-    return (locale = fallback.locale) => {
-        const cached = cache.get(locale.baseName);
-        if (cached !== undefined) {
-            return cached;
-        }
-        const matched = pipe(
-            [locale.baseName, locale.maximize().baseName],
-            Array.flatMap((tag) => {
-                const [language, ...subtags] = String.split(tag, '-');
-                return Array.reverse(Array.scan(subtags, language, (prefix, subtag) => `${prefix}-${subtag}`));
-            }),
-            Array.findFirst((tag) => Option.map(Record.get(rows, tag), (translation) => ({ locale, row: translation }))),
-            Option.getOrElse(() => fallback),
-        );
-        const number = new Intl.NumberFormat(matched.locale);
-        const plural = new Intl.PluralRules(matched.locale);
-        const list = new Intl.ListFormat(matched.locale, { type: 'conjunction' });
-        const built = Record.map(matched.row, (message) => {
-            if (typeof message === 'string') {
-                return message;
-            }
-            if (typeof message === 'function') {
-                return (values: Record.ReadonlyRecord<string, Value>) =>
-                    message(
-                        Record.map(values, (value) => {
-                            if (typeof value === 'number') {
-                                return number.format(value);
-                            }
-                            return typeof value === 'string' ? value : list.format(value);
-                        }),
-                    );
-            }
-            return (count: number) => (message[plural.select(count)] ?? message.other)(number.format(count));
+    const cache = new Map<string, { readonly [K in keyof Table]: ResolvedEntry<Table[K]> } | { readonly [K in keyof Table]: ResolvedEntry<Shape<Table>[K]> }>();
+    return (locale = fallback.locale) =>
+        Option.getOrElse(Option.fromUndefinedOr(cache.get(locale.baseName)), () => {
+            const matched = pipe(
+                [locale.baseName, locale.maximize().baseName],
+                Array.flatMap((tag) => {
+                    const [language, ...subtags] = String.split(tag, '-');
+                    return Array.reverse(Array.scan(subtags, language, (prefix, subtag) => `${prefix}-${subtag}`));
+                }),
+                Array.findFirst((tag) => Option.map(Record.get(rows, tag), (translation) => ({ locale, row: translation }))),
+                Option.getOrElse(() => fallback),
+            );
+            const format = Match.type<string | number | readonly string[]>().pipe(
+                Match.when(Match.number, (v) => numberFormat(matched.locale).format(v)),
+                Match.when(Match.string, (text) => text),
+                Match.orElse((v) => listFormat(matched.locale).format(v)),
+            );
+            const resolve = Struct.lambda<Resolved>((message: Message) =>
+                Match.value(message).pipe(
+                    Match.when(Match.string, (text) => text),
+                    Match.when(
+                        (entry: Message): entry is (values: Record.ReadonlyRecord<string, string>) => string => typeof entry === 'function',
+                        (template) => (values: Record.ReadonlyRecord<string, string | number | readonly string[]>) => template(Record.map(values, format)),
+                    ),
+                    Match.orElse((plural) => (count: number) => (plural[pluralRules(matched.locale).select(count)] ?? plural.other)(numberFormat(matched.locale).format(count))),
+                ),
+            );
+            const built = Struct.map(matched.row, resolve);
+            cache.delete(cache.size >= 64 ? (cache.keys().next().value ?? '') : '');
+            cache.set(locale.baseName, built);
+            return built;
         });
-        cache.set(locale.baseName, built);
-        return built;
-    };
-}
+};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const BUILTIN = {
+    problem: ['There is a problem', 'مشکلی پیش آمده است', 'توجد مشكلة'],
+    pathSeparator: [' › ', ' › ', ' › '],
+    close: ['Close', 'بستن', 'إغلاق'],
+    skip: ['Skip to content', 'رفتن به محتوا', 'تخطَّ إلى المحتوى'],
+    sections: ['On this page', 'در این صفحه', 'في هذه الصفحة'],
+    carousel: ['carousel', 'نمایش اسلاید', 'عرض شرائح'],
+    slide: ['slide', 'اسلاید', 'شريحة'],
+    previous: ['Previous slide', 'اسلاید قبلی', 'الشريحة السابقة'],
+    next: ['Next slide', 'اسلاید بعدی', 'الشريحة التالية'],
+    moveUp: ['Move up', 'انتقال به بالا', 'نقل لأعلى'],
+    moveDown: ['Move down', 'انتقال به پایین', 'نقل لأسفل'],
+    moveLeft: ['Move left', 'انتقال به چپ', 'نقل لليسار'],
+    moveRight: ['Move right', 'انتقال به راست', 'نقل لليمين'],
+    moveTo: ['Move to position', 'انتقال به جایگاه', 'نقل إلى الموضع'],
+    actions: ['Actions', 'عملیات', 'إجراءات'],
+    previousItems: ['Previous items', 'موارد قبلی', 'العناصر السابقة'],
+    nextItems: ['Next items', 'موارد بعدی', 'العناصر التالية'],
+    zoom: ['Zoom', 'بزرگ‌نمایی', 'التكبير'],
+    zoomIn: ['Zoom in', 'بزرگ‌نمایی بیشتر', 'تكبير'],
+    zoomOut: ['Zoom out', 'کوچک‌نمایی', 'تصغير'],
+    zoomReset: ['Reset zoom', 'بازنشانی بزرگ‌نمایی', 'إعادة ضبط التكبير'],
+    search: ['Search', 'جست‌وجو', 'بحث'],
+    searchPlaceholder: ['Type to search', 'برای جست‌وجو بنویسید', 'اكتب للبحث'],
+    filter: ['Filter', 'فیلتر', 'تصفية'],
+    clearSearch: ['Clear search', 'پاک کردن جست‌وجو', 'مسح البحث'],
+    noResults: ['No results', 'نتیجه‌ای یافت نشد', 'لا توجد نتائج'],
+    issue: [({ path, message }: { readonly path: string; readonly message: string }) => `${path} · ${message}`, ({ path, message }: { readonly path: string; readonly message: string }) => `${path}: ${message}`, ({ path, message }: { readonly path: string; readonly message: string }) => `${path}: ${message}`],
+    select: [({ label }: { readonly label: string }) => `Select ${label}`, ({ label }: { readonly label: string }) => `انتخاب ${label}`, ({ label }: { readonly label: string }) => `تحديد ${label}`],
+    reorder: [({ label }: { readonly label: string }) => `Reorder ${label}`, ({ label }: { readonly label: string }) => `تغییر ترتیب ${label}`, ({ label }: { readonly label: string }) => `إعادة ترتيب ${label}`],
+    position: [
+        ({ position, count }: { readonly position: string; readonly count: string }) => `${position} of ${count}`,
+        ({ position, count }: { readonly position: string; readonly count: string }) => `${position} از ${count}`,
+        ({ position, count }: { readonly position: string; readonly count: string }) => `${position} من ${count}`,
+    ],
+    selected: [{ other: (c: string) => `${c} selected` }, { other: (c: string) => `${c} مورد انتخاب شد` }, { zero: () => 'لم يُحدَّد أي عنصر', one: () => 'عنصر واحد محدد', two: () => 'عنصران محددان', few: (c: string) => `${c} عناصر محددة`, many: (c: string) => `${c} عنصرًا محددًا`, other: (c: string) => `${c} عنصر محدد` }],
+    results: [{ one: (c: string) => `${c} result`, other: (c: string) => `${c} results` }, { other: (c: string) => `${c} نتیجه` }, { zero: () => 'لا توجد نتائج', one: () => 'نتيجة واحدة', two: () => 'نتيجتان', few: (c: string) => `${c} نتائج`, many: (c: string) => `${c} نتيجة`, other: (c: string) => `${c} نتيجة` }],
+    PickedUp: [
+        ({ label, position, count }: Placed) => `${label} picked up, position ${position} of ${count}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
+        ({ label, position, count }: Placed) => `${label} برداشته شد، جایگاه ${position} از ${count}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
+        ({ label, position, count }: Placed) => `تم التقاط ${label}، الموضع ${position} من ${count}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
+    ],
+    Moved: [({ label, position, count }: Placed) => `${label} moved to position ${position} of ${count}.`, ({ label, position, count }: Placed) => `${label} به جایگاه ${position} از ${count} منتقل شد.`, ({ label, position, count }: Placed) => `نُقل ${label} إلى الموضع ${position} من ${count}.`],
+    Dropped: [({ label, position, count }: Placed) => `${label} dropped at position ${position} of ${count}.`, ({ label, position, count }: Placed) => `${label} در جایگاه ${position} از ${count} رها شد.`, ({ label, position, count }: Placed) => `أُفلت ${label} في الموضع ${position} من ${count}.`],
+    Cancelled: [({ label, position, count }: Placed) => `${label} move canceled, position ${position} of ${count}.`, ({ label, position, count }: Placed) => `جابه‌جایی ${label} لغو شد، جایگاه ${position} از ${count}.`, ({ label, position, count }: Placed) => `أُلغي نقل ${label}، الموضع ${position} من ${count}.`],
+} as const satisfies Record.ReadonlyRecord<string, readonly [Message, Message, Message]>;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Messages = {
     make,
-    Locale: Html.component({
-        name: 'Locale',
-        props: Schema.Struct({ locale: Locale }),
-        model: Schema.Null,
-        message: Schema.Never,
-        shares: { value: ({ props }) => props.locale, schema: Locale },
-    }).make({
+    direction: (reads: { readonly direction?: { readonly direction: 'ltr' | 'rtl' } | undefined; readonly locale?: Intl.Locale | undefined }): 'ltr' | 'rtl' => reads.direction?.direction ?? reads.locale?.getTextInfo().direction ?? 'ltr',
+    Locale: Html.component({ name: 'Locale', props: Schema.Struct({ locale: Locale }), model: Schema.Null, message: Schema.Never, shares: { value: ({ props }) => props.locale, schema: Locale } }).make({
         init: () => null,
         update: ($) => $.model,
-        parts: ({ props: { locale } }) => ({ lang: locale.baseName, dir: locale.getTextInfo().direction }),
+        parts: (p) => p.child(DirectionProvider, { props: { direction: p.props.locale.getTextInfo().direction }, parts: ({ direction }) => ({ lang: p.props.locale.baseName, dir: direction }) }),
     }),
-    builtin: make(
-        'en',
-        {
-            problem: 'There is a problem',
-            pathSeparator: ' › ',
-            issue: ({ path, message }: Record.ReadonlyRecord<'path' | 'message', string>) => `${path} · ${message}`,
-            close: 'Close',
-            select: ({ label }: Labelled) => `Select ${label}`,
-            reorder: ({ label }: Labelled) => `Reorder ${label}`,
-            moveUp: 'Move up',
-            moveDown: 'Move down',
-            moveLeft: 'Move left',
-            moveRight: 'Move right',
-            moveTo: 'Move to position',
-            selected: { other: (count) => `${count} selected` },
-            PickedUp: ({ label, position, count }: Placed) => `${label} picked up, position ${position} of ${count}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
-            Moved: ({ label, position, count }: Placed) => `${label} moved to position ${position} of ${count}.`,
-            Dropped: ({ label, position, count }: Placed) => `${label} dropped at position ${position} of ${count}.`,
-            Cancelled: ({ label, position, count }: Placed) => `${label} move canceled, position ${position} of ${count}.`,
-            skip: 'Skip to content',
-            sections: 'On this page',
-            carousel: 'carousel',
-            slide: 'slide',
-            previous: 'Previous slide',
-            next: 'Next slide',
-            position: ({ position, count }: Record.ReadonlyRecord<'position' | 'count', string>) => `${position} of ${count}`,
-            zoom: 'Zoom',
-            zoomIn: 'Zoom in',
-            zoomOut: 'Zoom out',
-            zoomReset: 'Reset zoom',
-            search: 'Search',
-            searchPlaceholder: 'Type to search',
-            filter: 'Filter',
-            clearSearch: 'Clear search',
-            noResults: 'No results',
-            results: { one: (count) => `${count} result`, other: (count) => `${count} results` },
-            actions: 'Actions',
-            previousItems: 'Previous items',
-            nextItems: 'Next items',
-        },
-        {
-            fa: {
-                problem: 'مشکلی پیش آمده است',
-                pathSeparator: ' › ',
-                issue: ({ path, message }) => `${path}: ${message}`,
-                close: 'بستن',
-                select: ({ label }) => `انتخاب ${label}`,
-                reorder: ({ label }) => `تغییر ترتیب ${label}`,
-                moveUp: 'انتقال به بالا',
-                moveDown: 'انتقال به پایین',
-                moveLeft: 'انتقال به چپ',
-                moveRight: 'انتقال به راست',
-                moveTo: 'انتقال به جایگاه',
-                selected: { other: (count) => `${count} مورد انتخاب شد` },
-                PickedUp: ({ label, position, count }) => `${label} برداشته شد، جایگاه ${position} از ${count}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
-                Moved: ({ label, position, count }) => `${label} به جایگاه ${position} از ${count} منتقل شد.`,
-                Dropped: ({ label, position, count }) => `${label} در جایگاه ${position} از ${count} رها شد.`,
-                Cancelled: ({ label, position, count }) => `جابه‌جایی ${label} لغو شد، جایگاه ${position} از ${count}.`,
-                skip: 'رفتن به محتوا',
-                sections: 'در این صفحه',
-                carousel: 'نمایش اسلاید',
-                slide: 'اسلاید',
-                previous: 'اسلاید قبلی',
-                next: 'اسلاید بعدی',
-                position: ({ position, count }) => `${position} از ${count}`,
-                zoom: 'بزرگ‌نمایی',
-                zoomIn: 'بزرگ‌نمایی بیشتر',
-                zoomOut: 'کوچک‌نمایی',
-                zoomReset: 'بازنشانی بزرگ‌نمایی',
-                search: 'جست‌وجو',
-                searchPlaceholder: 'برای جست‌وجو بنویسید',
-                filter: 'فیلتر',
-                clearSearch: 'پاک کردن جست‌وجو',
-                noResults: 'نتیجه‌ای یافت نشد',
-                results: { other: (count) => `${count} نتیجه` },
-                actions: 'عملیات',
-                previousItems: 'موارد قبلی',
-                nextItems: 'موارد بعدی',
-            },
-            ar: {
-                problem: 'توجد مشكلة',
-                pathSeparator: ' › ',
-                issue: ({ path, message }) => `${path}: ${message}`,
-                close: 'إغلاق',
-                select: ({ label }) => `تحديد ${label}`,
-                reorder: ({ label }) => `إعادة ترتيب ${label}`,
-                moveUp: 'نقل لأعلى',
-                moveDown: 'نقل لأسفل',
-                moveLeft: 'نقل لليسار',
-                moveRight: 'نقل لليمين',
-                moveTo: 'نقل إلى الموضع',
-                selected: {
-                    zero: () => 'لم يُحدَّد أي عنصر',
-                    one: () => 'عنصر واحد محدد',
-                    two: () => 'عنصران محددان',
-                    few: (count) => `${count} عناصر محددة`,
-                    many: (count) => `${count} عنصرًا محددًا`,
-                    other: (count) => `${count} عنصر محدد`,
-                },
-                PickedUp: ({ label, position, count }) => `تم التقاط ${label}، الموضع ${position} من ${count}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
-                Moved: ({ label, position, count }) => `نُقل ${label} إلى الموضع ${position} من ${count}.`,
-                Dropped: ({ label, position, count }) => `أُفلت ${label} في الموضع ${position} من ${count}.`,
-                Cancelled: ({ label, position, count }) => `أُلغي نقل ${label}، الموضع ${position} من ${count}.`,
-                skip: 'تخطَّ إلى المحتوى',
-                sections: 'في هذه الصفحة',
-                carousel: 'عرض شرائح',
-                slide: 'شريحة',
-                previous: 'الشريحة السابقة',
-                next: 'الشريحة التالية',
-                position: ({ position, count }) => `${position} من ${count}`,
-                zoom: 'التكبير',
-                zoomIn: 'تكبير',
-                zoomOut: 'تصغير',
-                zoomReset: 'إعادة ضبط التكبير',
-                search: 'بحث',
-                searchPlaceholder: 'اكتب للبحث',
-                filter: 'تصفية',
-                clearSearch: 'مسح البحث',
-                noResults: 'لا توجد نتائج',
-                results: {
-                    zero: () => 'لا توجد نتائج',
-                    one: () => 'نتيجة واحدة',
-                    two: () => 'نتيجتان',
-                    few: (count) => `${count} نتائج`,
-                    many: (count) => `${count} نتيجة`,
-                    other: (count) => `${count} نتيجة`,
-                },
-                actions: 'إجراءات',
-                previousItems: 'العناصر السابقة',
-                nextItems: 'العناصر التالية',
-            },
-        },
-    ),
+    builtin: make('en', Struct.map(BUILTIN, pick(0)), { fa: Struct.map(BUILTIN, pick(1)), ar: Struct.map(BUILTIN, pick(2)) }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

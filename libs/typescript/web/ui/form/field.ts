@@ -1,4 +1,4 @@
-import { Array, Effect, Equal, Formatter, flow, Option, Predicate, Schema, String, Struct } from 'effect';
+import { Array, Effect, Formatter, flow, Option, Predicate, Schema, String, Struct } from 'effect';
 import { Command, Component, Renderer, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Input, Field as KitField } from 'effect/ui/kit';
@@ -6,14 +6,10 @@ import { Input, Field as KitField } from 'effect/ui/kit';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Path = Schema.Array(Schema.PropertyKey);
-
-const decodeLocated = Schema.decodeUnknownOption(Schema.fromJsonString(Path));
-
 const FieldEvents = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Left: {} });
-
 const InputRef: Schema.Codec<Renderer.Ref<HTMLInputElement>, string> = Renderer.Ref;
-
 const SharedProps = {
+    id: Schema.optional(Schema.String),
     label: Schema.String,
     description: Schema.optional(Schema.String),
     path: Schema.optional(Path),
@@ -22,24 +18,20 @@ const SharedProps = {
     filled: Schema.optional(Schema.Boolean),
     errors: Schema.String.pipe(Schema.Array, Schema.optional),
 };
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Parts = Html.component({
-    name: 'FormFieldParts',
-    props: Schema.Struct(SharedProps),
-    model: Schema.Null,
-    message: Schema.Never,
-}).make({
+const Parts = Html.component({ name: 'FormFieldParts', props: Schema.Struct(SharedProps), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
     parts: (p) => {
-        const { label, description, path, required, disabled, filled, errors = [] } = p.props;
+        const { id, label, description, path, required, disabled, filled, errors = [] } = p.props;
         const encodedPath = path === undefined ? undefined : Formatter.formatJson(path);
         return p.child(KitField, {
-            props: { disabled, invalid: Array.isReadonlyArrayNonEmpty(errors) || undefined, described: description !== undefined, filled },
+            props: { id, disabled, invalid: Array.isReadonlyArrayNonEmpty(errors) || undefined, described: description !== undefined, filled },
             parts: (field) => {
                 const root = p.part(field.root, (b) => b.attr('data-field', ''));
-                const errorBox = p.part((b) => b.attrs({ 'data-field-error': '', role: 'alert' }));
+                const errorBox = p.part((b) => b.attr('data-field-error', ''));
                 return {
                     disabled: field.disabled,
                     invalid: field.invalid,
@@ -83,11 +75,11 @@ const Field = Object.assign(
                 props: { ...Struct.pick(h.props, Struct.keys(SharedProps)), filled: String.isNonEmpty(value) },
                 view: (field) => {
                     const attributes = { name, placeholder, autofocus: autofocus === true ? '' : undefined };
-                    const inputElement = field.control(h.input).attrs({ ...attributes, type });
+                    const inputEl = field.control(h.input).attrs({ ...attributes, type });
                     return field.root(h.div).children(
                         field.label(h.label),
                         field.description?.(h.p),
-                        field.error(h.div)?.children(field.errors.map((error) => h.p.key(error).children(error))),
+                        field.error(h.div)?.children(field.errors.map((e) => h.p.key(e).children(e))),
                         type === 'textarea'
                             ? field
                                   .control(h.textarea)
@@ -95,7 +87,7 @@ const Field = Object.assign(
                                   .value(value)
                                   .on('input', ({ value: edited }) => FieldEvents.Edited({ value: edited }))
                                   .on('blur', FieldEvents.Left())
-                            : Input(h, { element: ref === undefined ? inputElement : inputElement.ref(ref), props: { value, disabled: field.disabled }, onUpdate: ({ value: edited }) => FieldEvents.Edited({ value: edited }) }).on('blur', FieldEvents.Left()),
+                            : Input(h, { element: ref === undefined ? inputEl : inputEl.ref(ref), props: { value, disabled: field.disabled }, onUpdate: ({ value: edited }) => FieldEvents.Edited({ value: edited }) }).on('blur', FieldEvents.Left()),
                     );
                 },
             });
@@ -108,8 +100,12 @@ const Field = Object.assign(
             Renderer.Refs.use((refs) => refs.lookup(ref)).pipe(
                 Effect.map(
                     flow(
-                        Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelectorAll')),
-                        Option.flatMap((scope) => Array.findFirst(scope.querySelectorAll<HTMLElement>('[data-field-path]'), (control) => Option.exists(decodeLocated(control.dataset['fieldPath']), (at) => Equal.equals(at, path)))),
+                        Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelector')),
+                        Option.flatMap((scope) => {
+                            const encoded = Formatter.formatJson(path);
+                            const escaped = typeof globalThis.CSS === 'object' && typeof globalThis.CSS.escape === 'function' ? globalThis.CSS.escape(encoded) : encoded.replaceAll(/["\\]/gu, globalThis.String.raw`\$&`);
+                            return Option.fromNullOr(scope.querySelector<HTMLElement>(`[data-field-path="${escaped}"]`));
+                        }),
                     ),
                 ),
                 Effect.flatMap(

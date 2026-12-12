@@ -140,15 +140,15 @@ describe('accessible form controls', () => {
     );
 
     it.effect(
-        'represents the empty select with an unselectable placeholder and emits the selected object',
+        'opens the select popup, marks disabled options, and emits the selected typed object',
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(Material, { label: 'Material', required: true, control: 'select', options, value: null, errors: ['Choose a finish'] });
             const select = HtmlLocator.role('combobox', { name: 'Material' });
-            yield* play.expect(select).toHaveAttributes({ required: '', 'aria-invalid': 'true' });
-            yield* play.expect(select).toHaveValue('');
-            yield* play.expect(Locator.attr('value', '')).toHaveAttributes({ disabled: '', hidden: '' });
-            yield* play.expect(HtmlLocator.role('option', { name: 'Marble' })).toBeDisabled();
-            yield* play.change(select, '2');
+            yield* play.expect(select).toHaveAttributes({ 'aria-required': 'true', 'aria-invalid': 'true', 'aria-expanded': 'false' });
+            yield* play.click(select);
+            yield* play.expect(select).toHaveAttribute('aria-expanded', 'true');
+            yield* play.expect(HtmlLocator.role('option', { name: 'Marble' })).toHaveAttribute('aria-disabled', 'true');
+            yield* play.click(HtmlLocator.role('option', { name: 'Steel' }));
             assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 9, finish: 'brushed' } }]);
         }, Effect.provide(TestHost.layer())),
     );

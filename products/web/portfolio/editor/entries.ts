@@ -57,12 +57,10 @@ const Entries = {
                         entries.map((item) =>
                             list.row({ element: h.div.class('sequence-row'), item }).children(
                                 list.cell(h.div.class('sequence-cell'), item, 0).children(
-                                    list.select(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', ''), item).children(
-                                        h.span
-                                            .class('checkbox-box')
-                                            .attr('data-center', '')
-                                            .children(Icon(h, { key: `entry-select-${item.id}`, props: { icon: Check } })),
-                                    ),
+                                    list.select(h, {
+                                        item,
+                                        view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `entry-select-${item.id}`, props: { icon: Check } }))),
+                                    }),
                                     list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item }).children(Icon(h, { key: `entry-handle-${item.id}`, props: { icon: GripVertical } })),
                                     h.div
                                         .class('entry-row')

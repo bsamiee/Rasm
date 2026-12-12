@@ -1,7 +1,8 @@
-import { Array, Option, pipe, Result, Schema } from 'effect';
+import { Array, Match, Option, pipe, Result, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
-import { ListNavigation, Typeahead } from 'effect/ui/kit';
+import { DirectionProvider, ListNavigation, Typeahead } from 'effect/ui/kit';
+import { Indexed } from '#/collection/indexed';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -29,12 +30,12 @@ const Listbox = {
             model: Model,
             message: Message,
             events: Events,
-            reads: { locale: { provider: Messages.Locale, optional: true } },
+            reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } },
         }).make({
             init: () => ({ active: Option.none(), typeahead: Typeahead.initial }),
             update: ($, message) => {
                 const open = Array.filterMap($.props.items, (entry, position) => (ListNavigation.available(entry) ? Result.succeed(position) : Result.failVoid));
-                const rtl = $.reads.locale?.getTextInfo().direction === 'rtl';
+                const rtl = Messages.direction($.reads) === 'rtl';
                 const orientation = $.props.orientation ?? 'vertical';
                 const shown = (active: number) => $.evolve({ active: Option.some(active) }).run(HtmlCommand.ScrollIntoView.make({ ref: OptionRef.at(active), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
                 const activate = (position: number) =>
@@ -70,8 +71,9 @@ const Listbox = {
                     Rested: () => $.evolve({ typeahead: Typeahead.reset($.model.typeahead) }),
                 });
             },
-            view: (h, model) =>
-                h.div
+            view: (h, model) => {
+                const orientation = h.props.orientation ?? 'vertical';
+                return h.div
                     .attrs({
                         role: 'listbox',
                         tabindex: '0',
@@ -83,22 +85,26 @@ const Listbox = {
                     .on('focus', Message.Focused())
                     .on(
                         'keydown',
-                        (event) => {
-                            if (ListNavigation.isKey(event)) {
-                                return Message.Navigated({ key: event.key });
-                            }
-                            if (event.key === 'Enter' || (event.key === ' ' && !Typeahead.isTyping(model.typeahead))) {
-                                return Message.Chose();
-                            }
-                            return Typeahead.isPrintable(event) ? Message.Typed({ key: event.key }) : undefined;
-                        },
+                        (event) =>
+                            Match.value(event).pipe(
+                                Match.when(
+                                    (next) => ListNavigation.isKey(next, orientation),
+                                    (next) => Message.Navigated({ key: next.key }),
+                                ),
+                                Match.when(
+                                    (next) => next.key === 'Enter' || (next.key === ' ' && !Typeahead.isTyping(model.typeahead)),
+                                    () => Message.Chose(),
+                                ),
+                                Match.when(Typeahead.isPrintable, (next) => Message.Typed({ key: next.key })),
+                                Match.orElse(() => undefined),
+                            ),
                         { preventDefault: true },
                     )
                     .children(
-                        h.props.items.map((entry, position) => {
+                        Indexed.entries(h.props.items).map((entry, position) => {
                             const selected = Option.contains(model.active, position);
                             return h.div
-                                .key(`${position}`)
+                                .key(entry.key)
                                 .ref(OptionRef.at(position))
                                 .attrs({
                                     id: h.id('option', position),
@@ -113,7 +119,8 @@ const Listbox = {
                                 .on('click', Message.Pressed({ position }))
                                 .children(h.span.attr('id', h.id('label', position)).children(entry.label), entry.description === undefined ? undefined : h.span.attr('id', h.id('description', position)).children(entry.description));
                         }),
-                    ),
+                    );
+            },
         });
     },
 } as const;

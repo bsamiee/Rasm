@@ -8,7 +8,6 @@ import { it } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const REFUSED = { 'permissions-policy': 'web-share=()' } as const;
-const SCHEMES = ['light', 'dark'] as const;
 const FILL = { pseudo: null, properties: ['background-color', 'color'] } as const;
 const RING = { pseudo: '::before', properties: ['outline-color'] } as const;
 const messages = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ copied: Schema.Struct({ message: Schema.String }) })))(readFileSync(join(import.meta.dirname, '../../../../../products/apps/chrome/mezrab/_locales/en/messages.json'), 'utf-8'));
@@ -131,7 +130,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
     expect(await toast.evaluate(hexes, FILL)).toEqual(tokens);
 });
 
-SCHEMES.forEach((scheme) =>
+(['light', 'dark'] as const).forEach((scheme) =>
     it(`keeps its text above 4.5:1 and the share button's keyboard focus ring above 3:1 against its fill in the ${scheme} colour scheme`, async ({ page, open, armed, extension, toast, button }) => {
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
         await open(`/contrast-${scheme}`, '<input aria-label="Draft">');
@@ -209,30 +208,34 @@ it('draws a border, its link icon in CanvasText, and its share glyph in ButtonTe
 it('moves as it enters and again as it leaves', async ({ page, context, open, extension, toast, settled }) => {
     await open('/motion', '<p>Motion</p>', REFUSED);
     const session = await context.newCDPSession(page);
-    const moved: string[] = [];
+    const moved: { items: readonly string[] } = { items: [] };
     session.on('Animation.animationStarted', ({ animation: { type, name } }) => {
-        moved.push(...(type === 'CSSTransition' ? [name] : []));
+        if (type === 'CSSTransition') {
+            moved.items = [...moved.items, name];
+        }
     });
     await session.send('Animation.enable');
     await extension.act(page);
     await toast.evaluate((element) => element.getAnimations().forEach((animation) => (animation instanceof CSSAnimation ? animation.pause() : undefined)));
     await settled();
-    const entered = moved.length;
+    const entered = moved.items.length;
 
     await toast.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
 
     await expect(page.locator('mezrab-toast')).toHaveCount(0);
     expect(entered, 'transitions as it enters').toBeGreaterThan(0);
-    expect(moved.length - entered, 'transitions as it leaves').toBeGreaterThan(0);
+    expect(moved.items.length - entered, 'transitions as it leaves').toBeGreaterThan(0);
 });
 
 it('runs no transition under prefers-reduced-motion and still leaves the page when its hold ends', async ({ page, context, open, extension, toast, hold }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open('/still', '<p>Still</p>', REFUSED);
     const session = await context.newCDPSession(page);
-    const moved: string[] = [];
+    const moved: { items: readonly string[] } = { items: [] };
     session.on('Animation.animationStarted', ({ animation: { type, name } }) => {
-        moved.push(...(type === 'CSSTransition' ? [name] : []));
+        if (type === 'CSSTransition') {
+            moved.items = [...moved.items, name];
+        }
     });
     await session.send('Animation.enable');
     await extension.act(page);
@@ -241,7 +244,7 @@ it('runs no transition under prefers-reduced-motion and still leaves the page wh
     await hold.seek(4000);
 
     await expect(page.locator('mezrab-toast')).toHaveCount(0);
-    expect(moved).toEqual([]);
+    expect(moved.items).toEqual([]);
 });
 
 it('leaves the page when Chrome cancels its exit motion', async ({ page, context, open, extension, toast, hold, settled }) => {

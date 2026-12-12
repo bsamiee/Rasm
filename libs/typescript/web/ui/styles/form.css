@@ -1,10 +1,10 @@
-/* --- [FIELD] ------------------------------------------------------------------------ */
-
 @layer components {
-    [data-field] {
-        display: flex;
-        flex-direction: column;
+    :is([data-field], [data-error-summary], [data-error-summary-list]) {
+        display: grid;
         gap: var(--space-3xs);
+    }
+
+    [data-field] {
         min-inline-size: 0;
 
         &[data-invalid] {
@@ -17,12 +17,11 @@
         }
     }
 
-    [data-field-description],
-    [data-choice-description] {
+    :is([data-field-description], [data-choice-description]) {
         color: var(--color-muted);
     }
 
-    [data-field-error] {
+    :is([data-field-error], [data-error-summary-action]) {
         color: var(--color-danger);
     }
 
@@ -30,130 +29,68 @@
         inline-size: 100%;
         padding-block: var(--space-2xs);
         padding-inline: var(--space-xs);
-        font: inherit;
-        color: var(--color-foreground);
         background: var(--color-canvas);
         border: 1px solid var(--color-control-border);
         border-radius: var(--radius);
-
-        &[data-invalid] {
-            background: var(--color-danger-surface);
-            border-color: var(--color-border-danger);
-        }
-
-        &:is(textarea) {
-            field-sizing: content;
-            resize: block;
-        }
-
-        &:is(select) {
-            &,
-            &::picker(select) {
-                appearance: base-select;
-            }
-
-            &::picker(select) {
-                padding: var(--space-3xs);
-                color: var(--color-foreground);
-                background: var(--color-elevated);
-                border: 1px solid var(--color-border);
-                border-radius: var(--radius);
-                box-shadow: var(--shadow-2);
-            }
-
-            option {
-                padding-block: var(--space-2xs);
-                padding-inline: var(--space-xs);
-                border-radius: max(0px, var(--radius) - var(--space-3xs));
-                transition: background var(--duration-effects-1) var(--ease-effects);
-
-                &:focus-visible {
-                    background: var(--color-highlight);
-                }
-
-                @media (hover: hover) {
-                    &:hover {
-                        background: var(--color-highlight);
-                    }
-                }
-            }
-        }
     }
-}
 
-/* --- [CHOICE] ----------------------------------------------------------------------- */
+    :is([data-field-control][data-invalid], [data-error-summary]) {
+        background: var(--color-danger-surface);
+        border: 1px solid var(--color-border-danger);
+        border-radius: var(--radius);
+    }
 
-@layer components {
     [data-choice] {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3xs) var(--space-s);
     }
 
-    [data-choice-option] {
-        display: inline flex;
+    :is([data-choice-trigger], [data-choice-option]) {
+        display: inline-flex;
         gap: var(--space-2xs);
         align-items: center;
+        text-align: start;
+    }
+
+    [data-choice-trigger] {
+        gap: var(--space-xs);
+        justify-content: space-between;
+    }
+
+    [data-choice-indicator] {
+        flex: none;
+        inline-size: 1em;
+        block-size: 1em;
+        border: 1px solid var(--color-control-border);
+        border-radius: 50%;
+        transition: background var(--duration-effects-1) var(--ease-effects);
+    }
+
+    [data-choice-option] {
         padding-block: var(--space-3xs);
-        color: var(--color-foreground);
-        cursor: pointer;
 
-        > input {
-            flex-shrink: 0;
-            inline-size: 1em;
-            block-size: 1em;
-            appearance: none;
-            cursor: inherit;
-            border: 1px solid var(--color-control-border);
-            border-radius: 50%;
-            transition: background var(--duration-effects-1) var(--ease-effects);
-
-            &:checked {
-                background: var(--color-accent);
-                border-color: var(--color-accent);
-                box-shadow: inset 0 0 0 var(--focus-ring) var(--color-canvas);
-            }
-
-            &[data-invalid] {
-                border-color: var(--color-border-danger);
-            }
+        &[data-checked] > [data-choice-indicator] {
+            background: var(--color-accent);
+            border-color: var(--color-accent);
+            box-shadow: inset 0 0 0 var(--focus-ring) var(--color-canvas);
 
             @media (forced-colors: active) {
-                &:checked {
-                    background: CanvasText;
-                }
+                background: CanvasText;
             }
         }
+
+        &[data-invalid] > [data-choice-indicator] {
+            border-color: var(--color-border-danger);
+        }
     }
-}
 
-/* --- [ERROR_SUMMARY] ---------------------------------------------------------------- */
-
-@layer components {
     [data-error-summary] {
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-2xs);
         padding: var(--space-xs);
-        color: var(--color-foreground);
-        background: var(--color-danger-surface);
-        border: 1px solid var(--color-border-danger);
-        border-radius: var(--radius);
-    }
-
-    [data-error-summary-list] {
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-3xs);
     }
 
     [data-error-summary-action] {
-        padding: 0;
-        color: var(--color-danger);
         text-align: start;
         text-decoration: underline;
-        cursor: pointer;
-        background: transparent;
-        border: 0;
     }
 }

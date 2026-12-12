@@ -7,6 +7,7 @@ import { Array, Number, Record, Schema } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize, Minus, Plus } from 'lucide';
+import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -110,7 +111,7 @@ const Lightbox = Html.component({
                                               items: items.map((still, at) => ({
                                                   id: `${at}`,
                                                   value: still,
-                                                  label: Picture.Alt.match(still.alt, { Decorative: () => builtin.position({ position: at + 1, count: items.length }), Described: ({ text: altText }) => altText }),
+                                                  label: Alt.match(still.alt, { Decorative: () => builtin.position({ position: at + 1, count: items.length }), Described: ({ text: altText }) => altText }),
                                               })),
                                               activeId: `${index}`,
                                               label: text.filmstrip,
@@ -127,7 +128,7 @@ const Lightbox = Html.component({
                                                   .root(h.div.attr('data-media-lightbox-filmstrip', ''))
                                                   .children(
                                                       strip.items.map((entry) =>
-                                                          strip.item(h.div.key(entry.id).attr('data-media-lightbox-thumb', ''), entry).children(Picture(h, { key: `thumb-${entry.id}`, props: { ...entry.value, alt: Picture.Alt.cases.Decorative.make({}), sizes: `${filmstripLayout.heroWidth}px`, priority: 'deferred' } })),
+                                                          strip.item(h.div.key(entry.id).attr('data-media-lightbox-thumb', ''), entry).children(Picture(h, { key: `thumb-${entry.id}`, props: { ...entry.value, alt: Alt.cases.Decorative.make({}), sizes: `${filmstripLayout.heroWidth}px`, priority: 'deferred' } })),
                                                       ),
                                                   ),
                                       })

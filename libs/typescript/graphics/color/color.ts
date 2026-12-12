@@ -407,18 +407,26 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const start = Color.clampUnit(oklch.coords[0] ?? 0);
         const curve = (lightness: number) => oklch.withOklch({ lightness: Function.constant(lightness) }, gamut);
         const extremes = UndefinedOr.match(extreme, { onUndefined: () => Array.make(0, 1), onDefined: Array.of });
-        return Array.match(Array.getSomes(Array.map(extremes, (end) => Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end }))), {
-            onEmpty: () =>
-                Array.max(
-                    Array.map(extremes, curve),
-                    Order.mapInput(Number.Order, (color) => color.margin(backdrops, level, view)),
+        return Array.match(
+            Array.filterMap(extremes, (end) =>
+                Result.fromOption(
+                    Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end }),
+                    Function.constVoid,
                 ),
-            onNonEmpty: (reached) =>
-                Array.min(
-                    reached,
-                    Order.mapInput(Number.Order, ({ coords: [lightness] }) => Math.abs((lightness ?? start) - start)),
-                ),
-        });
+            ),
+            {
+                onEmpty: () =>
+                    Array.max(
+                        Array.map(extremes, curve),
+                        Order.mapInput(Number.Order, (color) => color.margin(backdrops, level, view)),
+                    ),
+                onNonEmpty: (reached) =>
+                    Array.min(
+                        reached,
+                        Order.mapInput(Number.Order, ({ coords: [lightness] }) => Math.abs((lightness ?? start) - start)),
+                    ),
+            },
+        );
     }
 }
 

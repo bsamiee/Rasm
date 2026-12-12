@@ -1,15 +1,12 @@
-import { Array, Equal, Option, pipe, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equal, Option, pipe, Result, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { NavigationLinks, NavigationLinksProps } from 'effect/ui/kit';
 import { Messages } from '#/messages';
-import { decodePixels } from '#/pixels';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Scrolling = Schema.Literals(['auto', 'scroll']);
-
-const isScrolling = Schema.is(Scrolling);
+const isScrolling = Schema.is(Schema.Literals(['auto', 'scroll']));
 
 const Current = Schema.Option(Schema.String);
 
@@ -19,54 +16,64 @@ const Events = UiSchema.TaggedEnum({ Navigated: { id: Current } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pixels = (length: string) => Option.getOrElse(decodePixels(length), () => 0);
+const pixels = (length: string): number => {
+    const parsed = Number.parseFloat(length);
+    return Number.isFinite(parsed) ? parsed : 0;
+};
 
-const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArray(Schema.String), requested: Current } }, (node: HTMLElement, _, changes) =>
-    changes.pipe(
-        Stream.switchMap(({ ids, requested }) =>
-            Stream.fromEventListener(node.ownerDocument, 'scrollend', { capture: true }).pipe(
-                Stream.prepend([null]),
-                Stream.map(() => {
-                    const pixel = 1 / globalThis.devicePixelRatio;
-                    const placed = Array.getSomes(
-                        ids.map((id) =>
-                            Option.map(Option.fromNullOr(node.ownerDocument.getElementById(id)), (section) => {
-                                const container = pipe(
-                                    Array.unfold(section.parentElement, (parent) =>
-                                        pipe(
-                                            Option.fromNullOr(parent),
-                                            Option.filter((ancestor) => ancestor !== section.ownerDocument.body),
-                                            Option.map((ancestor) => [ancestor, ancestor.parentElement] as const),
-                                        ),
-                                    ),
-                                    Array.findFirst((ancestor) => isScrolling(getComputedStyle(ancestor).overflowY)),
-                                    Option.getOrElse(() => section.ownerDocument.scrollingElement ?? section.ownerDocument.documentElement),
-                                );
-                                const start = container === section.ownerDocument.scrollingElement ? 0 : container.getBoundingClientRect().top + container.clientTop;
-                                const { top } = section.getBoundingClientRect();
-                                const offset = top - start - pixels(getComputedStyle(container).scrollPaddingBlockStart) - pixels(getComputedStyle(section).scrollMarginBlockStart);
-                                return {
-                                    id,
-                                    arrived: offset < pixel,
-                                    shown: offset > -pixel && top < start + container.clientHeight,
-                                    ended: Math.ceil(container.scrollTop + container.clientHeight) >= container.scrollHeight,
-                                    chosen: Option.contains(requested, id) || section.matches(':target'),
-                                };
-                            }),
+const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArray(Schema.String), requested: Current } }, (node: HTMLElement, initial, changes) => {
+    const state = { ids: initial.ids, requested: initial.requested };
+    const measure = (): typeof Current.Type => {
+        const pixel = 1 / (globalThis.devicePixelRatio || 1);
+        const sections = Array.filterMap(state.ids, (id) => Option.match(Option.fromNullOr(node.ownerDocument.getElementById(id)), { onNone: () => Result.failVoid, onSome: (section) => Result.succeed({ id, section }) }));
+        return Array.match(sections, {
+            onEmpty: Option.none,
+            onNonEmpty: (present) => {
+                const first = Array.headNonEmpty(present).section;
+                const container = pipe(
+                    Array.unfold(first.parentElement, (parent) =>
+                        pipe(
+                            Option.fromNullOr(parent),
+                            Option.filter((ancestor) => ancestor !== first.ownerDocument.body),
+                            Option.map((ancestor) => [ancestor, ancestor.parentElement] as const),
                         ),
-                    );
-                    return pipe(
-                        Array.findFirst(placed, ({ ended, shown, chosen }) => ended && shown && chosen),
-                        Option.orElse(() => Array.findLast(placed, ({ arrived, ended, shown }) => arrived || (ended && shown))),
-                        Option.map(Struct.get('id')),
-                    );
+                    ),
+                    Array.findFirst((ancestor) => isScrolling(getComputedStyle(ancestor).overflowY)),
+                    Option.getOrElse(() => first.ownerDocument.scrollingElement ?? first.ownerDocument.documentElement),
+                );
+                const start = container === node.ownerDocument.scrollingElement ? 0 : container.getBoundingClientRect().top + container.clientTop;
+                const containerPadding = pixels(getComputedStyle(container).scrollPaddingBlockStart);
+                const ended = Math.ceil(container.scrollTop + container.clientHeight) >= container.scrollHeight;
+                const placed = present.map(({ id, section }) => {
+                    const { top } = section.getBoundingClientRect();
+                    const offset = top - start - containerPadding - pixels(getComputedStyle(section).scrollMarginBlockStart);
+                    return { id, arrived: offset < pixel, shown: offset > -pixel && top < start + container.clientHeight, chosen: Option.contains(state.requested, id) || section.matches(':target') };
+                });
+                return pipe(
+                    Array.findFirst(placed, ({ shown, chosen }) => ended && shown && chosen),
+                    Option.orElse(() => Array.findLast(placed, ({ arrived, shown }) => arrived || (ended && shown))),
+                    Option.map(Struct.get('id')),
+                );
+            },
+        });
+    };
+    return Stream.merge(
+        changes.pipe(
+            Stream.tap((next) =>
+                Effect.sync(() => {
+                    state.ids = next.ids;
+                    state.requested = next.requested;
                 }),
             ),
+            Stream.drain,
         ),
-        Stream.zipWithIndex,
-        Stream.map(([id, index]) => (index === 0 ? Message.Placed({ id }) : Message.Rested({ id }))),
-    ),
-);
+        Stream.fromEventListener(node.ownerDocument, 'scrollend', { capture: true }).pipe(
+            Stream.prepend([null]),
+            Stream.zipWithIndex,
+            Stream.map(([, index]) => (index === 0 ? Message.Placed({ id: measure() }) : Message.Rested({ id: measure() }))),
+        ),
+    );
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

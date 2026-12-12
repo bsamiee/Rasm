@@ -1,14 +1,40 @@
-import { Array, Effect, Layer, Predicate, Queue, type Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Layer, Option, Predicate, Queue, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
+import { ExtensionError } from '#/errors';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type WritableArea = Exclude<chrome.storage.AreaName, 'managed'>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const failed = (area: Exclude<chrome.storage.AreaName, 'managed'>, method: string, key?: string) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ method, ...UndefinedOr.map(key, (value) => ({ key: value })), message: `storage.${area} ${method}${key === undefined ? '' : ` ${key}`} failed`, cause });
+const failed = (area: WritableArea, method: string, key?: string) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ method, ...UndefinedOr.map(key, (value) => ({ key: value })), message: `storage.${area} ${method}${key === undefined ? '' : ` ${key}`} failed`, cause });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Storage = {
-    keyValueStore: (area: Exclude<chrome.storage.AreaName, 'managed'>): Layer.Layer<KeyValueStore.KeyValueStore> =>
+    get: <S extends Schema.Top>(area: chrome.storage.AreaName, key: string, schema: S): Effect.Effect<Option.Option<S['Type']>, ExtensionError, S['DecodingServices']> =>
+        ExtensionError.call(`storage.${area} get ${key}`, () => browser.storage[area].get<Record.ReadonlyRecord<string, unknown>>(key), { _tag: 'Unreadable' }).pipe(
+            Effect.flatMap((items) =>
+                Option.match(Record.get(items, key), {
+                    onNone: () => Effect.succeed(Option.none<S['Type']>()),
+                    onSome: (value) => Effect.option(Schema.decodeUnknownEffect(schema)(value)),
+                }),
+            ),
+        ),
+    getMany: <T extends Record.ReadonlyRecord<string, unknown>, S extends Schema.ConstraintDecoder<T, unknown> = Schema.ConstraintDecoder<T, never>>(area: chrome.storage.AreaName, defaults: T, schema?: S): Effect.Effect<T, ExtensionError, S['DecodingServices']> =>
+        ExtensionError.call(`storage.${area} getMany`, () => browser.storage[area].get<T>(defaults), { _tag: 'Unreadable' }).pipe(
+            Effect.flatMap((items) =>
+                UndefinedOr.match(schema, {
+                    onUndefined: () => Effect.succeed(items),
+                    onDefined: (decoder) => Schema.decodeUnknownEffect(decoder)(items).pipe(Effect.orElseSucceed(() => defaults)),
+                }),
+            ),
+        ),
+    set: (area: WritableArea, entries: Record.ReadonlyRecord<string, unknown>): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} set`, () => browser.storage[area].set(entries)),
+    remove: (area: WritableArea, keys: string | readonly string[]): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} remove`, () => browser.storage[area].remove(Predicate.isString(keys) ? keys : [...keys])),
+    clear: (area: WritableArea): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} clear`, () => browser.storage[area].clear()),
+    keyValueStore: (area: WritableArea): Layer.Layer<KeyValueStore.KeyValueStore> =>
         Layer.sync(KeyValueStore.KeyValueStore, () => {
             const storage = browser.storage[area];
             const keys = (method: string, key?: string) => Effect.tryPromise({ try: () => storage.getKeys(), catch: failed(area, method, key) });

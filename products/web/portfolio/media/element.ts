@@ -1,4 +1,5 @@
 import { Rendition } from '@rasm/web-media/rendition';
+import { Alt } from '@rasm/web-media/view/alt';
 import { Picture } from '@rasm/web-media/view/picture';
 import { Array, Effect, Match, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
@@ -69,7 +70,7 @@ const MediaElement = Object.assign(
             const { placement, active, priority, presentation } = h.props;
             const { decorative, still, expanded, expands } = presentations[presentation];
             const label = decorative ? '' : Labels.placementAlt(placement);
-            const alt = decorative ? Picture.Alt.cases.Decorative.make({}) : Picture.Alt.cases.Described.make({ text: label });
+            const alt = decorative ? Alt.cases.Decorative.make({}) : Alt.cases.Described.make({ text: label });
             return model.failed
                 ? MediaStatus.failure(h, { asset: placement.asset, message: 'Video failed to play', onRetry: MediaElementMessage.ClickedRetry() })
                 : Match.value(placement).pipe(

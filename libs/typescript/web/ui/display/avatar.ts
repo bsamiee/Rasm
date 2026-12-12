@@ -1,4 +1,4 @@
-import { Array, Option, Schema, Struct } from 'effect';
+import { Array, Option, Result, Schema, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
 import { AvatarProps, Avatar as KitAvatar } from 'effect/ui/kit';
 import { Messages } from '#/messages';
@@ -21,18 +21,17 @@ const Avatar = Html.component({
     view: (h) => {
         const { name } = h.props;
         const { locale } = h.reads;
-        const { grapheme, word } = segmenterCache.getOrInsertComputed(locale?.baseName ?? '', (tag) => {
+        const tag = locale?.baseName ?? '';
+        const { grapheme, word } = Option.getOrElse(Option.fromUndefinedOr(segmenterCache.get(tag)), () => {
             const resolved = tag === '' ? undefined : tag;
-            return {
-                grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }),
-                word: new Intl.Segmenter(resolved, { granularity: 'word' }),
-            };
+            const created = { grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }), word: new Intl.Segmenter(resolved, { granularity: 'word' }) };
+            segmenterCache.set(tag, created);
+            return created;
         });
-        const leads = Iterator.from(word.segment(name))
-            .filter(({ isWordLike }) => isWordLike === true)
-            .flatMap(({ segment }) => Option.toArray(Option.fromUndefinedOr(grapheme.segment(segment).containing(0))))
-            .map(({ segment }) => segment)
-            .toArray();
+        const leads = Array.filterMap(Array.fromIterable(word.segment(name)), ({ isWordLike, segment }) => {
+            const first = isWordLike === true ? grapheme.segment(segment).containing(0)?.segment : undefined;
+            return first === undefined ? Result.failVoid : Result.succeed(first);
+        });
         return KitAvatar(h, {
             props: Struct.pick(h.props, Struct.keys(AvatarProps.fields)),
             view: (avatar) =>

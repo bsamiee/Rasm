@@ -33,6 +33,7 @@
         "./form/field": "./form/field.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
         "./interaction/keyboard-session": "./interaction/keyboard-session.ts",
+        "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
         "./interaction/viewport": "./interaction/viewport.ts",
         "./messages": "./messages.ts",
@@ -45,6 +46,7 @@
         "./styles/collection.css": "./styles/collection.css",
         "./styles/display.css": "./styles/display.css",
         "./styles/form.css": "./styles/form.css",
+        "./styles/index.css": "./styles/index.css",
         "./styles/interaction.css": "./styles/interaction.css",
         "./styles/motion.css": "./styles/motion.css",
         "./styles/navigation.css": "./styles/navigation.css",
@@ -72,6 +74,7 @@
             "./form/field": "./dist/form/field.js",
             "./interaction/carousel": "./dist/interaction/carousel.js",
             "./interaction/keyboard-session": "./dist/interaction/keyboard-session.js",
+            "./interaction/resize": "./dist/interaction/resize.js",
             "./interaction/spatial-navigation": "./dist/interaction/spatial-navigation.js",
             "./interaction/viewport": "./dist/interaction/viewport.js",
             "./messages": "./dist/messages.js",
@@ -84,6 +87,7 @@
             "./styles/collection.css": "./styles/collection.css",
             "./styles/display.css": "./styles/display.css",
             "./styles/form.css": "./styles/form.css",
+            "./styles/index.css": "./styles/index.css",
             "./styles/interaction.css": "./styles/interaction.css",
             "./styles/motion.css": "./styles/motion.css",
             "./styles/navigation.css": "./styles/navigation.css",
@@ -99,10 +103,8 @@
     "dependencies": {
         "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
-        "@use-gesture/vanilla": "catalog:",
+        "lightningcss": "catalog:",
         "motion-dom": "catalog:",
-        "postcss": "catalog:",
-        "postcss-custom-media": "catalog:",
         "utopia-core": "catalog:"
     },
     "devDependencies": {

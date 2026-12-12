@@ -243,6 +243,11 @@ const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Sc
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const findShortcuts = HtmlKeyboard.shortcuts([
+    { key: 'Enter', shift: true, whileTyping: true, message: Message.FindStepped({ previous: true }) },
+    { key: 'Enter', whileTyping: true, message: Message.FindStepped({ previous: false }) },
+]);
+
 const Reader = Object.assign(
     Html.component({
         name: 'PdfReader',
@@ -426,14 +431,7 @@ const Reader = Object.assign(
                                       .children(
                                           h.div
                                               .attr('data-pdf-reader-query', '')
-                                              .on(
-                                                  'keydown',
-                                                  HtmlKeyboard.shortcuts([
-                                                      { key: 'Enter', shift: true, whileTyping: true, message: Message.FindStepped({ previous: true }) },
-                                                      { key: 'Enter', whileTyping: true, message: Message.FindStepped({ previous: false }) },
-                                                  ]),
-                                                  { preventDefault: true },
-                                              )
+                                              .on('keydown', findShortcuts, { preventDefault: true })
                                               .children(Field(h, { key: 'query', props: { label: text.search, type: 'search', value: finding.query }, onEmit: { Edited: ({ value }) => Message.QueryEdited({ query: value }), Left: () => undefined } })),
                                           [
                                               { key: 'previous', name: text.previousMatch, icon: ChevronUp, previous: true },
