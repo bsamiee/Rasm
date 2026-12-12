@@ -1,6 +1,7 @@
 import type { ComponentValue } from '@csstools/css-parser-algorithms';
 import { isTokenDimension } from '@csstools/css-tokenizer';
 import { type Predicate, Record, Schema } from 'effect';
+import type { AtRule, Declaration } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
 import { defineRule } from '#/define';
@@ -11,39 +12,30 @@ const DEFAULT_ISOLATED = { '/.*/': ['rem', 'rlh'] } as const;
 const QUERY_AT_RULES = /^(?:media|container)$/iu;
 const NEVER_MATCH = /(?!)/u;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const isPatternString = Schema.is(Values.PatternStringSchema);
 
-const PolicySchema = Schema.Record(Schema.String, Schema.Array(Schema.String)).check(
-    Schema.makeFilter((record) => Record.keys(record).every(isPatternString), {
-        expected: 'record keys as literal strings or valid /pattern/flags regular expressions',
-    }),
-);
+// --- [MODELS] --------------------------------------------------------------------------
+
+const PolicySchema = Schema.Record(Schema.String, Schema.Array(Schema.String)).check(Schema.makeFilter((table) => Record.keys(table).every(isPatternString), { expected: 'literal strings or valid /pattern/flags regular expressions as keys' }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildUnitHint = (units: Iterable<string>): RegExp => {
-    const escaped = [...new Set(units)].filter((unit) => unit.length > 0).map((unit) => RegExp.escape(unit));
-    return escaped.length === 0 ? NEVER_MATCH : new RegExp(escaped.join('|'), 'iu');
-};
-
 const compileEntries = (table: Record.ReadonlyRecord<string, readonly string[]>): readonly { readonly matchProp: Predicate.Predicate<string>; readonly units: ReadonlySet<string> }[] =>
-    Record.toEntries(table).map(([pattern, units]) => ({
-        matchProp: Values.compileMatcher([pattern]),
-        units: new Set(units.map((unit) => unit.toLowerCase())),
-    }));
+    Record.toEntries(table).map(([pattern, units]) => ({ matchProp: Values.compileMatcher([pattern]), units: new Set(units.map((unit) => unit.toLowerCase())) }));
 
 const buildPolicy = (entries: readonly { readonly matchProp: Predicate.Predicate<string>; readonly units: ReadonlySet<string> }[]) => {
     const cache = new Map<string, ReadonlySet<string>>();
-    const allUnits = entries.flatMap(({ units }) => [...units]);
+    const allUnits = new Set(entries.flatMap(({ units }) => [...units]));
+    const escaped = [...allUnits].filter((unit) => unit.length > 0).map((unit) => RegExp.escape(unit));
     return {
-        isEmpty: entries.length === 0 || allUnits.length === 0,
-        unitHint: buildUnitHint(allUnits),
+        isEmpty: entries.length === 0 || allUnits.size === 0,
+        allUnits,
+        unitHint: escaped.length === 0 ? NEVER_MATCH : new RegExp(escaped.join('|'), 'iu'),
         unitsFor: (prop: string): ReadonlySet<string> =>
             cache.getOrInsertComputed(prop, (key) => {
                 const matched = entries.filter(({ matchProp }) => matchProp(key));
-                return matched.length === 1 && matched[0] !== undefined ? matched[0].units : new Set(matched.flatMap(({ units }) => [...units]));
+                const [only] = matched;
+                return matched.length === 1 && only !== undefined ? only.units : new Set(matched.flatMap(({ units }) => [...units]));
             }),
     };
 };
@@ -56,6 +48,9 @@ const collectBannedDimensions = (nodes: readonly ComponentValue[], banned: Reado
             onOther: () => ({}),
         }),
     );
+
+const reportHits = <M extends 'rejectedDecl' | 'rejectedQuery'>(hits: readonly { readonly unit: string; readonly start: number; readonly end: number }[], target: { readonly node: Declaration | AtRule; readonly message: M; readonly arg: string; readonly offset: number }) =>
+    hits.map((hit) => ({ node: target.node, message: target.message, args: [hit.unit, target.arg] as const, span: { start: target.offset + hit.start, end: target.offset + hit.end } }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -75,12 +70,11 @@ const shadowDomUnits = defineRule({
     prepare: (primary, secondary) => {
         const documentEntries = compileEntries(primary);
         const isolatedEntries = compileEntries(secondary.isolated ?? DEFAULT_ISOLATED);
-        const isolatedQueryUnits = new Set(isolatedEntries.flatMap(({ units }) => [...units]));
+        const isolatedPolicy = buildPolicy(isolatedEntries);
         return {
             documentPolicy: buildPolicy(documentEntries),
-            shadowPolicy: buildPolicy(secondary.mode === 'merge' ? [...documentEntries, ...isolatedEntries] : isolatedEntries),
-            isolatedQueryUnits,
-            isolatedQueryHint: buildUnitHint(isolatedQueryUnits),
+            shadowPolicy: secondary.mode === 'merge' ? buildPolicy([...documentEntries, ...isolatedEntries]) : isolatedPolicy,
+            isolatedPolicy,
             ignoreProperty: Values.compileMatcher(secondary.ignoreProperties ?? []),
         };
     },
@@ -88,33 +82,20 @@ const shadowDomUnits = defineRule({
         const sheet = Sheet.index(root);
         const isShadow = sheet.hasShadowScope;
         const policy = isShadow ? config.shadowPolicy : config.documentPolicy;
-
         const declFindings = policy.isEmpty
             ? []
             : sheet.declarations
                   .filter((decl) => policy.unitHint.test(decl.value) && !config.ignoreProperty(decl.prop))
                   .flatMap((declaration) => {
                       const banned = policy.unitsFor(declaration.prop);
-                      const hits = banned.size === 0 ? [] : collectBannedDimensions(Values.parseDecl(declaration), banned);
-                      const offset = hits.length === 0 ? 0 : Values.declarationOffset(declaration);
-                      return hits.map((hit) => ({ node: declaration, message: 'rejectedDecl' as const, args: [hit.unit, declaration.prop] as const, span: { start: offset + hit.start, end: offset + hit.end } }));
+                      return banned.size === 0 ? [] : reportHits(collectBannedDimensions(Values.parseDecl(declaration), banned), { node: declaration, message: 'rejectedDecl', arg: declaration.prop, offset: Values.declarationOffset(declaration) });
                   });
-
         const queryFindings =
-            isShadow && config.isolatedQueryUnits.size > 0
+            isShadow && !config.isolatedPolicy.isEmpty
                 ? sheet.atRules
-                      .filter((atRule) => QUERY_AT_RULES.test(atRule.name) && config.isolatedQueryHint.test(atRule.params))
-                      .flatMap((atRule) => {
-                          const offset = Values.atRuleParamOffset(atRule);
-                          return collectBannedDimensions(Values.parse(atRule.params), config.isolatedQueryUnits).map((hit) => ({
-                              node: atRule,
-                              message: 'rejectedQuery' as const,
-                              args: [hit.unit, atRule.name] as const,
-                              span: { start: offset + hit.start, end: offset + hit.end },
-                          }));
-                      })
+                      .filter((atRule) => QUERY_AT_RULES.test(atRule.name) && config.isolatedPolicy.unitHint.test(atRule.params))
+                      .flatMap((atRule) => reportHits(collectBannedDimensions(Values.parse(atRule.params), config.isolatedPolicy.allUnits), { node: atRule, message: 'rejectedQuery', arg: atRule.name, offset: Values.atRuleParamOffset(atRule) }))
                 : [];
-
         return [...declFindings, ...queryFindings];
     },
 });

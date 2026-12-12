@@ -1,3 +1,4 @@
+import plugins from '@rasm/stylelint';
 import modern from '@rasm/stylelint/configs/modern';
 import recommended from '@rasm/stylelint/configs/recommended';
 import stylelint from 'stylelint';
@@ -6,6 +7,10 @@ import { describe, expect, it } from 'vitest';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/stylelint presets', () => {
+    it('exports all 15 rules from the plugin entrypoint', () => {
+        expect(plugins).toHaveLength(15);
+    });
+
     it.for([
         { name: 'recommended', config: recommended },
         { name: 'modern', config: modern },
@@ -43,10 +48,12 @@ describe('@rasm/stylelint presets', () => {
 
     it('enforces Wave 2 modern rules in modern preset', async () => {
         const result = await stylelint.lint({
-            code: ['@layer components { .a { color: currentcolor; } }', '@layer components { .b { color: currentcolor; } }'].join('\n'),
+            code: ['@layer components { .a { color: currentcolor; } }', '@layer components { .b { inset-inline-start: 50%; translate: -50% 0; text-overflow: ellipsis; opacity: if(media(width < 40rem): 0.5; else: 1); z-index: if(media(width < 40rem): 1; else: 2); order: if(media(width < 40rem): 1; else: 2); } }'].join(
+                '\n',
+            ),
             config: modern,
         });
 
-        expect(result.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['rasm/require-layer']);
+        expect(new Set(result.results[0]?.warnings.map(({ rule }) => rule))).toStrictEqual(new Set(['rasm/no-logical-physical-translate', 'rasm/no-repeated-if-expression', 'rasm/require-ellipsis-contract', 'rasm/require-layer']));
     });
 });

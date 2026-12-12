@@ -200,13 +200,16 @@
 
         :where(& > div:first-child) {
             min-inline-size: 0;
-            max-block-size: if(media(width >= 850px): 65dvb; else: none);
-            padding-inline-end: if(media(width >= 850px): var(--space-s); else: 0);
-            overflow-block: if(media(width >= 850px): auto; else: visible);
             overscroll-behavior: contain;
 
             &:not([data-open]) {
                 display: if(media(width < 850px): none; else: block);
+            }
+
+            @media (width >= 850px) {
+                max-block-size: 65dvb;
+                padding-inline-end: var(--space-s);
+                overflow-block: auto;
             }
         }
     }
@@ -455,15 +458,21 @@
     .editor-tab {
         min-block-size: var(--target);
         padding-block: var(--space-2xs);
-        padding-inline: if(media(width < 37.5rem): var(--space-2xs); else: var(--space-xs));
-        font-size: if(media(width < 37.5rem): var(--text--2); else: var(--text--1));
-        line-height: if(media(width < 37.5rem): var(--leading--2); else: var(--leading--1));
+        padding-inline: var(--space-xs);
+        font-size: var(--text--1);
+        line-height: var(--leading--1);
 
         &[data-active],
         &[aria-selected='true'] {
             color: var(--accent-active);
             text-decoration: underline 2px;
             text-underline-offset: var(--space-2xs);
+        }
+
+        @media (width < 37.5rem) {
+            padding-inline: var(--space-2xs);
+            font-size: var(--text--2);
+            line-height: var(--leading--2);
         }
     }
 }

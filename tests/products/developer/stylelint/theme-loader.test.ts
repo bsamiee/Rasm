@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import plugins from '@rasm/stylelint';
 import { themeReference } from '@rasm/stylelint/theme-loader';
 import stylelint from 'stylelint';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -101,5 +101,28 @@ describe('@rasm/stylelint/theme-loader', () => {
                 },
             }),
         ).rejects.toThrow('theme render failed');
+    });
+
+    it('runs render once across three Once runs on different virtual targets', async () => {
+        using scratch = mkdtempDisposableSync(join(tmpdir(), 'rasm-stylelint-once-'));
+        const virtualTheme = join(scratch.path, 'theme.config.ts');
+        writeFileSync(virtualTheme, 'export default {};\n', 'utf-8');
+
+        const render = vi.fn<(file: string) => Promise<string>>(() => Promise.resolve('@layer tokens { :root { --brand: oklch(50% 0.15 260deg); } }'));
+        const config = {
+            plugins: [...plugins],
+            referenceFiles: [themeReference(virtualTheme, render)],
+            rules: { 'rasm/no-unknown-custom-properties': true },
+        };
+
+        const results = await Promise.all([
+            stylelint.lint({ code: '@layer components { .a { color: var(--brand); } }', codeFilename: join(scratch.path, 'a.css'), config }),
+            stylelint.lint({ code: '@layer components { .b { color: var(--brand); } }', codeFilename: join(scratch.path, 'b.css'), config }),
+            stylelint.lint({ code: '@layer components { .c { color: var(--brand); } }', codeFilename: join(scratch.path, 'c.css'), config }),
+        ]);
+
+        expect(results).toHaveLength(3);
+        expect(results.map((entry) => entry.results[0]?.warnings)).toStrictEqual([[], [], []]);
+        expect(render).toHaveBeenCalledOnce();
     });
 });

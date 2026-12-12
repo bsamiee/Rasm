@@ -42,27 +42,12 @@ const defineRule = <const M extends RuleMessages, P extends SyncSchema, S extend
                 const valid = stylelint.utils.validateOptions(result, spec.name, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: secondaryKeys, optional: true }, { actual: secondary, possible: () => Option.isSome(decodedSecondary), optional: true });
                 const findings = valid ? Option.map(compiled, (config) => spec.check({ root, result, config, context })).pipe(Option.getOrElse(Array.empty<Finding<M>>)) : Array.empty<Finding<M>>();
 
-                findings.forEach((finding) => {
-                    stylelint.utils.report({
-                        ruleName: spec.name,
-                        result,
-                        node: finding.node,
-                        message: messages[finding.message],
-                        messageArgs: [...finding.args],
-                        ...(finding.span !== undefined && { index: finding.span.start, endIndex: finding.span.end }),
-                        ...(finding.fix !== undefined && {
-                            fix: { apply: finding.fix.apply, node: finding.fix.node ?? finding.node },
-                        }),
-                    });
-                });
+                findings.forEach(({ node, message, args, span, fix }) =>
+                    stylelint.utils.report({ ruleName: spec.name, result, node, message: messages[message], messageArgs: [...args], ...(span !== undefined && { index: span.start, endIndex: span.end }), ...(fix !== undefined && { fix: { apply: fix.apply, node: fix.node ?? node } }) }),
+                );
             };
         },
-        {
-            ruleName: spec.name,
-            messages,
-            meta: spec.meta,
-            ...(spec.primaryOptionArray === true && { primaryOptionArray: true }),
-        },
+        { ruleName: spec.name, messages, meta: spec.meta, ...(spec.primaryOptionArray === true && { primaryOptionArray: true }) },
     );
 
     return stylelint.createPlugin(spec.name, rule);

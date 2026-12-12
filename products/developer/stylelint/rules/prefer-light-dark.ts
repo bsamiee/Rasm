@@ -12,43 +12,27 @@ import { defineRule } from '#/define';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SCHEME_HINT = /prefers-color-scheme/iu;
+const PAIR_PROP = /^(?<stem>--.+)-(?<scheme>light|dark)$/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parseStandaloneColorScheme = (tokens: CSSToken[]): Option.Option<'light' | 'dark'> => {
-    const queries = parseFromTokens(tokens);
-    const [query] = queries;
-    const feature = queries.length === 1 && query !== undefined && isMediaQueryWithoutType(query) && isMediaInParens(query.media.media) && isMediaFeature(query.media.media.media) && isMediaFeaturePlain(query.media.media.media.feature) ? query.media.media.media.feature : undefined;
+    const [query, ...rest] = parseFromTokens(tokens);
+    const feature = rest.length === 0 && query !== undefined && isMediaQueryWithoutType(query) && isMediaInParens(query.media.media) && isMediaFeature(query.media.media.media) && isMediaFeaturePlain(query.media.media.media.feature) ? query.media.media.media.feature : undefined;
     const rawValue = feature !== undefined && /^prefers-color-scheme$/iu.test(feature.getName()) ? feature.value.toString().trim().toLowerCase() : '';
     return rawValue === 'light' || rawValue === 'dark' ? Option.some(rawValue) : Option.none();
 };
 
-const isColorProperty = (prop: string, result: PostcssResult): boolean =>
-    (prop === 'color' || prop === 'fill' || prop === 'stroke' || prop.endsWith('-color')) &&
-    Option.match(Values.lexer(result), {
-        onNone: () => true,
-        onSome: (lexer) => lexer.matchProperty(prop, 'rgb(0 0 0)').error === null,
-    });
+const isColorProperty = (prop: string, result: PostcssResult): boolean => (prop === 'color' || prop === 'fill' || prop === 'stroke' || prop.endsWith('-color')) && Option.match(Values.lexer(result), { onNone: () => true, onSome: (lexer) => lexer.matchProperty(prop, 'rgb(0 0 0)').error === null });
 
-const isSingleVar = (nodes: readonly ComponentValue[]): boolean => {
-    const significant = nodes.filter((item) => !isWhiteSpaceOrCommentNode(item));
-    const [only] = significant;
-    return significant.length === 1 && only !== undefined && isFunctionNode(only) && /^var$/iu.test(only.getName());
-};
-
-const isColorNodes = (nodes: readonly ComponentValue[], rawText: string, result: PostcssResult): boolean => {
-    const significant = nodes.filter((item) => !isWhiteSpaceOrCommentNode(item));
-    const [only] = significant;
-    const directColor = significant.length === 1 && only !== undefined && color(only) !== false;
-    return directColor || (rawText.length > 0 && Values.lexer(result).pipe(Option.exists((lexer) => lexer.matchType('color', rawText).error === null)));
+const isColorValue = (nodes: readonly ComponentValue[], { rawText, result, allowVar }: { readonly rawText: string; readonly result: PostcssResult; readonly allowVar: boolean }): boolean => {
+    const [only, ...rest] = nodes.filter((item) => !isWhiteSpaceOrCommentNode(item));
+    const single = rest.length === 0 && only !== undefined;
+    return (single && (color(only) !== false || (allowVar && isFunctionNode(only) && /^var$/iu.test(only.getName())))) || (rawText.length > 0 && Values.lexer(result).pipe(Option.exists((lexer) => lexer.matchType('color', rawText).error === null)));
 };
 
 const schemeEntries = (atRule: AtRule): readonly { readonly rule: Rule; readonly decl: Declaration }[] =>
-    (atRule.nodes ?? []).flatMap((child) => {
-        const fromRule = child instanceof Rule ? Sheet.ruleDeclarations(child).map((decl) => ({ rule: child, decl })) : [];
-        const fromDecl = child instanceof Declaration && atRule.parent instanceof Rule ? [{ rule: atRule.parent, decl: child }] : [];
-        return [...fromRule, ...fromDecl];
-    });
+    (atRule.nodes ?? []).flatMap((child) => [...(child instanceof Rule ? Sheet.ruleDeclarations(child).map((decl) => ({ rule: child, decl })) : []), ...(child instanceof Declaration && atRule.parent instanceof Rule ? [{ rule: atRule.parent, decl: child }] : [])]);
 
 const indexRuleProps = (pairs: readonly { readonly rule: Rule; readonly decl: Declaration }[]): ReadonlyMap<string, ReadonlySet<string>> =>
     new Map(Record.toEntries(Array.groupBy(pairs, ({ rule }) => Sheet.canonicalSelector(rule))).map(([selector, entries]) => [selector, new Set(entries.map(({ decl }) => decl.prop.toLowerCase()))] as const));
@@ -60,19 +44,15 @@ const preferLightDark = defineRule({
     messages: {
         rejectedMedia: (scheme: string) => `Pure color overrides inside "@media (prefers-color-scheme: ${scheme})" can collapse into light-dark(<light>, <dark>)`,
         rejectedInline: (prop: string) => `Inline if(media(prefers-color-scheme: ...)) color branch on "${prop}" can collapse into light-dark(<light>, <dark>)`,
+        rejectedPair: (stem: string) => `Sibling custom properties "${stem}-light" and "${stem}-dark" can collapse into light-dark(<light>, <dark>)`,
     },
     meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark' },
     primary: Schema.Literal(true),
-    secondary: {
-        mode: Schema.optionalKey(Schema.Literals(['block-only', 'any'])),
-    },
-    prepare: (_primary, secondary) => ({
-        mode: secondary.mode ?? 'block-only',
-    }),
+    secondary: { mode: Schema.optionalKey(Schema.Literals(['block-only', 'any'])) },
+    prepare: (_primary, secondary) => ({ mode: secondary.mode ?? 'block-only' }),
     check: ({ root, result, config }) => {
         const sheet = Sheet.index(root);
         const mediaAtRules = sheet.atRules.filter((atRule) => /^media$/iu.test(atRule.name) && SCHEME_HINT.test(atRule.params)).flatMap((atRule) => Option.toArray(parseStandaloneColorScheme(Values.tokenize(atRule.params)).pipe(Option.map((scheme) => ({ atRule, scheme })))));
-
         const schemeMediaSet = new Set(mediaAtRules.map(({ atRule }) => atRule));
         const baseProps =
             mediaAtRules.length === 0 ? new Map<string, ReadonlySet<string>>() : indexRuleProps(sheet.declarations.flatMap((decl) => (decl.parent instanceof Rule && !Sheet.ancestors(decl).some((ancestor) => ancestor instanceof AtRule && schemeMediaSet.has(ancestor)) ? [{ rule: decl.parent, decl }] : [])));
@@ -83,15 +63,12 @@ const preferLightDark = defineRule({
             const oppositeProps = schemeProps.get(scheme === 'dark' ? 'light' : 'dark');
             const collapsible = entries.filter(({ rule, decl }) => {
                 const prop = decl.prop.toLowerCase();
-                const trimmed = decl.value.trim();
-                const parsed = Values.parseDecl(decl);
-                const isColorDecl = isColorProperty(prop, result) ? isColorNodes(parsed, trimmed, result) || isSingleVar(parsed) : (prop === 'background' || prop.startsWith('--')) && isColorNodes(parsed, trimmed, result);
+                const pureColor = isColorProperty(prop, result);
                 const selector = Sheet.canonicalSelector(rule);
-                return isColorDecl && ((baseProps.get(selector)?.has(prop) ?? false) || (oppositeProps?.get(selector)?.has(prop) ?? false));
+                return (pureColor || prop === 'background' || prop.startsWith('--')) && isColorValue(Values.parseDecl(decl), { rawText: decl.value.trim(), result, allowVar: pureColor }) && ((baseProps.get(selector)?.has(prop) ?? false) || (oppositeProps?.get(selector)?.has(prop) ?? false));
             });
             const blockTarget: readonly (AtRule | Declaration)[] = entries.length > 0 && collapsible.length === entries.length ? [atRule] : [];
-            const targets = config.mode === 'block-only' ? blockTarget : collapsible.map(({ decl }) => decl);
-            return targets.map((node) => ({ node, message: 'rejectedMedia' as const, args: [scheme] as const }));
+            return (config.mode === 'block-only' ? blockTarget : collapsible.map(({ decl }) => decl)).map((node) => ({ node, message: 'rejectedMedia' as const, args: [scheme] as const }));
         });
 
         const inlineFindings = sheet.declarations
@@ -99,13 +76,7 @@ const preferLightDark = defineRule({
             .flatMap((declaration) => {
                 const offset = Values.declarationOffset(declaration);
                 const pureColorProp = isColorProperty(declaration.prop.toLowerCase(), result);
-                const branchValid = (nodes: readonly ComponentValue[]): boolean => {
-                    const text = nodes
-                        .map((part) => part.toString())
-                        .join('')
-                        .trim();
-                    return isColorNodes(nodes, text, result) || (pureColorProp && isSingleVar(nodes));
-                };
+                const branchValid = (nodes: readonly ComponentValue[]): boolean => isColorValue(nodes, { rawText: nodes.reduce((acc, part) => `${acc}${part.toString()}`, '').trim(), result, allowVar: pureColorProp });
                 return Values.collect(Values.parseDecl(declaration), (node) => {
                     const clauses = isFunctionNode(node) && /^if$/iu.test(node.getName()) ? Values.ifClauses(node) : [];
                     const [first, second] = clauses;
@@ -119,7 +90,27 @@ const preferLightDark = defineRule({
                 }).map((span) => ({ node: declaration, message: 'rejectedInline' as const, args: [declaration.prop] as const, span: { start: offset + span.start, end: offset + span.end } }));
             });
 
-        return [...mediaFindings, ...inlineFindings];
+        const pairFindings = sheet.containers.flatMap((container) =>
+            Record.toEntries(
+                Array.groupBy(
+                    Sheet.ruleDeclarations(container).flatMap((decl) => {
+                        const groups = PAIR_PROP.exec(decl.prop)?.groups;
+                        return groups?.['stem'] !== undefined && (groups['scheme'] === 'light' || groups['scheme'] === 'dark') ? [{ stem: groups['stem'], scheme: groups['scheme'], decl }] : [];
+                    }),
+                    ({ stem }) => stem,
+                ),
+            ).flatMap(([stem, entries]) =>
+                Option.match(Option.all({ light: Array.findLast(entries, (entry) => entry.scheme === 'light'), dark: Array.findLast(entries, (entry) => entry.scheme === 'dark') }), {
+                    onNone: () => [],
+                    onSome: ({ light, dark }) =>
+                        isColorValue(Values.parseDecl(light.decl), { rawText: light.decl.value.trim(), result, allowVar: true }) && isColorValue(Values.parseDecl(dark.decl), { rawText: dark.decl.value.trim(), result, allowVar: true })
+                            ? [{ node: light.decl, message: 'rejectedPair' as const, args: [stem] as const }]
+                            : [],
+                }),
+            ),
+        );
+
+        return [...mediaFindings, ...inlineFindings, ...pairFindings];
     },
 });
 

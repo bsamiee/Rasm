@@ -4,7 +4,7 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
-import recommended from '@rasm/stylelint/configs/recommended';
+import modern from '@rasm/stylelint/configs/modern';
 import { themeReference } from '@rasm/stylelint/theme-loader';
 import { Array, Option, Result, Schema } from 'effect';
 import type { Config } from 'stylelint';
@@ -53,6 +53,8 @@ const colorFunctions = [...(patches.next.types['color-function'] ?? '').matchAll
 
 // --- [SHEETS] --------------------------------------------------------------------------
 
+const DECLARES_CSS = /(?:^|[\s{;])--[a-z0-9-]+\s*:|@(?:custom-media|function|property)\b/iu;
+
 const sheets = execFileSync('git', ['ls-files', '-z', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' })
     .split('\0')
     .filter((file) => file.length > 0)
@@ -60,7 +62,7 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--', '*.css'], { cwd: TOP
     .filter(existsSync)
     .map((at) => {
         const manifest = Option.fromNullishOr(findPackageJSON(pathToFileURL(at)));
-        return { at, manifest, owner: Option.getOrElse(manifest, () => at) };
+        return { at, manifest, owner: Option.getOrElse(manifest, () => at), declares: DECLARES_CSS.test(readFileSync(at, 'utf-8')) };
     });
 
 const sheetsByOwner = Array.groupBy(sheets, ({ owner }) => owner);
@@ -73,35 +75,46 @@ const defaultThemeReference = themeReference(DEFAULT_THEME_FILE, () => import('@
 // --- [STYLELINT] -----------------------------------------------------------------------
 
 const stylelintConfig: Config = {
-    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', recommended],
+    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', modern],
     plugins: ['stylelint-use-nesting', 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-plugin-defensive-css', 'stylelint-high-performance-animation', 'stylelint-gamut', '@double-great/stylelint-a11y'],
     ignoreDisables: true,
     ignoreFiles: [join(TOP, '.artifacts/**'), join(TOP, '.cache/**'), join(TOP, 'assets/**'), join(TOP, '**/dist/**')],
     languageOptions: {
         directionality: { block: 'top-to-bottom', inline: 'left-to-right' },
     },
-    overrides: sheets.map(({ at, manifest, owner }) => ({
-        files: [at],
-        referenceFiles: [
-            ...(sheetsByOwner[owner] ?? []).filter((other) => other.at !== at).map((other) => other.at),
-            ...manifest.pipe(
-                Option.flatMap((manifestPath) => {
-                    const config = join(dirname(manifestPath), 'theme.config.ts');
-                    return Option.liftPredicate(config, existsSync).pipe(
-                        Option.map((themePath) => themeRefCache.getOrInsertComputed(themePath, (path) => themeReference(path, (target) => import(pathToFileURL(target).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => Result.getOrThrow(theme.toCss()))))),
-                        Option.orElse(() =>
-                            Option.liftPredicate(manifestPath, (path) =>
-                                uiDepCache.getOrInsertComputed(path, (target) =>
-                                    Option.exists(decodeManifest(readFileSync(target, 'utf-8')), (parsed) => parsed.name === UI_PACKAGE || UI_PACKAGE in (parsed.dependencies ?? {}) || UI_PACKAGE in (parsed.devDependencies ?? {}) || UI_PACKAGE in (parsed.peerDependencies ?? {})),
+    overrides: [
+        ...Object.values(sheetsByOwner).map((group) => {
+            const [{ manifest }] = group;
+            return {
+                files: group.map(({ at }) => at),
+                referenceFiles: [
+                    ...group.filter(({ declares }) => declares).map(({ at }) => at),
+                    ...manifest.pipe(
+                        Option.flatMap((manifestPath) => {
+                            const config = join(dirname(manifestPath), 'theme.config.ts');
+                            return Option.liftPredicate(config, existsSync).pipe(
+                                Option.map((themePath) =>
+                                    themeRefCache.getOrInsertComputed(themePath, (path) => themeReference(path, (target) => import(pathToFileURL(target).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => Result.getOrThrow(theme.toCss())))),
                                 ),
-                            ).pipe(Option.map(() => defaultThemeReference)),
-                        ),
-                    );
-                }),
-                Option.toArray,
-            ),
-        ],
-    })),
+                                Option.orElse(() =>
+                                    Option.liftPredicate(manifestPath, (path) =>
+                                        uiDepCache.getOrInsertComputed(path, (target) =>
+                                            Option.exists(decodeManifest(readFileSync(target, 'utf-8')), (parsed) => parsed.name === UI_PACKAGE || UI_PACKAGE in (parsed.dependencies ?? {}) || UI_PACKAGE in (parsed.devDependencies ?? {}) || UI_PACKAGE in (parsed.peerDependencies ?? {})),
+                                        ),
+                                    ).pipe(Option.map(() => defaultThemeReference)),
+                                ),
+                            );
+                        }),
+                        Option.toArray,
+                    ),
+                ],
+            };
+        }),
+        {
+            files: [join(TOP, 'libs/typescript/documents/pdf/**/*.css')],
+            rules: { 'selector-class-pattern': '^(?:[a-z][a-z0-9]*(?:-[a-z0-9]+)*|textLayer)$' },
+        },
+    ],
     rules: {
         'a11y/no-obsolete-attribute': true,
         'a11y/no-obsolete-element': true,
@@ -125,8 +138,6 @@ const stylelintConfig: Config = {
         'defensive-css/require-overscroll-behavior': true,
         'font-weight-notation': ['numeric', { ignore: ['relative'] }],
         'function-disallowed-list': [`/^(?:${colorFunctions}|device-cmyk)$/i`],
-        'function-linear-gradient-no-nonstandard-direction': true,
-        'function-no-unknown': true,
         'function-url-no-scheme-relative': true,
         'function-url-scheme-allowed-list': ['data'],
         'gamut/color-no-out-gamut-range': true,
@@ -134,8 +145,6 @@ const stylelintConfig: Config = {
         'keyframe-selector-notation': 'percentage',
         'max-nesting-depth': [3, { ignore: ['blockless-at-rules'], ignoreAtRules: ['starting-style'] }],
         'media-feature-name-disallowed-list': ['/^(min-|max-)?device-(width|height|aspect-ratio)$/i', VENDOR_PREFIX],
-        'no-descending-specificity': true,
-        'no-unknown-animations': true,
         'order/order': ['custom-properties', 'declarations', 'rules', 'at-rules'],
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
@@ -148,15 +157,13 @@ const stylelintConfig: Config = {
         'projectwallace/no-value-browserhacks': true,
         'property-disallowed-list': [VENDOR_PREFIX],
         'property-layout-mappings': 'flow-relative',
-        'rasm/blink-compositor-traps': true,
         'relative-selector-nesting-notation': 'implicit',
-        'selector-class-pattern': '^(?:[a-z][a-z0-9]*(?:-[a-z0-9]+)*|textLayer)$',
+        'selector-class-pattern': '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$',
         'selector-disallowed-list': [String.raw`/\.react-aria-/`],
         'selector-pseudo-class-disallowed-list': [VENDOR_PREFIX],
         'selector-pseudo-element-disallowed-list': [VENDOR_PREFIX],
         'time-min-milliseconds': [50, { ignore: ['delay'] }],
         'unit-layout-mappings': 'flow-relative',
-        'unit-no-unknown': true,
         'value-keyword-case': ['lower', { ignoreKeywords: [`/^(?:${systemColors});?$/i`] }],
         'value-keyword-layout-mappings': 'flow-relative',
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', `/^(?:${systemColors}|${easings})$/i`] }],

@@ -643,14 +643,14 @@
         &::after {
             position: absolute;
             inset-block-start: 50%;
-            inset-inline-start: 50%;
+            inset-inline-start: calc(50% - 12px);
             inline-size: 24px;
             block-size: 2px;
             content: '';
             background: var(--sweep-core);
             border-radius: 999px;
             box-shadow: 0 0 6px var(--sweep-glow);
-            translate: -50% -50%;
+            translate: 0 -50%;
         }
 
         @media (forced-colors: active) {

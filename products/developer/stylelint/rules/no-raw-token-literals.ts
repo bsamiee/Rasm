@@ -1,58 +1,47 @@
 import { color, SyntaxFlag } from '@csstools/css-color-parser';
-import { type ComponentValue, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, type FunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenIdent } from '@csstools/css-tokenizer';
-import { Array, Match, Option, Schema } from 'effect';
+import { Option, type Record, Schema } from 'effect';
 import { AtRule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
 import { defineRule } from '#/define';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type SearchOptions = {
-    readonly allowRelativeColors: boolean;
-    readonly ignoreHex: boolean;
-    readonly ignoreNamed: boolean;
-    readonly isColorCall: (text: string) => boolean;
-    readonly isEasingCall: (text: string) => boolean;
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SKIP_FUNCTIONS = new Set(['url', 'attr']);
 const EASING_FUNCTIONS = new Set(['cubic-bezier', 'linear', 'steps']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const findRawLiterals = (nodes: readonly ComponentValue[], options: SearchOptions): readonly { readonly text: string; readonly start: number; readonly end: number }[] =>
+const FN_HANDLERS: Record.ReadonlyRecord<string, (fn: FunctionNode, options: { readonly allowRelativeColors: boolean; readonly ignoreHex: boolean; readonly ignoreNamed: boolean }, lexer: ReturnType<typeof Values.lexer>) => readonly { readonly text: string; readonly start: number; readonly end: number }[]> = {
+    url: () => [],
+    attr: () => [],
+    if: (fn, options, lexer) => Values.ifClauses(fn).flatMap(({ value }) => findRawLiterals(value, options, lexer)),
+    var: (fn, options, lexer) => Values.args(fn).flatMap((fallback, index) => (index > 0 ? findRawLiterals(fallback, options, lexer) : [])),
+    'light-dark': (fn, options, lexer) => findRawLiterals(fn.value, options, lexer),
+};
+
+const findRawLiterals = (nodes: readonly ComponentValue[], options: { readonly allowRelativeColors: boolean; readonly ignoreHex: boolean; readonly ignoreNamed: boolean }, lexer: ReturnType<typeof Values.lexer>): readonly { readonly text: string; readonly start: number; readonly end: number }[] =>
     nodes.flatMap((node) =>
         Values.matchNode(node, {
             onFunction: (fn) => {
                 const name = fn.getName().toLowerCase();
-                return Match.value(name).pipe(
-                    Match.when(
-                        (key) => SKIP_FUNCTIONS.has(key),
-                        () => [],
-                    ),
-                    Match.when('if', () => Values.ifClauses(fn).flatMap(({ value }) => findRawLiterals(value, options))),
-                    Match.when('var', () =>
-                        Values.args(fn)
-                            .slice(1)
-                            .flatMap((fallback) => findRawLiterals(fallback, options)),
-                    ),
-                    Match.when('light-dark', () => findRawLiterals(fn.value, options)),
-                    Match.orElse(() => {
+                return Option.match(Option.fromNullishOr(FN_HANDLERS[name]), {
+                    onSome: (handle) => handle(fn, options, lexer),
+                    onNone: () => {
                         const parsedColor = color(fn);
                         const isCombinator = parsedColor !== false && (parsedColor.syntaxFlags.has(SyntaxFlag.ColorMix) || parsedColor.syntaxFlags.has(SyntaxFlag.ColorMixVariadic) || parsedColor.syntaxFlags.has(SyntaxFlag.ContrastColor));
-                        const hasFromOrigin = parsedColor === false && Array.findFirst(fn.value, (item) => (isWhiteSpaceOrCommentNode(item) ? Option.none() : Option.some(item))).pipe(Option.exists((item) => isTokenNode(item) && isTokenIdent(item.value) && /^from$/iu.test(item.value[4].value)));
+                        const firstNonWs = fn.value.find((item) => !isWhiteSpaceOrCommentNode(item));
+                        const hasFromOrigin = parsedColor === false && firstNonWs !== undefined && isTokenNode(firstNonWs) && isTokenIdent(firstNonWs.value) && /^from$/iu.test(firstNonWs.value[4].value);
                         const isRelative = parsedColor === false ? hasFromOrigin && !name.includes('gradient') : parsedColor.syntaxFlags.has(SyntaxFlag.RelativeColorSyntax) || parsedColor.syntaxFlags.has(SyntaxFlag.RelativeAlphaSyntax);
-                        const isFallbackLiteral = parsedColor === false && !isRelative && (EASING_FUNCTIONS.has(name) || options.isEasingCall(fn.toString()) || (name !== 'color-mix' && name !== 'contrast-color' && options.isColorCall(fn.toString())));
+                        const matchesType = (type: string) => Option.exists(lexer, (entry) => entry.matchType(type, fn.toString()).error === null);
+                        const isFallbackLiteral = parsedColor === false && !isRelative && (EASING_FUNCTIONS.has(name) || matchesType('easing-function') || (name !== 'color-mix' && name !== 'contrast-color' && matchesType('color')));
                         const emitLiteral = parsedColor === false ? (isRelative && !options.allowRelativeColors) || isFallbackLiteral : !isCombinator && (!isRelative || !options.allowRelativeColors);
-                        return emitLiteral ? [{ text: fn.toString(), ...Values.span(fn) }] : findRawLiterals(fn.value, options);
-                    }),
-                );
+                        return emitLiteral ? [{ text: fn.toString(), ...Values.span(fn) }] : findRawLiterals(fn.value, options, lexer);
+                    },
+                });
             },
-            onBlock: (block) => findRawLiterals(block.value, options),
+            onBlock: (block) => findRawLiterals(block.value, options, lexer),
             onToken: (token) => {
                 const parsedColor = color(token);
                 const rejected = parsedColor !== false && !(parsedColor.syntaxFlags.has(SyntaxFlag.ColorKeyword) && !parsedColor.syntaxFlags.has(SyntaxFlag.NamedColor)) && !(parsedColor.syntaxFlags.has(SyntaxFlag.Hex) && options.ignoreHex) && !(parsedColor.syntaxFlags.has(SyntaxFlag.NamedColor) && options.ignoreNamed);
@@ -66,9 +55,7 @@ const findRawLiterals = (nodes: readonly ComponentValue[], options: SearchOption
 
 const noRawTokenLiterals = defineRule({
     name: 'rasm/no-raw-token-literals',
-    messages: {
-        rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in custom property "${prop}" outside token layers`,
-    },
+    messages: { rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in custom property "${prop}" outside token layers` },
     meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/Using_CSS_custom_properties' },
     primary: Schema.Literal(true),
     secondary: {
@@ -87,18 +74,11 @@ const noRawTokenLiterals = defineRule({
     },
     check: ({ root, result, config }) => {
         const lexer = Values.lexer(result);
-        const searchOptions: SearchOptions = {
-            allowRelativeColors: config.allowRelativeColors,
-            ignoreHex: config.ignoreHex,
-            ignoreNamed: config.ignoreNamed,
-            isColorCall: (text) => Option.exists(lexer, (entry) => entry.matchType('color', text).error === null),
-            isEasingCall: (text) => Option.exists(lexer, (entry) => entry.matchType('easing-function', text).error === null),
-        };
         return Sheet.index(root)
             .declarations.filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, config.tokenLayers) && !(decl.parent instanceof AtRule && /^property$/iu.test(decl.parent.name)))
             .flatMap((declaration) => {
                 const offset = Values.declarationOffset(declaration);
-                return findRawLiterals(Values.parseDecl(declaration), searchOptions).map((literal) => ({
+                return findRawLiterals(Values.parseDecl(declaration), config, lexer).map((literal) => ({
                     node: declaration,
                     message: 'rejected' as const,
                     args: [literal.text, declaration.prop] as const,

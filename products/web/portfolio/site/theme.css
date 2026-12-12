@@ -264,13 +264,19 @@
     }
 
     .preview-bar {
-        flex-wrap: if(media(width < 37.5rem): wrap; else: nowrap);
-        gap: if(media(width < 37.5rem): var(--space-3xs); else: var(--space-s));
+        flex-wrap: nowrap;
+        gap: var(--space-s);
         padding-block: var(--space-2xs);
-        padding-inline: if(media(width < 37.5rem): var(--space-s); else: var(--space-m));
+        padding-inline: var(--space-m);
 
         .button-outline {
             margin-inline-start: if(media(width < 37.5rem): 0; else: auto);
+        }
+
+        @media (width < 37.5rem) {
+            flex-wrap: wrap;
+            gap: var(--space-3xs);
+            padding-inline: var(--space-s);
         }
     }
 

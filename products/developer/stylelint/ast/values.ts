@@ -1,6 +1,6 @@
 import { type ComponentValue, ComponentValueType, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, parseListOfComponentValues, type SimpleBlockNode, sourceIndices, type TokenNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenColon, isTokenComma, isTokenDelim, isTokenIdent, isTokenSemicolon, tokenize, TokenType } from '@csstools/css-tokenizer';
-import { Array, Chunk, Match, Number, Option, Predicate, type Record, Result, Schema } from 'effect';
+import { Array, Chunk, Option, Predicate, type Record, Result, Schema } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 
@@ -16,6 +16,11 @@ type PropertyRef = {
     readonly name: string;
     readonly start: number;
     readonly end: number;
+};
+
+type StyleOptions = {
+    readonly rangeOnly: boolean;
+    readonly includeGuarded: boolean;
 };
 
 type NodeHandlers<A> = {
@@ -41,17 +46,13 @@ const NODE_DISPATCH = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PatternStringSchema = Schema.String.check(
-    Schema.makeFilter((value) => Option.match(parseRegexString(value), { onNone: () => true, onSome: Result.isSuccess }), {
-        expected: 'literal string or valid /pattern/flags regular expression',
-    }),
-);
+const PatternStringSchema = Schema.String.check(Schema.makeFilter((value) => Option.match(parseRegexString(value), { onNone: () => true, onSome: Result.isSuccess }), { expected: 'literal string or valid /pattern/flags regular expression' }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parseRegexString = (pattern: string): Option.Option<Result.Result<RegExp, unknown>> => Option.fromNullishOr(REGEX_STRING.exec(pattern)?.groups).pipe(Option.flatMap(({ pattern: body, flags = '' }) => Option.map(Option.fromNullishOr(body), (source) => Result.try(() => new RegExp(source, flags)))));
 
-const readField = (value: unknown, key: string): unknown => (Predicate.isObject(value) && key in value ? value[key] : undefined);
+const readString = (value: unknown, key: string): string => (Predicate.isObject(value) && key in value && Predicate.isString(value[key]) ? value[key] : '');
 
 const parse = (css: string): readonly ComponentValue[] => parseListOfComponentValues(tokenize({ css }));
 
@@ -79,36 +80,23 @@ const matchNode = <A>(node: ComponentValue, handlers: NodeHandlers<A>): A => NOD
 const collect = <A>(items: readonly ComponentValue[], visit: (node: ComponentValue) => { readonly emit?: readonly A[]; readonly recurse?: boolean }): readonly A[] =>
     items.flatMap((node) => {
         const decision = visit(node);
-        const emitted = decision.emit ?? [];
-        const nested = decision.recurse !== false && (isFunctionNode(node) || isSimpleBlockNode(node)) ? collect(node.value, visit) : [];
-        return [...emitted, ...nested];
+        return [...(decision.emit ?? []), ...(decision.recurse !== false && (isFunctionNode(node) || isSimpleBlockNode(node)) ? collect(node.value, visit) : [])];
     });
+
+const isColon = (item: ComponentValue): boolean => isTokenNode(item) && isTokenColon(item.value);
 
 const dashedIdentRef = (node: ComponentValue): Option.Option<PropertyRef> => (isTokenNode(node) && isTokenIdent(node.value) && node.value[4].value.startsWith('--') ? Option.some({ name: node.value[4].value, ...span(node) }) : Option.none());
 
 const readVarFunction = (fn: FunctionNode, includeGuarded: boolean): readonly PropertyRef[] => {
     const [first, ...fallbacks] = args(fn);
-    const headRefs = first !== undefined && (includeGuarded || fallbacks.length === 0) ? first.flatMap((item) => Option.toArray(dashedIdentRef(item))) : [];
-    const fallbackRefs = fallbacks.length === 0 ? [] : fallbacks.flatMap((branch) => varReads(branch, { includeGuarded }));
-    return fallbackRefs.length === 0 ? headRefs : [...headRefs, ...fallbackRefs];
+    return [...(first !== undefined && (includeGuarded || fallbacks.length === 0) ? first.flatMap((item) => Option.toArray(dashedIdentRef(item))) : []), ...fallbacks.flatMap((branch) => varReads(branch, { includeGuarded }))];
 };
 
-const collectStyleSegment = (segment: readonly ComponentValue[], options: { readonly rangeOnly: boolean; readonly includeGuarded: boolean }): readonly PropertyRef[] =>
-    collect(segment, (node) =>
-        matchNode(node, {
-            onFunction: (fn) =>
-                Match.value(fn.getName().toLowerCase()).pipe(
-                    Match.when('var', () => ({ emit: readVarFunction(fn, options.includeGuarded), recurse: false })),
-                    Match.when('style', () => ({ emit: styleQueryReads(fn.value, options), recurse: false })),
-                    Match.orElse(() => ({})),
-                ),
-            onToken: (token) => Option.match(dashedIdentRef(token), { onNone: () => ({}), onSome: (ref) => ({ emit: [ref], recurse: false }) }),
-            onOther: () => ({}),
-        }),
-    );
+const collectStyleSegment = (segment: readonly ComponentValue[], options: StyleOptions): readonly PropertyRef[] =>
+    collect(segment, (node) => (isFunctionNode(node) ? (VAR_FN_HANDLERS[node.getName().toLowerCase()]?.(node, options) ?? {}) : Option.match(dashedIdentRef(node), { onNone: () => ({}), onSome: (ref) => ({ emit: [ref], recurse: false }) })));
 
-const styleQueryReads = (nodes: readonly ComponentValue[], options: { readonly rangeOnly: boolean; readonly includeGuarded: boolean }): readonly PropertyRef[] =>
-    Array.findFirstIndex(nodes, (item) => isTokenNode(item) && isTokenColon(item.value)).pipe(
+const styleQueryReads = (nodes: readonly ComponentValue[], options: StyleOptions): readonly PropertyRef[] =>
+    Array.findFirstIndex(nodes, isColon).pipe(
         Option.match({
             onSome: (colonIndex) => (options.rangeOnly ? [] : [...collectStyleSegment(nodes.slice(0, colonIndex), options), ...varReads(nodes.slice(colonIndex + 1), { includeGuarded: options.includeGuarded })]),
             onNone: () =>
@@ -125,16 +113,13 @@ const styleQueryReads = (nodes: readonly ComponentValue[], options: { readonly r
         }),
     );
 
-const VAR_FN_HANDLERS: Record.ReadonlyRecord<string, (fn: FunctionNode, includeGuarded: boolean) => { readonly emit?: readonly PropertyRef[]; readonly recurse?: boolean }> = {
+const VAR_FN_HANDLERS: Record.ReadonlyRecord<string, (fn: FunctionNode, options: StyleOptions) => { readonly emit?: readonly PropertyRef[]; readonly recurse?: boolean }> = {
     url: () => ({ recurse: false }),
-    var: (fn, includeGuarded) => ({ emit: readVarFunction(fn, includeGuarded), recurse: false }),
-    style: (fn, includeGuarded) => ({ emit: styleQueryReads(fn.value, { rangeOnly: false, includeGuarded }), recurse: false }),
+    var: (fn, { includeGuarded }) => ({ emit: readVarFunction(fn, includeGuarded), recurse: false }),
+    style: (fn, options) => ({ emit: styleQueryReads(fn.value, options), recurse: false }),
 };
 
-const varReads = (nodes: readonly ComponentValue[], options?: { readonly includeGuarded?: boolean }): readonly PropertyRef[] => {
-    const includeGuarded = options?.includeGuarded ?? false;
-    return collect(nodes, (node) => (isFunctionNode(node) ? (VAR_FN_HANDLERS[node.getName().toLowerCase()]?.(node, includeGuarded) ?? {}) : {}));
-};
+const varReads = (nodes: readonly ComponentValue[], options?: { readonly includeGuarded?: boolean }): readonly PropertyRef[] => collect(nodes, (node) => (isFunctionNode(node) ? (VAR_FN_HANDLERS[node.getName().toLowerCase()]?.(node, { rangeOnly: false, includeGuarded: options?.includeGuarded ?? false }) ?? {}) : {}));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -149,36 +134,19 @@ const Values = {
     matchNode,
     collect,
     ifClauses: (fn: FunctionNode): readonly { readonly condition: readonly ComponentValue[]; readonly value: readonly ComponentValue[] }[] =>
-        splitByToken(fn.value, isTokenSemicolon).flatMap((branch) => {
-            const colonIndex = branch.findIndex((item) => isTokenNode(item) && isTokenColon(item.value));
-            return colonIndex === -1 ? [] : [{ condition: branch.slice(0, colonIndex), value: branch.slice(colonIndex + 1) }];
-        }),
+        splitByToken(fn.value, isTokenSemicolon).flatMap((branch) => Option.toArray(Array.findFirstIndex(branch, isColon).pipe(Option.map((i) => ({ condition: branch.slice(0, i), value: branch.slice(i + 1) }))))),
     varReads,
-    styleReads: (nodes: readonly ComponentValue[], options?: { readonly rangeOnly?: boolean; readonly includeGuarded?: boolean }): readonly PropertyRef[] => {
-        const resolved = { rangeOnly: options?.rangeOnly ?? false, includeGuarded: options?.includeGuarded ?? false };
-        return collect(nodes, (node) => (isFunctionNode(node) && /^style$/iu.test(node.getName()) ? { emit: styleQueryReads(node.value, resolved), recurse: false } : {}));
-    },
+    styleReads: (nodes: readonly ComponentValue[], options?: { readonly rangeOnly?: boolean; readonly includeGuarded?: boolean }): readonly PropertyRef[] =>
+        collect(nodes, (node) => (isFunctionNode(node) && /^style$/iu.test(node.getName()) ? { emit: styleQueryReads(node.value, { rangeOnly: options?.rangeOnly ?? false, includeGuarded: options?.includeGuarded ?? false }), recurse: false } : {})),
     hasAllowDiscrete: (decls: readonly Declaration[]): boolean => decls.some((decl) => /^transition-behavior$/iu.test(decl.prop) && /allow-discrete/iu.test(decl.value) && parseDecl(decl).some((item) => isTokenNode(item) && isTokenIdent(item.value) && /^allow-discrete$/iu.test(item.value[4].value))),
     span,
-    declarationOffset: (declaration: Declaration): number => {
-        const { prop, between, value } = declaration.raws;
-        const propText = readField(prop, 'raw');
-        const parts: readonly unknown[] = [readField(prop, 'prefix'), Predicate.isString(propText) && propText.length > 0 ? propText : declaration.prop, readField(prop, 'suffix'), between !== undefined && between.length > 0 ? between : ':', readField(value, 'prefix')];
-        return Number.sumAll(parts.map((entry) => (Predicate.isString(entry) ? entry.length : 0)));
+    declarationOffset: ({ prop, raws: { prop: propRaw, between, value } }: Declaration): number => {
+        const propText = readString(propRaw, 'raw');
+        return (readString(propRaw, 'prefix') + (propText.length > 0 ? propText : prop) + readString(propRaw, 'suffix') + (between !== undefined && between.length > 0 ? between : ':') + readString(value, 'prefix')).length;
     },
     atRuleParamOffset: (atRule: AtRule): number => 1 + atRule.name.length + (atRule.raws.afterName?.length ?? 0),
     compileMatcher: (patterns: readonly (string | RegExp)[]): Predicate.Predicate<string> => {
-        const matchers = patterns.map((pattern): Predicate.Predicate<string> =>
-            pattern instanceof RegExp
-                ? (input) => pattern.test(input)
-                : parseRegexString(pattern).pipe(
-                      Option.flatMap(Result.getSuccess),
-                      Option.match({
-                          onNone: () => (input: string) => input === pattern,
-                          onSome: (compiled) => (input: string) => compiled.test(input),
-                      }),
-                  ),
-        );
+        const matchers = patterns.map((pattern): Predicate.Predicate<string> => (pattern instanceof RegExp ? (s) => pattern.test(s) : Option.match(Option.flatMap(parseRegexString(pattern), Result.getSuccess), { onNone: () => (s) => s === pattern, onSome: (re) => (s) => re.test(s) })));
         return matchers.length === 0 ? () => false : (input) => matchers.some((match) => match(input));
     },
     lexer: (result: PostcssResult): Option.Option<CssLexer> =>

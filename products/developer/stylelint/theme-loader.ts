@@ -10,24 +10,29 @@ const themeReference = (
     readonly files: string;
     readonly customSyntax: { readonly parse: () => Root };
     readonly loader: Plugin;
-} => ({
-    files: file,
-    customSyntax: { parse: () => root() },
-    loader: {
-        postcssPlugin: 'rasm-theme-loader',
-        Once: (ast, { postcss }) =>
-            Effect.runPromise(
-                Effect.promise(() => render(file)).pipe(
-                    Effect.andThen((css) =>
-                        Effect.sync(() => {
-                            ast.removeAll();
-                            ast.append(postcss.parse(css, { from: file }).nodes);
-                        }),
+} => {
+    const rendered = new Map<string, Promise<string>>();
+    const parsed = new Map<string, Root>();
+    return {
+        files: file,
+        customSyntax: { parse: () => root() },
+        loader: {
+            postcssPlugin: 'rasm-theme-loader',
+            Once: (ast, { postcss }) =>
+                Effect.runPromise(
+                    Effect.promise(() => rendered.getOrInsertComputed(file, render)).pipe(
+                        Effect.andThen((css) =>
+                            Effect.sync(() => {
+                                const cached = parsed.getOrInsertComputed(file, () => postcss.parse(css, { from: file }));
+                                ast.removeAll();
+                                ast.append(cached.nodes.map((node) => node.clone()));
+                            }),
+                        ),
                     ),
                 ),
-            ),
-    },
-});
+        },
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

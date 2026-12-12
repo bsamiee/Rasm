@@ -20,14 +20,8 @@ const noNthChildLadder = defineRule({
     },
     meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/sibling-index' },
     primary: Schema.Literal(true),
-    secondary: {
-        minRun: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
-        includeNthOfType: Schema.optionalKey(Schema.Boolean),
-    },
-    prepare: (_primary, secondary) => ({
-        minRun: secondary.minRun ?? 3,
-        allowedPseudos: new Set(secondary.includeNthOfType === true ? [':nth-child', ':nth-of-type'] : [':nth-child']),
-    }),
+    secondary: { minRun: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))), includeNthOfType: Schema.optionalKey(Schema.Boolean) },
+    prepare: (_primary, secondary) => ({ minRun: secondary.minRun ?? 3, allowedPseudos: new Set(secondary.includeNthOfType === true ? [':nth-child', ':nth-of-type'] : [':nth-child']) }),
     check: ({ root, config }) =>
         Sheet.index(root).containers.flatMap((container) => {
             const entries = (container.nodes ?? [])
@@ -35,18 +29,16 @@ const noNthChildLadder = defineRule({
                 .flatMap((rule) =>
                     Sheet.parseSelector(rule).pipe(
                         Option.flatMap((ast) => {
-                            const matchingPseudos = ast.nodes.length === 1 ? Sheet.selectorNodes(ast).filter((node) => node.type === 'pseudo' && config.allowedPseudos.has(node.value.toLowerCase())) : [];
-                            const [target] = matchingPseudos;
-                            const num = matchingPseudos.length === 1 && target?.type === 'pseudo' && target.nodes.length === 1 ? POSITIVE_INTEGER.exec(target.nodes[0]?.toString().trim() ?? '')?.groups?.['num'] : undefined;
+                            const [target, ...extra] = ast.nodes.length === 1 ? Sheet.selectorNodes(ast).filter((node) => node.type === 'pseudo' && config.allowedPseudos.has(node.value.toLowerCase())) : [];
+                            const num = extra.length === 0 && target?.type === 'pseudo' && target.nodes.length === 1 ? POSITIVE_INTEGER.exec(target.nodes[0]?.toString().trim() ?? '')?.groups?.['num'] : undefined;
                             return target?.type === 'pseudo' && num !== undefined ? Option.some({ baseSelector: Sheet.replaceSelectorNode(ast, target, `${target.value.toLowerCase()}(*)`), index: Number.parseInt(num, 10) }) : Option.none();
                         }),
-                        Option.match({
-                            onNone: () => [],
-                            onSome: ({ baseSelector, index }) =>
-                                Sheet.ruleDeclarations(rule)
-                                    .filter((decl) => Values.collect(Values.parseDecl(decl), (node) => (isTokenNode(node) && isTokenNumeric(node.value) ? { emit: [true], recurse: false } : { recurse: isFunctionNode(node) && MATH_FN.test(node.getName()) })).length > 0)
-                                    .map((decl) => ({ baseSelector, index, prop: decl.prop.toLowerCase(), value: decl.value.trim(), rule })),
-                        }),
+                        Option.map(({ baseSelector, index }) =>
+                            Sheet.ruleDeclarations(rule)
+                                .filter((decl) => Values.collect(Values.parseDecl(decl), (node) => (isTokenNode(node) && isTokenNumeric(node.value) ? { emit: [true], recurse: false } : { recurse: isFunctionNode(node) && MATH_FN.test(node.getName()) })).length > 0)
+                                .map((decl) => ({ baseSelector, index, prop: decl.prop.toLowerCase(), value: decl.value.trim(), rule })),
+                        ),
+                        Option.getOrElse(Array.empty),
                     ),
                 );
 

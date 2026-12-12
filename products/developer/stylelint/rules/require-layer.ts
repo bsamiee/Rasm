@@ -23,7 +23,7 @@ const requireLayer = defineRule({
         noFragmentedLayers: Schema.optionalKey(Schema.Boolean),
     },
     prepare: (_primary, secondary) => ({
-        allowedLayers: secondary.allowedLayers === undefined ? Option.none<ReadonlySet<string>>() : Option.some(new Set(secondary.allowedLayers.map((name) => name.toLowerCase()))),
+        allowedLayers: Option.fromNullishOr(secondary.allowedLayers).pipe(Option.map((names) => new Set(names.map((name) => name.toLowerCase())))),
         noFragmentedLayers: secondary.noFragmentedLayers ?? false,
     }),
     check: ({ root, config }) => {
@@ -34,36 +34,21 @@ const requireLayer = defineRule({
                 Option.match(Sheet.layerOf(rule), {
                     onNone: () => [{ node: rule, message: 'unlayered', args: [rule.selector] }],
                     onSome: (layer) => {
-                        const prefixes = Array.scan(layer.segments(), '', (prefix, segment) => (prefix.length === 0 ? segment.toLowerCase() : `${prefix}.${segment.toLowerCase()}`)).slice(1);
-                        return Option.exists(config.allowedLayers, (allowed) => !prefixes.some((candidate) => allowed.has(candidate))) ? [{ node: rule, message: 'disallowedLayer', args: [layer.name(), rule.selector] }] : [];
+                        const prefixes = Array.scan(layer.segments(), '', (acc, seg) => (acc.length === 0 ? seg : `${acc}.${seg}`).toLowerCase()).slice(1);
+                        return Option.exists(config.allowedLayers, (allowed) => !prefixes.some((name) => allowed.has(name))) ? [{ node: rule, message: 'disallowedLayer', args: [layer.name(), rule.selector] }] : [];
                     },
                 }),
             );
 
-        const fragmentedFindings = config.noFragmentedLayers
-            ? Record.values(
-                  Array.groupBy(
-                      sheet.atRules
-                          .filter((atRule) => Sheet.isLayerAtRule(atRule) && atRule.nodes !== undefined)
-                          .flatMap((atRule) =>
-                              Option.toArray(
-                                  Option.fromNullishOr(Sheet.atRuleLayerNames(atRule)[0]).pipe(
-                                      Option.map((own) => {
-                                          const resolved = Option.match(Sheet.layerOf(atRule), {
-                                              onNone: () => own.name(),
-                                              onSome: (prefix) => prefix.concat(own).name(),
-                                          });
-                                          return { atRule, resolved, key: resolved.toLowerCase() };
-                                      }),
-                                  ),
-                              ),
-                          ),
-                      ({ key }) => key,
-                  ),
-              ).flatMap((group) => group.slice(1).map(({ atRule, resolved }) => ({ node: atRule, message: 'fragmentedLayer' as const, args: [resolved] as const })))
+        const layerBlocks = config.noFragmentedLayers
+            ? sheet.atRules.flatMap((atRule) => {
+                  const own = Sheet.isLayerAtRule(atRule) && atRule.nodes !== undefined ? Sheet.atRuleLayerNames(atRule)[0] : undefined;
+                  const resolved = own === undefined ? undefined : Option.match(Sheet.layerOf(atRule), { onNone: () => own, onSome: (prefix) => prefix.concat(own) }).name();
+                  return resolved === undefined ? [] : [{ atRule, resolved }];
+              })
             : [];
 
-        return [...ruleFindings, ...fragmentedFindings];
+        return [...ruleFindings, ...Record.values(Array.groupBy(layerBlocks, ({ resolved }) => resolved.toLowerCase())).flatMap((group) => group.slice(1).map(({ atRule, resolved }) => ({ node: atRule, message: 'fragmentedLayer' as const, args: [resolved] as const })))];
     },
 });
 
