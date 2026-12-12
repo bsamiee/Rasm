@@ -175,27 +175,30 @@ describe('python task hashing', () => {
         expect(after).not.toBe(before);
     });
 
-    test('hashes PEP 561 markers and Hatchling editable links outside the member', async ({ workspace }) => {
+    test('hashes PEP 561 markers and editable links for their consumers', async ({ workspace }) => {
         uv.lock(workspace, {
             ...uv.workspace(['mypy']),
-            'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[tool.hatch.build]\ndev-mode-dirs = ["../../editable"]\n`,
+            ...uv.application,
+            ...WORDS,
+            'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[tool.hatch.build]\ndev-mode-dirs = ["../../editable paths"]\n`,
             'sources/first/__init__.py': '',
             'sources/second/__init__.py': '',
-            'editable/.gitkeep': '',
+            'editable paths/.gitkeep': '',
         });
-        const link = join(workspace.root, 'editable/library');
+        const link = join(workspace.root, 'editable paths/library');
         symlinkSync(join(workspace.root, 'sources/first'), link, 'junction');
-        const task = { project: 'library', target: 'check' };
         const graph = await workspace.graph(python);
-        const before = await workspace.hashed({ graph, ...task });
-        expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/editable/**/*');
+        const hashes = (held: typeof graph) => Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph: held, project, target: 'check' })));
+        const before = await hashes(graph);
+        expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/editable paths/**/*');
 
         unlinkSync(link);
         symlinkSync(join(workspace.root, 'sources/second'), link, 'junction');
-        const relinked = await workspace.hashed({ graph: await workspace.graph(python), ...task });
-        const marked = await workspace.hashed({ graph: await workspace.write({ 'proj/library/src/library/py.typed': '' }).graph(python), ...task });
+        const relinked = await hashes(await workspace.graph(python));
+        const marked = await hashes(await workspace.write({ 'proj/library/src/library/py.typed': '' }).graph(python));
 
-        expect([relinked !== before, marked !== relinked]).toStrictEqual([true, true]);
+        expect(relinked.map((hash, index) => hash !== before[index])).toStrictEqual([true, true, false]);
+        expect(marked[0]).not.toBe(relinked[0]);
     });
 
     test('excludes nested own members from parent ty raw fileset globs while tracking them through project-scoped inputs', async ({ workspace }) => {

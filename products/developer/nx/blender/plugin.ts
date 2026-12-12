@@ -182,7 +182,7 @@ const plugin = Plugin({
                                     cache: true,
                                     ...(names.has(root) && { dependsOn: [`^${targetGlob('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }, ...vendorInputs],
-                                    outputs: [NxWorkspace.fileset(outputPath, '*.zip')],
+                                    outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],
                                     options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },
                                 } satisfies TargetConfiguration,

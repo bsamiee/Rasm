@@ -20,7 +20,7 @@ Issues   = "https://github.com/bsamiee/Rasm/issues"
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling", "numpy==2.3.4", "opencolorio==2.5.0", "pybind11-stubgen==3.0.0"] # A standalone source distribution must regenerate the stubs for Blender’s exact API
+requires      = ["hatchling>=1.33", "numpy==2.3.4", "opencolorio==2.5.0", "pybind11-stubgen==3.0.0"] # A standalone source distribution must regenerate the stubs for Blender’s exact API
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -30,4 +30,4 @@ bypass-selection = true # The build hook supplies every file the wheel holds
 # --- [UV] -------------------------------------------------------------------------------
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { file = "LICENSE" }]

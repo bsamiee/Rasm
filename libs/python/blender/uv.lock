@@ -1,7 +1,6 @@
 version = 1
 revision = 5
 requires-python = "==3.13.*"
-requires-preview-features = ["lock-without-metadata"]
 resolution-markers = [
     "platform_machine == 'arm64' and sys_platform == 'darwin'",
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -1229,11 +1228,26 @@ generator = [
     { name = "pybind11-stubgen" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "hatchling", marker = "extra == 'generator'" },
+    { name = "pybind11-stubgen", marker = "extra == 'generator'" },
+]
+provides-extras = ["generator"]
+
 [[package]]
 name = "pyopencolorio-stubs-tests"
 version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/opencolorio-stubs" }
 dependencies = [
+    { name = "hatchling" },
+    { name = "opencolorio" },
+    { name = "pybind11-stubgen" },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
     { name = "hatchling" },
     { name = "opencolorio" },
     { name = "pybind11-stubgen" },
@@ -1383,6 +1397,17 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-extension" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extras = ["arrays"] },
+]
+
 [[package]]
 name = "rasm-blender-host"
 version = "0.1.0"
@@ -1397,6 +1422,19 @@ dependencies = [
     { name = "rasm-extension" },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "openimageio" },
+    { name = "psutil" },
+    { name = "pytest" },
+    { name = "rasm-extension" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extras = ["arrays", "ocio"] },
 ]
 
 [[package]]
@@ -1461,11 +1499,85 @@ test = [
     { name = "rasm-testing" },
 ]
 
+[package.metadata]
+
+[package.metadata.requires-dev]
+bench = [
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "pytest-benchmark", specifier = "==5.3.1" },
+    { name = "pytest-memray", marker = "sys_platform != 'win32'" },
+    { name = "pytest-randomly" },
+    { name = "pytest-socket" },
+    { name = "pytest-timeout" },
+    { name = "rasm-testing", editable = "../../../tests/support/python/testing" },
+]
+blender = [
+    { name = "attrs", specifier = "==25.3" },
+    { name = "autopep8", specifier = "==2.3.1" },
+    { name = "cattrs", specifier = "==25.1.1" },
+    { name = "certifi", specifier = "==2026.10.19" },
+    { name = "charset-normalizer", specifier = "==3.4.1" },
+    { name = "cython", specifier = "==3.0.11" },
+    { name = "docutils", specifier = "==0.22.4" },
+    { name = "idna", specifier = "==3.10" },
+    { name = "numpy", specifier = "==2.3.4" },
+    { name = "opencolorio", specifier = "==2.5" },
+    { name = "openimageio", specifier = "==3.1.16" },
+    { name = "packaging", specifier = "==25" },
+    { name = "pip", specifier = "==26.2.2" },
+    { name = "pycodestyle", specifier = "==2.13" },
+    { name = "pyproject-metadata", specifier = "==0.9.1" },
+    { name = "requests", specifier = "==2.32.3" },
+    { name = "setuptools", specifier = "==80.9" },
+    { name = "tomli-w", specifier = "==1.2" },
+    { name = "typing-extensions", specifier = "==4.14.1" },
+    { name = "urllib3", specifier = "==2.4" },
+    { name = "zstandard", specifier = "==0.25" },
+]
+dev = [
+    { name = "fake-bpy-module-latest" },
+    { name = "mypy" },
+    { name = "pydantic" },
+    { name = "pyopencolorio-stubs", extras = ["generator"], editable = "opencolorio-stubs" },
+    { name = "rasm-refurb", editable = "../../../tools/refurb" },
+    { name = "refurb" },
+    { name = "scipy-stubs" },
+    { name = "ty", specifier = ">=1.4" },
+    { name = "types-networkx" },
+    { name = "types-psutil" },
+    { name = "vulture" },
+]
+test = [
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "pytest-randomly" },
+    { name = "pytest-socket" },
+    { name = "pytest-timeout" },
+    { name = "rasm-testing", editable = "../../../tests/support/python/testing" },
+]
+
 [[package]]
 name = "rasm-darkroom"
 version = "0.0.0"
 source = { virtual = "../../../products/apps/blender/darkroom" }
 dependencies = [
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "httpx2" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "rasm-extension" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "scipy" },
+]
+
+[package.metadata]
+requires-dist = [
     { name = "colour-science" },
     { name = "expression" },
     { name = "httpx2" },
@@ -1495,6 +1607,18 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-extension" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["arrays"] },
+]
+
 [[package]]
 name = "rasm-darkroom-tests"
 version = "0.1.0"
@@ -1514,6 +1638,24 @@ dependencies = [
     { name = "rasm-records" },
     { name = "rasm-rendering" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio" },
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "pytest" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-extension" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["arrays", "ocio"] },
 ]
 
 [[package]]
@@ -1551,6 +1693,35 @@ host = [
     { name = "bpy" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "blender-asset-tracer" },
+    { name = "bpy", marker = "extra == 'host'" },
+    { name = "coloraide" },
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "makefun" },
+    { name = "msgspec" },
+    { name = "networkx" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "portalocker" },
+    { name = "psdtags" },
+    { name = "rasm-imaging", editable = "imaging" },
+    { name = "rasm-records", editable = "../data/records" },
+    { name = "rasm-rendering", editable = "rendering" },
+    { name = "rasm-telemetry", extras = ["otlp-http", "process"], editable = "../runtime/telemetry" },
+    { name = "structlog" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+    { name = "tzdata" },
+]
+provides-extras = ["host"]
+
 [[package]]
 name = "rasm-extension-tests"
 version = "0.1.0"
@@ -1572,6 +1743,24 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "coloraide" },
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "pytest" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-extension" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["arrays", "ocio"] },
+]
+
 [[package]]
 name = "rasm-imaging"
 version = "0.1.0"
@@ -1589,6 +1778,24 @@ dependencies = [
     { name = "psdtags" },
     { name = "rasm-records" },
     { name = "scikit-image" },
+    { name = "scipy" },
+    { name = "tifffile" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "imagecodecs" },
+    { name = "matplotlib" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "optype" },
+    { name = "psdtags" },
+    { name = "rasm-records", editable = "../data/records" },
+    { name = "scikit-image", specifier = "<0.27rc1" },
     { name = "scipy" },
     { name = "tifffile" },
 ]
@@ -1613,6 +1820,23 @@ dependencies = [
     { name = "tifffile" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "psdtags" },
+    { name = "pytest" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["arrays", "ocio"] },
+    { name = "tifffile" },
+]
+
 [[package]]
 name = "rasm-imaging-tests"
 version = "0.1.0"
@@ -1628,6 +1852,18 @@ dependencies = [
     { name = "rasm-testing", extra = ["ocio"] },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "flip-evaluator" },
+    { name = "hypothesis" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "pytest" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extras = ["ocio"] },
+]
+
 [[package]]
 name = "rasm-records"
 version = "0.1.0"
@@ -1639,6 +1875,14 @@ dependencies = [
     { name = "numpy" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "cbor2", specifier = ">=6.3" },
+    { name = "expression", specifier = ">=6.0.1" },
+    { name = "msgspec", extras = ["toml"], specifier = ">=0.22" },
+    { name = "numpy", specifier = ">=2.3.4" },
+]
+
 [[package]]
 name = "rasm-refurb"
 version = "0.1.0"
@@ -1648,6 +1892,16 @@ dependencies = [
     { name = "msgspec" },
     { name = "mypy" },
     { name = "rasm-records" },
+    { name = "refurb" },
+    { name = "structlog" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "mypy" },
+    { name = "rasm-records", editable = "../data/records" },
     { name = "refurb" },
     { name = "structlog" },
 ]
@@ -1676,6 +1930,27 @@ dependencies = [
     { name = "wakepy" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "httpx2" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation-httpx" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "portalocker" },
+    { name = "pvlib" },
+    { name = "rasm-imaging", editable = "imaging" },
+    { name = "rasm-records", editable = "../data/records" },
+    { name = "rasm-telemetry", editable = "../runtime/telemetry" },
+    { name = "scipy" },
+    { name = "tenacity" },
+    { name = "tzdata" },
+    { name = "wakepy" },
+]
+
 [[package]]
 name = "rasm-rendering-tests"
 version = "0.1.0"
@@ -1695,6 +1970,22 @@ dependencies = [
     { name = "rasm-testing", extra = ["hosting", "ocio"] },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "httpx2" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "opentelemetry-sdk" },
+    { name = "pytest" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["hosting", "ocio"] },
+]
+
 [[package]]
 name = "rasm-telemetry"
 version = "0.1.0"
@@ -1710,10 +2001,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-configuration = []
-export = []
-metrics = []
-otlp-grpc = []
 otlp-http = [
     { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -1725,6 +2012,29 @@ process = [
     { name = "opentelemetry-sdk" },
     { name = "portalocker" },
 ]
+
+[package.metadata]
+requires-dist = [
+    { name = "concurrent-log-handler" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-configuration", marker = "extra == 'configuration'" },
+    { name = "opentelemetry-distro", marker = "extra == 'process'" },
+    { name = "opentelemetry-exporter-otlp-common", marker = "extra == 'otlp-http'" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'otlp-grpc'" },
+    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otlp-http'" },
+    { name = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-instrumentation-structlog", marker = "extra == 'process'" },
+    { name = "opentelemetry-instrumentation-system-metrics", marker = "extra == 'metrics'" },
+    { name = "opentelemetry-sdk", marker = "extra == 'export'" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "portalocker", marker = "extra == 'process'" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "rasm-telemetry", extras = ["export"], marker = "extra == 'otlp-http'", editable = "../runtime/telemetry" },
+    { name = "rasm-telemetry", extras = ["export"], marker = "extra == 'process'", editable = "../runtime/telemetry" },
+    { name = "structlog" },
+]
+provides-extras = ["export", "process", "otlp-http", "otlp-grpc", "configuration", "metrics"]
 
 [[package]]
 name = "rasm-testing"
@@ -1742,7 +2052,6 @@ dependencies = [
 arrays = [
     { name = "numpy" },
 ]
-fonts = []
 hosting = [
     { name = "anyio" },
     { name = "hypercorn" },
@@ -1751,7 +2060,24 @@ hosting = [
 ocio = [
     { name = "opencolorio" },
 ]
-telemetry = []
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio", marker = "extra == 'hosting'" },
+    { name = "expression" },
+    { name = "fonttools", marker = "extra == 'fonts'" },
+    { name = "hypercorn", marker = "extra == 'hosting'" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "numpy", marker = "extra == 'arrays'" },
+    { name = "opencolorio", marker = "python_full_version == '3.13.*' and extra == 'ocio'" },
+    { name = "opentelemetry-test-utils", marker = "extra == 'telemetry'" },
+    { name = "pytest" },
+    { name = "pytest-socket", marker = "extra == 'hosting'" },
+    { name = "rasm-records", editable = "../data/records" },
+    { name = "structlog", marker = "extra == 'telemetry'" },
+]
+provides-extras = ["arrays", "fonts", "hosting", "ocio", "telemetry"]
 
 [[package]]
 name = "refurb"

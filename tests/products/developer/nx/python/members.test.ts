@@ -109,12 +109,14 @@ describe('uv workspace members', () => {
         expect(graph.dependencies['uv-tutorial']?.map(({ target }) => target)).toStrictEqual(['library']);
     });
 
-    test('links a member to a dependency a project.json renames', async ({ workspace }) => {
+    test('uses the Nx alias for a dependency edge and its distribution name for uv reinstall', async ({ workspace }) => {
         uv.lock(workspace, { ...MEMBERS, 'proj/library/project.json': '{ "name": "renamed" }' });
 
         const graph = await workspace.graph(python);
 
+        const application = graph.nodes['application']?.data;
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
+        expect(application?.targets?.['install']?.options?.['command']).toContain('--reinstall-package library');
     });
 
     test('reads and links the literal member folder when its name is also a glob', async ({ workspace }) => {

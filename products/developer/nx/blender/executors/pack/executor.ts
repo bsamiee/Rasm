@@ -64,21 +64,25 @@ const pack = executor(
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
         wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256' })),
+        platform: Schema.optionalKey(Schema.Literals(Record.keys(PYTHON_PLATFORMS)).annotate({ description: 'Pack only the selected platform of a Python-backed extension into its own subdirectory' })),
     }).annotate({
         description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv',
     }),
-    function* ({ outputPath, workspace, wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
+    function* ({ outputPath, workspace, wheelStore, platform, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path, cacheDir] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('CACHE_DIR'))]);
         const member = path.join(root, project.data.root);
-        const output = path.resolve(root, outputPath);
+        const output = path.resolve(root, outputPath, platform ?? '.');
         const manifest = path.join(project.data.root, Manifest.file);
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* Manifest.parse(text, manifest);
-        const split = Option.fromUndefinedOr(declared.platforms);
+        const pyproject = yield* NxWorkspace.read(path.join(member, Pyproject.file));
+        if (platform !== undefined && (Option.isNone(pyproject) || !declared.platforms?.includes(platform))) {
+            return yield* NxError.of({ _tag: 'Unsupported', expected: 'a platform declared by a Python-backed extension', actual: platform }, manifest);
+        }
+        const split = Option.fromUndefinedOr(platform === undefined ? declared.platforms : [platform]);
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
         const delivery = yield* fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' });
-        const pyproject = yield* NxWorkspace.read(path.join(member, Pyproject.file));
         const { sources, python } = yield* Option.match(pyproject, {
             onNone: () => Effect.succeed({ sources: [member], python: undefined }),
             onSome: Effect.fnUntraced(function* (pyprojectText) {

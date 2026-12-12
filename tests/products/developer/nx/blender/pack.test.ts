@@ -76,7 +76,7 @@ describe('@rasm/nx-blender:pack', () => {
         await expect(workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/u);
     });
 
-    it('downloads split-platform wheels verified by SHA-256 into wheelStore and reuses cached wheels on subsequent packs', async ({ workspace }) => {
+    it('verifies split-platform wheels by SHA-256 and repacks a single platform without touching other archives', async ({ workspace }) => {
         const calls = join(workspace.root, 'uv-calls.log');
         const linuxBytes = Buffer.from('linux-wheel-bytes');
         const macosBytes = Buffer.from('macos-wheel-bytes');
@@ -138,6 +138,7 @@ describe('@rasm/nx-blender:pack', () => {
         ].join('\n');
         Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const wheelStore = '.cache/custom-wheels';
+        const configuration = 'arm';
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
@@ -145,12 +146,15 @@ describe('@rasm/nx-blender:pack', () => {
                 'environment/pyproject.toml': '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nminimum-libc-version = { glibc = "2.28" }\n[tool.uv.workspace]\nmembers = ["../tools"]\n[dependency-groups]\nblender = ["host-library==2.0.0"]\n',
                 'environment/uv.lock': 'version = 1\n',
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
+                'tools/project.json': JSON.stringify({ targets: { pack: { configurations: { [configuration]: { platform: 'macos-arm64' } } } } }),
                 'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
             })
             .graph(blender, { ...SETTINGS, wheelStore });
 
-        await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
-        await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
+        const task = { graph, project: 'marker-tools', target: 'pack' };
+        await workspace.execute(pack, task);
+        await workspace.execute(pack, { ...task, configuration });
+        await expect(workspace.execute(pack, task, { platform: 'windows-x64' })).rejects.toThrow(/a platform declared by a Python-backed extension/u);
 
         const log = readFileSync(calls, 'utf-8');
         const exports = log.split('\n').filter((line) => line.includes(' export '));
@@ -159,12 +163,15 @@ describe('@rasm/nx-blender:pack', () => {
         const registryExports = exports.filter((line) => line.includes('--no-emit-local'));
         expect(registryExports).toHaveLength(2);
         expect(registryExports.every((line) => line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo'))).toBe(true);
-        expect(log).toContain('--python-platform x86_64-manylinux_2_28');
+        expect(log.match(/--python-platform x86_64-manylinux_2_28/gu)).toHaveLength(1);
+        expect(log.match(/--python-platform aarch64-apple-darwin/gu)).toHaveLength(2);
         expect(serve).toHaveBeenCalledTimes(2);
         expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
         expect(existsSync(join(workspace.root, wheelStore, `${macosSha}.whl`))).toBe(true);
         expect(readFileSync(join(workspace.root, '.artifacts/blender/marker-tools/marker_tools-1.2.3-linux_x64.zip'), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl');
-        expect(readFileSync(join(workspace.root, '.artifacts/blender/marker-tools/marker_tools-1.2.3-macos_arm64.zip'), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl');
+        const macos = '.artifacts/blender/marker-tools/macos-arm64/marker_tools-1.2.3-macos_arm64.zip';
+        expect(readFileSync(join(workspace.root, macos), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl');
+        expect([...workspace.cached({ ...task, configuration })]).toStrictEqual([macos]);
     });
 
     it('consumes upstream build wheels before calling uv build for missing local packages and invokes vendored.py', async ({ workspace }) => {
