@@ -65,7 +65,7 @@ Release versions and delivers projects tagged `release`.
 ## [07]-[MAINTENANCE]
 
 - Maintenance checks Cargo against RustSec and verifies workflow action pins daily. Jactionlint runs in strict online mode
-- Update pins refreshes the Forge input and Actions dependencies on schedule or dispatch. A toolchain dispatch also updates the hk schema import
+- Scheduled and manual pin updates refresh third-party actions. A published toolchain release advances the platform input, shared actions, and both hk imports together
 - Pin updates upload a patch for review. Publishing uses the `pins` environment on the default branch when dry run is disabled
 
 ## [08]-[REPORTS]

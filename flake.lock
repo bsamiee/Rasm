@@ -34,7 +34,7 @@
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": [
-          "forge",
+          "platform",
           "nixpkgs"
         ]
       },
@@ -49,38 +49,6 @@
       "original": {
         "owner": "hercules-ci",
         "repo": "flake-parts",
-        "type": "github"
-      }
-    },
-    "forge": {
-      "inputs": {
-        "crane": "crane",
-        "deploy-rs": [],
-        "disko": [],
-        "flake-parts": "flake-parts",
-        "home-manager": [],
-        "import-tree": "import-tree",
-        "llm-agents": [],
-        "niks3": [],
-        "nix-darwin": [],
-        "nix-index-database": [],
-        "nix-wrapper-modules": "nix-wrapper-modules",
-        "nixpkgs": "nixpkgs",
-        "pyproject-nix": "pyproject-nix",
-        "rust-overlay": "rust-overlay",
-        "uv2nix": "uv2nix"
-      },
-      "locked": {
-        "lastModified": 1797088996,
-        "narHash": "sha256-JqYJcwnblJv3HJciLTbQS7UcQ50rKdylQ/PlZW5EEG0=",
-        "owner": "bsamiee",
-        "repo": "Parametric_Forge",
-        "rev": "5f992bfe082722efb833617278768cfea252acd5",
-        "type": "github"
-      },
-      "original": {
-        "owner": "bsamiee",
-        "repo": "Parametric_Forge",
         "type": "github"
       }
     },
@@ -102,7 +70,7 @@
     "nix-wrapper-modules": {
       "inputs": {
         "nixpkgs": [
-          "forge",
+          "platform",
           "nixpkgs"
         ]
       },
@@ -133,10 +101,42 @@
         "url": "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst"
       }
     },
+    "platform": {
+      "inputs": {
+        "crane": "crane",
+        "deploy-rs": [],
+        "disko": [],
+        "flake-parts": "flake-parts",
+        "home-manager": [],
+        "import-tree": "import-tree",
+        "llm-agents": [],
+        "niks3": [],
+        "nix-darwin": [],
+        "nix-index-database": [],
+        "nix-wrapper-modules": "nix-wrapper-modules",
+        "nixpkgs": "nixpkgs",
+        "pyproject-nix": "pyproject-nix",
+        "rust-overlay": "rust-overlay",
+        "uv2nix": "uv2nix"
+      },
+      "locked": {
+        "lastModified": 1797114210,
+        "narHash": "sha256-awfekQUsuvAKzFJ27OTd7eQqcMqUm67b9oQSOdKJxqo=",
+        "owner": "bsamiee",
+        "repo": "Parametric_Forge",
+        "rev": "3dc0f24c0000a2692b7c70127b0460d5867e62fe",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bsamiee",
+        "repo": "Parametric_Forge",
+        "type": "github"
+      }
+    },
     "pyproject-nix": {
       "inputs": {
         "nixpkgs": [
-          "forge",
+          "platform",
           "nixpkgs"
         ]
       },
@@ -158,20 +158,20 @@
       "inputs": {
         "aftereffects-reference": "aftereffects-reference",
         "flake-parts": [
-          "forge",
+          "platform",
           "flake-parts"
         ],
-        "forge": "forge",
         "nixpkgs": [
-          "forge",
+          "platform",
           "nixpkgs"
-        ]
+        ],
+        "platform": "platform"
       }
     },
     "rust-overlay": {
       "inputs": {
         "nixpkgs": [
-          "forge",
+          "platform",
           "nixpkgs"
         ]
       },
@@ -192,11 +192,11 @@
     "uv2nix": {
       "inputs": {
         "nixpkgs": [
-          "forge",
+          "platform",
           "nixpkgs"
         ],
         "pyproject-nix": [
-          "forge",
+          "platform",
           "pyproject-nix"
         ]
       },

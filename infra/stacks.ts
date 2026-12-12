@@ -73,10 +73,10 @@ const stacks = Command.make(
         const deploy = action === 'deploy' ? Option.some({ production, rows: yield* Effect.flatMap(read('deploy'), Schema.decodeEffect(Deployed)) }) : Option.none();
         const root = relative(workspaceRoot, process.cwd()) || '.';
         const infrastructure = process.cwd() === import.meta.dirname;
-        const { stackName, program } = yield* infrastructure
+        const { stackName, program, ...providerEnv } = yield* infrastructure
             ? Option.match(deploy, {
                   onNone: () => Effect.flatMap(read('dev'), Schema.decodeEffect(Installed)).pipe(Effect.map((rows) => ({ stackName: Machine.local.host, program: Machine.install(rows) }))),
-                  onSome: ({ rows }) => Effect.map(Repository.read, (repository) => ({ stackName: cloud.stack, program: repository.stack(rows) })),
+                  onSome: ({ rows }) => Effect.map(Repository.read, (repository) => ({ stackName: cloud.stack, ...repository.stack(rows) })),
               })
             : Effect.try({ try: () => Record.findFirst(readCachedProjectGraph().nodes, ({ data }) => data.root === root), catch: InfraError.from({ _tag: 'Unloadable' }, `${root} project graph`) }).pipe(
                   Effect.flatMap((found) => Effect.fromOption(found, () => InfraError.of({ _tag: 'Missing' }, root))),
@@ -104,7 +104,7 @@ const stacks = Command.make(
                 automation.LocalWorkspace.create({
                     program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program),
                     workDir,
-                    envVars,
+                    envVars: { ...envVars, ...providerEnv },
                     projectSettings: { name: cloud.project, runtime: 'nodejs', main: import.meta.dirname },
                 }),
             catch: InfraError.from({ _tag: 'StackFailed', operation, step: 'workspace' }, target),

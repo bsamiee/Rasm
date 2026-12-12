@@ -53,7 +53,7 @@ const readFleet = Effect.flatMap(
             '--inputs-from',
             '.',
             '--json',
-            'forge#lib',
+            'platform#lib',
             '--apply',
             `
                 { inventory, nixosInventory, ... }:
@@ -176,8 +176,8 @@ class Repository extends Data.Class<{
             feed,
             fleet: { domain, hosts, serverTags, niks3 },
         } = this;
-        return Effect.sync(() => {
-            const cloud = [project, 'release' satisfies (typeof Repository.configs)[number]].join('-');
+        const cloud = [project, 'release' satisfies (typeof Repository.configs)[number]].join('-');
+        const program = Effect.sync(() => {
             const organization = getZeroTrustOrganizationOutput({ accountId });
             const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, environments } = managed(name, {
                 description,
@@ -351,6 +351,7 @@ class Repository extends Data.Class<{
                 identityProvider: new ZeroTrustAccessIdentityProvider('onetimepin', { accountId, name: 'One-time PIN', type: 'onetimepin', config: {} }, { protect: true, aliases: [{ name: interpolate`${organization.name}-onetimepin` }] }).id,
             };
         });
+        return { program, GOOGLE_PROJECT: cloud };
     }
 }
 

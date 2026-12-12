@@ -12,7 +12,7 @@ function Save-SdkArchive {
     param([uri] $Uri, [string] $Sha256, [string] $Directory)
 
     $file = Join-Path $Directory ([IO.Path]::GetFileName($Uri.LocalPath))
-    Invoke-WebRequest -Uri $Uri -OutFile $file -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 180 -MaximumRetryCount 2 -ProgressAction SilentlyContinue
+    Invoke-WebRequest @requestOptions -Uri $Uri -OutFile $file
     $hash = (Get-FileHash -LiteralPath $file).Hash
     if ($hash -ne $Sha256) { throw "SHA-256 mismatch for ${Uri}: expected $Sha256, got $hash" }
     $file
@@ -24,10 +24,30 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+$requestOptions = @{ ConnectionTimeoutSeconds = 20; OperationTimeoutSeconds = 180; MaximumRetryCount = 2; ProgressAction = 'SilentlyContinue' }
 $root = [IO.Directory]::CreateDirectory((Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName()))).FullName
 try {
     $staging = [IO.Directory]::CreateDirectory((Join-Path $root 'downloads')).FullName
     $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
+
+    $cmakeRelease = @{
+        Uri = 'https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip'
+        Sha256 = 'bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c'
+    }
+    $cmakeArchive = Save-SdkArchive @cmakeRelease -Directory $staging
+    & $tar -xf $cmakeArchive -C $root
+    $cmakeBin = Join-Path $root "$([IO.Path]::GetFileNameWithoutExtension($cmakeArchive))/bin"
+
+    $flake = Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'flake.lock') -Raw | ConvertFrom-Json -AsHashtable
+    $platform = $flake.nodes[$flake.nodes[$flake.root].inputs.platform].locked
+    $pins = Invoke-RestMethod @requestOptions -Uri "https://raw.githubusercontent.com/$($platform.owner)/$($platform.repo)/$($platform.rev)/modules/packages/pins.json"
+    $uvUri = "https://github.com/astral-sh/uv/releases/download/$($pins.uv.version)/uv-x86_64-pc-windows-msvc.zip"
+    $uvChecksum = Invoke-WebRequest @requestOptions -Uri "$uvUri.sha256"
+    $uvHash = ([Text.Encoding]::ASCII.GetString($uvChecksum.RawContentStream.ToArray()) -split '\s+', 2)[0]
+    $uvArchive = Save-SdkArchive -Uri $uvUri -Sha256 $uvHash -Directory $staging
+    $uvBin = [IO.Directory]::CreateDirectory((Join-Path $root 'uv')).FullName
+    & $tar -xf $uvArchive -C $uvBin uv.exe
+
     $llvm = [IO.Directory]::CreateDirectory((Join-Path $root 'llvm')).FullName
     $llvmBin = Join-Path $llvm 'bin'
     $llvmRelease = @{
@@ -97,7 +117,7 @@ try {
     }
     Remove-Item -LiteralPath $staging -Recurse -Force
     Add-Content -LiteralPath $env:GITHUB_ENV -Value $variables
-    Add-Content -LiteralPath $env:GITHUB_PATH -Value $paths
+    Add-Content -LiteralPath $env:GITHUB_PATH -Value ($paths + $cmakeBin + $uvBin)
 } catch {
     Remove-Item -LiteralPath $root -Recurse -Force
     throw

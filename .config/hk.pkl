@@ -1,4 +1,4 @@
-// Keep both hk imports on package:// URLs and never edit them by hand: pkl-lsp resolves no hk: URI, and nix flake update moves their versions to Forge's hk
+// pkl-lsp reads package URLs. The shared pin action matches both imports to the locked hk release.
 amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
 
 import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"

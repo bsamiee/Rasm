@@ -85,7 +85,7 @@ jobs:
                   select: 'true'
             - &setup-release
               name: Set up the release environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -153,7 +153,7 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
             - name: Setup Nix environment ci-browser
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -195,21 +195,21 @@ jobs:
     deliver:
         name: Deliver
         needs: version
-        if: ${{ needs.version.outputs.commit != '' && (fromJSON(needs.version.outputs.plan).deliver.attach != '' || fromJSON(needs.version.outputs.plan).deliver.publish != '' || fromJSON(needs.version.outputs.plan).deliver.signed.projects != '') }}
+        if: ${{ needs.version.outputs.commit != '' && (fromJSON(needs.version.outputs.plan).deliver.attach != '' || fromJSON(needs.version.outputs.plan).deliver.publish != '' || fromJSON(needs.version.outputs.plan).deliver.retained.projects != '') }}
         runs-on: xcode-27
         timeout-minutes: 120
         environment: *release
         permissions:
             contents: write # uploads release assets
-            actions: read # recovers signed packages from an earlier attempt of this run
+            actions: read # recovers retained packages from an earlier attempt of this run
             id-token: write # exchanges for registry credentials
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.plan).deliver.attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.publish }}
-            SIGNED_PACK: ${{ fromJSON(needs.version.outputs.plan).deliver.signed.projects }}
-            SIGNED_ATTACH: ${{ fromJSON(needs.version.outputs.plan).deliver.signed.attach }}
-            SIGNED_PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.signed.publish }}
-            SIGNED_ARTIFACT: signed-release-${{ needs.version.outputs.commit }}
+            RETAINED_PACK: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.projects }}
+            RETAINED_ATTACH: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.attach }}
+            RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.publish }}
+            RELEASE_PAYLOAD: release-payload-${{ needs.version.outputs.commit }}.tar
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
         steps:
             - *checkout
@@ -224,25 +224,28 @@ jobs:
             - name: Configure Xcode CMake presets
               if: ${{ fromJSON(needs.version.outputs.plan).deliver.cmake }}
               run: pnpm exec nx run-many --targets=configure --configuration=xcode
-            - id: signed
-              name: Recover the signed packages for this release
-              if: ${{ env.SIGNED_PACK != '' }}
+            - id: payload
+              name: Find this dispatch's retained packages
+              if: ${{ env.RETAINED_PACK != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  status="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${SIGNED_ARTIFACT}" |
-                      jq -er '.artifacts | if type != "array" then error("Missing artifact list")
-                          elif length == 0 then "new"
-                          elif length == 1 and .[0].expired == false then "held"
-                          else error("Expected one retained signed release")
-                          end')"
-                  if [[ "${status}" == 'held' ]]; then
-                      gh run download "${GITHUB_RUN_ID}" --name "${SIGNED_ARTIFACT}" --dir "${RUNNER_TEMP}"
-                  fi
-                  printf 'status=%s\n' "${status}" >> "${GITHUB_OUTPUT}"
+                  gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$RELEASE_PAYLOAD" |
+                      jq -er '.artifacts | (arrays // error("Missing artifact list")) |
+                          (select(length == 0) | "status=new") //
+                          (select(length == 1 and .[0].expired == false and .[0].name == env.RELEASE_PAYLOAD) | "status=held") //
+                          error("Expected one unexpired release payload")' >> "$GITHUB_OUTPUT"
+            - name: Recover retained packages
+              if: ${{ steps.payload.outputs.status == 'held' }}
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  github-token: ${{ github.token }}
+                  name: ${{ env.RELEASE_PAYLOAD }}
+                  path: ${{ runner.temp }}
+                  skip-decompress: true
             - id: development
               name: Import Apple Development certificate
-              if: &needs-signing ${{ fromJSON(needs.version.outputs.plan).deliver.codesign && (env.ATTACH != '' || env.PUBLISH != '' || steps.signed.outputs.status == 'new') }}
+              if: &needs-signing ${{ fromJSON(needs.version.outputs.plan).deliver.codesign && (env.ATTACH != '' || env.PUBLISH != '' || (steps.payload.outputs.status == 'new' && fromJSON(needs.version.outputs.plan).deliver.retained.notarize)) }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
                   p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
@@ -255,25 +258,27 @@ jobs:
                   keychain-password: ${{ steps.development.outputs.keychain-password }}
                   p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
                   p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
-            - name: Build and seal signed packages
-              if: ${{ steps.signed.outputs.status == 'new' }}
+            - name: Build and seal retained packages
+              if: ${{ steps.payload.outputs.status == 'new' }}
               env:
                   ASC_API_KEY_P8: &notary-key ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_KEY_P8, '') }}
                   ASC_API_KEY_ID: &notary-id ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_KEY_ID, '') }}
                   ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_ISSUER_ID, '') }}
-                  PACK_OUTPUTS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.signed.outputs) }}
+                  PACK_OUTPUTS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.retained.outputs) }}
+                  NOTARIZE: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.notarize }}
               run: |
-                  : "${ASC_API_KEY_P8:?Missing notarization key}" "${ASC_API_KEY_ID:?Missing notarization key ID}" "${ASC_API_ISSUER_ID:?Missing notarization issuer ID}"
-                  pnpm exec nx run-many --targets=pack --configuration=release --projects="${SIGNED_PACK}"
-                  node .github/release.ts stage-signed
-            - name: Retain signed packages before publication
-              if: ${{ steps.signed.outputs.status == 'new' }}
+                  if [[ "${NOTARIZE}" == 'true' ]]; then
+                      : "${ASC_API_KEY_P8:?Missing notarization key}" "${ASC_API_KEY_ID:?Missing notarization key ID}" "${ASC_API_ISSUER_ID:?Missing notarization issuer ID}"
+                  fi
+                  pnpm exec nx run-many --targets=pack --configuration=release --projects="${RETAINED_PACK}"
+                  node .github/release.ts stage-payload
+            - name: Retain packages before publication
+              if: ${{ steps.payload.outputs.status == 'new' }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: ${{ env.SIGNED_ARTIFACT }}
-                  path: ${{ runner.temp }}/signed-release.tar
+                  path: ${{ runner.temp }}/${{ env.RELEASE_PAYLOAD }}
                   if-no-files-found: error
-                  compression-level: 0
+                  archive: false
                   retention-days: 30
             - name: Attach release files to GitHub releases
               if: ${{ env.ATTACH != '' }}
@@ -283,13 +288,13 @@ jobs:
                   ASC_API_KEY_ID: *notary-id
                   ASC_API_ISSUER_ID: *notary-issuer
               run: *attach-target
-            - name: Attach sealed signed packages
-              if: ${{ env.SIGNED_ATTACH != '' }}
+            - name: Attach retained packages
+              if: ${{ env.RETAINED_ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  tar -xf "${RUNNER_TEMP}/signed-release.tar"
-                  pnpm exec nx run-many --targets=attach --configuration=release --projects="${SIGNED_ATTACH}" --excludeTaskDependencies
+                  tar -xf "${RUNNER_TEMP}/${RELEASE_PAYLOAD}"
+                  pnpm exec nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
             - id: nuget
               name: Exchange OIDC token for NuGet API key
               if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'dotnet') }}
@@ -303,7 +308,7 @@ jobs:
               uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
             - name: Publish packages and Sparkle feeds
-              if: ${{ env.PUBLISH != '' || env.SIGNED_PUBLISH != '' }}
+              if: ${{ env.PUBLISH != '' || env.RETAINED_PUBLISH != '' }}
               env:
                   ASC_API_KEY_P8: *notary-key
                   ASC_API_KEY_ID: *notary-id
@@ -319,13 +324,13 @@ jobs:
                   RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
                   CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.credentials) }}
               run: |
-                  jq -en 'env as $env | [($env.CREDENTIALS | fromjson)[] | select(($env[.] // "") == "")] | if length > 0 then error("Publishing requires " + join(", ")) else true end' > /dev/null
+                  jq -en 'env as $env | [($env.CREDENTIALS | fromjson)[] | select(($env[.] // "") == "")] | select(length == 0) // error("Publishing requires " + join(", "))' > /dev/null
                   if [[ -n "${PUBLISH}" ]]; then
                       pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
                   fi
-                  if [[ -n "${SIGNED_PUBLISH}" ]]; then
-                      tar -xf "${RUNNER_TEMP}/signed-release.tar"
-                      pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${SIGNED_PUBLISH}" --excludeTaskDependencies
+                  if [[ -n "${RETAINED_PUBLISH}" ]]; then
+                      tar -xf "${RUNNER_TEMP}/${RELEASE_PAYLOAD}"
+                      pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${RETAINED_PUBLISH}" --excludeTaskDependencies
                   fi
             - *reports
 
@@ -362,7 +367,7 @@ jobs:
             - name: Expose the mounted Nix toolchain
               run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Setup Nix environment ci-unreal
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -402,29 +407,41 @@ jobs:
             ASSET_TAGS: ${{ toJSON(fromJSON(needs.version.outputs.plan).assetTags) }}
             RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
         steps:
+            - name: Verify annotated release tags
+              env:
+                  QUERY: >-
+                      query($owner: String!, $name: String!, $ref: String!, $tag: String!) {
+                        repository(owner: $owner, name: $name) {
+                          ref(qualifiedName: $ref) { prefix name target { ... on Tag { target { ... on Commit { oid } } } } }
+                          release(tagName: $tag) { databaseId tagName isDraft url }
+                        }
+                      }
+              run: |-
+                  jq -r '.[]' <<< "$TAGS" | while IFS= read -r tag; do
+                      gh api graphql -F owner='{owner}' -F name='{repo}' -f "tag=$tag" -f "ref=refs/tags/$tag" -f "query=$QUERY" |
+                          jq -er --arg tag "$tag" --arg commit "$RELEASE_COMMIT" '
+                              .data.repository |
+                              (select(.ref.prefix == "refs/tags/" and .ref.name == $tag and .ref.target.target.oid == $commit)
+                                // error("Annotated tag \($tag) does not identify the built commit")) |
+                              .release | (select(.tagName == $tag and (.databaseId | type == "number" and . > 0) and
+                                  (.isDraft | type == "boolean") and (.url | type == "string" and length > 0))
+                                // error("Missing release for \($tag)")) |
+                              [.databaseId, .tagName, .isDraft, .url] | @tsv'
+                  done > "$RUNNER_TEMP/release-ids"
             - id: assets
               name: Resolve release asset digests
               run: |-
                   endpoint="repos/${GITHUB_REPOSITORY}/releases"
-                  jq -r '.[]' <<< "${TAGS}" | while IFS= read -r tag; do
-                      object="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object | select(.type == "tag").sha')"
-                      commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${object}" --jq '.object | select(.type == "commit").sha')"
-                      [[ "${commit}" == "${RELEASE_COMMIT}" ]] || { echo '::error::Release tag does not identify the built commit'; exit 1; }
-                      gh release view "${tag}" --json databaseId,tagName,isDraft,url |
-                          jq -er --arg tag "${tag}" '
-                              select(.tagName == $tag and (.databaseId | type == "number" and . > 0) and
-                                  (.isDraft | type == "boolean") and (.url | type == "string" and length > 0)) |
-                              [.databaseId, .tagName, .isDraft, .url] | @tsv'
-                  done > "${RUNNER_TEMP}/release-ids"
                   while IFS=$'\t' read -r id tag _; do
                       gh api --paginate --slurp "${endpoint}/${id}/assets?per_page=100" |
-                          jq -jes --arg tag "${tag}" --argjson expected "${ASSET_TAGS}" '
-                              if length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "array")) then .[0] | add else error("Missing release asset pages for \($tag)") end |
-                              if length == 0 and IN($tag; $expected[]) then error("No uploaded assets for \($tag)") else . end |
-                              map(if .state != "uploaded" or ((.name // "") | test("^[^\r\n]+$") | not) or ((.digest // "") | test("^sha256:[0-9a-f]{64}$") | not)
-                                  then error("Incomplete uploaded asset for \($tag): \(.name)") else "\(.digest | ltrimstr("sha256:"))  \($tag)/\(.name)\n" end) | join("")'
+                          jq -jes --arg tag "$tag" --argjson expected "$ASSET_TAGS" '
+                              def require(valid; reason): select(valid) // error(reason);
+                              require(length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "array")); "Missing release asset pages for \($tag)") |
+                              .[0] | add | require(length > 0 or (IN($tag; $expected[]) | not); "No uploaded assets for \($tag)") |
+                              map(require(.state == "uploaded" and (.name // "" | test("\\A[^\r\n]+\\z")) and (.digest // "" | test("\\Asha256:[0-9a-f]{64}\\z"));
+                                  "Incomplete uploaded asset for \($tag): \(.name)") | "\(.digest | ltrimstr("sha256:"))  \($tag)/\(.name)\n") | join("")'
                   done < "${RUNNER_TEMP}/release-ids" > "${RUNNER_TEMP}/checksums.txt"
-                  if [[ -s "${RUNNER_TEMP}/checksums.txt" ]]; then printf 'present=true\n' >> "${GITHUB_OUTPUT}"; fi
+                  [[ ! -s "$RUNNER_TEMP/checksums.txt" ]] || printf 'present=true\n' >> "${GITHUB_OUTPUT}"
             - name: Attest release assets
               if: ${{ steps.assets.outputs.present == 'true' }}
               uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

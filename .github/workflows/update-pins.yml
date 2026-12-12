@@ -52,24 +52,18 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up the pin commands
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-actions
             - name: Synchronize the toolchain and workflow dependencies
-              uses: bsamiee/Parametric_Forge/.github/actions/sync-input@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/sync-input@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: 15
               with:
-                  input: forge
-            - name: Match the hook schema to Forge's hk version
-              if: ${{ github.event_name == 'repository_dispatch' }}
-              timeout-minutes: 5
-              run: |-
-                  hk="$(nix build --no-link --print-out-paths .#hk-config)"
-                  cp "${hk}" .config/hk.pkl
+                  input: platform
             - id: changes
-              uses: bsamiee/Parametric_Forge/.github/actions/pin-changes@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/pin-changes@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: 5
 
     # --- [PUBLISH]
@@ -86,7 +80,7 @@ jobs:
             name: pins
             deployment: false
         steps:
-            - uses: bsamiee/Parametric_Forge/.github/actions/publish-pins@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+            - uses: bsamiee/Parametric_Forge/.github/actions/publish-pins@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: 8
               with:
                   artifact: ${{ needs.update.outputs.artifact }}

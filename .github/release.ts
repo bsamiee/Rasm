@@ -4,11 +4,12 @@ import { argv, env } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync, readCachedProjectGraph, readJsonFile, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
-import { getDependencyConfigs, getOutputs } from '@nx/devkit/internal';
+import { expandDependencyConfigSyntaxSugar, getOutputs, normalizeTargetDependencyWithStringProjects } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Function, Option, PathFilter, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, PathFilter, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { isGlobPattern } from 'nx/src/utils/globs';
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
@@ -22,8 +23,7 @@ const writeNote = Schema.encodeSync(noteJson);
 const writePlan = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const readDispatch = Schema.decodeUnknownSync(Dispatch);
 const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyString));
-const readSignedEnv = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['PACK_OUTPUTS', 'RUNNER_TEMP'], Schema.NonEmptyString)));
-const readSignedOutputs = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.NonEmptyString)));
+const readRetention = Schema.decodeUnknownSync(Schema.Struct({ ...Struct.Record(['RELEASE_PAYLOAD', 'RUNNER_TEMP'], Schema.NonEmptyString), PACK_OUTPUTS: Schema.NonEmptyString.pipe(Schema.NonEmptyArray, Schema.fromJsonString) }));
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
 const readCommitMessage = Schema.decodeUnknownSync(Schema.Struct({ release: Schema.Struct({ git: Schema.Struct({ commitMessage: Schema.NonEmptyString }) }) }));
 const readDraft = Schema.decodeUnknownSync(
@@ -36,7 +36,7 @@ const readDraft = Schema.decodeUnknownSync(
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
-const command = (program: 'git' | 'gh' | 'tar', args: readonly string[], input?: string) => run([program, ...args], { stdin: Stream.fromIterable(Array.fromNullishOr(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
+const command = (program: 'git' | 'gh' | 'tar', args: readonly string[], input: string | readonly string[] = []) => run([program, ...args], { stdin: Stream.fromIterable(Array.ensure(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
 const git = (...args: readonly string[]) => command('git', args);
 const append = (file: string, contents: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(file, contents, { flag: 'a' }));
 
@@ -104,11 +104,16 @@ const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: 
 
 const publishTarget = 'nx-release-publish';
 const lanes = { unreal: 'unreal', chrome: 'browser' } as const;
-const stageSignedRelease = Effect.gen(function* () {
-    const { PACK_OUTPUTS, RUNNER_TEMP } = readSignedEnv(env);
+const signs = (technology: string) => technology === 'swift' || technology === 'xcode';
+const stageReleasePayload = Effect.gen(function* () {
+    const { PACK_OUTPUTS, RELEASE_PAYLOAD, RUNNER_TEMP } = readRetention(env);
     const fs = yield* FileSystem.FileSystem;
-    const paths = Array.dedupe((yield* Effect.forEach(readSignedOutputs(PACK_OUTPUTS), (pattern) => fs.glob(PathFilter.select(pattern, { dot: true })).pipe(Effect.tap((files) => Effect.sync(() => assert.ok(files.length > 0, `Signed package is missing for ${pattern}`)))))).flat());
-    yield* command('tar', ['-cf', join(RUNNER_TEMP, 'signed-release.tar'), '--null', '-T', '-'], `${paths.join('\0')}\0`);
+    const paths = Array.dedupe((yield* Effect.forEach(PACK_OUTPUTS, (pattern) => fs.glob(PathFilter.select(pattern, { dot: true })).pipe(Effect.tap((files) => Effect.sync(() => assert.ok(files.length > 0, `Release package is missing for ${pattern}`)))))).flat());
+    yield* command(
+        'tar',
+        ['-cf', join(RUNNER_TEMP, RELEASE_PAYLOAD), '--null', '-T', '-'],
+        paths.map((path) => `${path}\0`),
+    );
 });
 
 const route = (graph: ProjectGraph, notes: readonly Note[]) => {
@@ -124,41 +129,43 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
             Option.getOrElse(() => 'deliver' as const),
         );
         assert.ok(lane !== 'unreal' || (attach && publish === undefined), `No Unreal attachment plan for ${project}`);
-        return { project, tag, attach, publish, targets, metadata, lane };
+        const pack = targets['pack']?.metadata?.technologies ?? [];
+        const notarize = pack.some(signs);
+        return { project, tag, attach, publish, targets, metadata, lane, notarize, retain: notarize || pack.includes('blender') };
     });
     const { browser = [], deliver = [], unreal = [] } = Object.groupBy(rows, ({ lane }) => lane);
-    const [signed, regular] = Array.partition(
-        deliver,
-        Result.liftPredicate(({ attach, publish, targets }) => (attach || publish !== undefined) && targets['pack']?.executor === '@rasm/nx-swift:pack', Function.identity),
-    );
-    const signedOutputs = signed.flatMap(({ project, attach, publish, targets }) => {
-        if (attach) {
-            assert.deepEqual(targets['attach']?.dependsOn, ['pack'], `Signed attachment for ${project} must consume its pack target`);
-        }
-        if (publish !== undefined) {
-            assert.deepEqual(publish.dependsOn, ['pack'], `Signed publication for ${project} must consume its pack target`);
-        }
+    const scheduled = deliver.filter(({ attach, publish }) => attach || publish !== undefined);
+    const { retained = [], regular = [] } = Object.groupBy(scheduled, ({ retain }) => (retain ? 'retained' : 'regular'));
+    const retainedOutputs = retained.flatMap(({ project, targets }) => {
+        const consumers = ['attach', publishTarget].flatMap((target) => Array.fromNullishOr(targets[target]));
+        assert.ok(
+            consumers.every(({ dependsOn }) => dependsOn?.length === 1 && dependsOn[0] === 'pack'),
+            `Retained delivery targets for ${project} must consume only its pack target`,
+        );
         const outputs = getOutputs(graph.nodes, { project, target: 'pack', configuration: 'release' }, {});
-        assert.ok(outputs.length > 0 && outputs.every((path) => path.startsWith('.artifacts/')), `Missing or invalid signed package outputs for ${project}`);
+        assert.ok(outputs.length > 0 && outputs.every((path) => path.startsWith('.artifacts/')), `Missing or invalid retained package outputs for ${project}`);
         return outputs;
     });
-    const projects = (members: typeof rows, target: 'attach' | 'publish') =>
+    const destination = (members: typeof rows, target: 'attach' | 'publish') =>
         members
             .filter((row) => row[target])
             .map(Struct.get('project'))
             .join(',');
-    const destinations = (members: typeof rows) => ({ attach: projects(members, 'attach'), publish: projects(members, 'publish') });
+    const destinations = (members: typeof rows) => ({ attach: destination(members, 'attach'), publish: destination(members, 'publish') });
     const publishing = deliver.filter(({ publish }) => publish !== undefined);
-    const scheduled = deliver.filter(({ attach, publish }) => attach || publish !== undefined).map(Struct.get('project'));
-    const tasks = Record.values(createTaskGraph(graph, {}, scheduled, ['attach', publishTarget], 'release', {}).tasks);
-    const allTargets = Array.dedupe(Record.values(graph.nodes).flatMap(({ data }) => Record.keys(data.targets ?? {})));
+    const { tasks, dependencies, continuousDependencies } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), ['attach', publishTarget], 'release', {});
     const native = new Set(
-        tasks.flatMap(({ target, id }) => {
-            assert.ok(
-                getDependencyConfigs(target, {}, graph, allTargets).every(({ projects }) => projects === undefined || projects.length > 0),
-                `Declared dependency projects are missing from the Nx task graph for ${id}`,
-            );
-            return graph.nodes[target.project]?.data.targets?.[target.target]?.metadata?.technologies ?? [];
+        Record.values(tasks).flatMap(({ target, id }) => {
+            const { dependsOn = [], metadata } = graph.nodes[target.project]?.data.targets?.[target.target] ?? {};
+            const plannedTargets = Map.groupBy([target, ...[...(dependencies[id] ?? []), ...(continuousDependencies[id] ?? [])].flatMap(({ id: dependency }) => Array.fromNullishOr(tasks[dependency]?.target))], Struct.get('target'));
+            const missing = dependsOn.flatMap((entry) => {
+                const { projects = [], target: name } = normalizeTargetDependencyWithStringProjects(expandDependencyConfigSyntaxSugar(entry, graph, target.project));
+                const available = new Set(plannedTargets.get(name)?.map(Struct.get('project')));
+                // Nx owns open queries. Check literal pairs before project matching can drop a member.
+                return isGlobPattern(name) || projects.some((project) => project.startsWith('!')) ? [] : projects.filter((project) => !project.includes(':') && !isGlobPattern(project) && !available.has(project)).map((project) => `${project}:${name}`);
+            });
+            assert.equal(missing.length, 0, `Missing required Nx tasks for ${id}: ${missing.join(', ')}`);
+            return metadata?.technologies ?? [];
         }),
     );
     const publishers = Array.dedupe(publishing.flatMap(({ publish }) => publish?.metadata?.technologies ?? []));
@@ -177,9 +184,9 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
         browser: destinations(browser),
         deliver: {
             ...destinations(regular),
-            signed: { ...destinations(signed), projects: signed.map(Struct.get('project')).join(','), outputs: signedOutputs },
+            retained: { ...destinations(retained), projects: retained.map(Struct.get('project')).join(','), outputs: retainedOutputs, notarize: retained.some(Struct.get('notarize')) },
             cmake: native.has('cpp'),
-            codesign: native.has('swift') || native.has('xcode'),
+            codesign: native.values().some(signs),
             publishers,
             credentials,
         },
@@ -216,6 +223,7 @@ const dispatch = Effect.gen(function* () {
     });
 });
 
-const operation = argv[2];
-assert.ok(operation === undefined || operation === 'stage-signed', `Unknown release operation ${operation}`);
-runMain((operation === 'stage-signed' ? stageSignedRelease : DRY_RUN === 'true' ? Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true })) : dispatch).pipe(Effect.provide(layer)));
+const operation = argv.at(2);
+assert.ok(operation === undefined || operation === 'stage-payload', `Unknown release operation ${operation}`);
+const versionRelease = DRY_RUN === 'true' ? Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true })) : dispatch;
+runMain((operation === 'stage-payload' ? stageReleasePayload : versionRelease).pipe(Effect.provide(layer)));

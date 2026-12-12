@@ -120,10 +120,12 @@ jobs:
             NX_BASE: ${{ needs.plan.outputs.base }}
             NX_HEAD: ${{ github.sha }}
             NX_GROUP: ${{ matrix.group }}
-            NX_TARGETS: ${{ format('{0}{1}', matrix.targets, case(matrix.root_targets != '', format(',{0}', matrix.root_targets), '')) }}
+            NX_TARGETS: ${{ matrix.selection }}
+            NX_LANE_TARGETS: ${{ matrix.targets }}
+            CMAKE_FAMILY: ${{ case(matrix.presets, format('family-{0}', matrix.cmake), '') }}
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
             NX_BATCH_MODE: ${{ matrix.batch }}
-            NX_PROFILE: ${{ case(inputs.profile == true, '.artifacts/nx-profile.json', '') }}
+            NX_TRACE: ${{ case(inputs.profile == true, '.artifacts/nx-profile', '') }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: &nx-server ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER || secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
             APPLE_SIGNING_ENABLED: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.APPLE_DEVELOPMENT_P12 != '' }}
@@ -168,7 +170,7 @@ jobs:
                   key: vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', '**/vcpkg*.json', 'CMakePresets.json', '.config/cmake/**') }}
             - name: Set up Nix environment
               if: ${{ runner.os != 'Windows' }}
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: 15
               with:
                   server-url: ${{ case(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork, '', vars.NIKS3_SERVER_URL) }}
@@ -214,8 +216,8 @@ jobs:
             - name: Configure native project graph
               if: ${{ matrix.cmake != '' }}
               env:
-                  FAMILY: ${{ matrix.cmake }}
-              run: pnpm exec nx run-many --targets=configure --configuration="${FAMILY}"
+                  PRESET: ${{ env.CMAKE_FAMILY || matrix.cmake }}
+              run: NX_PROFILE="${NX_TRACE:+$NX_TRACE-configure.json}" pnpm exec nx run-many --targets=configure --configuration="${PRESET}"
             - &projects
               id: projects
               name: Select lane projects from Nx
@@ -226,34 +228,33 @@ jobs:
                   { [[ "${FULL}" == true ]] || pnpm exec nx show projects --affected --withTarget="${NX_TARGETS}" --json; } > "${RUNNER_TEMP}/affected.json"
                   pnpm exec nx graph --file="${RUNNER_TEMP}/graph.json"
                   jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" \
-                      'include "ci"; members(env.NX_GROUP; env.ENGINE // ""; env.NX_TARGETS / ","; $affected[0])' "${RUNNER_TEMP}/graph.json" >> "${GITHUB_OUTPUT}"
+                      'include "ci"; members(env.NX_GROUP; env.ENGINE // ""; (env.NX_LANE_TARGETS // env.NX_TARGETS) / ","; $affected[0]; env.CMAKE_FAMILY // "")' "${RUNNER_TEMP}/graph.json" >> "${GITHUB_OUTPUT}"
             - name: Run Nx targets
               if: ${{ steps.projects.outputs.list != '' }}
               env:
                   PROJECTS: ${{ steps.projects.outputs.list }}
-                  TARGETS: ${{ case(matrix.presets, 'check', matrix.targets) }}
                   CONFIGURATION: ${{ matrix.config }}
-              run: pnpm exec nx run-many --projects="${PROJECTS}" --targets="${TARGETS}" ${CONFIGURATION:+--configuration="${CONFIGURATION}"}
+              run: NX_PROFILE="${NX_TRACE:+$NX_TRACE-targets.json}" pnpm exec nx run-many --projects="${PROJECTS}" --targets="${NX_LANE_TARGETS}" ${CONFIGURATION:+--configuration="${CONFIGURATION}"}
             - name: Exercise the native Windows Rust runtime
               if: ${{ steps.projects.outputs.runtime != '' }}
               env:
                   PROJECTS: ${{ steps.projects.outputs.runtime }}
-              run: pnpm exec nx run-many --projects="${PROJECTS}" --targets=test
-            - name: Build and test the selected native configurations
-              if: ${{ matrix.presets == true && steps.projects.outputs.list != '' }}
+                  TARGETS: ${{ matrix.runtime }}
+              run: NX_PROFILE="${NX_TRACE:+$NX_TRACE-runtime.json}" pnpm exec nx run-many --projects="${PROJECTS}" --targets="${TARGETS}"
+            - name: Run the selected CMake family tasks
+              if: ${{ env.CMAKE_FAMILY != '' && steps.projects.outputs.native != '[]' }}
               env:
-                  FAMILY: ${{ matrix.cmake }}
-                  PROJECTS: ${{ steps.projects.outputs.list }}
+                  TASKS: ${{ steps.projects.outputs.native }}
               run: |-
-                  jq -r -L .github --arg projects "${PROJECTS}" --arg family "${FAMILY}" \
-                      'include "ci"; native_tasks($projects; $family)' "${RUNNER_TEMP}/graph.json" |
-                      xargs -r -L 1 pnpm exec nx run-many
+                  jq -r 'to_entries[] | .key as $n |
+                      [(env.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-native-\($n).json"), "pnpm", "exec", "nx", "run-many", .value[]] | @sh
+                  ' <<< "${TASKS}" | xargs -r -L 1 env
             - name: Check root workspace
               if: ${{ !cancelled() && matrix.root_targets != '' && steps.projects.outputs.root != '' }}
               env:
                   ROOT: ${{ steps.projects.outputs.root }}
                   TARGETS: ${{ matrix.root_targets }}
-              run: pnpm exec nx run-many --projects="${ROOT}" --targets="${TARGETS}"
+              run: NX_PROFILE="${NX_TRACE:+$NX_TRACE-root.json}" pnpm exec nx run-many --projects="${ROOT}" --targets="${TARGETS}"
             - name: Check workspace graph contracts
               if: ${{ !cancelled() && matrix.checks == true && steps.projects.outcome == 'success' }}
               run: |-
@@ -333,7 +334,7 @@ jobs:
             - name: Expose the mounted Nix toolchain
               run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}

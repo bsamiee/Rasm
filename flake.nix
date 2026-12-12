@@ -2,7 +2,7 @@
   description = "Rasm polyglot engineering workspace and multi-OS CI devShells";
 
   inputs = {
-    forge = {
+    platform = {
       url = "github:bsamiee/Parametric_Forge";
       inputs = {
         nix-darwin.follows = "";
@@ -14,8 +14,8 @@
         llm-agents.follows = "";
       };
     };
-    nixpkgs.follows = "forge/nixpkgs";
-    flake-parts.follows = "forge/flake-parts";
+    nixpkgs.follows = "platform/nixpkgs";
+    flake-parts.follows = "platform/flake-parts";
     aftereffects-reference = {
       url = "github:AdobeDocs/uxp-after-effects";
       flake = false;
@@ -25,7 +25,7 @@
   outputs =
     inputs@{
       flake-parts,
-      forge,
+      platform,
       nixpkgs,
       ...
     }:
@@ -68,7 +68,7 @@
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
       inherit systems;
-      imports = [ forge.flakeModules.default ];
+      imports = [ platform.flakeModules.default ];
 
       # --- [ROUTES] -----------------------------------------------------------------------
 
@@ -190,7 +190,7 @@
           ];
           pythonForManifest =
             manifest:
-            forge.lib.envs.selectPython (lib.importTOML manifest).project.requires-python interpreters;
+            platform.lib.envs.selectPython (lib.importTOML manifest).project.requires-python interpreters;
           python = pythonForManifest ./pyproject.toml;
           blenderPython = pythonForManifest blenderManifest;
           pythonEnv = primary: uvOptions: {
@@ -212,7 +212,7 @@
           colimaHome = "${cache}/colima";
           # --- [RUST_SOURCE] ----------------------------------------------------------------
 
-          rustcSrc = forge.lib.envs.fetchRustcSource pkgs {
+          rustcSrc = platform.lib.envs.fetchRustcSource pkgs {
             date = lib.removePrefix "nightly-" minimalRust.channel;
             hash = rustcSrcHash;
           };
@@ -224,7 +224,7 @@
             "rust"
           ];
           grammarFor = name: ./tools/ast-grep/grammars + "/${name}.js";
-          grammars = forge.lib.envs.mkTreeSitterGrammars pkgs {
+          grammars = platform.lib.envs.mkTreeSitterGrammars pkgs {
             prebuilt = lib.genAttrs [ "swift" "c-sharp" "tsx" ] (
               name: pkgs.tree-sitter-grammars."tree-sitter-${name}"
             );
@@ -290,7 +290,7 @@
         {
           _module.args.pkgs = import nixpkgs {
             inherit system;
-            overlays = [ forge.overlays.default ];
+            overlays = [ platform.overlays.default ];
             config.allowUnfree = true;
           };
 
@@ -436,7 +436,7 @@
                   pkgs.ast-grep
                   pkgs.editorconfig-checker
                   pkgs.jactionlint
-                  pkgs.pkl
+                  pkgs.local.pkl
                   pkgs.shellcheck
                   pkgs.shfmt
                   pkgs.local.tombi
@@ -744,27 +744,6 @@
           devShells.blender = config.devShells.ci-blender;
           apps.blender-setup = config.apps.ci-blender-setup;
 
-          packages.hk-config =
-            let
-              version = pkgs.local.hk.version;
-              release = "package://github.com/jdx/hk/releases/download/v";
-              parts = builtins.split "${lib.escapeRegex release}[^/]+/hk@[^#/]+#/(Config|Builtins)[.]pkl" (
-                builtins.readFile ./.config/hk.pkl
-              );
-              packages = lib.concatLists (builtins.filter builtins.isList parts);
-            in
-            assert
-              lib.sort builtins.lessThan packages == [
-                "Builtins"
-                "Config"
-              ];
-            pkgs.writeText "hk.pkl" (
-              lib.concatMapStrings (
-                part:
-                if builtins.isList part then "${release}${version}/hk@${version}#/${lib.head part}.pkl" else part
-              ) parts
-            );
-
           packages.editor-tools =
             let
               clangd =
@@ -809,7 +788,7 @@
           checks.flake-lock =
             let
               issues = lib.filterAttrs (_: errs: errs != [ ]) (
-                forge.lib.checkFlakeLock {
+                platform.lib.checkFlakeLock {
                   lockFile = ./flake.lock;
                   bannedInputs = [
                     "flake-compat"
