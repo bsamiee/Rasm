@@ -5,7 +5,7 @@ import type { ContentUi } from '@rasm/web-extension/content-ui';
 import type { ExtensionError } from '@rasm/web-extension/errors';
 import type { Scripting } from '@rasm/web-extension/scripting';
 import type { Storage } from '@rasm/web-extension/storage';
-import { type Deferred, Effect, Exit, type Fiber, FileSystem, type Option, type Queue, Record, Schema, Scope, type Stream } from 'effect';
+import { Effect, Exit, type Fiber, FileSystem, type Option, Record, Schema, Scope, type Stream } from 'effect';
 import type { KeyValueStore } from 'effect/persistence';
 import { build } from 'vite';
 import { expect, onTestFinished, test } from 'vitest';
@@ -19,13 +19,11 @@ declare global {
             readonly ExtensionError: typeof ExtensionError;
             readonly Scripting: typeof Scripting;
             readonly Storage: typeof Storage;
-            readonly Deferred: typeof Deferred;
             readonly Effect: typeof Effect;
             readonly Exit: typeof Exit;
             readonly Fiber: typeof Fiber;
             readonly KeyValueStore: typeof KeyValueStore;
             readonly Option: typeof Option;
-            readonly Queue: typeof Queue;
             readonly Schema: typeof Schema;
             readonly Scope: typeof Scope;
             readonly Stream: typeof Stream;
@@ -60,7 +58,7 @@ const SOURCES = {
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { Scripting } from '@rasm/web-extension/scripting';
 import { Storage } from '@rasm/web-extension/storage';
-import { Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream } from 'effect';
+import { Effect, Exit, Fiber, Option, Schema, Scope, Stream } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 const openUi = (options) => Option.getOrThrowWith(ContentUi.open(options), () => new Error('Content UI did not open'));
 const setZoom = async (url, zoom) => { const [tab] = await browser.tabs.query({ url }); await browser.tabs.setZoom(tab.id, zoom); return tab.id; };
@@ -81,9 +79,9 @@ const connect = (name) => browser.runtime.connect({ name });
 const hasLocalStorageListeners = () => browser.storage.local.onChanged.hasListeners();
 const setSessionStorage = (items) => browser.storage.session.set(items);
 const setLocalStorage = (items) => browser.storage.local.set(items);
-Object.assign(globalThis, { fixture: { ContentUi, ExtensionError, Scripting, Storage, Deferred, Effect, Exit, Fiber, KeyValueStore, Option, Queue, Schema, Scope, Stream, connect, openUi, hasLocalStorageListeners, setSessionStorage, setLocalStorage, setZoom, whenAborted, closeAnimated } });`,
-    'worker.ts': `import { Scripting } from '@rasm/web-extension/scripting';
-Scripting.forwardZoom();
+Object.assign(globalThis, { fixture: { ContentUi, ExtensionError, Scripting, Storage, Effect, Exit, Fiber, KeyValueStore, Option, Schema, Scope, Stream, connect, openUi, hasLocalStorageListeners, setSessionStorage, setLocalStorage, setZoom, whenAborted, closeAnimated } });`,
+    'worker.ts': `import { Zoom } from '@rasm/web-extension/zoom';
+browser.tabs.onZoomChange.addListener(Zoom.forward);
 browser.runtime.onConnect.addListener((port) => { if (port.name === 'echo') { port.onMessage.addListener((message) => { port.postMessage({ echo: message }); port.disconnect(); }); } });`,
     'content.ts': `import { ContentUi } from '@rasm/web-extension/content-ui';
 import { Option } from 'effect';
@@ -292,7 +290,7 @@ it('executes script files, 0-arg, static-arg, and zoom-callback injections via S
     await expect(host.evaluate(() => document.documentElement.dataset['scriptRuns'])).resolves.toBe('1');
 });
 
-it('forwards native tab zoom changes through Scripting.forwardZoom until close detaches the listener', async ({ extension: { context }, page }) => {
+it('forwards native tab zoom changes through Zoom.forward until close detaches the listener', async ({ extension: { context }, page }) => {
     const host = await context.newPage();
     onTestFinished(() => host.close());
     await host.goto(HOST);
@@ -301,43 +299,9 @@ it('forwards native tab zoom changes through Scripting.forwardZoom until close d
 
     await expect(surface.evaluate((item) => item.style.getPropertyValue('--page-zoom'))).resolves.toBe('1');
 
-    const tabId = await page.evaluate(({ url, zoom }) => globalThis.window.fixture.setZoom(url, zoom), { url: HOST, zoom: 1.5 });
+    await page.evaluate(({ url, zoom }) => globalThis.window.fixture.setZoom(url, zoom), { url: HOST, zoom: 1.5 });
 
     await expect.poll(() => surface.evaluate((item) => item.style.getPropertyValue('--page-zoom'))).toBe('1.5');
-
-    const observed = await page.evaluate(
-        ({ id, url }) => {
-            const { fixture } = globalThis.window;
-            return fixture.Effect.runPromise(
-                fixture.Effect.gen(function* () {
-                    const events = yield* fixture.Queue.unbounded<number>();
-                    const stop = fixture.Scripting.forwardZoom({
-                        tabId: id,
-                        send: (zoom) => {
-                            fixture.Queue.offerUnsafe(events, zoom);
-                        },
-                    });
-                    yield* fixture.Effect.promise(() => fixture.setZoom(url, 2));
-                    const first = yield* fixture.Queue.take(events);
-                    stop();
-                    const afterStop = yield* fixture.Deferred.make<number>();
-                    const stopBarrier = fixture.Scripting.forwardZoom({
-                        tabId: id,
-                        send: (zoom) => {
-                            fixture.Deferred.doneUnsafe(afterStop, fixture.Exit.succeed(zoom));
-                        },
-                    });
-                    yield* fixture.Effect.promise(() => fixture.setZoom(url, 1.5));
-                    const barrier = yield* fixture.Deferred.await(afterStop);
-                    stopBarrier();
-                    return { first, barrier, remaining: yield* fixture.Queue.size(events) };
-                }),
-            );
-        },
-        { id: tabId, url: HOST },
-    );
-
-    expect(observed).toStrictEqual({ first: 2, barrier: 1.5, remaining: 0 });
 
     await surface.click();
     await host.locator('zoom-fixture').waitFor({ state: 'detached' });

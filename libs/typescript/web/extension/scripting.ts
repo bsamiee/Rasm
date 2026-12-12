@@ -1,4 +1,4 @@
-import { type Cause, Effect, Function, Predicate, Queue, Schema, Stream, UndefinedOr } from 'effect';
+import { type Cause, Effect, Predicate, Queue, Schema, Stream, UndefinedOr } from 'effect';
 import { ExtensionError } from '#/errors';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,15 +24,6 @@ const Scripting = {
         }
         return yield* Effect.all({ zoom, results: execute(entry.args === undefined ? { ...base, func: entry.func } : { ...base, func: entry.func, args: entry.args }) }, { concurrency: 'unbounded' });
     }),
-    forwardZoom: ({ tabId, send }: { readonly tabId?: number; readonly send?: (zoom: number, tabId: number) => void } = {}): (() => void) => {
-        const listener = (info: chrome.tabs.OnZoomChangeInfo): void => {
-            if (tabId === undefined || info.tabId === tabId) {
-                (send ?? ((pageZoom: number, target: number) => browser.tabs.sendMessage(target, { pageZoom }).catch(Function.constVoid)))(info.newZoomFactor, info.tabId);
-            }
-        };
-        browser.tabs.onZoomChange.addListener(listener);
-        return () => browser.tabs.onZoomChange.removeListener(listener);
-    },
     port: Effect.fn('Scripting.port')(function* <Incoming extends Schema.Top, Outgoing extends Schema.Top = Incoming>(port: chrome.runtime.Port, incoming: Incoming, { outgoing, capacity = 64 }: { readonly outgoing?: Outgoing; readonly capacity?: number } = {}) {
         const queue = yield* Queue.bounded<unknown, Cause.Done>(capacity);
         const onMessage = (message: unknown): void => {
