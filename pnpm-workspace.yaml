@@ -740,30 +740,23 @@ catalogs:
 # --- [OVERRIDES] ------------------------------------------------------------------------
 
 overrides:
+    '@adobe/eslint-plugin-premierepro@27.1.0-beta.23>eslint:peer': '^9.0.0 || ^10.0.0' # Oxlint loads the plugin's syntactic rules through jsPlugins on ESLint 10
     '@axe-core/playwright>playwright-core': 'catalog:' # Match the Playwright alpha used by @playwright/test so AxeBuilder and Page share one type identity
     '@effect/opentelemetry>@opentelemetry/resources': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-metrics': 'catalog:'
     '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build
+    '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1' # The package builds and tests on wa-sqlite 0.2.1
+    '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.187.0' # Loads, renders, and captures glTF models on three 0.187
     '@opentelemetry/api': 'catalog:' # `@pulumi/pulumi` and the OpenTelemetry packages under it hold an older API, and a second copy splits every `vitest` snapshot
     '@pulumi/pulumi': 'catalog:'
     '@types/ssh2>@types/node': 'catalog:'
+    'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
+    'html-validate@11.28.0>vitest:peer': '^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0' # Admit the Vitest 5.2 beta used by the validator tests
+    'ppu-paddle-ocr@6.11.0>onnxruntime-node:peer': '^1.23.2 || ^1.33.0-0' # Admit the catalog's ONNX Runtime dev build
+    'ppu-paddle-ocr@6.11.0>onnxruntime-web:peer': '^1.23.2 || ^1.33.0-0'
+    'stylelint-use-nesting@7.0.0>stylelint:peer': '>=18' # Its published `> 18` excludes the Stylelint 18 release series it builds and tests on
     vite>yaml: 'catalog:'
-
-# --- [PEER_DEPENDENCIES] ----------------------------------------------------------------
-
-peerDependencyRules:
-    allowedVersions:
-        '@adobe/eslint-plugin-premierepro>eslint': ^10.0.0 # Oxlint loads the plugin's syntactic rules through jsPlugins, whose @typescript-eslint/utils reads ESLint 10's classes alike
-        '@axe-core/playwright>playwright-core': '>=1.0.0-0' # Semver keeps the catalog's Playwright alpha out of `>= 1.0.0`, a range stating any release
-        '@effect/doctest>vitest': '>=5.0.0-0'
-        '@effect/sql-sqlite-wasm>@effect/wa-sqlite': ^0.2.1 # Its peer range stops below 0.2, while the package builds and tests on wa-sqlite 0.2.1
-        '@google/model-viewer>three': ^0.187.0 # Its peer range stops at 0.183, while it loads, renders, and captures glTF models on three 0.187
-        bun-ffi-structs>typescript: '>=6.0.0-0' # Its peer range stops at 5, while its declarations, the one part reading TypeScript, type-check under 6 and 7
-        html-validate>vitest: '>=5.0.0-0'
-        ppu-paddle-ocr>onnxruntime-node: '>=1.23.2-0' # Semver keeps the catalog's ONNX Runtime dev build out of `^1.23.2`, a range stating any later release
-        ppu-paddle-ocr>onnxruntime-web: '>=1.23.2-0'
-        stylelint-use-nesting>stylelint: ^18.0.0 # Its peer range `> 18` reads as 19 and up, while the plugin builds and tests on Stylelint 18
 
 # --- [BUILDS] ---------------------------------------------------------------------------
 
@@ -781,7 +774,6 @@ allowBuilds:
     tree-sitter-javascript: false
     tree-sitter-typescript: false
     workerd: true
-    zeromq: false
 
 # --- [SKILLS] ---------------------------------------------------------------------------
 

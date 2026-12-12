@@ -810,14 +810,22 @@ catalogs:
       version: 1.66.0-alpha-2026-12-10
 
 overrides:
+  '@adobe/eslint-plugin-premierepro@27.1.0-beta.23>eslint:peer': ^9.0.0 || ^10.0.0
   '@axe-core/playwright>playwright-core': 1.66.0-alpha-2026-12-10
   '@effect/opentelemetry>@opentelemetry/resources': 3.1.2
   '@effect/opentelemetry>@opentelemetry/sdk-logs': 3.1.2
   '@effect/opentelemetry>@opentelemetry/sdk-metrics': 3.1.2
   '@effect/sql-pglite>@electric-sql/pglite': 0.6.3
+  '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1'
+  '@google/model-viewer@4.4.0>three:peer': ^0.183.0 || ^0.187.0
   '@opentelemetry/api': 1.10.0
   '@pulumi/pulumi': 3.281.0-alpha.x8623edb
   '@types/ssh2>@types/node': 26.6.11
+  bun-ffi-structs@0.3.1>typescript:peer: ^5 || ^6
+  html-validate@11.28.0>vitest:peer: ^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0
+  ppu-paddle-ocr@6.11.0>onnxruntime-node:peer: ^1.23.2 || ^1.33.0-0
+  ppu-paddle-ocr@6.11.0>onnxruntime-web:peer: ^1.23.2 || ^1.33.0-0
+  stylelint-use-nesting@7.0.0>stylelint:peer: '>=18'
   vite>yaml: 3.0.0-2
 
 patchedDependencies:
@@ -6182,7 +6190,7 @@ packages:
       '@types/typescript': '*'
       '@types/typescript-eslint__parser': '*'
       '@typescript-eslint/parser': ^8.0.0
-      eslint: ^9.0.0
+      eslint: ^9.0.0 || ^10.0.0
       typescript: '>=5.0.0'
     peerDependenciesMeta:
       '@types/adobe__premierepro':
@@ -7823,7 +7831,7 @@ packages:
   '@effect/sql-sqlite-wasm@4.2.1':
     resolution: {integrity: sha512-sxTnpZGYHOi5Ivb7AmIjpR3B3mEdyGZEVQNJC1fEh5sUds9FKdmzDNKWyl4WGrUbAmdtEfLJvo+e7qWsaTtY5A==}
     peerDependencies:
-      '@effect/wa-sqlite': '>=0.1.2 <0.2.0'
+      '@effect/wa-sqlite': '>=0.1.2 <0.2.0 || ^0.2.1'
       '@types/effect': '*'
       '@types/effect__wa-sqlite': '*'
       effect: ^4.2.1
@@ -8185,7 +8193,7 @@ packages:
     engines: {node: '>=6.0.0'}
     peerDependencies:
       '@types/three': '*'
-      three: ^0.183.0
+      three: ^0.183.0 || ^0.187.0
     peerDependenciesMeta:
       '@types/three':
         optional: true
@@ -12852,7 +12860,7 @@ packages:
     resolution: {integrity: sha512-3gM7PpVWLyrwxWjcilSiGuhWanhZivvo6l0u573NziPH6f/gwk6McbaYgn7oJWov6pKGRTDbrg94W5DcJsKTtQ==}
     peerDependencies:
       '@types/typescript': '*'
-      typescript: ^5
+      typescript: ^5 || ^6
     peerDependenciesMeta:
       '@types/typescript':
         optional: true
@@ -13833,7 +13841,7 @@ packages:
       '@vitest/expect': ^3.2.0 || ^4.0.1 || ^5.0.0
       jest: ^29.0.3 || ^30.0.0
       jest-snapshot: ^29.0.3 || ^30.0.0
-      vitest: ^3.2.0 || ^4.0.1 || ^5.0.0
+      vitest: ^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0
     peerDependenciesMeta:
       '@jest/globals':
         optional: true
@@ -14966,9 +14974,9 @@ packages:
       '@types/onnxruntime-react-native': '*'
       '@types/onnxruntime-web': '*'
       '@types/shopify__react-native-skia': '*'
-      onnxruntime-node: ^1.23.2
+      onnxruntime-node: ^1.23.2 || ^1.33.0-0
       onnxruntime-react-native: ^1.23.2
-      onnxruntime-web: ^1.23.2
+      onnxruntime-web: ^1.23.2 || ^1.33.0-0
     peerDependenciesMeta:
       '@embedpdf/pdfium':
         optional: true
@@ -15660,7 +15668,7 @@ packages:
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
     peerDependencies:
       '@types/stylelint': '*'
-      stylelint: '> 18'
+      stylelint: '>=18'
     peerDependenciesMeta:
       '@types/stylelint':
         optional: true
