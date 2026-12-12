@@ -1,23 +1,23 @@
-import { join, posix, relative } from 'node:path';
+import { join } from 'node:path';
 import { stderr, stdout } from 'node:process';
+import { Ratchet } from '@rasm/nx/benchmark/ratchet';
+import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/child/run';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { spawn } from '@rasm/process/child/spawn';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Console, Effect, FileSystem, Match, Option, Order, Predicate, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Console, Effect, Match, Option, Order, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_THRESHOLDS_PATH = 'Thresholds/6.4';
 const THRESHOLD_SUFFIX = '.p90.json';
 const BENCHMARK_IMPROVEMENT = /\bbenchmarkThresholdImprovement\b/u;
 const BENCHMARK_HARD_FAILURE = /\b(?:benchmarkThresholdRegression|benchmarkCrashed|baselineNotFound|noPermissions|invalidArgument|buildFailed|benchmarkUnexpectedReturnCode|unknownFailure|noMatchingTargetsForRegex)\b/u;
 const BENCHMARK_STDOUT_FAILURE =
     /Deviations worse than threshold|\bis WORSE than the defined\b|crashed during runtime|Likely your benchmark crashed|benchmark job\(s\) failed during runtime|returned an unexpected return code|Benchmark failed to run due to build error|failing threshold check|Failed to run BenchmarkTool/u;
-const LARGER_IS_BETTER_TOKENS = new Set(['throughput', 'bandwidth', 'bw', 'gflops', 'tflops', 'gbps', 'fps']);
 const SUBCOMMAND_FLAGS = {
     check: (thresholdsPath: string) => ['benchmark', 'thresholds', 'check', '--path', thresholdsPath],
     update: (thresholdsPath: string) => ['--allow-writing-to-package-directory', 'benchmark', 'thresholds', 'update', '--path', thresholdsPath],
@@ -68,14 +68,14 @@ const classifyExit = ({ subcommand, reason, stderr: errorText, stdout: outputTex
 // --- [RATCHET]
 
 const POLARITY = {
-    smaller: {
+    lower: {
         bound: 'upper',
         combine: (bounds: Array.NonEmptyReadonlyArray<number>) => Array.min(bounds, Order.Number),
         relative: ({ base, tolerance }: { readonly base: number; readonly tolerance: number }) => (base * (100 + tolerance)) / 100,
         range: ({ max }: { readonly min: number; readonly max: number }) => max,
         isLoosened: (prior: number, updated: number) => updated > prior,
     },
-    larger: {
+    higher: {
         bound: 'lower',
         combine: (bounds: Array.NonEmptyReadonlyArray<number>) => Array.max(bounds, Order.Number),
         relative: ({ base, tolerance }: { readonly base: number; readonly tolerance: number }) => (base * (100 - tolerance)) / 100,
@@ -83,8 +83,6 @@ const POLARITY = {
         isLoosened: (prior: number, updated: number) => updated < prior,
     },
 } as const;
-
-const metricPolarity = (metric: string): keyof typeof POLARITY => ((metric.match(/[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+/gu) ?? []).some((token) => LARGER_IS_BETTER_TOKENS.has(token.toLowerCase())) ? 'larger' : 'smaller');
 
 const worstAllowed = (entry: typeof ThresholdEntry.Type, polarity: keyof typeof POLARITY): Option.Option<number> =>
     Predicate.isNumber(entry)
@@ -97,9 +95,6 @@ const worstAllowed = (entry: typeof ThresholdEntry.Type, polarity: keyof typeof 
               { onEmpty: Option.none, onNonEmpty: (bounds) => Option.some(POLARITY[polarity].combine(bounds)) },
           );
 
-const mergeBaselines = (disk: Record.ReadonlyRecord<string, typeof ThresholdMap.Type>, committed: Record.ReadonlyRecord<string, typeof ThresholdMap.Type>): Record.ReadonlyRecord<string, typeof ThresholdMap.Type> =>
-    Record.fromIterableWith(Array.dedupe([...Record.keys(disk), ...Record.keys(committed)]), (file) => [file, { ...disk[file], ...committed[file] }] as const);
-
 const validateRatchet = (prior: Record.ReadonlyRecord<string, typeof ThresholdMap.Type>, updated: Record.ReadonlyRecord<string, typeof ThresholdMap.Type>): readonly string[] =>
     Record.toEntries(prior).flatMap(([file, priorMetrics]) =>
         UndefinedOr.match(updated[file], {
@@ -109,7 +104,7 @@ const validateRatchet = (prior: Record.ReadonlyRecord<string, typeof ThresholdMa
                     UndefinedOr.match(updatedMetrics[metric], {
                         onUndefined: () => [`${file} (${metric}): removed metric threshold from baseline`],
                         onDefined: (updatedEntry) => {
-                            const polarity = metricPolarity(metric);
+                            const polarity = Suite.inferPolarity(metric);
                             const spec = POLARITY[polarity];
                             const before = worstAllowed(priorEntry, polarity);
                             const after = worstAllowed(updatedEntry, polarity);
@@ -133,32 +128,6 @@ const validateRatchet = (prior: Record.ReadonlyRecord<string, typeof ThresholdMa
                 ),
         }),
     );
-
-// --- [BASELINE_IO]
-
-const decodeThresholds = (text: string, subject: string) => Schema.decodeEffect(ThresholdFile)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)));
-
-const readDiskThresholds = Effect.fnUntraced(function* (thresholdsDir: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const files = yield* fs.readDirectory(thresholdsDir).pipe(
-        Effect.map((entries) => entries.filter((name) => name.endsWith(THRESHOLD_SUFFIX)).toSorted()),
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
-    );
-    const entries = yield* Effect.forEach(
-        files,
-        Effect.fnUntraced(function* (file: string) {
-            const filePath = join(thresholdsDir, file);
-            const text = yield* fs.readFileString(filePath);
-            const decoded = yield* decodeThresholds(text, filePath);
-            return { file, text, decoded };
-        }),
-        { concurrency: 'unbounded' },
-    );
-    return {
-        raw: Record.fromIterableWith(entries, ({ file, text }) => [file, text] as const),
-        parsed: Record.fromIterableWith(entries, ({ file, decoded }) => [file, decoded] as const),
-    };
-});
 
 // --- [EXECUTION]
 
@@ -198,89 +167,45 @@ const bench = Object.assign(
                 .annotate({ description: 'Execution mode: benchmark plugin or companion executable', default: 'benchmark' })
                 .pipe(Schema.withDecodingDefaultKey(Effect.succeed('benchmark'))),
             subcommand: BenchmarkSubcommand.annotate({ description: 'ordo-one/benchmark subcommand when mode is benchmark', default: 'check' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('check'))),
-            thresholdsPath: Schema.NonEmptyString.annotate({ description: 'Static p90 threshold directory relative to packagePath', default: DEFAULT_THRESHOLDS_PATH }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_THRESHOLDS_PATH))),
+            thresholdsPath: Schema.NonEmptyString.annotate({ description: 'Static p90 threshold directory relative to packagePath, a check recording its first thresholds where it holds none' }),
             target: Schema.NonEmptyString.annotate({ description: 'Optional Swift benchmark target filter passed as --target' }).pipe(Schema.optionalKey),
             executable: Schema.NonEmptyString.annotate({ description: 'Companion executable target name run in release mode when mode is executable' }).pipe(Schema.optionalKey),
             dryRun: executor.dryRun,
         }).annotate({ description: 'Runs Release Swift benchmarks via ordo-one/benchmark with threshold ratchet validation or runs a companion benchmark executable' }),
         function* ({ packagePath, mode, subcommand, thresholdsPath, target, executable, dryRun, __unparsed__: words }, { root }) {
-            const fs = yield* FileSystem.FileSystem;
             const cwd = join(root, packagePath);
-            const argv = yield* Match.value(mode).pipe(
-                Match.when('executable', () =>
-                    Effect.fromNullishOr(executable).pipe(
-                        Effect.mapBoth({
-                            onFailure: () => NxError.of({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath),
-                            onSuccess: (targetExecutable): readonly [string, ...string[]] => ['swift', 'run', '--force-resolved-versions', '-c', 'release', targetExecutable, ...words],
-                        }),
-                    ),
-                ),
-                Match.when('benchmark', () => Effect.succeed(benchmarkArgv({ subcommand, thresholdsPath, target, words }))),
-                Match.exhaustive,
-            );
-            yield* dryRun
-                ? Console.log(`would run: ${CommandLine.display(argv)}`)
-                : Match.value(mode).pipe(
-                      Match.when('executable', () => runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
-                      Match.when('benchmark', () =>
-                          Match.value(subcommand).pipe(
-                              Match.when(
-                                  'update',
-                                  Effect.fnUntraced(function* () {
-                                      const thresholdsDir = join(cwd, thresholdsPath);
-                                      const thresholdsRel = relative(root, thresholdsDir).replaceAll('\\', '/');
-                                      const listed = yield* run(['git', 'ls-tree', '-z', '-r', '--name-only', 'HEAD', '--', thresholdsRel || '.'], { cwd: root }).pipe(
-                                          Effect.map((result) => result.stdout.split('\0').filter((line) => String.isNonEmpty(line) && line.endsWith(THRESHOLD_SUFFIX) && !posix.relative(thresholdsRel, line).includes('/'))),
-                                          Effect.orElseSucceed(Array.empty<string>),
-                                      );
-                                      const [committedEntries, priorDisk] = yield* Effect.all(
-                                          [
-                                              Effect.forEach(
-                                                  listed,
-                                                  Effect.fnUntraced(function* (gitPath: string) {
-                                                      const shown = yield* run(['git', 'show', `HEAD:${gitPath}`], { cwd: root });
-                                                      const decoded = yield* decodeThresholds(shown.stdout, `HEAD:${gitPath}`);
-                                                      return [posix.relative(thresholdsRel, gitPath), decoded] as const;
-                                                  }),
-                                                  { concurrency: 'unbounded' },
-                                              ),
-                                              readDiskThresholds(thresholdsDir),
-                                          ],
-                                          { concurrency: 'unbounded' },
-                                      );
-                                      const baseline = mergeBaselines(priorDisk.parsed, Record.fromEntries(committedEntries));
-                                      yield* runBenchmark({ argv, cwd, subcommand });
-                                      const updatedDisk = yield* readDiskThresholds(thresholdsDir);
-                                      const violations = validateRatchet(baseline, updatedDisk.parsed);
-                                      yield* Option.liftPredicate(violations, Array.isReadonlyArrayNonEmpty).pipe(
-                                          Option.map((loosened) => {
-                                              const added = Array.difference(Record.keys(updatedDisk.raw), Record.keys(priorDisk.raw));
-                                              return (Record.isEmptyReadonlyRecord(priorDisk.raw) ? Effect.void : fs.makeDirectory(thresholdsDir, { recursive: true })).pipe(
-                                                  Effect.andThen(
-                                                      Effect.all(
-                                                          [
-                                                              Effect.forEach(Record.toEntries(priorDisk.raw), ([file, text]) => fs.writeFileString(join(thresholdsDir, file), text), { concurrency: 'unbounded', discard: true }),
-                                                              Effect.forEach(added, (file) => fs.remove(join(thresholdsDir, file), { force: true }), { concurrency: 'unbounded', discard: true }),
-                                                          ],
-                                                          { concurrency: 'unbounded', discard: true },
-                                                      ),
-                                                  ),
-                                                  Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark thresholds', findings: loosened }, thresholdsDir))),
-                                              );
-                                          }),
-                                          Effect.transposeOption,
-                                      );
-                                  }),
-                              ),
-                              Match.whenOr('check', 'stacks', () => runBenchmark({ argv, cwd, subcommand })),
-                              Match.exhaustive,
+            if (mode === 'executable') {
+                const companion = yield* Effect.fromNullishOr(executable).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)));
+                const argv = ['swift', 'run', '--force-resolved-versions', '-c', 'release', companion, ...words] as const;
+                return yield* dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+            }
+            const directory = join(cwd, thresholdsPath);
+            const recorded = (yield* readOptional.folder(directory)).some((name) => name.endsWith(THRESHOLD_SUFFIX));
+            const operation = subcommand === 'check' && !recorded ? 'update' : subcommand;
+            if (operation === 'update' && !recorded && (target !== undefined || words.length > 0)) {
+                return yield* NxError.of({ _tag: 'Refused', detail: 'the first benchmark thresholds cover one complete run, not a partial one' }, directory);
+            }
+            const argv = benchmarkArgv({ subcommand: operation, thresholdsPath, target, words });
+            if (dryRun) {
+                return yield* Console.log(`would run: ${CommandLine.display(argv)}`);
+            }
+            const measure = runBenchmark({ argv, cwd, subcommand: operation });
+            return yield* operation === 'update'
+                ? new Ratchet({ root }).guardDirectory({
+                      directory,
+                      suffix: THRESHOLD_SUFFIX,
+                      decode: (text, subject) => Schema.decodeEffect(ThresholdFile)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject))),
+                      validate: ({ committed, prior, updated }) =>
+                          validateRatchet(
+                              Record.union(prior, committed, (held, guarded) => ({ ...held, ...guarded })),
+                              updated,
                           ),
-                      ),
-                      Match.exhaustive,
-                  );
+                      update: measure,
+                  })
+                : measure;
         },
     ),
-    { benchmarkArgv, classifyExit, mergeBaselines, metricPolarity, validateRatchet },
+    { benchmarkArgv, classifyExit, validateRatchet },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

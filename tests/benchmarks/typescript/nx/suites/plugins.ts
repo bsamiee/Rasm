@@ -1,8 +1,8 @@
-import { ProfileReport } from '@rasm/nx/benchmark/profile';
 import { Sample } from '@rasm/nx/benchmark/sample';
 import { NxError } from '@rasm/nx/errors';
 import { benchmarkDigest } from '@rasm/testing/nx/digest';
 import { GraphSession } from '@rasm/testing/nx/graph-session';
+import { ProfileReport } from '@rasm/testing/nx/profile';
 import { Array, Effect, FileSystem, Number, Order, Record, Struct } from 'effect';
 import { capabilitiesOfConfiguredPlugins } from 'nx/src/project-graph/plugins/get-plugins';
 import type { BenchmarkEntry } from '#/benchmark-entry';

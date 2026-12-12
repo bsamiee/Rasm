@@ -11,8 +11,8 @@ import { findMatchingProjects } from 'nx/src/utils/find-matching-projects';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Probe = Data.TaggedEnum<
-    Record.ReadonlyRecord<'LeafSource' | 'TestFile' | 'SharedLib' | 'BenchOnlyEdit' | 'TestOnlyEdit' | 'SharedColorProbe', { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string; readonly allowedProjects: readonly string[] }> & {
+type Invalidation = Data.TaggedEnum<
+    Record.ReadonlyRecord<'LeafSource' | 'TestFile' | 'SharedLib' | 'BenchOnlyEdit' | 'TestOnlyEdit' | 'SharedFile', { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string; readonly allowedProjects: readonly string[] }> & {
         readonly Readme: { readonly project: string; readonly file: string };
     }
 >;
@@ -21,7 +21,6 @@ type Probe = Data.TaggedEnum<
 
 const TARGETS = ['check', 'build', 'test'];
 const CATCH_ALL = new Set(['*', '**']);
-const COLOR_PROJECT = '@rasm/color';
 
 const ECOSYSTEMS = {
     typescript: { technologies: new Set(['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare']), source: /\.[cm]?ts$/u, test: /\.(?:test|spec|bench|media)\.[cm]?ts$/u },
@@ -35,7 +34,6 @@ const ECOSYSTEMS = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const verb = (target: string, name: string) => target === name || target.startsWith(`${name}--`);
-const isTestTree = (path: string) => path.startsWith('tests/');
 const normalizePattern = (pattern: string, projectRoot: string) => pattern.replace('{workspaceRoot}/', '').replace('{projectRoot}', escapeGlob(projectRoot)).replace(/^\.\//u, '');
 
 const closure = (graph: ProjectGraph) => {
@@ -54,9 +52,10 @@ const closure = (graph: ProjectGraph) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Probe = {
-    select: (graph: ProjectGraph, files: ProjectFileMap): readonly Probe[] => {
+const Invalidation = {
+    select: (graph: ProjectGraph, files: ProjectFileMap, { testRoot, shared }: { readonly testRoot: string; readonly shared: { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string } }): readonly Invalidation[] => {
         const within = closure(graph);
+        const isTestTree = (path: string) => path.startsWith(`${testRoot}/`);
         const projects = Record.toEntries(graph.nodes)
             .filter(([, { data }]) => data.root !== '.')
             .toSorted(Order.mapInput(Order.String, ([name]) => name))
@@ -67,11 +66,11 @@ const Probe = {
                 allowedProjects: within([project], 'incoming').add(project).values().toArray().toSorted(Order.String),
                 cacheable: Record.values(data.targets ?? {}).some(({ cache }) => cache === true),
             }));
-        const selectFirst = <Tag extends Exclude<Probe['_tag'], 'Readme'>>({ _tag, ecosystem, candidates, accept }: { readonly _tag: Tag; readonly ecosystem: keyof typeof ECOSYSTEMS; readonly candidates: typeof projects; readonly accept: (file: string) => boolean }) =>
+        const selectFirst = <Tag extends Exclude<Invalidation['_tag'], 'Readme'>>({ _tag, ecosystem, candidates, accept }: { readonly _tag: Tag; readonly ecosystem: keyof typeof ECOSYSTEMS; readonly candidates: typeof projects; readonly accept: (file: string) => boolean }) =>
             Array.findFirst(candidates.toSorted(Order.mapInput(Order.flip(Order.Boolean), Struct.get('cacheable'))), ({ project, held, allowedProjects }) =>
                 Option.liftPredicate(held.filter(accept), Array.isReadonlyArrayNonEmpty<string>).pipe(
                     Option.map(Array.min(Order.String)),
-                    Option.map((file) => ({ _tag, ecosystem, project, file, allowedProjects }) satisfies Probe),
+                    Option.map((file) => ({ _tag, ecosystem, project, file, allowedProjects }) satisfies Invalidation),
                 ),
             );
         const belongsTo = (ecosystem: keyof typeof ECOSYSTEMS) => {
@@ -108,19 +107,17 @@ const Probe = {
             ...Array.getSomes([
                 selectFirst({ _tag: 'BenchOnlyEdit', ecosystem: 'typescript', candidates: tsTestProjects, accept: (file) => isTestTree(file) && file.endsWith('.bench.ts') }),
                 selectFirst({ _tag: 'TestOnlyEdit', ecosystem: 'typescript', candidates: tsTestProjects, accept: (file) => isTestTree(file) && file.endsWith('.test.ts') }),
-                Option.liftPredicate('libs/typescript/graphics/color/color.ts', (file) => COLOR_PROJECT in graph.nodes && (files[COLOR_PROJECT] ?? []).some((entry) => entry.file === file)).pipe(
-                    Option.map((file) => ({ _tag: 'SharedColorProbe', ecosystem: 'typescript', project: COLOR_PROJECT, file, allowedProjects: within([COLOR_PROJECT], 'incoming').add(COLOR_PROJECT).values().toArray().toSorted(Order.String) }) satisfies Probe),
-                ),
+                Array.findFirst(projects, ({ project, held, allowedProjects }) => (project === shared.project && held.includes(shared.file) ? Option.some({ _tag: 'SharedFile', ...shared, allowedProjects } satisfies Invalidation) : Option.none())),
                 Array.findFirst(projects, ({ project, data, held }) =>
                     Option.map(
                         Array.findFirst(held, (file) => file === posix.join(data.root, 'README.md')),
-                        (file) => ({ _tag: 'Readme', project, file }) satisfies Probe,
+                        (file) => ({ _tag: 'Readme', project, file }) satisfies Invalidation,
                     ),
                 ),
             ]),
         ];
     },
-    evaluate: Effect.fnUntraced(function* (graph: ProjectGraph, nxJson: NxJsonConfiguration, probes: readonly Probe[]) {
+    evaluate: Effect.fnUntraced(function* (graph: ProjectGraph, nxJson: NxJsonConfiguration, probes: readonly Invalidation[]) {
         const context = createTaskPlanningContext(graph, nxJson);
         const within = closure(graph);
         const targets = Array.dedupe(
@@ -194,7 +191,7 @@ const Probe = {
                                 Readme: () => true,
                                 LeafSource: ({ allowedProjects }) => outsideAllowed(allowedProjects),
                                 SharedLib: ({ allowedProjects }) => outsideAllowed(allowedProjects),
-                                SharedColorProbe: ({ allowedProjects }) => outsideAllowed(allowedProjects),
+                                SharedFile: ({ allowedProjects }) => outsideAllowed(allowedProjects),
                                 TestFile: ({ allowedProjects }) => outsideAllowed(allowedProjects) || (excluded && verb(task.target.target, 'build') && (production || !required.has(task.id))),
                                 BenchOnlyEdit: ({ allowedProjects }) => verb(task.target.target, 'build') || verb(task.target.target, 'test') || outsideAllowed(allowedProjects),
                                 TestOnlyEdit: ({ allowedProjects }) => verb(task.target.target, 'build') || outsideAllowed(allowedProjects),
@@ -223,4 +220,4 @@ const Probe = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Probe };
+export { Invalidation };

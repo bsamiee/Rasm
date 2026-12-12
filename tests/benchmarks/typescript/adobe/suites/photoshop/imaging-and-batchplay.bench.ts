@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { PhotoshopFixture } from '@rasm/testing/adobe/photoshop-fixture';
 import { PhotoshopLease } from '@rasm/testing/adobe/photoshop-lease';
 import { Preflight } from '@rasm/testing/adobe/preflight';
-import { isSmoke } from '@rasm/testing/adobe/smoke';
+import { BenchEnvironment } from '@rasm/testing/bench/environment';
 import { Effect, Option, Ref } from 'effect';
 import { aroundAll, describe, expect, it } from 'vitest';
 
@@ -109,7 +109,7 @@ describe('photoshop imaging, batchPlay, rollback, and UxpPeer render', () => {
     it('enforces imageData.dispose() phys_footprint leak slope ceiling across 25 cycles', async ({ bench }) => {
         const { imagingDoc } = requireContext();
         await bench('ps imaging dispose leak guard 25-cycle', async () => {
-            const sample = await Effect.runPromise(imagingDoc.measureDisposalLeak({ cycles: isSmoke() ? 3 : 25, tileSize: 512 }));
+            const sample = await Effect.runPromise(imagingDoc.measureDisposalLeak({ cycles: BenchEnvironment.isSmoke() ? 3 : 25, tileSize: 512 }));
             return requireContext().preflight.recorder.capture(sample);
         }).run({ iterations: 6, warmupIterations: 0 });
         requireContext().preflight.recorder.digest('ps imaging dispose leak guard 25-cycle');

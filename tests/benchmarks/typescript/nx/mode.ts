@@ -2,7 +2,7 @@ import { Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Mode = Schema.Literals(['default', 'ci', 'update', 'profile', 'smoke']);
+const Mode = Schema.Literals(['default', 'update', 'profile', 'smoke']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

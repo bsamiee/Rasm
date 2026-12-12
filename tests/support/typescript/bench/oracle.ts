@@ -12,12 +12,14 @@ const MinimumRatio = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(2));
 
 const verify = (label: string, condition: boolean, detail?: string): void => ok(condition, `Benchmark work oracle failed for "${label}"${detail === undefined ? '' : `: ${detail}`}`);
 
-const separate = <N extends string>(results: BenchStorage<N>, { easy, hard, minimumRatio }: { readonly easy: NoInfer<N>; readonly hard: NoInfer<N>; readonly minimumRatio: number }): void => {
+const separate = ({ easy, hard, minimumRatio }: { readonly easy: { readonly name: string; readonly samples: readonly number[] }; readonly hard: { readonly name: string; readonly samples: readonly number[] }; readonly minimumRatio: number }): void => {
     const ratio = Schema.decodeSync(MinimumRatio)(minimumRatio);
-    const base = Sample.of(results.get(easy).latency.samples ?? []);
-    const candidate = Sample.of(results.get(hard).latency.samples ?? []);
-    const comparison = base.compare(candidate);
-    verify(`${easy} < ${hard}`, BenchEnvironment.isSmoke() || (comparison.candidateMedian > 0 && comparison.candidateMedian >= comparison.baselineMedian * ratio && comparison.pValue < 0.01), `p=${comparison.pValue}, medians ${comparison.baselineMedian} → ${comparison.candidateMedian}, minimum ratio ${ratio}`);
+    const comparison = Sample.of(easy.samples).compare(Sample.of(hard.samples));
+    verify(
+        `${easy.name} < ${hard.name}`,
+        BenchEnvironment.isSmoke() || (comparison.candidateMedian > 0 && comparison.candidateMedian >= comparison.baselineMedian * ratio && comparison.pValue < 0.01),
+        `p=${comparison.pValue}, medians ${comparison.baselineMedian} → ${comparison.candidateMedian}, minimum ratio ${ratio}`,
+    );
 };
 
 const Oracle = {
@@ -26,7 +28,8 @@ const Oracle = {
     scale: <N extends string>(results: BenchStorage<N>, registrations: readonly Pick<BenchRegistration<NoInfer<N>>, 'name'>[], minimumRatio = 2): void => {
         const [easy, hard] = Option.getOrThrow(Option.all([Array.head(registrations), Array.last(registrations)]));
         verify('distinct workload sizes', easy.name !== hard.name);
-        separate(results, { easy: easy.name, hard: hard.name, minimumRatio });
+        const timed = ({ name }: typeof easy) => ({ name, samples: results.get(name).latency.samples ?? [] });
+        separate({ easy: timed(easy), hard: timed(hard), minimumRatio });
     },
 };
 

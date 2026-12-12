@@ -2,8 +2,8 @@ import { Array, Cause, Effect, Match, Ref, Schema } from 'effect';
 import { Bench, hrtimeNowTimestampProvider, type Task } from 'tinybench';
 import type { BenchResult, BenchmarkProvider } from 'vitest';
 import { ClockSample } from '#/adobe/clock-sample';
-import { isSmoke } from '#/adobe/smoke';
 import { SuiteRecorder } from '#/adobe/suite-recorder';
+import { BenchEnvironment } from '#/bench/environment';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const HostProvider: BenchmarkProvider = {
         Effect.forEach(
             group.registrations,
             Effect.fnUntraced(function* ({ name, fn, fnOpts }) {
-                const smoke = isSmoke();
+                const smoke = BenchEnvironment.isSmoke();
                 const samples = yield* Ref.make(Array.empty<Captured>());
                 const services = yield* Effect.context<never>();
                 const engine = new Bench({

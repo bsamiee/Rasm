@@ -60,10 +60,6 @@ const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly t
             const benchmarks = decoded.flatMap(Struct.get('benchmarks'));
             return Schema.decodeEffect(Suite)({ ecosystem: options.ecosystem, suite: options.suiteName, host: { platform, arch, ...(host?.ProcessorName !== undefined && { cpuModel: host.ProcessorName }), ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }) }, benchmarks }).pipe(
                 Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [options.suiteName] }, options.suiteName)),
-                Effect.filterOrFail(
-                    () => new Set(benchmarks.map(Struct.get('name'))).size === benchmarks.length,
-                    () => NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet produced duplicate benchmark identities' }, options.suiteName),
-                ),
             );
         }),
     );

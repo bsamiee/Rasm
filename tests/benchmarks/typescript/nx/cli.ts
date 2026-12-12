@@ -4,11 +4,11 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync } from '@nx/devkit';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
-import { run } from '@rasm/process/child/run';
-import { benchmarkHost } from '@rasm/testing/nx/host';
-import { Array, Console, Effect, FileSystem, Formatter, Match, Record, Schema, Struct } from 'effect';
+import { paths } from '@rasm/nx/workspace/paths';
+import { Console, Effect, FileSystem, Formatter, Match, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
 import type { Context } from '#/context';
@@ -22,21 +22,19 @@ import { graphSuite } from '#/suites/graph';
 import { microSuite } from '#/suites/micro';
 import { pluginsSuite } from '#/suites/plugins';
 import { runnerSuite } from '#/suites/runner';
-import { sensitivitySuite } from '#/suites/sensitivity';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WORKSPACE = resolve(import.meta.dirname, '../../../..');
 const SUITES = {
-    graph: { _tag: 'Standalone', run: graphSuite.run, policy: policies.cli },
-    plugins: { _tag: 'Graph', run: pluginsSuite.run, policy: policies.cli },
-    'daemon-hasher': { _tag: 'Graph', run: daemonHasherSuite.run, policy: policies.cli },
-    cache: { _tag: 'Graph', run: cacheSuite.run, policy: policies.cli },
-    affected: { _tag: 'Graph', run: affectedSuite.run, policy: policies.cli },
-    runner: { _tag: 'Graph', run: runnerSuite.run, policy: policies.cli },
-    conformance: { _tag: 'Graph', run: conformanceSuite.run, policy: policies.cli },
-    micro: { _tag: 'Standalone', run: microSuite.run, policy: policies.micro },
-    sensitivity: { _tag: 'Standalone', run: sensitivitySuite.run, policy: policies.cli },
+    graph: { _tag: 'Standalone', run: graphSuite.run, thresholds: policies.cli },
+    plugins: { _tag: 'Graph', run: pluginsSuite.run, thresholds: policies.cli },
+    'daemon-hasher': { _tag: 'Graph', run: daemonHasherSuite.run, thresholds: policies.cli },
+    cache: { _tag: 'Graph', run: cacheSuite.run, thresholds: policies.cli },
+    affected: { _tag: 'Graph', run: affectedSuite.run, thresholds: policies.cli },
+    runner: { _tag: 'Graph', run: runnerSuite.run, thresholds: policies.cli },
+    conformance: { _tag: 'Graph', run: conformanceSuite.run, thresholds: policies.cli },
+    micro: { _tag: 'Standalone', run: microSuite.run, thresholds: policies.micro },
 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,47 +62,26 @@ const runner = Command.make(
                 return { ...base, graph, nxJson: readNxJson(WORKSPACE) } satisfies Context;
             }),
         );
-        const commit = yield* run(['git', 'rev-parse', '--short', 'HEAD'], { cwd: WORKSPACE }).pipe(Effect.map(({ stdout }) => stdout.trim()));
-        const host = yield* benchmarkHost(commit);
-        const selected = suite === 'all' ? Struct.keys(SUITES) : [suite];
+        const committed = benchmarkPaths({ root: paths.relativize(WORKSPACE, import.meta.dirname) });
+        const selected = yield* Effect.forEach(suite === 'all' ? Struct.keys(SUITES) : [suite], (name) =>
+            BenchGate.open({ root: WORKSPACE, ecosystem: 'nx', suite: name, diagnostic: mode === 'profile' || mode === 'smoke', artifact: join(artifactDir, `${name}.json`), ...committed, ...SUITES[name].thresholds, updateBaseline: mode === 'update' }).pipe(Effect.map((gate) => ({ name, gate }))),
+        );
         yield* Effect.forEach(
             selected,
-            Effect.fnUntraced(function* (name) {
-                const selectedSuite = SUITES[name];
-                const result = yield* Match.value(selectedSuite).pipe(
-                    Match.tag('Standalone', ({ run: execute }) => execute(base)),
-                    Match.tag('Graph', ({ run: execute }) =>
+            Effect.fnUntraced(function* ({ name, gate }) {
+                const result = yield* Match.value(SUITES[name]).pipe(
+                    Match.tag('Standalone', ({ run }) => run(base)),
+                    Match.tag('Graph', ({ run }) =>
                         Effect.gen(function* () {
-                            return yield* execute(yield* context);
+                            return yield* run(yield* context);
                         }),
                     ),
                     Match.exhaustive,
                 );
-                const candidate = yield* Schema.decodeEffect(Suite)({ ecosystem: 'nx', suite: name, host, benchmarks: result.benchmarks });
                 yield* fs.writeFileString(join(artifactDir, `${name}.details.json`), `${Formatter.formatJson(result.details, { space: 4 })}\n`);
-                const baselineFile = Suite.resolvePath({ directory: join(WORKSPACE, 'tests/benchmarks/baselines'), ecosystem: candidate.ecosystem, suite: candidate.suite });
-                yield* candidate.writeAtomic(join(artifactDir, `${candidate.suite}.json`));
-                const findings = [
-                    ...(candidate.benchmarks.length === 0 ? ['no benchmark entries'] : []),
-                    ...candidate.erroredEntries().map(({ benchmark, message }) => `${benchmark}: ${message}`),
-                    ...candidate.benchmarks.flatMap(({ name: workload, metrics, digest }) => [...(Record.isEmptyReadonlyRecord(metrics) ? [`${workload}: no sample series`] : []), ...(digest === undefined || digest.length === 0 ? [`${workload}: no verification digest`] : [])]),
-                    ...Record.keys(Record.filter(Array.groupBy(candidate.benchmarks, Struct.get('name')), (entries) => entries.length > 1)).map((workload) => `${workload}: duplicate benchmark entry`),
-                ];
-                if (Array.isReadonlyArrayNonEmpty(findings)) {
-                    return yield* NxError.of({ _tag: 'Refused', detail: 'invalid benchmark coverage', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, candidate.suite);
-                }
-                if (mode === 'default' || mode === 'ci' || mode === 'update') {
-                    yield* BenchGate.run({
-                        root: WORKSPACE,
-                        policy: selectedSuite.policy,
-                        baselineFile,
-                        candidate,
-                        ledgerPath: join(WORKSPACE, 'tests/benchmarks/ledger/decision.tsv'),
-                        updateBaseline: mode === 'update',
-                        forceBaselineReset: false,
-                    });
-                }
-                yield* Console.log(`${candidate.suite}: ${candidate.benchmarks.length} workloads (${mode})`);
+                const benchmarks = result.benchmarks.map((entry) => (entry.digest === undefined || entry.digest.length === 0 ? { error: 'no verification digest', ...entry } : entry));
+                yield* Schema.decodeEffect(Suite)({ ecosystem: 'nx', suite: name, benchmarks }).pipe(Effect.flatMap(gate.check));
+                yield* Console.log(`${name}: ${benchmarks.length} workloads (${mode})`);
             }),
             { discard: true },
         );

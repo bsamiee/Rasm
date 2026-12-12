@@ -1,9 +1,9 @@
-import { HeapProfiler } from '@rasm/nx/benchmark/heap';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { Array, Cause, Effect, Match, Number, Record, Schema, Struct } from 'effect';
 import { Bench, hrtimeNowTimestampProvider } from 'tinybench';
 import type { BenchResult, BenchmarkProvider } from 'vitest';
 import { BenchEnvironment } from '#/bench/environment';
+import { HeapProfiler } from '#/bench/heap';
 import { Oracle } from '#/bench/oracle';
 import { Sink } from '#/bench/sink';
 

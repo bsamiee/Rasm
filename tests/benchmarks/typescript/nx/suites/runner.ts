@@ -36,13 +36,12 @@ const SUITES: Record.ReadonlyRecord<string, { readonly executors: readonly strin
 
 const isOxlintTarget = ({ executor, options }: { readonly executor: string; readonly options?: unknown }) => executor !== '@rasm/nx-typescript:check' || options === undefined || (Predicate.hasProperty(options, 'oxlint') && options.oxlint !== undefined);
 
-const discoverSuites = (graph: ProjectGraph, priorProjects: Record.ReadonlyRecord<string, readonly string[]> = {}) => {
+const discoverSuites = (graph: ProjectGraph) => {
     const rows = Record.toEntries(graph.nodes)
         .filter(([, { data }]) => data.root !== '.')
         .toSorted(Order.mapInput(Order.String, ([project]) => project))
         .flatMap(([project, { data }]) => Record.toEntries(data.targets ?? {}).flatMap(([target, { executor, options }]: readonly [string, { readonly executor?: string | undefined; readonly options?: unknown }]) => Array.fromNullishOr(executor).map((name) => ({ project, data, target, executor: name, options }))));
     const computed = Record.toEntries(SUITES).flatMap(([id, { executors, targets, limit = Infinity, ...bounds }]) => {
-        const prior = new Set(limit < Infinity ? (priorProjects[id] ?? []) : []);
         const preferred = Array.dedupeWith(
             rows
                 .filter(
@@ -61,9 +60,8 @@ const discoverSuites = (graph: ProjectGraph, priorProjects: Record.ReadonlyRecor
             )
             .slice(0, 1)
             .map((group) => {
-                const held = new Set(group.map(Struct.get('project')));
-                const kept = prior.intersection(held);
-                return { id, ...bounds, ...Struct.pick(Array.headNonEmpty(group), ['executor', 'target']), projects: [...kept, ...held.difference(kept)].slice(0, limit).toSorted(Order.String) };
+                const projects = group.map(Struct.get('project')).slice(0, limit).toSorted(Order.String);
+                return { id, ...bounds, ...Struct.pick(Array.headNonEmpty(group), ['executor', 'target']), projects };
             });
     });
     const oxlintProjects = new Set(rows.filter(({ executor, options }) => executor === '@rasm/nx-typescript:check' && isOxlintTarget({ executor, options })).map(Struct.get('project')));

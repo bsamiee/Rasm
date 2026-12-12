@@ -1,17 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Interval } from '@rasm/nx/benchmark/interval';
-import { kendallTau } from '@rasm/nx/benchmark/kendall-tau';
+import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { Ledger } from '@rasm/nx/benchmark/ledger';
 import { Policy } from '@rasm/nx/benchmark/policy';
 import { Ratchet } from '@rasm/nx/benchmark/ratchet';
 import { Sample } from '@rasm/nx/benchmark/sample';
 import { Suite } from '@rasm/nx/benchmark/suite';
-import { trend } from '@rasm/nx/benchmark/trend';
 import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Effect, Formatter, Number, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Formatter, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,13 +36,6 @@ class TrialRow extends Schema.Class<TrialRow, { readonly brand: unique symbol }>
     notes: Schema.String,
 }) {}
 
-class EvalRecord extends Schema.Class<EvalRecord, { readonly brand: unique symbol }>('EvalRecord')({
-    commit: Schema.NonEmptyString,
-    outcome: Schema.Literals(['accepted', 'rejected']),
-    median: Schema.Finite,
-    notes: Schema.optionalKey(Schema.String),
-}) {}
-
 const BudgetFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,11 +43,6 @@ const BudgetFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Fin
 const rounded = Number.round(12);
 
 const compared = (baseline: readonly number[], candidate: readonly number[]) => Sample.of(baseline).compare(Sample.of(candidate));
-
-const correlated = (...args: Parameters<typeof kendallTau>) => {
-    const { tau, pairs } = kendallTau(...args);
-    return { tau: rounded(tau), pairs };
-};
 
 const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks']): Suite => Schema.decodeSync(Suite)({ ecosystem: 'cpp', suite: 'unit', benchmarks });
 
@@ -84,76 +70,35 @@ describe(Sample, () => {
         const identical = compared(ramp, ramp);
 
         expect({
-            disjoint: { ...Struct.pick(disjoint, ['exact', 'u', 'shift', 'cliffsDelta']), pValue: rounded(disjoint.pValue) },
+            disjoint: { ...Struct.pick(disjoint, ['exact', 'u', 'shift']), pValue: rounded(disjoint.pValue) },
             oneInversion: { ...Struct.pick(oneInversion, ['exact', 'u']), pValue: rounded(oneInversion.pValue) },
-            reversed: { ...Struct.pick(reversed, ['exact', 'shift', 'cliffsDelta']), pValue: rounded(reversed.pValue) },
+            reversed: { ...Struct.pick(reversed, ['exact', 'shift']), pValue: rounded(reversed.pValue) },
             tied: { exact: tied.exact, significant: tied.pValue > 0 && tied.pValue < 0.05 },
             large: { ...Struct.pick(large, ['exact', 'shift']), significant: large.pValue < 1e-6 },
             identical: Struct.pick(identical, ['exact', 'pValue']),
         }).toStrictEqual({
-            disjoint: { exact: true, u: 0, shift: 1, cliffsDelta: 1, pValue: rounded(2 / 70) },
+            disjoint: { exact: true, u: 0, shift: 1, pValue: rounded(2 / 70) },
             oneInversion: { exact: true, u: 1, pValue: rounded(4 / 20) },
-            reversed: { exact: true, shift: -1, cliffsDelta: -1, pValue: rounded(2 / 70) },
+            reversed: { exact: true, shift: -1, pValue: rounded(2 / 70) },
             tied: { exact: false, significant: true },
             large: { exact: false, shift: 1, significant: true },
             identical: { exact: false, pValue: 1 },
         });
     });
 
-    it('matches brute-force pairwise Cliff delta, Hodges-Lehmann shift, quantiles, MAD, and OLS/Theil-Sen trends', () => {
-        const baseline = [1, 2, 2, 5, 9];
-        const candidate = [2, 3, 6, 7, 10];
-        const pairwiseCliff = Number.sumAll(baseline.flatMap((base) => candidate.map((cand) => Math.sign(cand - base)))) / (baseline.length * candidate.length);
-        const pairwiseDiffs = Array.sort(
-            baseline.flatMap((base) => candidate.map((cand) => cand - base)),
-            Order.Number,
-        );
-        const expectedHl = pairwiseDiffs[Math.floor(pairwiseDiffs.length / 2)] ?? 0;
-        const stats = compared(baseline, candidate);
-
+    it('summarizes quantiles and MAD and adjusts p-values for the false discovery rate', () => {
         expect({
-            cliffsDelta: rounded(stats.cliffsDelta),
-            hodgesLehmann: rounded(stats.hodgesLehmann),
             summary: Record.map(Struct.pick(Sample.of([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).summary(), ['median', 'p90', 'p95', 'iqr', 'mad']), rounded),
-            linear: Record.map(Struct.pick(trend([10, 12.5, 15, 17.5, 20]), ['slope', 'intercept', 'rSquared', 'theilSenSlope']), rounded),
-            outlierResistant: rounded(trend([10, 12, 14, 16, 1000]).theilSenSlope),
-            flatSlope: trend([42, 42, 42, 42]).slope,
+            adjusted: Policy.adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
         }).toStrictEqual({
-            cliffsDelta: rounded(pairwiseCliff),
-            hodgesLehmann: rounded(expectedHl),
             summary: { median: 55, p90: 91, p95: 95.5, iqr: 45, mad: 25 },
-            linear: { slope: 2.5, intercept: 10, rSquared: 1, theilSenSlope: 2.5 },
-            outlierResistant: 2,
-            flatSlope: 0,
+            adjusted: [0.04, rounded(0.16 / 3), rounded(0.16 / 3), 0.2],
         });
     });
 
-    it('repeats a seeded bootstrap interval and adjusts p-values across multiple correction methods', async () => {
-        const seeded = Sample.of([100, 102, 99, 101, 103, 98, 100, 104, 101, 99]).bootstrapCI({ iterations: 500, confidence: 0.95, seed: 1337, statistic: (sample) => sample.mean() });
-        const delayed = Sample.of([100, 101, 100, 99, 100, 101]).bootstrapDeltaCI(Sample.of([120, 121, 120, 119, 120, 121]), { iterations: 400, seed: 7 });
-        const { first, second, delta } = await Effect.runPromise(Effect.all({ first: seeded, second: seeded, delta: delayed }));
-
-        expect({
-            repeated: first,
-            bracketed: Number.between(first.estimate, { minimum: first.lower, maximum: first.upper }),
-            deltaInRange: delta.lower > 15 && delta.upper < 25,
-            bh: STRICT_POLICY.adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
-            bonferroni: new Policy({ alpha: 0.05, fdrMethod: 'bonferroni' }).adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
-            holm: new Policy({ alpha: 0.05, fdrMethod: 'holm' }).adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
-        }).toStrictEqual({
-            repeated: second,
-            bracketed: true,
-            deltaInRange: true,
-            bh: [0.04, rounded(0.16 / 3), rounded(0.16 / 3), 0.2],
-            bonferroni: [0.04, 0.16, 0.12, 0.8],
-            holm: [0.04, 0.09, 0.09, 0.2],
-        });
-    });
-
-    it('keeps empty, singleton, non-finite, all-tied, and zero or negative median input finite without -0 leaks', async () => {
+    it('keeps empty, singleton, non-finite, all-tied, and zero or negative median input finite without -0 leaks', () => {
         const { NaN: nan, POSITIVE_INFINITY: infinity, NEGATIVE_INFINITY: negativeInfinity } = globalThis.Number;
-        const facts = ['pValue', 'shift', 'cliffsDelta', 'deltaRatio', 'exact'] as const;
-        const { interval, absent } = await Effect.runPromise(Effect.all({ interval: Sample.of([10, nan, 20]).bootstrapCI({ iterations: infinity, confidence: nan, seed: nan }), absent: Sample.of([]).bootstrapDeltaCI(Sample.of([1, 2]), { iterations: nan }) }));
+        const facts = ['pValue', 'shift', 'deltaRatio', 'exact'] as const;
         const negZeroCompare = compared([0, 0, 0], [-0, -0, -0]);
 
         expect({
@@ -163,77 +108,23 @@ describe(Sample, () => {
             singletonOrdered: Struct.pick(compared([1], [2]), facts),
             allTied: Struct.pick(compared([7, 7, 7, 7, 7], [7, 7, 7, 7, 7]), facts),
             emptyBaseline: Struct.pick(compared([], [1, 2, 3]), facts),
-            positiveZero: [Object.is(Sample.of([-0]).median, 0), Object.is(negZeroCompare.deltaRatio, 0), Object.is(negZeroCompare.hodgesLehmann, 0)],
+            positiveZero: [Object.is(Sample.of([-0]).median, 0), Object.is(negZeroCompare.deltaRatio, 0)],
             fromZero: compared([0, 0, 0, 0], [5, 5, 5, 5]).deltaRatio,
             belowZero: rounded(compared([-100, -100, -100, -100], [-120, -120, -120, -120]).deltaRatio),
-            adjusted: STRICT_POLICY.adjustPValues([0.01, nan, 0.02]).map(rounded),
-            adjustedEmpty: STRICT_POLICY.adjustPValues([]),
-            interval: { finite: [interval.estimate, interval.lower, interval.upper].every(globalThis.Number.isFinite), iterations: interval.iterations },
-            absent: Struct.pick(absent, ['medianDiff', 'lower', 'upper']),
-            gapped: Record.map(Struct.pick(trend([10, nan, 20, infinity, 30]), ['slope', 'intercept', 'rSquared']), rounded),
-            singletonTrend: trend([-0]),
+            adjusted: Policy.adjustPValues([0.01, nan, 0.02]).map(rounded),
+            adjustedEmpty: Policy.adjustPValues([]),
         }).toStrictEqual({
             empty: { count: 0, min: 0, max: 0, mean: 0, median: 0, p90: 0, p95: 0, iqr: 0, mad: 0 },
             filtered: { count: 3, min: 10, max: 30, median: 20 },
-            singletonSame: { pValue: 1, shift: 0, cliffsDelta: 0, deltaRatio: 0, exact: false },
-            singletonOrdered: { pValue: 1, shift: 1, cliffsDelta: 1, deltaRatio: 1, exact: true },
-            allTied: { pValue: 1, shift: 0, cliffsDelta: 0, deltaRatio: 0, exact: false },
-            emptyBaseline: { pValue: 1, shift: 0, cliffsDelta: 0, deltaRatio: 0, exact: false },
-            positiveZero: [true, true, true],
+            singletonSame: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
+            singletonOrdered: { pValue: 1, shift: 1, deltaRatio: 1, exact: true },
+            allTied: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
+            emptyBaseline: { pValue: 1, shift: 0, deltaRatio: 0, exact: false },
+            positiveZero: [true, true],
             fromZero: 1,
             belowZero: -0.2,
             adjusted: [0.03, 1, 0.03],
             adjustedEmpty: [],
-            interval: { finite: true, iterations: 1000 },
-            absent: { medianDiff: 0, lower: 0, upper: 0 },
-            gapped: { slope: 5, intercept: 10, rSquared: 1 },
-            singletonTrend: { slope: 0, intercept: 0, rSquared: 0, theilSenSlope: 0 },
-        });
-    });
-
-    it('computes tie-aware Kendall tau-b over finite pairs past caller noise floors', () => {
-        const { NaN: nan, POSITIVE_INFINITY: infinity } = globalThis.Number;
-
-        expect({
-            tied: correlated([
-                [1, 1],
-                [2, 2],
-                [2, 3],
-                [3, 4],
-            ]),
-            inverted: correlated([
-                [1, 40],
-                [2, 30],
-                [3, 20],
-                [4, 10],
-            ]),
-            denoised: correlated(
-                [
-                    [10, 10],
-                    [10.01, 9.99],
-                    [20, 20],
-                    [30, 30],
-                ],
-                { minDeltaProxy: 0.5, minDeltaCanonical: 0.5 },
-            ),
-            nonFinite: correlated([
-                [1, 10],
-                [nan, 15],
-                [2, 20],
-                [infinity, 25],
-                [3, 30],
-            ]),
-            allTied: correlated([
-                [5, 5],
-                [5, 5],
-                [5, 5],
-            ]),
-        }).toStrictEqual({
-            tied: { tau: rounded(5 / Math.sqrt(30)), pairs: 6 },
-            inverted: { tau: -1, pairs: 6 },
-            denoised: { tau: 1, pairs: 5 },
-            nonFinite: { tau: 1, pairs: 3 },
-            allTied: { tau: 0, pairs: 3 },
         });
     });
 });
@@ -299,14 +190,13 @@ describe(Policy, () => {
         });
     });
 
-    it('rejects insignificant zero-tolerance breaches, allocation over the ceiling, missing coverage, and errored candidates', () => {
+    it('rejects insignificant zero-tolerance breaches, allocation over the ceiling, and missing coverage', () => {
         const zeroed = gated(MICRO_POLICY, { samples: Array.replicate(0, 6), budget: 'zero-tolerance' }, { samples: [0, 0, 0, 0, 0, 1], budget: 'zero-tolerance' });
         const kept = { name: 'kept', metrics: { cpu_time: { samples: [100, 101, 99, 100], unit: 'ns' } } } as const;
         const covered = suiteOf([
             { name: 'kept', metrics: { ...kept.metrics, max_bytes_used: { samples: [64], unit: 'bytes' } } },
             { ...kept, name: 'dropped' },
         ]);
-        const broken = suiteOf([kept, { name: 'broken', metrics: {}, error: 'SkipWithError: OOM' }]);
 
         expect({
             zeroed: verdict(zeroed),
@@ -314,16 +204,14 @@ describe(Policy, () => {
             formatted: zeroed.regressed.map(Policy.formatComparison),
             overCeiling: verdict(gated(HOST_POLICY, allocated(1000), allocated(1200))),
             overZeroCeiling: verdict(gated(HOST_POLICY, allocated(0), allocated(128))),
-            uncovered: Struct.pick(MICRO_POLICY.evaluateSuite(covered, suiteOf([kept])), ['passed', 'missing', 'errored']),
-            errored: Struct.pick(MICRO_POLICY.evaluateSuite(suiteOf([kept]), broken), ['passed', 'missing', 'errored']),
+            uncovered: Struct.pick(MICRO_POLICY.evaluateSuite(covered, suiteOf([kept])), ['passed', 'missing']),
         }).toStrictEqual({
             zeroed: { passed: false, verdicts: ['regressed:zero-tolerance'] },
             insignificant: true,
             formatted: [expect.stringContaining('[regressed:zero-tolerance]')],
             overCeiling: { passed: false, verdicts: ['regressed:alloc-ceiling'] },
             overZeroCeiling: { passed: false, verdicts: ['regressed:alloc-ceiling'] },
-            uncovered: { passed: false, missing: ['dropped', 'kept [max_bytes_used]'], errored: [] },
-            errored: { passed: false, missing: [], errored: [{ benchmark: 'broken', message: 'SkipWithError: OOM' }] },
+            uncovered: { passed: false, missing: ['dropped', 'kept [max_bytes_used]'] },
         });
     });
 
@@ -378,49 +266,15 @@ describe(Suite, () => {
 });
 
 describe('ledger', () => {
-    it('appends schema-validated TSV and NDJSON rows without losing prior entries, flattening cell breaks and handling empty or BOM inputs', async ({ workspace }) => {
-        const tsvLedger = Ledger.tsv(TrialRow);
-        const ndjsonLedger = Ledger.ndjson(EvalRecord);
-        const tsvFile = join(workspace.root, 'logs/trials.tsv');
-        const ndjsonFile = join(workspace.root, 'logs/evals.ndjson');
-        const baseRow = { timestamp: '2026-12-10T00:00:00Z', commit: 'abc1234', benchmark: 'display_eval', baseline: 1000, candidate: 920, decision: 'keep' as const, notes: 'cleaned\twith\nnewline' };
-        const kept = TrialRow.make(baseRow);
-        const cleaned = TrialRow.make({ ...baseRow, notes: 'cleaned with newline' });
-        const sparse = TrialRow.make({ ...baseRow, commit: 'def5678', decision: 'revert', notes: '' });
-        const accepted = EvalRecord.make({ commit: 'abc1234', outcome: 'accepted', median: 920, notes: 'clean-room verified' });
-        const rejected = EvalRecord.make({ commit: 'def5678', outcome: 'rejected', median: 1040 });
+    it('appends rows below one header without losing prior entries, flattening cell breaks', async ({ workspace }) => {
+        const file = join(workspace.root, 'logs/trials.tsv');
+        const kept = TrialRow.make({ timestamp: '2026-12-10T00:00:00Z', commit: 'abc1234', benchmark: 'display_eval', baseline: 1000, candidate: 920, decision: 'keep', notes: 'cleaned\twith\nnewline' });
+        const sparse = TrialRow.make({ ...kept, commit: 'def5678', decision: 'revert', notes: '' });
 
         workspace.write({ 'logs/trials.tsv': '   \n' });
-        await Runtime(tsvLedger.append(tsvFile, []));
-        await Runtime(Effect.forEach([kept, sparse], (row) => tsvLedger.append(tsvFile, [row])));
-        await Runtime(Effect.forEach([accepted, rejected], (entry) => ndjsonLedger.append(ndjsonFile, [entry])));
-        const bomParsed = await Effect.runPromise(tsvLedger.parse(`\uFEFF${readFileSync(tsvFile, 'utf-8')}`, 'bom.tsv'));
-        const bomNdjson = await Effect.runPromise(ndjsonLedger.parse(`\uFEFF${readFileSync(ndjsonFile, 'utf-8')}`, 'bom.ndjson'));
+        await Runtime(Effect.forEach([kept, sparse], (row) => Ledger.append(TrialRow, file, [row])));
 
-        expect({
-            tsv: await Runtime(tsvLedger.read(tsvFile)),
-            bomParsed,
-            ndjson: await Runtime(ndjsonLedger.read(ndjsonFile)),
-            bomNdjson,
-            missingTsv: await Runtime(tsvLedger.read(join(workspace.root, 'missing.tsv'))),
-            missingNdjson: await Runtime(ndjsonLedger.read(join(workspace.root, 'missing.ndjson'))),
-        }).toStrictEqual({
-            tsv: [cleaned, sparse],
-            bomParsed: [cleaned, sparse],
-            ndjson: [accepted, rejected],
-            bomNdjson: [accepted, rejected],
-            missingTsv: [],
-            missingNdjson: [],
-        });
-    });
-
-    it('refuses a foreign TSV header, an empty numeric cell, and malformed NDJSON', async () => {
-        const tsvLedger = Ledger.tsv(TrialRow);
-        const ndjsonLedger = Ledger.ndjson(EvalRecord);
-        const emptyNumber = `${tsvLedger.header}\n2026-12-10T02:00:00Z\tfedcba9\tparse\t\t95\tkeep\t\n`;
-        const [badHeader, badCell, badJson] = await Effect.runPromise(Effect.all([Effect.flip(tsvLedger.parse('wrong\theader\n1\t2\n', 'trials.tsv')), Effect.flip(tsvLedger.parse(emptyNumber, 'trials.tsv')), Effect.flip(ndjsonLedger.parse('{bad-json\n', 'evals.ndjson'))]));
-
-        expect([badHeader, badCell, badJson].map(({ reason }) => reason._tag)).toStrictEqual(['Mismatch', 'Undecodable', 'Undecodable']);
+        expect(readFileSync(file, 'utf-8').split('\n')).toStrictEqual(['timestamp\tcommit\tbenchmark\tbaseline\tcandidate\tdecision\tnotes', '2026-12-10T00:00:00Z\tabc1234\tdisplay_eval\t1000\t920\tkeep\tcleaned with newline', '2026-12-10T00:00:00Z\tdef5678\tdisplay_eval\t1000\t920\trevert\t', '']);
     });
 });
 
@@ -470,7 +324,7 @@ describe(Ratchet, () => {
         expect({ rolledBack, forced: held() }).toStrictEqual({ rolledBack: { [name]: tightened }, forced: { [name]: loosened } });
     });
 
-    it('records a tightened suite and refuses one loosened in another time unit, loosened from zero, or errored, leaving the file as it was', async ({ workspace }) => {
+    it('records a tightened suite and refuses one loosened in another time unit or loosened from zero, leaving the file as it was', async ({ workspace }) => {
         const folder = join(workspace.root, 'baselines/cpp/darwin-arm64');
         const ratchet = new Ratchet({ root: workspace.root });
         const tightened = hotSuite(90, 0);
@@ -479,9 +333,8 @@ describe(Ratchet, () => {
 
         await expect(Runtime(ratchet.updateSuite(join(folder, 'suite.json'), hotSuite(0.12, 0, 'us')))).rejects.toThrow(/floor-guard rejected loosened/u);
         await expect(Runtime(ratchet.updateSuite(join(folder, 'suite.json'), hotSuite(90, 1)))).rejects.toThrow(/floor-guard rejected loosened/u);
-        await expect(Runtime(ratchet.updateSuite(join(folder, 'errored.json'), suiteOf([{ name: 'bad', metrics: {}, error: 'boom' }])))).rejects.toThrow(/floor-guard rejected loosened/u);
 
-        expect({ retained: await Runtime(Suite.read(join(folder, 'suite.json'))), erroredRecorded: existsSync(join(folder, 'errored.json')) }).toStrictEqual({ retained: Option.some(tightened), erroredRecorded: false });
+        await expect(Runtime(Suite.read(join(folder, 'suite.json')))).resolves.toStrictEqual(Option.some(tightened));
     });
 
     it('clamps unchanged jitter to prior metrics during policy updates while recording improvements and refusing regressions', async ({ workspace }) => {
@@ -543,92 +396,53 @@ describe(Ratchet, () => {
             ]),
         });
     });
-
-    it('composes decode, gate, ratchet, and ledger recording in one boilerplate-free Effect pipeline', async ({ workspace }) => {
-        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'cpp', suite: 'unit', platform: 'darwin', arch: 'arm64' });
-        const ledgerPath = join(workspace.root, 'logs/trials.tsv');
-        const trials = Ledger.tsv(TrialRow);
-        const ratchet = new Ratchet({ root: workspace.root });
-        const initial = hotSuite(1000, 0);
-        const improved = hotSuite(800, 0);
-        const regressed = hotSuite(1300, 0);
-        workspace.write({ 'baselines/cpp/darwin-arm64/unit.json': initial.encode() }).committed();
-
-        const runGateAndRecord = Effect.fnUntraced(function* (rawJson: string, commit: string) {
-            const candidate = yield* Suite.decode(rawJson, 'candidate.json');
-            const baseline = yield* Suite.read(baselinePath).pipe(Effect.flatMap(Effect.fromOption));
-            const evaluation = yield* MICRO_POLICY.gate(baseline, candidate);
-            yield* ratchet.updateSuite(baselinePath, candidate);
-            yield* trials.append(
-                ledgerPath,
-                evaluation.comparisons.map(({ benchmark, baselineMedian, candidateMedian }) => TrialRow.make({ timestamp: '2026-12-10T00:00:00Z', commit, benchmark, baseline: baselineMedian, candidate: candidateMedian, decision: 'keep', notes: '' })),
-            );
-            return evaluation;
-        });
-
-        const outcome = await Runtime(
-            Effect.gen(function* () {
-                const rejected = yield* runGateAndRecord(regressed.encode(), 'bad1111').pipe(Effect.flip);
-                const accepted = yield* runGateAndRecord(improved.encode(), 'good222');
-                return { rejected, accepted, storedBaseline: yield* Suite.read(baselinePath), recordedRows: (yield* trials.read(ledgerPath)).length };
-            }),
-        );
-
-        expect({
-            rejectedTag: Schema.is(NxError)(outcome.rejected) ? outcome.rejected.reason._tag : undefined,
-            rejectedFindings: Schema.is(NxError)(outcome.rejected) && outcome.rejected.reason._tag === 'Refused' ? outcome.rejected.reason.findings : undefined,
-            passedCount: outcome.accepted.comparisons.length,
-            storedBaseline: outcome.storedBaseline,
-            recordedRows: outcome.recordedRows,
-        }).toStrictEqual({
-            rejectedTag: 'Refused',
-            rejectedFindings: [expect.stringContaining('[regressed:median-regression]')],
-            passedCount: 2,
-            storedBaseline: Option.some(improved),
-            recordedRows: 2,
-        });
-    });
 });
 
-describe(Interval, () => {
-    it('merges overlapping, nested, touching, and unsorted intervals while rejecting non-finite or inverted bounds', () => {
-        const { NaN: nan, POSITIVE_INFINITY: infinity } = globalThis.Number;
-        const validSpan = Interval.fromSpan({ start: 10, duration: 25 });
-        const invalidSpan = Interval.fromSpan({ start: -1, duration: 5 });
-        const wall = Array.getSomes([Interval.of(0, 1000), Interval.of(200, 600), Interval.of(800, 1200), Interval.of(1500, 1700)]);
-        const mixed = Array.getSomes([Interval.of(50, 100), Interval.of(0, 50), Interval.of(10, 40), Interval.of(100, 100), Interval.of(200, 150), Interval.of(nan, 10), Interval.of(0, infinity), Interval.of(infinity, infinity)]);
-        const large = Array.getSomes(Array.makeBy(2000, (index) => Interval.of((1999 - index) * 2, (1999 - index) * 2 + 1)));
+describe('gate', () => {
+    it('records the first complete run as its baseline, then compares, logs each comparison, and refuses a regression', async ({ workspace }) => {
+        const checked = (candidate: Suite, updateBaseline = false) => Runtime(BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', baselinesDir: 'baselines', ledgerPath: 'ledger/decision.tsv', updateBaseline, alpha: 0.05, minDeltaRatio: 0.05 }).pipe(Effect.flatMap(({ check }) => check(candidate))));
+        const stored = () => Runtime(Suite.read(Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'cpp', suite: 'unit' }))).then(Option.map(Struct.get('benchmarks')));
+        await checked(hotSuite(1000, 0));
+        const first = await stored();
+        await checked(hotSuite(800, 0));
+
+        await expect(checked(hotSuite(1300, 0))).rejects.toThrow(/regressed:median-regression/u);
+
+        const held = await stored();
+        await checked(hotSuite(800, 0), true);
 
         expect({
-            duration: Option.map(validSpan, ({ duration }) => duration),
-            invalidSpan,
-            wallClock: Interval.unionDuration(wall),
-            merged: Interval.merge(mixed).map(({ start, end }) => [start, end] as const),
-            largeMerged: Interval.merge(large).length,
-            largeUnion: Interval.unionDuration(large),
+            first,
+            held,
+            updated: await stored(),
+            decisions: readFileSync(join(workspace.root, 'ledger/decision.tsv'), 'utf-8')
+                .split('\n')
+                .flatMap((line) => Array.fromNullishOr(line.split('\t')[9])),
         }).toStrictEqual({
-            duration: Option.some(25),
-            invalidSpan: Option.none(),
-            wallClock: 1400,
-            merged: [[0, 100]],
-            largeMerged: 2000,
-            largeUnion: 2000,
+            first: Option.some(hotSuite(1000, 0).benchmarks),
+            held: first,
+            decisions: ['decision', 'keep', 'unchanged', 'revert', 'unchanged'],
+            updated: Option.some(hotSuite(800, 0).benchmarks),
         });
     });
 
-    it('clusters overlapping and same-start spans while keeping touching non-overlapping spans apart', () => {
-        const { NaN: nan } = globalThis.Number;
-        const spans = [
-            { id: 'c', start: 900, dur: 150 },
-            { id: 'a', start: 100, dur: 400 },
-            { id: 'b', start: 250, dur: 300 },
-            { id: 'touching', start: 550, dur: 100 },
-            { id: 'd', start: 950, dur: 100 },
-            { id: 'zero1', start: 2000, dur: 0 },
-            { id: 'zero2', start: 2000, dur: 0 },
-            { id: 'bad', start: 1000, dur: nan },
-        ] as const;
+    it.for([
+        { run: 'a partial run', options: { words: ['--filter=hot'] }, pattern: /not a partial one/u },
+        { run: 'an update from a diagnostic run', options: { diagnostic: true, updateBaseline: true }, pattern: /diagnostic benchmark run/u },
+        { run: 'an update with no baseline folder', options: { baselinesDir: undefined, updateBaseline: true }, pattern: /baselinesDir for baseline updates/u },
+    ])('refuses $run before measuring', async ({ options, pattern }, { workspace }) => {
+        await expect(Runtime(BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', baselinesDir: 'baselines', alpha: 0.05, ...options }))).rejects.toThrow(pattern);
+    });
 
-        expect(Interval.clusterOverlapping(spans, ({ start, dur }) => Interval.fromSpan({ start, duration: dur })).map((group) => group.map(Struct.get('id')))).toStrictEqual([['a', 'b'], ['touching'], ['c', 'd'], ['zero1', 'zero2']]);
+    it.for([
+        { run: 'an errored benchmark', benchmarks: [{ name: 'bad', metrics: {}, error: 'boom' }], pattern: /bad: boom/u },
+        { run: 'a skipped benchmark', benchmarks: [{ name: 'idle', metrics: {}, skipped: true }], pattern: /idle: benchmark was skipped/u },
+        { run: 'no benchmark', benchmarks: [], pattern: /benchmark entries/u },
+    ])('refuses a run with $run and records no baseline, a forced reset included', async ({ benchmarks, pattern }, { workspace }) => {
+        const opened = BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', baselinesDir: 'baselines', updateBaseline: true, forceBaselineReset: true, alpha: 0.05 }).pipe(Effect.flatMap(({ check }) => check(suiteOf(benchmarks))));
+
+        await expect(Runtime(opened)).rejects.toThrow(pattern);
+
+        expect(existsSync(join(workspace.root, 'baselines'))).toBe(false);
     });
 });

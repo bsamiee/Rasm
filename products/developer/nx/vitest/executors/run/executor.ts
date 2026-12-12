@@ -13,11 +13,7 @@ const run = executor.batch(
         description: 'Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task',
     }),
     (tasks, { root }) => {
-        const normalized = tasks.map((task) => {
-            const executorName = task.options.benchmark === undefined ? task.project.data.targets?.[task.target]?.executor : undefined;
-            return executorName !== undefined && parseExecutor(executorName)[1] === 'bench' ? { ...task, options: { ...task.options, benchmark: true } } : task;
-        });
-        const groups = Record.values(Array.groupBy(normalized, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))));
+        const groups = Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))));
         const maxWorkers = groups.length > 1 ? Math.max(1, Math.floor(availableParallelism() / groups.length)) : undefined;
         return Stream.fromIterable(groups).pipe(
             Stream.mapEffect(

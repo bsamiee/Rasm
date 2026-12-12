@@ -26,7 +26,6 @@
         "@rasm/illustrator": "workspace:*",
         "@rasm/indesign": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
-        "@rasm/nx": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/photoshop": "workspace:*",
@@ -53,14 +52,6 @@
     "nx": {
         "tags": [
             "bench:headless"
-        ],
-        "targets": {
-            "bench": {
-                "options": {
-                    "baselinesDir": "tests/benchmarks/baselines",
-                    "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
-                }
-            }
-        }
+        ]
     }
 }

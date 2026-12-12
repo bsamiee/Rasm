@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { CreateNodesResultArray } from '@nx/devkit';
 import { resetWorkspaceContext } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Micro } from '@rasm/testing/nx/micro';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
+import { Oracle } from '@rasm/testing/bench/oracle';
 import { MicroGraph } from '@rasm/testing/nx/micro-graph';
-import { Array, Effect, Formatter, MutableRef, Option, Order, Schema } from 'effect';
+import { Array, Effect, Equivalence, Formatter, MutableRef, Option, Order, Schema, Struct } from 'effect';
 import { updateContextWithChangedFiles } from 'nx/src/utils/workspace-context';
-import { expect, it } from 'vitest';
+import { type Bench, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ const workspace = Effect.acquireRelease(
     (folder) => Effect.sync(resetWorkspaceContext).pipe(Effect.andThen(Effect.promise(() => rm(folder, { recursive: true, force: true })))),
 );
 
-const prepare = Effect.fnUntraced(function* (count: number) {
+const prepare = Effect.fnUntraced(function* (bench: Bench, count: number) {
     const folder = yield* workspace;
     const roots = Array.makeBy(count, MicroGraph.root);
     const files = roots.map((root) => `${root}/package.json`);
@@ -51,7 +51,7 @@ const prepare = Effect.fnUntraced(function* (count: number) {
     const [, createNodes] = Option.getOrThrow(Option.fromUndefinedOr(plugin.createNodes));
     const operation = () => Promise.resolve(createNodes(files, {}, { workspaceRoot: folder, nxJsonConfiguration: MicroGraph.nxJson }));
     yield* Effect.promise(operation);
-    expect(MutableRef.get(reads)).toBe(count);
+    Oracle.verify(`cold plugin reads of ${count} projects`, MutableRef.get(reads) === count);
     const invalidate = Effect.gen(function* () {
         const root = MicroGraph.root(0);
         const source = `${root}/source-0.ts`;
@@ -59,30 +59,22 @@ const prepare = Effect.fnUntraced(function* (count: number) {
         yield* Effect.promise(() => writeFile(join(folder, source), changed));
         yield* Effect.promise(() => updateContextWithChangedFiles(folder, [], [source], []));
         const rows = yield* Effect.promise(operation);
-        expect(MutableRef.get(reads)).toBe(count + 1);
-        expect(rows.find(([file]) => file === `${root}/package.json`)?.[1].projects?.[root]?.metadata?.['stampInput']).toBe(changed);
+        Oracle.verify(`one stamp invalidated of ${count} projects`, MutableRef.get(reads) === count + 1 && rows.some(([file, result]) => file === `${root}/package.json` && result.projects?.[root]?.metadata?.['stampInput'] === changed));
     });
-    return {
-        name: `plugin-stamps:${count}-projects`,
-        operation,
-        invalidate,
-        verify: (rows: CreateNodesResultArray) => {
-            expect(MutableRef.get(reads)).toBe(count);
-            const normalized = rows.toSorted(Order.mapInput(Order.String, ([file]) => file));
-            expect(normalized.map(([file]) => file)).toStrictEqual(files.toSorted(Order.String));
-            expect(normalized.every(([file, result]) => result.projects?.[dirname(file)]?.metadata?.['stampInput'] === 'export const value = 0;\n')).toBe(true);
-            return Micro.digest(normalized);
-        },
-    };
+    const registration = BenchmarkCase.async(bench, `plugin-stamps:${count}-projects`, {
+        work: operation,
+        validate: (rows) => MutableRef.get(reads) === count && Equivalence.Array(Equivalence.String)(rows.map(([file]) => file).toSorted(Order.String), files.toSorted(Order.String)) && rows.every(([file, result]) => result.projects?.[dirname(file)]?.metadata?.['stampInput'] === 'export const value = 0;\n'),
+        fingerprint: (rows) => rows.toSorted(Order.mapInput(Order.String, ([file]) => file)),
+    });
+    return { registration, invalidate };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('revalidates real plugin cache stamps for source, listing, installed and environment trackers', (context) =>
+it('revalidates real plugin cache stamps for source, listing, installed and environment trackers', ({ bench }) =>
     Effect.gen(function* () {
-        const easy = yield* prepare(4);
-        const hard = yield* prepare(40);
-        yield* Effect.promise(() => Micro.run(context, [easy, hard]));
-        yield* easy.invalidate;
-        yield* hard.invalidate;
+        const cases = yield* Effect.forEach([4, 40], (count) => prepare(bench, count));
+        const registrations = cases.map(Struct.get('registration'));
+        Oracle.scale(yield* Effect.promise(() => bench.compare(...registrations)), registrations);
+        yield* Effect.forEach(cases, Struct.get('invalidate'), { discard: true });
     }).pipe(Effect.scoped, Effect.runPromise));

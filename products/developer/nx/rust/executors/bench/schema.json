@@ -57,16 +57,6 @@
             "minLength": 1,
             "description": "Directory relative to the workspace root for fresh raw benchmark reports"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory relative to the workspace root for committed benchmark baselines"
-        },
-        "ledgerPath": {
-            "type": "string",
-            "minLength": 1,
-            "description": "TSV ledger relative to the workspace root"
-        },
         "profile": {
             "type": "string",
             "enum": ["timing", "alloc", "counters", "paired", "paired-baseline", "smoke"]
@@ -75,6 +65,16 @@
             "type": "string",
             "minLength": 1,
             "description": "Existing baseline Tango binary built from the committed source, relative to the workspace root"
+        },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
         },
         "updateBaseline": {
             "type": "boolean"
@@ -91,6 +91,10 @@
             "type": "number",
             "minimum": 0
         },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0
+        },
         "noiseFloorNs": {
             "type": "number",
             "minimum": 0
@@ -98,6 +102,16 @@
         "tailRatio": {
             "type": "number",
             "minimum": 0
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics"
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Absolute byte ceiling tolerance for allocation metrics"
         },
         "__unparsed__": {
             "type": "array",
@@ -111,7 +125,7 @@
             }
         }
     },
-    "required": ["cwd", "package", "targets", "outputDir", "baselinesDir", "ledgerPath"],
+    "required": ["cwd", "package", "targets", "outputDir"],
     "additionalProperties": true,
     "description": "Runs isolated Criterion, allocation, counter, and Tango benchmarks with statistical regression gating"
 }

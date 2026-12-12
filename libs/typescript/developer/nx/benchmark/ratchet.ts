@@ -4,6 +4,7 @@ import { Array, Effect, FileSystem, Option, Order, Record, Result, Schema, Struc
 import { Policy } from '#/benchmark/policy';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
+import { readOptional } from '#/workspace/read-optional';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,12 +20,8 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
     // --- [VALIDATORS]
 
     static readonly reconcileSuites = (prior: Suite, updated: Suite, policy?: Policy): Result.Result<{ readonly suite: Suite; readonly retained: readonly string[] }, Array.NonEmptyReadonlyArray<string>> => {
-        const { errored, missingBenchmarks, missingMetrics, paired } = prior.align(updated);
-        const structural = [
-            ...errored.map(({ benchmark, message }) => `${benchmark}: cannot ratchet baseline from errored or skipped benchmark (${message})`),
-            ...missingBenchmarks.map((name) => `${name}: removed benchmark from baseline`),
-            ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]: removed metric from baseline`),
-        ];
+        const { missingBenchmarks, missingMetrics, paired } = prior.align(updated);
+        const structural = [...missingBenchmarks.map((name) => `${name}: removed benchmark from baseline`), ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]: removed metric from baseline`)];
         return UndefinedOr.match(policy, {
             onUndefined: () => {
                 const findings = [...structural, ...paired.flatMap(loosenedFindings)];
@@ -61,22 +58,18 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
     updateSuite(filePath: string, candidate: Suite) {
         const { root, force, policy } = this;
         return Effect.gen(function* () {
-            const prior = yield* run(['git', 'show', `HEAD:${relative(root, filePath).replaceAll('\\', '/')}`], { cwd: root }).pipe(
-                Effect.matchEffect({
-                    onFailure: () => Suite.read(filePath),
-                    onSuccess: ({ stdout }) => Suite.decode(stdout, `HEAD:${filePath}`).pipe(Effect.asSome),
-                }),
-            );
-            const reconciliation = force
-                ? Result.succeed({ suite: candidate, retained: Array.empty<string>() })
-                : Option.match(prior, {
-                      onNone: () =>
-                          Array.match(candidate.erroredEntries(), {
-                              onEmpty: () => Result.succeed({ suite: candidate, retained: Array.empty<string>() }),
-                              onNonEmpty: (errored) => Result.fail(Array.map(errored, ({ benchmark, message }) => `${benchmark}: cannot record baseline from errored or skipped benchmark (${message})`)),
-                          }),
-                      onSome: (held) => Ratchet.reconcileSuites(held, candidate, policy),
-                  });
+            const prior = yield* force
+                ? Effect.succeedNone
+                : run(['git', 'show', `HEAD:${relative(root, filePath).replaceAll('\\', '/')}`], { cwd: root }).pipe(
+                      Effect.matchEffect({
+                          onFailure: () => Suite.read(filePath),
+                          onSuccess: ({ stdout }) => Suite.decode(stdout, `HEAD:${filePath}`).pipe(Effect.asSome),
+                      }),
+                  );
+            const reconciliation = Option.match(prior, {
+                onNone: () => Result.succeed({ suite: candidate, retained: Array.empty<string>() }),
+                onSome: (held) => Ratchet.reconcileSuites(held, candidate, policy),
+            });
             const { suite, retained } = yield* Effect.fromResult(reconciliation).pipe(Effect.mapError((findings) => NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark baseline', findings }, filePath)));
             yield* suite.writeAtomic(filePath);
             return { filePath, forced: force, updated: true, retained };
@@ -109,10 +102,14 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
                 Effect.map(Record.fromEntries),
             );
             const priorDisk = yield* readDiskFiles(directory, suffix);
+            const held = yield* force ? Effect.succeedNone : Effect.all({ committed: decodeMap(committedRaw, 'HEAD:'), prior: decodeMap(priorDisk, `${directory}/`) }, { concurrency: 'unbounded' }).pipe(Effect.asSome);
             const value = yield* update;
             const updatedDisk = yield* readDiskFiles(directory, suffix);
-            const violations = yield* force ? Effect.succeed(Array.empty<string>()) : Effect.all({ committed: decodeMap(committedRaw, 'HEAD:'), prior: decodeMap(priorDisk, `${directory}/`), updated: decodeMap(updatedDisk, `${directory}/`) }, { concurrency: 'unbounded' }).pipe(Effect.map(validate));
-            yield* Option.liftPredicate(violations, Array.isReadonlyArrayNonEmpty).pipe(
+            const violations = yield* held.pipe(
+                Option.map((snapshots) => decodeMap(updatedDisk, `${directory}/`).pipe(Effect.map((updated) => validate({ ...snapshots, updated })))),
+                Effect.transposeOption,
+            );
+            yield* Option.filter(violations, Array.isReadonlyArrayNonEmpty).pipe(
                 Option.map(
                     Effect.fnUntraced(function* (findings) {
                         if (!Record.isEmptyReadonlyRecord(priorDisk)) {
@@ -143,10 +140,7 @@ const loosenedFindings = ({ benchmark, metric, baseline, unit, baseSample, candS
 
 const readDiskFiles = Effect.fnUntraced(function* (directory: string, suffix: string) {
     const fs = yield* FileSystem.FileSystem;
-    const files = yield* fs.readDirectory(directory).pipe(
-        Effect.map((entries) => entries.filter((name) => name.endsWith(suffix)).toSorted(Order.String)),
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
-    );
+    const files = (yield* readOptional.folder(directory)).filter((name) => name.endsWith(suffix)).toSorted(Order.String);
     return Record.fromEntries(yield* Effect.forEach(files, (file) => fs.readFileString(join(directory, file)).pipe(Effect.map((text) => [file, text] as const)), { concurrency: 'unbounded' }));
 });
 

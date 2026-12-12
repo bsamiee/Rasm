@@ -185,11 +185,11 @@ Host prerequisites:
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `rasm:upgrade--dotnet` moves
 - Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Tests:test-host` to assert Metal path-tracing dispatches, and leave it unset during timing runs
-- Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmark comparison
+- Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmarks
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/` and run locally with caching and parallelism disabled (`nx bench <project>`, runner flags after `--`):
+Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/` and run locally with caching and parallelism disabled:
 
 | [INDEX] | [SUITE]                | [NX_COMMAND]                         | [ARTIFACTS]                                           |
 | :-----: | :--------------------- | :----------------------------------- | :---------------------------------------------------- |
@@ -199,13 +199,11 @@ Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/
 |  [04]   | Blender Darkroom queue | `nx bench rasm-darkroom-bench`       | `.artifacts/bench/blender/rasm-darkroom-bench/bench/` |
 |  [05]   | TypeScript libraries   | `nx bench @rasm/bench-libraries`     | Console report (`@rasm/bench-{libraries,adobe,nx}`)   |
 
-BenchmarkDotNet builds Release and writes per-class JSON reports (`--join` merges summaries, `--artifacts` sets output dir, compared via ResultsComparer):
-
-```sh
-nx bench Rasm.Libraries.Benchmarks -- --filter '*' --join --artifacts "$ARTIFACTS_DIR/dotnet/bench/libraries-baseline"
-```
-
-Blender benchmarks write `benchmark.json` into their configured host artifact directory.
+Runs compare with the committed baseline of their platform and architecture, failing on a regression or a missing benchmark:
+- First runs on a platform and architecture without a baseline record one
+- `-c update` records a new baseline and refuses one looser than `HEAD` without `--forceBaselineReset`
+- `-c smoke` runs each benchmark once without a baseline and takes runner flags after `--`, which compared runs refuse as partial
+- Blender benchmarks write `benchmark.json` into their configured host artifact directory
 
 ## [07]-[DELIVERY]
 

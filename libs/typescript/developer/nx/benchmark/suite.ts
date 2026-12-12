@@ -1,8 +1,9 @@
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
-import { Array, Effect, FileSystem, Formatter, Option, Record, Result, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Sample } from '#/benchmark/sample';
 import { NxError } from '#/errors';
+import { readOptional } from '#/workspace/read-optional';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -55,6 +56,11 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
             skipReason: Schema.optionalKey(Schema.String),
             digest: Schema.optionalKey(Schema.String),
         }),
+    ).check(
+        Schema.makeFilter((entries) => {
+            const repeated = Record.keys(Record.filter(Array.groupBy(entries, Struct.get('name')), ({ length }) => length > 1));
+            return repeated.length === 0 || `Benchmark names repeat: ${repeated.join(', ')}`;
+        }),
     ),
 }) {
     // --- [PATHS]
@@ -74,18 +80,14 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     static readonly decode = (text: string, subject: string): Effect.Effect<Suite, NxError> => Schema.decodeEffect(SuiteJson)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)));
 
     static readonly read = Effect.fnUntraced(function* (filePath: string) {
-        const fs = yield* FileSystem.FileSystem;
-        const text = yield* fs.readFileString(filePath).pipe(
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        );
+        const text = yield* readOptional.file(filePath);
         return yield* Option.map(text, (content) => Suite.decode(content, filePath)).pipe(Effect.transposeOption);
     });
 
     // --- [OPERATIONS]
 
     erroredEntries() {
-        return this.benchmarks.filter(isErrored).map(({ name, error, skipReason }) => ({ benchmark: name, message: error ?? skipReason ?? 'benchmark reported error or skip' }));
+        return this.benchmarks.filter(isErrored).map(({ name, error, skipped, skipReason }) => ({ benchmark: name, message: error ?? skipReason ?? (skipped === true ? 'benchmark was skipped' : 'benchmark recorded no metrics') }));
     }
 
     align(candidate: Suite) {
@@ -116,7 +118,6 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
             };
         });
         return {
-            errored: candidate.erroredEntries(),
             missingBenchmarks: Array.difference(Record.keys(baseMap), Record.keys(candMap)),
             addedBenchmarks: Array.difference(Record.keys(candMap), Record.keys(baseMap)),
             missingMetrics,
@@ -144,7 +145,7 @@ const SuiteJson = Schema.fromJsonString(Suite);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isErrored = ({ error, skipped, skipReason }: Suite['benchmarks'][number]): boolean => error !== undefined || skipped === true || skipReason !== undefined;
+const isErrored = ({ error, skipped, skipReason, metrics }: Suite['benchmarks'][number]): boolean => error !== undefined || skipped === true || skipReason !== undefined || Record.isEmptyReadonlyRecord(metrics);
 
 const validEntries = (suite: Suite) =>
     Record.fromIterableWith(

@@ -81,6 +81,9 @@ const Paired = {
             ),
         );
         const completed = Array.getSomes(reports);
+        if (Array.isReadonlyArrayEmpty(completed)) {
+            yield* Effect.fromResult(outcome);
+        }
         return { baseline: completed.map(([old]) => old), candidate: completed.map(([, next]) => next), outcome };
     }),
 };

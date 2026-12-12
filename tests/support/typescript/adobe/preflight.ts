@@ -1,11 +1,10 @@
-import { cpus } from 'node:os';
-import { arch, platform } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import type { Suite } from '@rasm/nx/benchmark/suite';
 import { run } from '@rasm/process/child/run';
-import { Cause, DateTime, Effect, Option, Schema } from 'effect';
+import { Cause, DateTime, Effect, Option, Schema, Struct } from 'effect';
 import { AtelierSession } from '#/adobe/atelier-session';
 import { SuiteRecorder } from '#/adobe/suite-recorder';
+import { BenchEnvironment } from '#/bench/environment';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,27 +19,15 @@ const MODAL_PROBES: Record<Parameters<typeof AtelierSession.open>[0], string> = 
 
 const ReadyProbe = Schema.Struct({ ok: Schema.Literal(true) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readCommandLine = (command: readonly [string, ...string[]]) =>
-    run(command).pipe(
-        Effect.provide(layer),
-        Effect.map(({ stdout }) => Option.liftPredicate(stdout.trim(), (text) => text.length > 0)),
-        Effect.orElseSucceed(Option.none<string>),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Preflight = {
     acquire: Effect.fn('Preflight.acquire')(function* (host: Parameters<typeof AtelierSession.open>[0]) {
         const session = yield* AtelierSession.open(host);
-        const [listed, probe, cpuModel, commit, now] = yield* Effect.all([session.listApplication(), session.execute(MODAL_PROBES[host]), readCommandLine(['sysctl', '-n', 'machdep.cpu.brand_string']), readCommandLine(['git', 'rev-parse', '--short', 'HEAD']), DateTime.now]);
+        const [listed, probe, commit, now] = yield* Effect.all([session.listApplication(), session.execute(MODAL_PROBES[host]), run(['git', 'rev-parse', 'HEAD']).pipe(Effect.provide(layer), Effect.option), DateTime.now]);
         const provenance: NonNullable<Suite['host']> = {
-            platform,
-            arch,
-            ...Option.match(cpuModel, { onNone: () => ({}), onSome: (value) => ({ cpuModel: value }) }),
-            cpuCores: cpus().length,
-            ...Option.match(commit, { onNone: () => ({}), onSome: (value) => ({ commit: value }) }),
+            ...Struct.pick(BenchEnvironment.host(), ['platform', 'arch', 'cpuModel', 'cpuCores']),
+            ...(Option.isSome(commit) && { commit: commit.value.stdout.trim() }),
             capturedAt: DateTime.formatIso(now),
         };
         if (!Option.exists(probe, Schema.is(ReadyProbe))) {

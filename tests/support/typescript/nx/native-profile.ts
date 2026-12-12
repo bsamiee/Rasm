@@ -2,12 +2,9 @@ import { join } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, Effect, Fiber, FileSystem, Match, Option, Ref, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Fiber, FileSystem, Match, Option, Ref, Schedule, Stream, Struct } from 'effect';
 import type { ChildProcess } from 'effect/process';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const DaemonInfo = Schema.fromJsonString(Schema.Struct({ processId: Schema.Int.check(Schema.isGreaterThan(0)) }));
+import { GraphSession } from '#/nx/graph-session';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,31 +19,20 @@ const nativeProfile = Effect.fnUntraced(function* (command: ChildProcess.Command
                 ({ size }) => size > 0n,
                 () => NxError.of({ _tag: 'Refused', detail: 'native sampler wrote an empty profile' }, output),
             ),
-            Effect.as({ pid, role, output }),
+            Effect.as(role),
         );
     };
     const main = yield* Effect.forkScoped(capture(handle.pid, 'main'));
     const captured = yield* Ref.make([{ pid: Number(handle.pid), fiber: main }]);
     const discover = Effect.gen(function* () {
-        const daemon = yield* Option.fromUndefinedOr(daemonData).pipe(
-            Option.map((data) =>
-                fs.readFileString(join(data, 'd/server-process.json')).pipe(
-                    Effect.flatMap(Schema.decodeEffect(DaemonInfo)),
-                    Effect.asSome,
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-                ),
-            ),
-            Effect.transposeOption,
-            Effect.map(Option.flatten),
-        );
+        const daemonPid = yield* Option.fromUndefinedOr(daemonData).pipe(Option.map(GraphSession.daemonAt), Effect.transposeOption, Effect.map(Option.flatten));
         const tree = yield* ProcessTree.read;
-        const daemonPid = Option.map(daemon, Struct.get('processId'));
         const related = [Number(handle.pid), ...Option.toArray(daemonPid)].flatMap((root) => Option.match(tree.subtree(root), { onNone: () => [], onSome: ({ processes }) => processes }));
         const seen = new Set((yield* Ref.get(captured)).map(Struct.get('pid')));
         const pending = Array.dedupeWith(related, (left, right) => left.pid === right.pid)
             .filter(({ pid }) => !seen.has(pid))
             .flatMap(({ pid, command: args }): readonly { readonly pid: number; readonly role: 'daemon' | 'plugin-worker' }[] =>
-                Match.value({ daemon: Option.exists(daemonPid, (held) => held === pid), worker: /[\\/]plugin-worker\.[cm]?[jt]s(?:\s|$)/u.test(args) }).pipe(
+                Match.value({ daemon: Option.exists(daemonPid, (held) => held === pid), worker: GraphSession.isWorker(args) }).pipe(
                     Match.when({ daemon: true }, () => [{ pid, role: 'daemon' as const }]),
                     Match.when({ worker: true }, () => [{ pid, role: 'plugin-worker' as const }]),
                     Match.orElse(() => []),
@@ -63,11 +49,11 @@ const nativeProfile = Effect.fnUntraced(function* (command: ChildProcess.Command
     if (!(result.status._tag === 'Exited' && result.status.code === 0)) {
         return yield* NxError.of({ _tag: 'Refused', detail: 'profiled Nx process failed', findings: [result.stderr] }, label);
     }
-    const samples = yield* Fiber.joinAll((yield* Ref.get(captured)).map(Struct.get('fiber')));
-    if (daemonData !== undefined && !samples.some(({ role }) => role === 'daemon')) {
+    const roles = yield* Fiber.joinAll((yield* Ref.get(captured)).map(Struct.get('fiber')));
+    if (daemonData !== undefined && !roles.includes('daemon')) {
         return yield* NxError.of({ _tag: 'Missing', expected: 'native daemon profile' }, label);
     }
-    return { stdout: result.stdout, nativeSamples: samples };
+    return { stdout: result.stdout };
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

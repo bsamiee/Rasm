@@ -1,5 +1,5 @@
-import { Array, Effect, Equal, Function, Number, Random } from 'effect';
-import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantile, quantileSorted, sampleWithReplacement, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
+import { Array, Equal, Number } from 'effect';
+import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantile, quantileSorted, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ class Sample {
 
     compare(candidate: Sample) {
         if (Array.isReadonlyArrayEmpty(this.sorted) || Array.isReadonlyArrayEmpty(candidate.sorted)) {
-            return { u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian: this.median, candidateMedian: candidate.median, hodgesLehmann: 0, deltaRatio: 0, shift: 0, cliffsDelta: 0 };
+            return { u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian: this.median, candidateMedian: candidate.median, deltaRatio: 0, shift: 0 };
         }
         const n1 = this.sorted.length;
         const n2 = candidate.sorted.length;
@@ -80,7 +80,6 @@ class Sample {
         const pValue = exact ? exactPValue(u, [n1, n2]) : approximate;
         const baselineMedian = this.median;
         const candidateMedian = candidate.median;
-        const [hlLeft, hlRight] = n1 * n2 <= 10_000 ? ([this.sorted, candidate.sorted] as const) : ([Array.makeBy(100, (i) => this.quantile((i + 0.5) / 100)), Array.makeBy(100, (i) => candidate.quantile((i + 0.5) / 100))] as const);
         return {
             u,
             u1,
@@ -89,25 +88,9 @@ class Sample {
             exact,
             baselineMedian,
             candidateMedian,
-            hodgesLehmann: medianSorted(numericSort(hlLeft.flatMap((b) => hlRight.map((c) => c - b)))) + 0,
             deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian),
             shift: mu === u1 ? 0 : Math.sign(mu - u1),
-            cliffsDelta: Number.clamp(1 - (2 * u1) / (n1 * n2), { minimum: -1, maximum: 1 }),
         };
-    }
-
-    bootstrapCI(options?: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number | string; readonly statistic?: (sample: Sample) => number }) {
-        const statistic = options?.statistic ?? ((sample: Sample) => sample.median);
-        const pool = [...this.sorted];
-        return resample(pool.length > 0, options, (next) => statistic(new Sample(numericSort(sampleWithReplacement(pool, pool.length, next))))).pipe(Effect.map((bounds) => ({ estimate: pool.length === 0 ? 0 : statistic(this), ...bounds })));
-    }
-
-    bootstrapDeltaCI(candidate: Sample, options?: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number | string }) {
-        const basePool = [...this.sorted];
-        const candPool = [...candidate.sorted];
-        return resample(basePool.length > 0 && candPool.length > 0, options, (next) => medianSorted(numericSort(sampleWithReplacement(candPool, candPool.length, next))) - medianSorted(numericSort(sampleWithReplacement(basePool, basePool.length, next)))).pipe(
-            Effect.map((bounds) => ({ medianDiff: basePool.length === 0 || candPool.length === 0 ? 0 : candidate.median - this.median, ...bounds })),
-        );
     }
 }
 
@@ -168,19 +151,6 @@ const confidenceBounds = ({ sorted, count }: ReturnType<typeof roundDeltas>, con
     const level = globalThis.Number.isFinite(confidence) ? Number.clamp(confidence, { minimum: 0, maximum: 1 }) : 0.95;
     const tail = (1 - level) / 2;
     return { lower: count > 0 ? quantileSorted(sorted, tail) : 0, upper: count > 0 ? quantileSorted(sorted, 1 - tail) : 0, confidence: level, iterations: count };
-};
-
-const resample = (active: boolean, options: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number | string } | undefined, draw: (next: () => number) => number) => {
-    const rawIterations = options?.iterations ?? 1000;
-    const iterations = globalThis.Number.isFinite(rawIterations) ? Number.max(1, Math.floor(rawIterations)) : 1000;
-    const rawConfidence = options?.confidence ?? 0.95;
-    const confidence = globalThis.Number.isFinite(rawConfidence) ? Number.clamp(rawConfidence, { minimum: 0, maximum: 1 }) : 0.95;
-    const tail = (1 - confidence) / 2;
-    return Effect.gen(function* () {
-        const rng = yield* Random.Random;
-        const replicates = active ? numericSort(Array.makeBy(iterations, () => draw(() => rng.nextDoubleUnsafe()))) : [];
-        return { lower: active ? quantileSorted(replicates, tail) : 0, upper: active ? quantileSorted(replicates, 1 - tail) : 0, confidence, iterations };
-    }).pipe(options?.seed === undefined ? Function.identity : Random.withSeed(options.seed));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

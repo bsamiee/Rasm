@@ -1,17 +1,19 @@
 import { posix } from 'node:path';
 import { createProjectFileMapUsingProjectGraph, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
-import { Probe } from '@rasm/nx/benchmark/probe';
 import { NxError } from '@rasm/nx/errors';
 import { Effect, Record } from 'effect';
+import { Invalidation } from '#/nx/invalidation';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ECOSYSTEMS = ['typescript', 'python', 'rust', 'dotnet', 'cpp', 'swift'] as const;
-const SPECIAL_PROBES = ['LeafSource', 'SharedLib', 'TestFile', 'Readme', 'BenchOnlyEdit', 'TestOnlyEdit', 'SharedColorProbe'] as const;
+const SPECIAL_PROBES = ['LeafSource', 'SharedLib', 'TestFile', 'Readme', 'BenchOnlyEdit', 'TestOnlyEdit', 'SharedFile'] as const;
+const LAYOUT = { testRoot: 'tests', shared: { ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts' } } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ProbeFixture = {
+    layout: LAYOUT,
     graph: (projects: Record.ReadonlyRecord<string, { readonly root: string; readonly technology: string; readonly files: readonly string[]; readonly targets: Record.ReadonlyRecord<string, Pick<TargetConfiguration, 'inputs' | 'dependsOn' | 'outputs'>>; readonly uses?: readonly string[] }>) => {
         const held = Record.map(projects, ({ root, files }) => files.map((file) => ({ file: posix.join(root, file), hash: file })));
         const projectGraph: ProjectGraph = {
@@ -22,7 +24,7 @@ const ProbeFixture = {
     },
     select: (projectGraph: ProjectGraph) =>
         Effect.tryPromise({ try: () => createProjectFileMapUsingProjectGraph(projectGraph), catch: NxError.from({ _tag: 'Unavailable' }, 'workspace file map') }).pipe(
-            Effect.map((files) => Probe.select(projectGraph, files)),
+            Effect.map((files) => Invalidation.select(projectGraph, files, LAYOUT)),
             Effect.filterOrFail(
                 (probes) => ECOSYSTEMS.every((ecosystem) => probes.some((probe) => 'ecosystem' in probe && probe.ecosystem === ecosystem)) && SPECIAL_PROBES.every((tag) => probes.some(({ _tag }) => _tag === tag)),
                 (probes) =>

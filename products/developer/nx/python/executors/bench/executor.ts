@@ -1,13 +1,20 @@
 import { join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
-import { Policy } from '@rasm/nx/benchmark/policy';
 import { Pytest } from '@rasm/nx/benchmark/pytest';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Array, Effect, FileSystem, Option, Schema } from 'effect';
-import { BENCHMARK_ENVIRONMENT } from '#/benchmark-environment';
+import { Array, Effect, FileSystem, Schema } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const BENCHMARK_ENVIRONMENT = {
+    PYTHONHASHSEED: '0',
+    OMP_NUM_THREADS: '1',
+    OPENBLAS_NUM_THREADS: '1',
+    VECLIB_MAXIMUM_THREADS: '1',
+    OIIO_THREADS: '1',
+} as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,33 +25,20 @@ const bench = executor(
         targets: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Target directories relative to cwd holding benchmark suites' }),
         cacheDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Pytest cache directory relative to the workspace root' }),
         timeoutPlugin: executor.defaulted(Schema.Boolean, false, 'Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline'),
+        plugins: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'Pytest plugins loaded beside pytest-benchmark'),
         dryRun: executor.dryRun,
         env: executor.env,
         outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where pytest-benchmark JSON output is written' }),
-        baselinesDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root holding committed baseline JSON files' }),
         suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Baseline suite name, defaulting to the Nx project name' }),
         mode: executor.defaulted(Schema.Literals(['bench', 'smoke', 'memory']), 'bench', 'Execution mode: canonical timed bench, smoke dry-run, or pytest-memray memory gate'),
-        ledgerPath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional TSV ledger file relative to the workspace root recording benchmark comparisons' }),
-        alpha: executor.defaulted(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), 0.002, 'Two-sided Mann-Whitney U-test significance level'),
-        minDeltaRatio: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Minimum relative median regression ratio for timing metrics'),
-        noiseFloorNs: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 500, 'Absolute nanosecond noise floor below which latency shifts are ignored'),
-        tailRatio: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.1, 'Maximum tolerated P90 tail latency regression ratio'),
-        allocTolerance: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Relative ceiling tolerance for allocation metrics'),
-        allocToleranceBytes: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0, 'Absolute byte ceiling tolerance for allocation metrics'),
-        updateBaseline: executor.defaulted(Schema.Boolean, false, 'Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected'),
-        forceBaselineReset: executor.defaulted(Schema.Boolean, false, 'Overrides ratchet validation during baseline updates'),
+        ...BenchGate.options({ alpha: 0.002, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs pytest-benchmark with raw sample export, deterministic thread pinning, memory and smoke modes, and statistical floor-guard gating' }),
-    function* ({ cwd, uvArgs, targets, cacheDir, timeoutPlugin, env, outputDir, baselinesDir, suite, mode, ledgerPath, updateBaseline, forceBaselineReset, __unparsed__: words, dryRun, ...thresholds }, { root, project }) {
+    function* ({ cwd, uvArgs, targets, cacheDir, timeoutPlugin, plugins, env, outputDir, suite, mode, __unparsed__: words, dryRun, ...gating }, { root, project }) {
         const fs = yield* FileSystem.FileSystem;
         const suiteName = suite ?? project.name;
         const outFolder = resolve(root, outputDir);
         const outFile = join(outFolder, `${suiteName}.json`);
-        if (updateBaseline && (mode !== 'bench' || Array.isReadonlyArrayNonEmpty(words))) {
-            yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial filtered pytest-benchmark run' }, suiteName);
-        }
-        if (updateBaseline && baselinesDir === undefined) {
-            yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, suiteName);
-        }
+        const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: mode !== 'bench', words, ...gating });
         const modes = {
             bench: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile],
             smoke: ['--benchmark-disable', '--benchmark-storage', outFolder],
@@ -66,8 +60,7 @@ const bench = executor(
                     ...(timeoutPlugin ? ['-p', 'timeout', '--timeout=0'] : ['-p', 'no:timeout']),
                     '-p',
                     'benchmark',
-                    '-p',
-                    'rasm_bench',
+                    ...plugins.flatMap((name) => ['-p', name]),
                     ...(platform === 'win32' ? [] : ['-p', 'memray']),
                     '-o',
                     mode === 'memory' ? 'python_files=bench_*.py test_mem_*.py' : 'python_files=bench_*.py',
@@ -80,17 +73,11 @@ const bench = executor(
             { root, cwd, dryRun, __unparsed__: words, env: { ...env, ...BENCHMARK_ENVIRONMENT } },
         );
         if (!dryRun && mode === 'bench') {
-            yield* Effect.gen(function* () {
-                const candidate = yield* fs.readFileString(outFile).pipe(
-                    Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))),
-                    Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
-                );
-                const policy = new Policy(thresholds);
-                yield* Option.fromUndefinedOr(baselinesDir).pipe(
-                    Option.map((dir) => BenchGate.run({ root, policy, baselineFile: Suite.resolvePath({ directory: resolve(root, dir), suite: suiteName }), candidate, ledgerPath, updateBaseline, forceBaselineReset })),
-                    Effect.transposeOption,
-                );
-            });
+            yield* fs.readFileString(outFile).pipe(
+                Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))),
+                Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
+                Effect.flatMap(gate.check),
+            );
         }
     },
 );

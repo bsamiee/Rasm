@@ -1,7 +1,6 @@
 import { hash } from 'node:crypto';
 import { PDF, rgb } from '@libpdf/core';
 import createQpdf from '@neslinesli93/qpdf-wasm';
-import { HeapProfiler } from '@rasm/nx/benchmark/heap';
 import { Assembly } from '@rasm/pdf/assembly';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
@@ -11,6 +10,7 @@ import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
 import { Signatures } from '@rasm/pdf/protection/signatures';
 import { BenchEnvironment } from '@rasm/testing/bench/environment';
+import { HeapProfiler } from '@rasm/testing/bench/heap';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Prng } from '@rasm/testing/bench/prng';
 import { Sink } from '@rasm/testing/bench/sink';

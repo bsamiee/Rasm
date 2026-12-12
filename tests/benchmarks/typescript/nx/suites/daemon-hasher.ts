@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { Sample } from '@rasm/nx/benchmark/sample';
-import { trend } from '@rasm/nx/benchmark/trend';
 import { NxError } from '@rasm/nx/errors';
+import { trend } from '@rasm/testing/bench/trend';
 import { benchmarkDigest } from '@rasm/testing/nx/digest';
 import { GraphSession } from '@rasm/testing/nx/graph-session';
 import { Array, Clock, Effect, FileSystem, Number, Order, Record, Ref, Schema, Struct } from 'effect';
@@ -144,7 +144,7 @@ const daemonHasherSuite = {
         }
         const steadyEdits = yield* Array.match(editResults.slice(1), { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'steady-state edit measurements' }, 'daemon')), onNonEmpty: Effect.succeed });
         const rssSeries = steadyEdits.map(Struct.get('rssBytes'));
-        const rssSlope = trend(rssSeries).theilSenSlope;
+        const rssSlope = trend(rssSeries);
         if (rssSlope > 0) {
             return yield* NxError.of({ _tag: 'Refused', detail: 'daemon RSS grows across steady-state edits', findings: [`Theil-Sen slope: ${rssSlope} bytes/edit`] }, 'daemon');
         }

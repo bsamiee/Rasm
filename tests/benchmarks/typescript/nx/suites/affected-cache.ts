@@ -1,10 +1,10 @@
 import { execPath, platform } from 'node:process';
-import type { Probe } from '@rasm/nx/benchmark/probe';
 import { Sample } from '@rasm/nx/benchmark/sample';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
 import { benchmarkDigest } from '@rasm/testing/nx/digest';
 import { Hyperfine } from '@rasm/testing/nx/hyperfine';
+import type { Invalidation } from '@rasm/testing/nx/invalidation';
 import { WorkspaceEnv } from '@rasm/testing/nx/workspace-env';
 import { Array, Effect, FileSystem, Option, Order, Predicate, Record, Schema } from 'effect';
 import type { BenchmarkEntry } from '#/benchmark-entry';
@@ -21,7 +21,7 @@ const Platforms = Schema.Array(Schema.String);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const affectedCache = Effect.fnUntraced(function* ({ graph, nxJson, mode, profileDir }: Context, probes: ReturnType<typeof Probe.select>) {
+const affectedCache = Effect.fnUntraced(function* ({ graph, nxJson, mode, profileDir }: Context, probes: ReturnType<typeof Invalidation.select>) {
     const fs = yield* FileSystem.FileSystem;
     const leafs = probes.filter((probe): probe is Extract<(typeof probes)[number], { readonly _tag: 'LeafSource' }> => Predicate.isTagged(probe, 'LeafSource'));
     const supported = leafs.filter(({ project }) => Option.match(Schema.decodeUnknownOption(Platforms)(graph.nodes[project]?.data.metadata?.['platforms']), { onNone: () => true, onSome: (platforms) => platforms.includes(platform) }));

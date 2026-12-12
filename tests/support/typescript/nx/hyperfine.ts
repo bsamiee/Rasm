@@ -1,15 +1,15 @@
 import { platform } from 'node:os';
 import { execPath } from 'node:process';
 import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
-import { ProfileReport } from '@rasm/nx/benchmark/profile';
 import type { Suite } from '@rasm/nx/benchmark/suite';
-import { TaskSpan } from '@rasm/nx/benchmark/trace';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Number, Option, Path, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Path, Record, Schema, Struct } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
 import { benchmarkDigest } from '#/nx/digest';
 import { nativeProfile } from '#/nx/native-profile';
+import { ProfileReport } from '#/nx/profile';
+import { TaskSpan } from '#/nx/trace';
 import { WorkspaceEnv } from '#/nx/workspace-env';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,24 +35,10 @@ const OptionalMetrics = {
     branch_misses: { schema: CounterValue, name: 'branch_misses', unit: 'count', budget: 'latency' },
 } as const;
 
-const MetricFields = {
-    time_wall_clock: TimeValue,
-    ...Record.map(OptionalMetrics, ({ schema }) => Schema.optionalKey(schema)),
-};
-
-const Summary = Schema.Struct({
-    unit: Schema.optionalKey(Schema.Literals(['second', 'byte', 'count'])),
-    count: Schema.Int.check(Schema.isGreaterThan(0)),
-    mean: NonNegative,
-    stddev: Schema.NullOr(NonNegative),
-    median: NonNegative,
-    min: NonNegative,
-    max: NonNegative,
-}).check(Schema.makeFilter(({ count, stddev, min, median, max }) => Number.between(median, { minimum: min, maximum: max }) && (count === 1) === (stddev === null), { expected: 'ordered quantiles and single-run null standard deviation' }));
-
 class Measurement extends Schema.Opaque<Measurement>()(
     Schema.Struct({
-        ...MetricFields,
+        time_wall_clock: TimeValue,
+        ...Record.map(OptionalMetrics, ({ schema }) => Schema.optionalKey(schema)),
         exit_code: Schema.Int,
     }),
 ) {}
@@ -60,21 +46,8 @@ class Measurement extends Schema.Opaque<Measurement>()(
 const HyperfineResult = Schema.Struct({
     command: Schema.NonEmptyString,
     measurements: Schema.NonEmptyArray(Measurement),
-    summary: Schema.Struct({
-        time_wall_clock: Summary,
-        ...Record.map(OptionalMetrics, () => Schema.optionalKey(Summary)),
-    }),
-}).check(
-    Schema.makeFilter(
-        ({ measurements, summary }) =>
-            Struct.keys(MetricFields).every((metric) => {
-                const collected = measurements.flatMap((row) => Array.fromNullishOr(row[metric]));
-                const aggregate = summary[metric];
-                return aggregate === undefined ? collected.length === 0 : collected.length === measurements.length && aggregate.count === collected.length && collected.every(({ unit, value }) => unit === aggregate.unit && Number.between(value, { minimum: aggregate.min, maximum: aggregate.max }));
-            }),
-        { expected: 'complete per-run series with matching units, count and bounds for each summarized metric' },
-    ),
-);
+    summary: Schema.Unknown,
+});
 
 const HyperfineJson = Schema.fromJsonString(
     Schema.Struct({
@@ -90,12 +63,6 @@ const HyperfineJson = Schema.fromJsonString(
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const extractValues = (measurements: Array.NonEmptyReadonlyArray<Measurement>, pick: (row: Measurement) => { readonly value: number } | undefined): Option.Option<Array.NonEmptyReadonlyArray<number>> =>
-    Array.match(
-        measurements.flatMap((row) => Array.fromNullishOr(pick(row)).map(Struct.get('value'))),
-        { onEmpty: Option.none, onNonEmpty: Option.some },
-    );
 
 const hyperfine = Effect.fnUntraced(function* <E = never, R = never>(spec: {
     readonly args: readonly string[];
@@ -187,10 +154,7 @@ const hyperfine = Effect.fnUntraced(function* <E = never, R = never>(spec: {
     );
     return {
         measurements: decoded.measurements,
-        summary: decoded.summary,
         wallClockSamples: Array.map(decoded.measurements, ({ time_wall_clock }) => time_wall_clock.value),
-        instructionSamples: extractValues(decoded.measurements, ({ instructions }) => instructions),
-        peakRssSamples: extractValues(decoded.measurements, ({ memory_peak_resident }) => memory_peak_resident),
         profileRoles: Array.dedupe(profiles.map(Struct.get('role'))),
         timingsMs: ProfileReport.aggregate(profiles),
         trace: analysis,
@@ -206,9 +170,9 @@ const Hyperfine = {
         wall_clock: { samples: wallClockSamples, unit: 's', budget: 'latency' },
         ...Record.fromEntries(
             Record.toEntries(OptionalMetrics).flatMap(([metric, { name, unit, budget }]) =>
-                extractValues(measurements, (row) => row[metric]).pipe(
-                    Option.map((samples) => [name, { samples, unit, budget }] as const),
-                    Option.toArray,
+                Array.match(
+                    measurements.flatMap((row) => Array.fromNullishOr(row[metric]?.value)),
+                    { onEmpty: () => [], onNonEmpty: (samples) => [[name, { samples, unit, budget }] as const] },
                 ),
             ),
         ),

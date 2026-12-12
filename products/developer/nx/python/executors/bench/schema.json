@@ -44,6 +44,13 @@
         "timeoutPlugin": {
             "type": "boolean"
         },
+        "plugins": {
+            "type": "array",
+            "items": {
+                "type": "string",
+                "minLength": 1
+            }
+        },
         "dryRun": {
             "type": "boolean",
             "description": "Default from NX_DRY_RUN"
@@ -60,11 +67,6 @@
             "minLength": 1,
             "description": "Directory relative to the workspace root where pytest-benchmark JSON output is written"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory relative to the workspace root holding committed baseline JSON files"
-        },
         "suite": {
             "type": "string",
             "minLength": 1,
@@ -74,10 +76,31 @@
             "type": "string",
             "enum": ["bench", "smoke", "memory"]
         },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
+        },
         "ledgerPath": {
             "type": "string",
             "minLength": 1,
-            "description": "Optional TSV ledger file relative to the workspace root recording benchmark comparisons"
+            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
+        },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio"
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Absolute byte ceiling tolerance for allocation metrics"
         },
         "alpha": {
             "type": "number",
@@ -99,16 +122,6 @@
         "allocTolerance": {
             "type": "number",
             "minimum": 0
-        },
-        "allocToleranceBytes": {
-            "type": "number",
-            "minimum": 0
-        },
-        "updateBaseline": {
-            "type": "boolean"
-        },
-        "forceBaselineReset": {
-            "type": "boolean"
         },
         "__unparsed__": {
             "type": "array",

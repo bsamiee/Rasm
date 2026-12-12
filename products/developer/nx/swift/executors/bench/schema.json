@@ -23,8 +23,7 @@
         "thresholdsPath": {
             "type": "string",
             "minLength": 1,
-            "description": "Static p90 threshold directory relative to packagePath",
-            "default": "Thresholds/6.4"
+            "description": "Static p90 threshold directory relative to packagePath, a check recording its first thresholds where it holds none"
         },
         "target": {
             "type": "string",
@@ -52,7 +51,7 @@
             }
         }
     },
-    "required": ["packagePath"],
+    "required": ["packagePath", "thresholdsPath"],
     "additionalProperties": true,
     "description": "Runs Release Swift benchmarks via ordo-one/benchmark with threshold ratchet validation or runs a companion benchmark executable"
 }

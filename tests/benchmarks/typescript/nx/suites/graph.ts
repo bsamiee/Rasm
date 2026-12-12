@@ -34,7 +34,6 @@ const graphSuite = {
                     if (Option.isSome(warmPid) && !Option.makeEquivalence<number>((left, right) => left === right)(warmPid, pid)) {
                         return yield* NxError.of({ _tag: 'Refused', detail: 'warm daemon restarted during measurement' }, label);
                     }
-                    // Only the diagnostic warm-up restarts the daemon with V8 profiling enabled.
                     if (mode === 'profile' && daemon === 'true' && warm) {
                         yield* session.reset().pipe(Effect.andThen(session.showProjects(variables)));
                     }

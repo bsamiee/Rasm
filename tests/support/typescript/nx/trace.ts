@@ -3,7 +3,7 @@ import { Array, Effect, FileSystem, Number, Option, Record, Schema, Struct } fro
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { PerformanceAnalysis } from 'nx/src/tasks-runner/life-cycles/performance-analysis';
 import { getThreadPoolSize } from 'nx/src/tasks-runner/task-orchestrator';
-import { Interval } from '#/benchmark/interval';
+import { Interval } from '#/nx/interval';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

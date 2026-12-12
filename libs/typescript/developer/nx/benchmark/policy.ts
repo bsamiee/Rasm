@@ -1,5 +1,5 @@
 import padjust from '@stdlib/stats-padjust';
-import { Array, Effect, Number, Option, Schema } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import { Sample } from '#/benchmark/sample';
 import type { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
@@ -7,24 +7,27 @@ import { NxError } from '#/errors';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const POLARITY_SIGN = { lower: 1, higher: -1 } as const;
-const FDR_METHODS = ['bh', 'bonferroni', 'by', 'holm', 'hommel'] as const satisfies readonly Parameters<typeof padjust>[1][];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const ZeroDefault = NonNegative.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0)));
+const Thresholds = {
+    alpha: { schema: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), description: 'Two-sided Mann-Whitney U-test significance level' },
+    minDeltaRatio: { schema: NonNegative, description: 'Minimum relative median regression ratio for timing metrics' },
+    instructionMinDeltaRatio: { schema: NonNegative, description: 'Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio' },
+    noiseFloorNs: { schema: NonNegative, description: 'Absolute nanosecond noise floor below which latency shifts are ignored' },
+    tailRatio: { schema: NonNegative, description: 'Maximum tolerated P90 tail latency regression ratio' },
+    allocTolerance: { schema: NonNegative, description: 'Relative ceiling tolerance for allocation metrics' },
+    allocToleranceBytes: { schema: NonNegative, description: 'Absolute byte ceiling tolerance for allocation metrics' },
+} as const;
 
 class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Policy')({
-    alpha: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-    minDeltaRatio: ZeroDefault,
-    instructionMinDeltaRatio: NonNegative.pipe(Schema.optionalKey),
-    noiseFloorNs: ZeroDefault,
-    tailRatio: ZeroDefault,
-    allocTolerance: ZeroDefault,
-    allocToleranceBytes: ZeroDefault,
-    fdrControl: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)), Schema.withConstructorDefault(Effect.succeed(true))),
-    fdrMethod: Schema.Literals(FDR_METHODS).pipe(Schema.withDecodingDefaultKey(Effect.succeed('bh')), Schema.withConstructorDefault(Effect.succeed('bh' as const))),
+    ...Record.map(Struct.omit(Thresholds, ['alpha', 'instructionMinDeltaRatio']), ({ schema }) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0)))),
+    alpha: Thresholds.alpha.schema,
+    instructionMinDeltaRatio: Schema.optionalKey(Thresholds.instructionMinDeltaRatio.schema),
 }) {
+    static readonly thresholds = Thresholds;
+
     // --- [FORMATTING]
 
     static readonly formatComparison = ({ benchmark, metric, baselineMedian, candidateMedian, baselineP90, candidateP90, deltaRatio, pValue, qValue, status, reason }: ReturnType<Policy['evaluateSuite']>['comparisons'][number]): string =>
@@ -32,16 +35,15 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
 
     // --- [EVALUATION]
 
-    adjustPValues(pValues: readonly number[]): readonly number[] {
-        return Array.match(pValues, {
+    static readonly adjustPValues = (pValues: readonly number[]): readonly number[] =>
+        Array.match(pValues, {
             onEmpty: Array.empty<number>,
             onNonEmpty: (items) =>
                 padjust(
                     items.map((value) => (globalThis.Number.isFinite(value) ? Number.clamp(value, { minimum: 0, maximum: 1 }) : 1)),
-                    this.fdrMethod,
+                    'bh',
                 ),
         });
-    }
 
     private evaluateMetric({ benchmark, metric, baseline, isTimed, unit, baseSample, candSample, baseRounds, candRounds }: ReturnType<Suite['align']>['paired'][number], stats: ReturnType<Sample['compare']>, { qValue, adjust }: { readonly qValue: number; readonly adjust: boolean }) {
         const minRatio = baseline.budget === 'instructions' && this.instructionMinDeltaRatio !== undefined ? this.instructionMinDeltaRatio : this.minDeltaRatio;
@@ -90,29 +92,25 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
     }
 
     evaluateSuite(baseline: Suite, candidate: Suite) {
-        const { errored, missingBenchmarks, addedBenchmarks, missingMetrics, paired } = baseline.align(candidate);
+        const { missingBenchmarks, addedBenchmarks, missingMetrics, paired } = baseline.align(candidate);
         const statistical = paired.filter(isStatistical);
-        const adjust = this.fdrControl && statistical.filter(({ isTimed }) => isTimed).length >= 10;
+        const adjust = statistical.filter(({ isTimed }) => isTimed).length >= 10;
         const iterations = adjust && this.alpha > 0 ? Number.clamp(Math.ceil((2 * statistical.length) / this.alpha), { minimum: 1000, maximum: 10_000 }) : 1000;
         const evaluated = paired.map((pair) => ({
             pair,
             stats: isStatistical(pair) && (pair.baseRounds.length > 1 || pair.candRounds.length > 1) ? Sample.compareRounds(pair.baseRounds, pair.candRounds, { iterations }) : pair.baseSample.compare(pair.candSample),
         }));
-        const qValues = this.adjustPValues(evaluated.filter(({ pair }) => isStatistical(pair)).map(({ stats }) => stats.pValue));
+        const qValues = Policy.adjustPValues(evaluated.filter(({ pair }) => isStatistical(pair)).map(({ stats }) => stats.pValue));
         const [, comparisons] = Array.mapAccum(evaluated, 0, (index, { pair, stats }) => (isStatistical(pair) ? [index + 1, this.evaluateMetric(pair, stats, { qValue: qValues[index] ?? stats.pValue, adjust })] : [index, this.evaluateMetric(pair, stats, { qValue: stats.pValue, adjust: false })]));
         const regressed = comparisons.filter(({ status }) => status === 'regressed');
         const missing = [...missingBenchmarks, ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]`)];
-        return { comparisons, regressed, errored, missing, added: addedBenchmarks, passed: regressed.length === 0 && missing.length === 0 && errored.length === 0 };
+        return { comparisons, regressed, missing, added: addedBenchmarks, passed: regressed.length === 0 && missing.length === 0 };
     }
 
     static readonly accept = (evaluation: ReturnType<Policy['evaluateSuite']>, subject: string) => {
-        const findings = [...evaluation.errored.map(({ benchmark, message }) => `errored benchmark: ${benchmark} (${message})`), ...evaluation.missing.map((dropped) => `missing baseline coverage: ${dropped}`), ...evaluation.regressed.map(Policy.formatComparison)];
+        const findings = [...evaluation.missing.map((dropped) => `missing baseline coverage: ${dropped}`), ...evaluation.regressed.map(Policy.formatComparison)];
         return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected benchmark run', findings }, subject)) : Effect.succeed(evaluation);
     };
-
-    gate(baseline: Suite, candidate: Suite, subject = candidate.suite) {
-        return Policy.accept(this.evaluateSuite(baseline, candidate), subject);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

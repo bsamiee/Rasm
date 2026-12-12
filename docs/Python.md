@@ -187,23 +187,9 @@ Commands for Python and Blender test suites:
 ## [06]-[BENCHMARKS]
 
 Python benchmark suites sit under `tests/benchmarks/python/{libraries,imaging,blender/{extension,darkroom}}/` without `fixtures/` adapters:
-- `@rasm/nx-python` passes `-p rasm_bench` (and `-p memray` off Windows) and pins `PYTHONHASHSEED=0` and single-thread BLAS, OpenMP, and OIIO env vars
+- `@rasm/nx-python` loads `benchPlugins` from `nx.json` and `memray` off Windows, and pins `PYTHONHASHSEED=0` and single-thread native libraries
 - `nx bench rasm-libraries-bench` and `nx bench rasm-imaging-bench` run `bench_*.py` and write JSON to `.artifacts/pytest-benchmark/<project>/`
-
-Forward pytest-benchmark flags after `--` to name runs or save samples:
-
-```sh
-nx bench rasm-imaging-bench -- --benchmark-storage="$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-bench" --benchmark-save=baseline --benchmark-save-data
-```
-
-List and compare saved runs on matching hardware:
-
-```sh
-uv run --project libs/python/blender --locked --no-active --isolated --only-group bench \
-  pytest-benchmark --storage "$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-bench" list
-uv run --project libs/python/blender --locked --no-active --isolated --only-group bench \
-  pytest-benchmark --storage "$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-bench" compare --between=mean 0001 0002
-```
+- `-c memory` checks `limit_memory` and `limit_leaks` marks through `pytest-memray`, without timing or a baseline
 
 ## [07]-[PUBLISHING]
 

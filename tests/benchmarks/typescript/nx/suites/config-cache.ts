@@ -1,6 +1,6 @@
-import { Probe } from '@rasm/nx/benchmark/probe';
 import { NxError } from '@rasm/nx/errors';
 import { benchmarkDigest } from '@rasm/testing/nx/digest';
+import { Invalidation } from '@rasm/testing/nx/invalidation';
 import { Array, Effect, FileSystem, Order, Record, Struct } from 'effect';
 import { filterAffected } from 'nx/src/project-graph/affected/affected-project-graph';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -36,10 +36,10 @@ const configCache = Effect.fnUntraced(function* ({ graph, nxJson }: Context) {
             if (!allowedProjects.includes(project)) {
                 return yield* NxError.of({ _tag: 'Missing', expected: `affected owner ${project}` }, file);
             }
-            return { _tag: 'SharedLib', ecosystem, project, file, allowedProjects } as const satisfies ReturnType<typeof Probe.select>[number];
+            return { _tag: 'SharedLib', ecosystem, project, file, allowedProjects } as const satisfies ReturnType<typeof Invalidation.select>[number];
         }),
     );
-    const { results, totalFalseInvalidations } = yield* Probe.evaluate(graph, nxJson, probes);
+    const { results, totalFalseInvalidations } = yield* Invalidation.evaluate(graph, nxJson, probes);
     const findings = results.flatMap(({ probe, affectedTasks, falseInvalidations }) => [...Array.fromNullishOr(affectedTasks === 0 ? `${probe.file}: no affected cacheable task` : undefined), ...falseInvalidations.map(({ taskId, reason }) => `${probe.file}: ${taskId}: ${reason}`)]);
     if (Array.isReadonlyArrayNonEmpty(findings)) {
         return yield* NxError.of({ _tag: 'Refused', detail: 'configuration invalidation invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'cache:config');

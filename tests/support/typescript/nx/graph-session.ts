@@ -90,17 +90,18 @@ class GraphSession extends Schema.Class<GraphSession, { readonly brand: unique s
 
     // --- [DAEMON]
 
-    private daemonInfo() {
-        return FileSystem.FileSystem.use((fs) => fs.readFileString(join(this.NX_WORKSPACE_DATA_DIRECTORY, 'd/server-process.json'))).pipe(
+    static readonly daemonAt = (workspaceData: string) =>
+        FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceData, 'd/server-process.json'))).pipe(
             Effect.flatMap(Schema.decodeEffect(DaemonInfo)),
             Effect.map(Struct.get('processId')),
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
-    }
+
+    static readonly isWorker = (command: string): boolean => /[\\/]plugin-worker\.[cm]?[jt]s(?:\s|$)/u.test(command);
 
     daemonPid() {
-        return this.daemonInfo().pipe(
+        return GraphSession.daemonAt(this.NX_WORKSPACE_DATA_DIRECTORY).pipe(
             Effect.flatMap(Effect.fromOption),
             Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'live daemon process' }, this.NX_WORKSPACE_DATA_DIRECTORY)),
             Effect.tap((pid) =>
@@ -115,12 +116,12 @@ class GraphSession extends Schema.Class<GraphSession, { readonly brand: unique s
     }
 
     workers(tree: ProcessTree) {
-        return tree.processes.filter(({ command }) => command.includes(basename(this.NX_SOCKET_DIR)) && /[\\/]plugin-worker\.[cm]?[jt]s(?:\s|$)/u.test(command));
+        return tree.processes.filter(({ command }) => command.includes(basename(this.NX_SOCKET_DIR)) && GraphSession.isWorker(command));
     }
 
     reset() {
         return Effect.gen({ self: this }, function* () {
-            const daemon = yield* this.daemonInfo();
+            const daemon = yield* GraphSession.daemonAt(this.NX_WORKSPACE_DATA_DIRECTORY);
             const before = yield* ProcessTree.read;
             const workers = this.workers(before);
             if (Option.isSome(daemon)) {

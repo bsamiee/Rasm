@@ -1,9 +1,8 @@
 import { join } from 'node:path';
-import { Sample } from '@rasm/nx/benchmark/sample';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { Array, Cause, Effect, HashMap, Option, Order, Record, Ref, Result, Struct } from 'effect';
 import type { ClockSample } from '#/adobe/clock-sample';
-import { isSmoke } from '#/adobe/smoke';
+import { Oracle } from '#/bench/oracle';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,17 +67,13 @@ class SuiteRecorder {
 
     sensitivity({ easy, hard, minRatio, metric = 'host_ms' }: { readonly easy: string; readonly hard: string; readonly minRatio: number; readonly metric?: 'wall_ms' | 'host_ms' | 'rpc_and_server_ms' }) {
         const entries = Ref.getUnsafe(this.#entries);
-        const getMetric = (name: string) => HashMap.get(entries, name).pipe(Option.flatMap(({ metrics }) => Record.get(metrics, metric)));
-        const pair = Option.all({ easy: getMetric(easy), hard: getMetric(hard) }).pipe(Option.getOrThrowWith(() => new Cause.IllegalArgumentError(`Sensitivity pair missing recorded metric (${easy} vs ${hard})`)));
-        const stats = Sample.of(pair.easy.samples).compare(Sample.of(pair.hard.samples));
-        const ratio = stats.baselineMedian > 0 ? stats.candidateMedian / stats.baselineMedian : 0;
-        return isSmoke()
-            ? Option.none()
-            : Option.some(
-                  Option.liftPredicate({ pValue: stats.pValue, ratio }, ({ pValue, ratio: measured }) => stats.shift > 0 && pValue < 0.01 && measured >= minRatio).pipe(
-                      Option.getOrThrowWith(() => new Cause.IllegalArgumentError(`Sensitivity pair "${easy}" vs "${hard}" failed separation: p=${stats.pValue.toExponential(2)}, ratio=${ratio.toFixed(2)} (required p < 0.01, ratio >= ${minRatio})`)),
-                  ),
-              );
+        const recorded = (name: string) =>
+            HashMap.get(entries, name).pipe(
+                Option.flatMap(({ metrics }) => Record.get(metrics, metric)),
+                Option.map(({ samples }) => ({ name, samples })),
+                Option.getOrThrowWith(() => new Cause.IllegalArgumentError(`Sensitivity pair missing recorded metric ${metric} of "${name}"`)),
+            );
+        Oracle.separate({ easy: recorded(easy), hard: recorded(hard), minimumRatio: minRatio });
     }
 
     flush() {

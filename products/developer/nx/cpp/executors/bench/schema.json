@@ -79,15 +79,6 @@
             "type": "string",
             "description": "Directory relative to the workspace root where benchmark JSON outputs are written"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory relative to the workspace root holding committed baseline JSON files"
-        },
-        "ledgerPath": {
-            "type": "string",
-            "minLength": 1
-        },
         "repetitions": {
             "type": "integer",
             "maximum": 9007199254740991,
@@ -96,6 +87,22 @@
         "minWarmupTime": {
             "type": "number",
             "minimum": 0
+        },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
         },
         "alpha": {
             "type": "number",
@@ -120,17 +127,13 @@
         },
         "allocTolerance": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Relative ceiling tolerance for allocation metrics"
         },
         "allocToleranceBytes": {
             "type": "number",
-            "minimum": 0
-        },
-        "updateBaseline": {
-            "type": "boolean"
-        },
-        "forceBaselineReset": {
-            "type": "boolean"
+            "minimum": 0,
+            "description": "Absolute byte ceiling tolerance for allocation metrics"
         },
         "smoke": {
             "type": "boolean"

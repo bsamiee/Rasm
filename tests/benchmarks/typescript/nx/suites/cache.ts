@@ -1,6 +1,6 @@
-import { Probe } from '@rasm/nx/benchmark/probe';
 import { NxError } from '@rasm/nx/errors';
 import { benchmarkDigest } from '@rasm/testing/nx/digest';
+import { Invalidation } from '@rasm/testing/nx/invalidation';
 import { ProbeFixture } from '@rasm/testing/nx/probe';
 import { Array, Effect, Predicate } from 'effect';
 import type { BenchmarkEntry } from '#/benchmark-entry';
@@ -19,7 +19,7 @@ const cacheSuite = {
     name: 'cache',
     run: Effect.fnUntraced(function* (context: Context) {
         const probes = yield* ProbeFixture.select(context.graph);
-        const invalidation = yield* Probe.evaluate(context.graph, context.nxJson, probes);
+        const invalidation = yield* Invalidation.evaluate(context.graph, context.nxJson, probes);
         const findings = [
             ...invalidation.results.flatMap(({ probe, falseInvalidations }) => falseInvalidations.map(({ taskId, reason }) => `${probe.file}: ${taskId}: ${reason}`)),
             ...Array.fromNullishOr(invalidation.readmeAffectedTasks > 0 ? `README invalidated ${invalidation.readmeAffectedTasks} cacheable tasks` : undefined),

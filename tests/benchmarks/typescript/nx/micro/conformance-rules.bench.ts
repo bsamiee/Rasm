@@ -2,9 +2,10 @@ import { convertToReadOnly, convertToWritable, createReadOnlyTree, createStubbed
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
 import boundariesRule from '@rasm/conformance/boundaries/rule';
 import targetsRule from '@rasm/conformance/targets/rule';
-import { Micro } from '@rasm/testing/nx/micro';
-import { Array, Effect, Order } from 'effect';
-import { expect, it } from 'vitest';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
+import { Oracle } from '@rasm/testing/bench/oracle';
+import { Array, Effect, Equivalence, Order } from 'effect';
+import { type Bench, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,7 +13,10 @@ const LAYERS = { layers: { libs: { dependsOn: ['libs'] }, products: { dependsOn:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const prepare = Effect.fnUntraced(function* (count: number) {
+const sameNames = Equivalence.Array(Equivalence.String);
+const messages = (violations: readonly { readonly message: string }[]) => violations.map(({ message }) => message).toSorted(Order.String);
+
+const prepare = Effect.fnUntraced(function* (bench: Bench, count: number) {
     const { tree } = yield* Effect.acquireRelease(
         Effect.promise(() => createReadOnlyTree()),
         ({ cleanup }) =>
@@ -45,31 +49,26 @@ const prepare = Effect.fnUntraced(function* (count: number) {
     const { projectGraph, fileMapCache } = yield* Effect.promise(() => createStubbedProjectGraphAndFileMapCache(writable, nodes));
     yield* Effect.sync(() => flushChanges(writable.root, writable.listChanges()));
     const fixture = { tree: convertToReadOnly(writable), projectGraph, fileMapCache };
-    const operation = async () => {
-        const targets = await targetsRule.implementation({ ...fixture, ruleOptions: undefined });
-        const boundaries = await boundariesRule.implementation({ ...fixture, ruleOptions: LAYERS });
-        return { targets: targets.details.violations, boundaries: boundaries.details.violations };
-    };
-    return {
-        name: `conformance-rules:${count}-projects`,
-        operation,
-        verify: ({ targets, boundaries }: Awaited<ReturnType<typeof operation>>) => {
-            const app = `app-${count - libCount - 1}`;
-            expect(targets).toHaveLength(1);
-            expect(targets[0]?.sourceProject).toBe('lib-0');
-            expect(targets[0]?.message).toBe('lib-0:check defaultConfiguration "absent" is not defined in configurations');
-            expect(boundaries.map(({ sourceProject }) => sourceProject)).toStrictEqual([app, app]);
-            expect(boundaries.map(({ message }) => message).toSorted(Order.String)).toStrictEqual(['A dependency on an app project is forbidden (found "app-0")', `A project tagged with "scope:products/apps/${app}" can only depend on projects with tags: "layer:libs", "scope:products/apps/${app}" (found "app-0")`]);
-            return Micro.digest({ targets: targets.map(({ message }) => message).toSorted(Order.String), boundaries: boundaries.map(({ message }) => message).toSorted(Order.String) });
+    const app = `app-${count - libCount - 1}`;
+    return BenchmarkCase.async(bench, `conformance-rules:${count}-projects`, {
+        work: async () => {
+            const targets = await targetsRule.implementation({ ...fixture, ruleOptions: undefined });
+            const boundaries = await boundariesRule.implementation({ ...fixture, ruleOptions: LAYERS });
+            return { targets: targets.details.violations, boundaries: boundaries.details.violations };
         },
-    };
+        validate: ({ targets, boundaries }) =>
+            targets.every(({ sourceProject }) => sourceProject === 'lib-0') &&
+            boundaries.every(({ sourceProject }) => sourceProject === app) &&
+            sameNames(messages(targets), ['lib-0:check defaultConfiguration "absent" is not defined in configurations']) &&
+            sameNames(messages(boundaries), ['A dependency on an app project is forbidden (found "app-0")', `A project tagged with "scope:products/apps/${app}" can only depend on projects with tags: "layer:libs", "scope:products/apps/${app}" (found "app-0")`]),
+        fingerprint: ({ targets, boundaries }) => ({ targets: messages(targets), boundaries: messages(boundaries) }),
+    });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('evaluates targets and boundaries rules over small and large layered project graphs', (context) =>
+it('evaluates targets and boundaries rules over small and large layered project graphs', ({ bench }) =>
     Effect.gen(function* () {
-        const easy = yield* prepare(12);
-        const hard = yield* prepare(120);
-        yield* Effect.promise(() => Micro.run(context, [easy, hard]));
+        const registrations = yield* Effect.forEach([12, 120], (count) => prepare(bench, count));
+        Oracle.scale(yield* Effect.promise(() => bench.compare(...registrations)), registrations);
     }).pipe(Effect.scoped, Effect.runPromise));

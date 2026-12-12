@@ -28,10 +28,6 @@
             "minLength": 1,
             "description": "Directory relative to the workspace root where BenchmarkDotNet artifacts are written"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1
-        },
         "ecosystem": {
             "type": "string",
             "minLength": 1
@@ -48,9 +44,21 @@
         "noBuild": {
             "type": "boolean"
         },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
+        },
         "ledgerPath": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
         },
         "alpha": {
             "type": "number",
@@ -60,6 +68,11 @@
         "minDeltaRatio": {
             "type": "number",
             "minimum": 0
+        },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio"
         },
         "noiseFloorNs": {
             "type": "number",
@@ -76,12 +89,6 @@
         "allocToleranceBytes": {
             "type": "number",
             "minimum": 0
-        },
-        "updateBaseline": {
-            "type": "boolean"
-        },
-        "forceBaselineReset": {
-            "type": "boolean"
         },
         "__unparsed__": {
             "type": "array",

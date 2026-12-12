@@ -1,4 +1,3 @@
-import { arch, platform } from 'node:process';
 import { Array, Effect, Predicate, Record, Result, Schema } from 'effect';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
@@ -14,7 +13,7 @@ const PytestBenchmarkJson = Schema.fromJsonString(
                 stats: Schema.Struct({ data: Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))) }),
                 extra_info: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
             }),
-        ).check(Schema.makeFilter((entries) => new Set(entries.map(({ fullname, name }) => fullname ?? name)).size === entries.length || 'Duplicate benchmark names')),
+        ),
     }),
 );
 
@@ -39,7 +38,7 @@ const Pytest = {
             ),
             Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)),
         ),
-    decode: (text: string, suite: string, subject: string) => Pytest.entries(text, subject).pipe(Effect.map((benchmarks) => new Suite({ ecosystem: 'python', suite, host: { platform, arch }, benchmarks }))),
+    decode: (text: string, suite: string, subject: string) => Pytest.entries(text, subject).pipe(Effect.map((benchmarks) => new Suite({ ecosystem: 'python', suite, benchmarks }))),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

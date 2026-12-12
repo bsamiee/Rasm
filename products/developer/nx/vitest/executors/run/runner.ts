@@ -18,7 +18,7 @@ const HostMeta = Schema.Struct({ host: Suite.fields.host });
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runGroup = Effect.fnUntraced(
-    function* ({ root, words, maxWorkers, group, benchmarkArtifacts = false, fullBenchmark = false }: Request) {
+    function* ({ root, words, maxWorkers, group, benchmarkArtifacts = false }: Request) {
         const { config, attachmentsDir, benchmark = false } = Array.headNonEmpty(group).options;
         const { mode, kind, variants, overrides } = benchmark ? { mode: 'bench', kind: 'benchmark', variants: ['', ' (bench)'], overrides: { benchmarkOnly: true, coverage: { enabled: false } } } : { mode: 'run', kind: 'test', variants: [''], overrides: {} };
         const entry = resolve(root, config);
@@ -34,9 +34,6 @@ const runGroup = Effect.fnUntraced(
             },
             catch: (cause) => new Cause.UnknownError(cause, `${config} does not prepare Vitest`),
         });
-        if (fullBenchmark && (Array.isReadonlyArrayNonEmpty(filter) || options.testNamePattern !== undefined || options.changed !== undefined || options.related !== undefined || options.shard !== undefined || options.lastFailed === true)) {
-            return yield* new Cause.IllegalArgumentError('cannot update benchmark baseline during a partial filtered Vitest run');
-        }
         const named = new Map(group.flatMap((task) => task.options.projects.filter(String.isNonEmpty).flatMap((name) => variants.map((variant) => [`${name}${variant}`, task] as const))));
         const vitest = yield* Effect.tryPromise({
             try: () =>
@@ -116,20 +113,19 @@ const runGroup = Effect.fnUntraced(
     Effect.matchCause({ onFailure: (cause) => ({ ok: false as const, error: Cause.pretty(cause) }), onSuccess: (results) => ({ ok: true as const, results }) }),
 );
 
-(import.meta.main
-    ? () =>
-          Effect.tryPromise({
-              try: (): Promise<unknown> => buffer(process.stdin).then(deserialize),
-              catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest batch input on stdin'),
-          }).pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(Request)),
-              Effect.matchCauseEffect({ onFailure: (cause) => Effect.succeed({ ok: false, error: Cause.pretty(cause) }), onSuccess: runGroup }),
-              Effect.flatMap((outcome) => Effect.promise(() => promisify(writeFile)(3, serialize(outcome)))),
-              Effect.ignoreCause({ log: 'Error' }),
-              Effect.provideService(Logger.LogToStderr, true),
-              Effect.runFork,
-          )
-    : Function.constVoid)();
+if (import.meta.main) {
+    Effect.tryPromise({
+        try: (): Promise<unknown> => buffer(process.stdin).then(deserialize),
+        catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest batch input on stdin'),
+    }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Request)),
+        Effect.matchCauseEffect({ onFailure: (cause) => Effect.succeed({ ok: false, error: Cause.pretty(cause) }), onSuccess: runGroup }),
+        Effect.flatMap((outcome) => Effect.promise(() => promisify(writeFile)(3, serialize(outcome)))),
+        Effect.ignoreCause({ log: 'Error' }),
+        Effect.provideService(Logger.LogToStderr, true),
+        Effect.runFork,
+    );
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

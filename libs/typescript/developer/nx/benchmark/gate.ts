@@ -1,11 +1,14 @@
+import { availableParallelism, cpus } from 'node:os';
 import { resolve } from 'node:path';
+import { arch, platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Console, DateTime, Effect, Option, Schema } from 'effect';
+import { Array, Console, DateTime, Effect, Option, pipe, Record, Schema, Struct } from 'effect';
 import { Ledger } from '#/benchmark/ledger';
 import { Policy } from '#/benchmark/policy';
 import { Ratchet } from '#/benchmark/ratchet';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
+import { executor } from '#/executor';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,74 +31,127 @@ const DecisionRow = Schema.Struct({
     notes: Schema.String,
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const compare = Effect.fnUntraced(function* ({ root, policy, baseline, candidate, ledgerPath }: { readonly root: string; readonly policy: Policy; readonly baseline: Suite; readonly candidate: Suite; readonly ledgerPath?: string | undefined }) {
-    const evaluation = policy.evaluateSuite(baseline, candidate);
-    yield* Effect.forEach(evaluation.comparisons, (row) => Console.log(Policy.formatComparison(row)), { discard: true });
-    yield* Option.fromUndefinedOr(ledgerPath).pipe(
-        Option.map(
-            Effect.fnUntraced(function* (file) {
-                const timestamp = DateTime.formatIso(yield* DateTime.now);
-                const commit = yield* run(['git', 'rev-parse', '--short', 'HEAD'], { cwd: root }).pipe(
-                    Effect.map(({ stdout }) => stdout.trim() || 'HEAD'),
-                    Effect.orElseSucceed(() => 'HEAD'),
-                );
-                yield* Ledger.tsv(DecisionRow).append(
-                    resolve(root, file),
-                    evaluation.comparisons.map(({ benchmark, metric, baselineMedian, candidateMedian, deltaRatio, pValue, status, reason }) => ({
-                        timestamp,
-                        commit,
-                        suite: candidate.suite,
-                        benchmark,
-                        metric,
-                        baseline: baselineMedian,
-                        candidate: candidateMedian,
-                        delta_pct: deltaRatio * 100,
-                        p_value: pValue,
-                        decision: DECISION_BY_STATUS[status],
-                        variable: candidate.ecosystem,
-                        notes: reason === 'none' ? '' : reason,
-                    })),
-                );
-            }),
-        ),
-        Effect.transposeOption,
-    );
-    return yield* Policy.accept(evaluation, candidate.suite);
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BenchGate = {
-    compare,
-    run: Effect.fnUntraced(function* ({
+    options: <const K extends keyof typeof Policy.thresholds>(defaults: Readonly<Record<K, number>>) => ({
+        baselinesDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated' }),
+        ledgerPath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'TSV ledger file relative to the workspace root recording benchmark comparisons' }),
+        updateBaseline: executor.defaulted(Schema.Boolean, false, 'Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected'),
+        forceBaselineReset: executor.defaulted(Schema.Boolean, false, 'Overrides ratchet validation during baseline updates'),
+        ...pipe(
+            Policy.thresholds,
+            Record.map(({ schema, description }) => Schema.optionalKey(schema).annotate({ description })),
+            Struct.omit(Struct.keys(defaults)),
+        ),
+        ...Record.map(defaults, (fallback, name) => executor.defaulted(Policy.thresholds[name].schema, fallback, Policy.thresholds[name].description)),
+    }),
+    open: Effect.fnUntraced(function* ({
         root,
-        policy,
-        baselineFile,
-        candidate,
+        ecosystem,
+        suite,
+        gpu,
+        diagnostic = false,
+        words = [],
+        artifact,
+        baselinesDir,
         ledgerPath,
         updateBaseline = false,
         forceBaselineReset = false,
+        ...thresholds
     }: {
         readonly root: string;
-        readonly policy: Policy;
-        readonly baselineFile: string;
-        readonly candidate: Suite;
+        readonly ecosystem: string;
+        readonly suite: string;
+        readonly gpu?: string | undefined;
+        readonly diagnostic?: boolean;
+        readonly words?: readonly string[];
+        readonly artifact?: string | undefined;
+        readonly baselinesDir?: string | undefined;
         readonly ledgerPath?: string | undefined;
-        readonly updateBaseline?: boolean | undefined;
-        readonly forceBaselineReset?: boolean | undefined;
-    }) {
-        return yield* updateBaseline
-            ? new Ratchet({ root, force: forceBaselineReset, policy }).updateSuite(baselineFile, candidate).pipe(
-                  Effect.tap(({ retained }) => Console.log(`Updated ${candidate.ecosystem} benchmark baseline ${baselineFile}${retained.length > 0 ? ` (retained prior jitter: ${retained.join(', ')})` : ''}`)),
-                  Effect.asVoid,
-              )
-            : Suite.read(baselineFile).pipe(
-                  Effect.flatMap((prior) => Effect.fromOption(prior, () => NxError.of({ _tag: 'Missing', expected: `${baselineFile} (record it with the baseline update configuration)` }, candidate.suite))),
-                  Effect.flatMap((baseline) => compare({ root, policy, baseline, candidate, ledgerPath })),
-                  Effect.asVoid,
-              );
+        readonly updateBaseline?: boolean;
+        readonly forceBaselineReset?: boolean;
+    } & ConstructorParameters<typeof Policy>[0]) {
+        const directory = diagnostic ? undefined : baselinesDir;
+        if (diagnostic && updateBaseline) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'a diagnostic benchmark run cannot update a baseline' }, suite);
+        }
+        if (Array.isReadonlyArrayNonEmpty(words) && (directory !== undefined || updateBaseline)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'a benchmark baseline covers one complete run, not a partial one with forwarded arguments', findings: words }, suite);
+        }
+        if (updateBaseline && baselinesDir === undefined) {
+            return yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, suite);
+        }
+        const policy = new Policy(thresholds);
+        const reset = updateBaseline && forceBaselineReset;
+        const baselineFile = Option.fromUndefinedOr(directory).pipe(Option.map((folder) => Suite.resolvePath({ directory: resolve(root, folder), ecosystem, suite, ...(gpu !== undefined && { gpu }) })));
+        const stored = yield* baselineFile.pipe(
+            Option.filter(() => !reset),
+            Option.map(Suite.read),
+            Effect.transposeOption,
+            Effect.map(Option.flatten),
+        );
+        const commit = yield* run(['git', 'rev-parse', 'HEAD'], { cwd: root }).pipe(
+            Effect.map(({ stdout }) => stdout.trim()),
+            Effect.option,
+        );
+        const validate = Effect.fnUntraced(function* (measured: Suite) {
+            const capturedAt = DateTime.formatIso(yield* DateTime.now);
+            const cpuModel = cpus()[0]?.model;
+            const candidate = new Suite({
+                ...measured,
+                host: { platform, arch, cpuCores: availableParallelism(), capturedAt, ...(cpuModel !== undefined && { cpuModel }), ...(Option.isSome(commit) && { commit: commit.value }), ...measured.host },
+            });
+            yield* Option.fromUndefinedOr(artifact).pipe(
+                Option.map((file) => candidate.writeAtomic(file)),
+                Effect.transposeOption,
+            );
+            if (candidate.benchmarks.length === 0) {
+                return yield* NxError.of({ _tag: 'Missing', expected: 'benchmark entries' }, suite);
+            }
+            const findings = candidate.erroredEntries().map(({ benchmark, message }) => `${benchmark}: ${message}`);
+            return yield* Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'benchmarks errored, skipped or recorded no metrics', findings }, suite)) : Effect.succeed(candidate);
+        });
+        const evaluate = Effect.fnUntraced(function* (baseline: Suite, candidate: Suite) {
+            const evaluation = policy.evaluateSuite(baseline, candidate);
+            const timestamp = DateTime.formatIso(yield* DateTime.now);
+            const rows = evaluation.comparisons.map(({ benchmark, metric, baselineMedian, candidateMedian, deltaRatio, pValue, status, reason }) => ({
+                timestamp,
+                commit: candidate.host?.commit ?? 'HEAD',
+                suite,
+                benchmark,
+                metric,
+                baseline: baselineMedian,
+                candidate: candidateMedian,
+                delta_pct: deltaRatio * 100,
+                p_value: pValue,
+                decision: DECISION_BY_STATUS[status],
+                variable: ecosystem,
+                notes: reason === 'none' ? '' : reason,
+            }));
+            yield* Effect.forEach(evaluation.comparisons, (row) => Console.log(Policy.formatComparison(row)), { discard: true });
+            if (ledgerPath !== undefined && Array.isReadonlyArrayNonEmpty(rows)) {
+                yield* Ledger.append(DecisionRow, resolve(root, ledgerPath), rows);
+            }
+            yield* Policy.accept(evaluation, suite);
+        });
+        const record = Effect.fnUntraced(function* (file: string, candidate: Suite) {
+            const { retained } = yield* new Ratchet({ root, force: reset, policy }).updateSuite(file, candidate);
+            yield* Console.log(`Recorded ${ecosystem} benchmark baseline ${file}${retained.length > 0 ? ` (retained prior jitter: ${retained.join(', ')})` : ''}`);
+        });
+        return {
+            stored,
+            compare: (baseline: Suite, measured: Suite) => Effect.flatMap(validate(measured), (candidate) => evaluate(baseline, candidate)),
+            check: Effect.fnUntraced(function* (measured: Suite) {
+                const candidate = yield* validate(measured);
+                yield* Option.map(baselineFile, (file) =>
+                    Option.match(stored, {
+                        onNone: () => record(file, candidate),
+                        onSome: (baseline) => (updateBaseline ? record(file, candidate) : evaluate(baseline, candidate)),
+                    }),
+                ).pipe(Effect.transposeOption);
+            }),
+        };
     }),
 };
 

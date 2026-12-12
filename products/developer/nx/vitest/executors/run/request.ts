@@ -21,7 +21,6 @@ class Request extends Schema.Opaque<Request>()(
         words: Schema.Array(Schema.String),
         maxWorkers: Schema.optionalKey(Schema.Int),
         benchmarkArtifacts: Schema.optionalKey(Schema.Boolean),
-        fullBenchmark: Schema.optionalKey(Schema.Boolean),
         group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options) })),
     }),
 ) {
@@ -37,7 +36,7 @@ class Request extends Schema.Opaque<Request>()(
                         terminalOutput: Schema.String,
                         startTime: Schema.optionalKey(Schema.Finite),
                         endTime: Schema.optionalKey(Schema.Finite),
-                        benchmarks: Schema.optionalKey(Suite.fields.benchmarks),
+                        benchmarks: Suite.fields.benchmarks.value.pipe(Schema.Array, Schema.optionalKey),
                         host: Suite.fields.host,
                     }),
                 }),

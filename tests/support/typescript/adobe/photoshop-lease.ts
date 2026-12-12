@@ -1,9 +1,9 @@
 import { pathToFileURL } from 'node:url';
-import { trend } from '@rasm/nx/benchmark/trend';
 import { Array, Cause, Effect, Formatter, Number } from 'effect';
 import type { AtelierSession } from '#/adobe/atelier-session';
 import { ClockSample } from '#/adobe/clock-sample';
 import { OpenedDocument } from '#/adobe/opened-document';
+import { trend } from '#/bench/trend';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -74,10 +74,9 @@ return await core.executeAsModal(async () => {
                             }),
                         { concurrency: 1 },
                     );
-                    const footprints = samples.map(({ footprint }) => footprint);
-                    const fit = trend(footprints);
-                    if (fit.theilSenSlope > MAX_FOOTPRINT_SLOPE_BYTES) {
-                        return yield* new Cause.IllegalArgumentError(`Photoshop imageData.dispose() leaked memory: Theil-Sen slope ${Math.round(fit.theilSenSlope)} B/iter exceeds ${MAX_FOOTPRINT_SLOPE_BYTES} B/iter`);
+                    const slope = trend(samples.map(({ footprint }) => footprint));
+                    if (slope > MAX_FOOTPRINT_SLOPE_BYTES) {
+                        return yield* new Cause.IllegalArgumentError(`Photoshop imageData.dispose() leaked memory: Theil-Sen slope ${Math.round(slope)} B/iter exceeds ${MAX_FOOTPRINT_SLOPE_BYTES} B/iter`);
                     }
                     const timed = samples.map((entry) => entry.timed.sample);
                     const digests = Array.dedupe(timed.map(({ digest }) => digest));
@@ -91,7 +90,7 @@ return await core.executeAsModal(async () => {
                         hostMs: Number.sumAll(timed.map(({ hostMs }) => hostMs)),
                         rpcAndServerMs: Number.sumAll(timed.map(({ rpcAndServerMs }) => rpcAndServerMs)),
                         digest: `cycles:${cycles}:${digest}`,
-                        extras: { phys_footprint_slope_bytes: fit.theilSenSlope },
+                        extras: { phys_footprint_slope_bytes: slope },
                     });
                 }),
                 close: () =>
