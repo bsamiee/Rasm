@@ -5,10 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { hashFile, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
-import { refuseStale } from '@rasm/nx/workspace/refuse-stale';
-import { stampedCache } from '@rasm/nx/workspace/stamped-cache';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Graph, Match, Option, Order, Predicate, Record, RegExp, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
 
@@ -107,7 +104,7 @@ const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
 
 // --- [SWIFT_PACKAGES]
 
-const metalInputs = (options: Options) => [...Array.fromNullishOr(options.metalConfig).map((at) => paths.fileset(at)), ...(options.metalSources ?? []).map((pattern) => posix.join('{workspaceRoot}', pattern)), ...(options.metalHeaders ?? []).map((pattern) => posix.join('{workspaceRoot}', pattern))];
+const metalInputs = (options: Options) => [...Array.fromNullishOr(options.metalConfig).map((at) => NxWorkspace.fileset(at)), ...(options.metalSources ?? []).map((pattern) => posix.join('{workspaceRoot}', pattern)), ...(options.metalHeaders ?? []).map((pattern) => posix.join('{workspaceRoot}', pattern))];
 
 const maxMacosVersion = (platforms: readonly { readonly name: string; readonly version: string }[]) =>
     Array.match(platforms.filter(({ name }) => name.toLowerCase() === 'macos').map(Struct.get('version')), {
@@ -169,7 +166,7 @@ const describePackage = ({
             headers: target.module_type === 'ClangTarget' ? [`-I${join(at, publicHeadersPath)}`] : [],
             cFlags: flagsFor('c'),
             cxxFlags: flagsFor('cxx'),
-            inputs: [paths.fileset(at, '**/*'), ...(plugins.length === 0 ? exclude.map((row) => paths.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`]) : []), ...(plugins.length > 0 && (options.metalSources?.length ?? 0) > 0 ? metalInputs(options) : [])],
+            inputs: [NxWorkspace.fileset(at, '**/*'), ...(plugins.length === 0 ? exclude.map((row) => NxWorkspace.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`]) : []), ...(plugins.length > 0 && (options.metalSources?.length ?? 0) > 0 ? metalInputs(options) : [])],
         };
     });
     const requirements = described.dependencies
@@ -177,7 +174,7 @@ const describePackage = ({
         .filter(([url, range]) => !isAbsolute(url) && SemVer.equals(range.upper_bound, range.lower_bound.pipe(SemVer.release, SemVer.bumpMajor)))
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }));
-    const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => paths.fileset(folder, entry));
+    const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
     return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, isBenchmarkPackage, platforms: described.platforms, products: described.products, published: files, targets, requirements, locals, inputs };
 };
 
@@ -215,7 +212,7 @@ const plugin = Plugin({
                         ).flat(),
                     ).flat();
                     return list.flatMap(({ source, at }) =>
-                        Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || paths.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
+                        Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || NxWorkspace.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
                     );
                 }),
         });
@@ -258,7 +255,7 @@ const plugin = Plugin({
                             const binary = yield* Analyzer();
                             const analyzerDir = Analyzer.root(binary);
                             const ownerManifest = findPackageJSON(pathToFileURL(binary));
-                            const inWorkspace = paths.isContained(relative(workspaceRoot, analyzerDir)) && ((yield* fs.exists(join(analyzerDir, 'Package.swift'))) || (ownerManifest !== undefined && isProject(relativize(dirname(ownerManifest)))));
+                            const inWorkspace = NxWorkspace.isContained(relative(workspaceRoot, analyzerDir)) && ((yield* fs.exists(join(analyzerDir, 'Package.swift'))) || (ownerManifest !== undefined && isProject(relativize(dirname(ownerManifest)))));
                             const stampPatterns = yield* inWorkspace
                                 ? Effect.gen(function* () {
                                       const { sources, files } = yield* fs.readFileString(`${binary}.hash`).pipe(
@@ -266,7 +263,7 @@ const plugin = Plugin({
                                           Effect.orElseSucceed(() => ({ sources: Array.empty<string>(), files: { [relativize(`${binary}.hash`)]: '' } })),
                                       );
                                       const found = yield* sources.length > 0 ? glob(sources) : Effect.succeed(Array.empty<readonly string[]>());
-                                      yield* refuseStale({ artifact: 'nx-swift-analyzer', rebuild: Analyzer.rebuild, files: Array.union(found.flat(), Record.keys(files)), recorded: files, digest: (file) => Effect.sync(() => hashFile(join(workspaceRoot, file))) });
+                                      yield* NxWorkspace.refuseStale({ artifact: 'nx-swift-analyzer', rebuild: Analyzer.rebuild, files: Array.union(found.flat(), Record.keys(files)), recorded: files, digest: (file) => Effect.sync(() => hashFile(join(workspaceRoot, file))) });
                                       return [...sources, escapeGlob(relativize(`${binary}.hash`))];
                                   })
                                 : Effect.succeed(Array.empty<string>());
@@ -274,7 +271,7 @@ const plugin = Plugin({
                                 try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, [[XCODE_GLOB, XCODE_AUX_GLOB]]),
                                 catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Xcode container inputs'),
                             });
-                            const report = yield* stampedCache({ workspaceRoot, name: 'rasm-nx-swift-xcode', schema: AnalyzerReportJson })
+                            const report = yield* NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-xcode', schema: AnalyzerReportJson })
                                 .read({ containers }, hashObject([sourceHash, hashFile(binary)]), Effect.map(run([binary, 'analyze', ...containers], { cwd: workspaceRoot }), Struct.get('stdout')))
                                 .pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${Analyzer.rebuild} builds and stamps it: ${message}`)));
                             return { _tag: 'Analyzed' as const, binary, report, stampPatterns };
@@ -294,7 +291,7 @@ const plugin = Plugin({
                       const included = listing ? reported.filter((other) => container.projects.includes(other.path)) : [];
                       const packaging = Array.dedupe(schemes.filter((scheme) => listing && scheme.containers.some(isPackagePath)).map(Struct.get('name')));
                       const held = reported.filter((other) => building(other.path) === path).flatMap(Struct.get('schemes'));
-                      const documents = container.buildFiles.filter((at) => paths.isContained(at) && extname(at) === '.icon');
+                      const documents = container.buildFiles.filter((at) => NxWorkspace.isContained(at) && extname(at) === '.icon');
                       return {
                           ...container,
                           inputs: [...container.inputs, ...extraInputs],
@@ -322,7 +319,7 @@ const plugin = Plugin({
                             (file) =>
                                 Effect.gen(function* () {
                                     const decoded = yield* reader.read(file);
-                                    const { files } = yield* readOptional.file(join(workspaceRoot, dirname(file), 'package.json')).pipe(Effect.map(Option.getOrElse(() => '{}')), Effect.flatMap(Schema.decodeEffect(PackageFiles)));
+                                    const { files } = yield* NxWorkspace.read(join(workspaceRoot, dirname(file), 'package.json')).pipe(Effect.map(Option.getOrElse(() => '{}')), Effect.flatMap(Schema.decodeEffect(PackageFiles)));
                                     return { file, decoded, files };
                                 }).pipe(
                                     Effect.result,
@@ -355,7 +352,7 @@ const plugin = Plugin({
                           describedPackages.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at }))),
                           manifests,
                       )
-                          .filter(([{ file, at }, inner]) => inner !== file && paths.ancestors(inner).includes(at))
+                          .filter(([{ file, at }, inner]) => inner !== file && NxWorkspace.ancestors(inner).includes(at))
                           .map(([{ file }, inner]) => [file, `${inner}: compiled into a target of ${file}, exclude or move it`] as const),
                   ];
                   const warningsByFile = Array.groupBy(warningPairs, ([file]) => file);
@@ -392,11 +389,11 @@ const plugin = Plugin({
                           const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements, ...bins } = local;
                           const buildTarget = targetName('build');
                           const runExecutor = executor('run');
-                          const resolvedLock = paths.fileset(folder, 'Package.resolved');
+                          const resolvedLock = NxWorkspace.fileset(folder, 'Package.resolved');
                           const buildInputs = [...buildMembers(local).flatMap(Struct.get('inputs')), resolvedLock];
                           const testInputs = [...members(local).flatMap(Struct.get('inputs')), resolvedLock];
                           const whole = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources }) => resources.length === 0);
-                          const listOutputs = (bin: string) => (whole ? products.map((product) => paths.fileset(join(bin, product.name))) : []);
+                          const listOutputs = (bin: string) => (whole ? products.map((product) => NxWorkspace.fileset(join(bin, product.name))) : []);
                           const suite = targets.find(({ type }) => type === 'test');
                           const pinned = ['--package-path', folder, '--force-resolved-versions', '--disable-index-store'] as const;
                           const buildCmd = ['swift', 'build', ...pinned] as const;
@@ -467,7 +464,7 @@ const plugin = Plugin({
                                                 executor: executor('bench'),
                                                 cache: false,
                                                 parallelism: false,
-                                                inputs: [...buildInputs, paths.fileset(folder, THRESHOLDS, '**/*')],
+                                                inputs: [...buildInputs, NxWorkspace.fileset(folder, THRESHOLDS, '**/*')],
                                                 options: { packagePath: folder, thresholdsPath: THRESHOLDS },
                                                 defaultConfiguration: 'check',
                                                 configurations: {
@@ -538,8 +535,8 @@ const plugin = Plugin({
                                                 inputs: [
                                                     ...bins.inputs,
                                                     ...reached.flatMap((node) => node.inputs),
-                                                    ...excludedHeaders.map((dir) => paths.fileset(join(target.at, dir), '**/*.h')),
-                                                    ...paths.ancestorsOrSelf(target.at).map((at) => paths.fileset(at, '.clang-tidy')),
+                                                    ...excludedHeaders.map((dir) => NxWorkspace.fileset(join(target.at, dir), '**/*.h')),
+                                                    ...NxWorkspace.ancestorsOrSelf(target.at).map((at) => NxWorkspace.fileset(at, '.clang-tidy')),
                                                     { runtime: 'clang-tidy --version' },
                                                     { runtime: 'xcrun --sdk macosx --show-sdk-build-version' },
                                                 ],
@@ -570,7 +567,7 @@ const plugin = Plugin({
                                           onUndefined: () => ({ ...shared, manifest: undefined, targets: [...rows, installRow] }),
                                           onDefined: (plistPath) => {
                                               const productDir = options.outputPath === undefined ? bins.release : join(resolveOutput(options.outputPath, part.root, part.name), 'products', productName);
-                                              const packOutput = paths.fileset(join(productDir, `${productName}.zip`));
+                                              const packOutput = NxWorkspace.fileset(join(productDir, `${productName}.zip`));
                                               const packRow: TargetPart = {
                                                   verb: 'pack',
                                                   release: true,
@@ -579,7 +576,7 @@ const plugin = Plugin({
                                                       executor: executor('pack'),
                                                       cache: true,
                                                       ...(part.root === root && !built && { dependsOn: [buildTarget] }),
-                                                      inputs: [paths.fileset(plistPath), ...productInputs, { env: 'ASC_API_KEY_ID' }],
+                                                      inputs: [NxWorkspace.fileset(plistPath), ...productInputs, { env: 'ASC_API_KEY_ID' }],
                                                       options: { products: [{ ...signed, executable: join(bins.release, productName), folder: productDir }], outputs: [packOutput] },
                                                       configurations: { release: { release: true, outputs: [packOutput] } },
                                                       metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
@@ -605,7 +602,7 @@ const plugin = Plugin({
                           const released = extname(path) === '.xcodeproj';
                           const lock = join(built, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                           const flags = [isWorkspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
-                          const cloned = join(relative(workspaceRoot, paths.dataDirectory(workspaceRoot)), 'xcode-packages', path);
+                          const cloned = relative(workspaceRoot, NxWorkspace.dataDirectory(workspaceRoot, 'xcode-packages', path));
                           const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
                           const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
@@ -637,9 +634,9 @@ const plugin = Plugin({
                                   feed,
                                   archive,
                                   packageDir,
-                                  archiveOutput: paths.fileset(archive),
-                                  zipOutput: paths.fileset(packageDir, '*.zip'),
-                                  dmgOutput: paths.fileset(packageDir, '*.dmg'),
+                                  archiveOutput: NxWorkspace.fileset(archive),
+                                  zipOutput: NxWorkspace.fileset(packageDir, '*.zip'),
+                                  dmgOutput: NxWorkspace.fileset(packageDir, '*.dmg'),
                                   archiveRun: invoke('archive', scheme, ...generic, '-archivePath', archive, '-configuration', configuration),
                                   devArchiveRun: invoke('archive', scheme, ...generic, '-configuration', configuration),
                               };
@@ -659,11 +656,11 @@ const plugin = Plugin({
                               ...(resolvedOutput !== undefined && { results: rows.map(({ bundle }) => join(resolvedOutput, 'results', `${[...bundle, ...variant].join('-')}.xcresult`)) }),
                           });
 
-                          const basePaths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(isWorkspace ? [join(built, 'contents.xcworkspacedata')] : [])].filter(paths.isContained);
-                          const buildFiles = container.buildFiles.filter(paths.isContained);
+                          const basePaths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(isWorkspace ? [join(built, 'contents.xcworkspacedata')] : [])].filter(NxWorkspace.isContained);
+                          const buildFiles = container.buildFiles.filter(NxWorkspace.isContained);
                           const sharedTail = [...buildFiles.flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]).flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }] as const;
-                          const testInputs = ['{projectRoot}/**/*', ...basePaths.map((at) => paths.fileset(at)), ...packages.flatMap(Struct.get('testMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
-                          const buildInputs = ['{projectRoot}/**/*', '!{projectRoot}/**/*.xctestplan', ...basePaths.filter((at) => extname(at) !== '.xctestplan').map((at) => paths.fileset(at)), ...packages.flatMap(Struct.get('buildMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
+                          const testInputs = ['{projectRoot}/**/*', ...basePaths.map((at) => NxWorkspace.fileset(at)), ...packages.flatMap(Struct.get('testMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
+                          const buildInputs = ['{projectRoot}/**/*', '!{projectRoot}/**/*.xctestplan', ...basePaths.filter((at) => extname(at) !== '.xctestplan').map((at) => NxWorkspace.fileset(at)), ...packages.flatMap(Struct.get('buildMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
 
                           const syncGenerators = schemes.some((scheme) => scheme.containers.every(isPackagePath)) ? [executor('package-schemes')] : undefined;
                           const ranBase = { executor: executor('run'), cache: true, parallelism: false, ...(syncGenerators !== undefined && { syncGenerators }) };
@@ -680,8 +677,8 @@ const plugin = Plugin({
                               target: {
                                   executor: executor('codegen'),
                                   cache: true,
-                                  inputs: [paths.fileset(folder, '**/*')],
-                                  outputs: documents.map((document) => paths.fileset(document)),
+                                  inputs: [NxWorkspace.fileset(folder, '**/*')],
+                                  outputs: documents.map((document) => NxWorkspace.fileset(document)),
                                   options: { documents },
                                   metadata: { description: 'Writes each Icon Composer document the project builds from the mark master in its icons folder' },
                               },
@@ -790,7 +787,7 @@ const plugin = Plugin({
                                                 cache: true,
                                                 parallelism: false,
                                                 dependsOn: [buildTarget, `^${buildTarget}`],
-                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, ...Array.fromNullishOr(options.exportOptions).map((at) => paths.fileset(at)), { env: 'ASC_API_KEY_ID' }],
+                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, ...Array.fromNullishOr(options.exportOptions).map((at) => NxWorkspace.fileset(at)), { env: 'ASC_API_KEY_ID' }],
                                                 options: { exports: archived.map(({ devArchiveRun, packageDir }) => ({ run: devArchiveRun, outputDir: packageDir })), outputs: archived.map(Struct.get('zipOutput')), ...(options.exportOptions !== undefined && { exportOptions: options.exportOptions }) },
                                                 configurations: { release: { release: true, exports: archived.map(({ archive, packageDir }) => ({ archive, outputDir: packageDir })), outputs: archived.map(Struct.get('dmgOutput')) } },
                                                 metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
@@ -866,7 +863,7 @@ const plugin = Plugin({
                           Effect.all([fs.realPath(join(workspaceRoot, entry)), fs.stat(join(workspaceRoot, entry))]).pipe(
                               Effect.map(([real, { type }]) => {
                                   const at = relativize(real);
-                                  return at === entry || !paths.isWorkspacePath(at) ? Result.failVoid : Result.succeed({ entry, fileset: type === 'Directory' ? paths.fileset(at, '**/*') : paths.fileset(at) });
+                                  return at === entry || !NxWorkspace.isWorkspacePath(at) ? Result.failVoid : Result.succeed({ entry, fileset: type === 'Directory' ? NxWorkspace.fileset(at, '**/*') : NxWorkspace.fileset(at) });
                               }),
                               Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                           ),
@@ -891,7 +888,7 @@ const plugin = Plugin({
                                   stated
                                       .filter(Predicate.isString)
                                       .filter((input) => !input.startsWith('!'))
-                                      .flatMap(paths.ancestorsOrSelf),
+                                      .flatMap(NxWorkspace.ancestorsOrSelf),
                               );
                               return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !(Predicate.isString(input) && input.startsWith('!') && held.has(input.slice(1).replace(/\/\*\*\/\*$/u, ''))))), SWIFT_RUNTIME] : undefined;
                           },
@@ -913,8 +910,8 @@ const plugin = Plugin({
                                           new Set(
                                               stated
                                                   .filter((input) => input.startsWith('!') === negated)
-                                                  .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/u, '').replace('{projectRoot}', paths.fileset(root))))
-                                                  .filter(paths.isContained)
+                                                  .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/u, '').replace('{projectRoot}', NxWorkspace.fileset(root))))
+                                                  .filter(NxWorkspace.isContained)
                                                   .flatMap((pattern) =>
                                                       matched.getOrInsertComputed(pattern, () => {
                                                           const covering = Glob.make(pattern, { dot: true });

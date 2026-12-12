@@ -2,13 +2,13 @@ import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Record, Struct } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const artifactFiles = (directory: string) =>
-    Effect.map(readOptional.folder(directory), (files) =>
+    Effect.map(NxWorkspace.list(directory), (files) =>
         files
             .filter((file) => file.endsWith('.json'))
             .toSorted()

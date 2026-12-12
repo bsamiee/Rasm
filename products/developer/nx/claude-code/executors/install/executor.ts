@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Manifest } from '#/manifest';
@@ -62,7 +62,7 @@ const install = executor(
         const folder = posix.dirname(posix.dirname(manifest));
         const staged = yield* fs.makeTempDirectoryScoped();
         yield* Effect.forEach(
-            files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => paths.isContained(entry)),
+            files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)),
             ([entry, source]) => Effect.andThen(fs.makeDirectory(path.dirname(path.join(staged, entry)), { recursive: true }), fs.copyFile(source, path.join(staged, entry))),
             { concurrency: 'unbounded', discard: true },
         );

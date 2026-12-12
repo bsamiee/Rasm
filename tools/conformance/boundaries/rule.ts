@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import type boundaries from '@nx/conformance/enforce-project-boundaries';
 import { DependencyType } from '@nx/devkit';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Function, Option, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,16 +41,16 @@ const rule = createConformanceRule<{
     implementation: (context) => {
         const { nodes, dependencies } = context.projectGraph;
         const rows = Record.mapEntries(context.ruleOptions.layers, ({ dependsOn, notDependsOn = [], scoped = false, allowApps = false }, key) => {
-            const folder = paths.normalizeRoot(key);
-            return [folder, { folder, dependsOn: dependsOn.map(paths.normalizeRoot), notDependsOn: notDependsOn.map(paths.normalizeRoot), scoped, allowApps }];
+            const folder = NxWorkspace.normalizeRoot(key);
+            return [folder, { folder, dependsOn: dependsOn.map(NxWorkspace.normalizeRoot), notDependsOn: notDependsOn.map(NxWorkspace.normalizeRoot), scoped, allowApps }];
         });
         const folders = new Set([...Record.keys(rows), ...Record.values(rows).flatMap(({ dependsOn, notDependsOn }) => [...dependsOn, ...notDependsOn])]);
         const folderList = [...folders];
-        const expandLayer = (target: string): readonly string[] => folderList.filter((folder) => paths.isContained(posix.relative(target, folder))).map((folder) => `layer:${folder}`);
-        const projectRoots = new Set(Record.values(nodes).map(({ data }) => paths.normalizeRoot(data.root)));
+        const expandLayer = (target: string): readonly string[] => folderList.filter((folder) => NxWorkspace.isContained(posix.relative(target, folder))).map((folder) => `layer:${folder}`);
+        const projectRoots = new Set(Record.values(nodes).map(({ data }) => NxWorkspace.normalizeRoot(data.root)));
         const classified = Record.map(nodes, (node) => {
-            const root = paths.normalizeRoot(node.data.root);
-            const chain = paths.ancestorsOrSelf(root);
+            const root = NxWorkspace.normalizeRoot(node.data.root);
+            const chain = NxWorkspace.ancestorsOrSelf(root);
             const layer = Array.findFirst(chain, (at) => folders.has(at));
             const entry = layer.pipe(
                 Option.flatMap((found) => Record.get(rows, found)),

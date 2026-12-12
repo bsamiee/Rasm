@@ -1,8 +1,8 @@
-import { isAbsolute, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { env } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { Array, Cause, Context, Duration, Effect, Formatter, Function, Layer, ManagedRuntime, Option, Pool, RcRef, Record, Result, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Formatter, Function, Layer, ManagedRuntime, Option, Pool, Predicate, RcRef, Record, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,39 +24,26 @@ type Sizing =
           readonly timeToLive: Duration.Input;
       };
 
-interface EvaluationPayload {
+type Evaluation = {
     readonly worker: string;
     readonly env: Record.ReadonlyRecord<string, string>;
-    readonly source?: { readonly workspaceRoot: string; readonly entry: string } | undefined;
+    readonly source?: { readonly workspaceRoot: string; readonly entry: string };
     readonly task: Record.ReadonlyRecord<string, unknown>;
-}
-
-interface EvaluationResult {
-    readonly value: unknown;
-    readonly loaded: readonly string[];
-}
-
-interface WorkerRequest {
-    readonly id: number;
-    readonly worker: string;
-    readonly env: Record.ReadonlyRecord<string, string>;
-    readonly source?: { readonly workspaceRoot: string; readonly entry: string } | undefined;
-    readonly task: Record.ReadonlyRecord<string, unknown>;
-}
+};
 
 type WorkerResponse = { readonly id: number; readonly ok: true; readonly value: unknown; readonly loaded: readonly string[] } | { readonly id: number; readonly ok: false; readonly error: unknown };
 
-interface SourceTools {
+type SourceTools = {
     readonly cache: NodeJS.Dict<NodeJS.Module>;
     readonly hashObject: (obj: object | null | undefined) => string;
     readonly realpathSync: (path: string) => string;
     readonly statSync: (path: string) => { readonly mtimeMs: number };
     readonly isContained: (relativePath: string) => boolean;
-}
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/worker/evaluator', {
+class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluator', {
     make: Effect.fnUntraced(function* (sizing: Sizing) {
         const threads = new Set<Worker>();
         const held = yield* RcRef.make({
@@ -119,17 +106,17 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/worker/evaluator'
             ? Pool.make({ acquire, size: sizing.size, concurrency: sizing.concurrency ?? 1, targetUtilization: sizing.targetUtilization })
             : Pool.makeWithTTL({ acquire, min: sizing.minSize, max: sizing.maxSize, timeToLive: sizing.timeToLive, concurrency: sizing.concurrency ?? 1, targetUtilization: sizing.targetUtilization });
 
-        const dispatch = (payload: EvaluationPayload): Effect.Effect<EvaluationResult, Cause.UnknownError> =>
+        const dispatch = (payload: Evaluation): Effect.Effect<{ readonly value: unknown; readonly loaded: readonly string[] }, Cause.UnknownError> =>
             Pool.get(pool).pipe(
                 Effect.flatMap((handle) =>
                     handle.isAlive()
-                        ? Effect.callback<EvaluationResult, Cause.UnknownError>((resume) => {
+                        ? Effect.callback<{ readonly value: unknown; readonly loaded: readonly string[] }, Cause.UnknownError>((resume) => {
                               handle.thread.ref();
                               const id = handle.takeId();
                               handle.pending.set(id, (response) => {
                                   resume(response.ok ? Effect.succeed({ value: response.value, loaded: response.loaded }) : Effect.fail(new Cause.UnknownError(response.error, payload.source?.entry ?? payload.worker)));
                               });
-                              Result.try(() => handle.thread.postMessage({ id, worker: payload.worker, env: payload.env, ...(payload.source !== undefined && { source: payload.source }), task: payload.task } satisfies WorkerRequest, [])).pipe(
+                              Result.try(() => handle.thread.postMessage({ id, ...payload } satisfies Evaluation & { readonly id: number }, [])).pipe(
                                   Result.match({
                                       onSuccess: Function.constVoid,
                                       onFailure: (error) => {
@@ -147,7 +134,7 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/worker/evaluator'
                 Effect.scoped,
             );
 
-        return (payload: EvaluationPayload) => RcRef.get(held).pipe(Effect.andThen(dispatch(payload)), Effect.scoped);
+        return (payload: Evaluation) => RcRef.get(held).pipe(Effect.andThen(dispatch(payload)), Effect.scoped);
     }),
 }) {
     static readonly layer = (sizing: Sizing) => Layer.effect(Evaluator, Evaluator.make(sizing));
@@ -170,6 +157,26 @@ const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, st
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>({
+    worker,
+    reply,
+    task = {},
+    fresh = false,
+    source,
+}: {
+    readonly worker: string;
+    readonly reply: S;
+    readonly task?: Record.ReadonlyRecord<string, unknown>;
+    readonly fresh?: boolean;
+    readonly source?: { readonly workspaceRoot: string; readonly file: string };
+}) {
+    const call = Evaluator.use((run) => run({ worker, env: Record.filter(env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) }));
+    const answer = yield* fresh ? Effect.provide(call, Evaluator.layer({ size: 1 })) : Effect.provideContext(call, yield* Evaluator.pooled.contextEffect);
+    const { NxWorkspace } = yield* Effect.promise(() => import('#/workspace'));
+    const decoded = yield* Schema.decodeUnknownEffect(reply)(answer.value);
+    return { ...decoded, loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => NxWorkspace.relativize(source.workspaceRoot, at))]).filter(NxWorkspace.isWorkspacePath) };
+});
+
 if (import.meta.main && parentPort !== null) {
     const port = parentPort;
     const staticGraph = new Map<string, Map<string, string>>();
@@ -184,20 +191,20 @@ if (import.meta.main && parentPort !== null) {
     };
     const busts = (isContained: (relativePath: string) => boolean) => (at: string) => Option.exists(recording.root, (root) => isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
 
-    port.on('message', ({ id, worker, env: stated, source, task }: WorkerRequest) => {
+    port.on('message', ({ id, worker, env: stated, source, task }: Evaluation & { readonly id: number }) => {
         const toolsPromise: Promise<Option.Option<SourceTools>> =
             source === undefined
                 ? Promise.resolve(Option.none())
                 : Option.match(recording.tools, {
                       onSome: (tools) => Promise.resolve(Option.some(tools)),
                       onNone: () =>
-                          Promise.all([import('node:fs'), import('node:module'), import('@nx/devkit/internal'), import('#/workspace/paths')]).then(([{ realpathSync, statSync }, { createRequire, registerHooks }, { hashObject }, { paths }]) => {
+                          Promise.all([import('node:fs'), import('node:module'), import('@nx/devkit/internal'), import('#/workspace')]).then(([{ realpathSync, statSync }, { createRequire, registerHooks }, { hashObject }, { NxWorkspace }]) => {
                               const { cache } = createRequire(import.meta.url);
                               registerHooks({
                                   resolve: (specifier, context, nextResolve) => {
                                       const resolved = nextResolve(specifier, context);
                                       const fileUrl = Option.liftPredicate(resolved.url, (at) => resolved.format !== 'builtin' && at.startsWith('file:'));
-                                      const filePath = Option.flatMap(fileUrl, Option.liftThrowable(fileURLToPath)).pipe(Option.filter(busts(paths.isContained)));
+                                      const filePath = Option.flatMap(fileUrl, Option.liftThrowable(fileURLToPath)).pipe(Option.filter(busts(NxWorkspace.isContained)));
                                       const targetUrl = Option.map(filePath, (at) => {
                                           const url = new URL(resolved.url);
                                           const mtime = Option.liftThrowable((path: string) => statSync(path).mtimeMs)(at).pipe(Option.getOrElse(() => 0));
@@ -214,7 +221,7 @@ if (import.meta.main && parentPort !== null) {
                                       return Option.match(targetUrl, { onNone: () => resolved, onSome: (url) => ({ ...resolved, url }) });
                                   },
                               });
-                              const tools: SourceTools = { cache, hashObject, realpathSync, statSync, isContained: paths.isContained };
+                              const tools: SourceTools = { cache, hashObject, realpathSync, statSync, isContained: NxWorkspace.isContained };
                               recording.tools = Option.some(tools);
                               return Option.some(tools);
                           }),
@@ -291,4 +298,4 @@ if (import.meta.main && parentPort !== null) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Evaluator };
+export { evaluate };

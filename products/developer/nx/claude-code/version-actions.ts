@@ -1,5 +1,5 @@
-import { versionActions } from '@rasm/nx/release/version-actions';
-import { paths } from '@rasm/nx/workspace/paths';
+import { versionActions } from '@rasm/nx/version-actions';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Option, Predicate, Schema } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Manifest } from '#/manifest';
@@ -20,7 +20,7 @@ const ClaudeCodeVersionActions = versionActions({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),
     updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate, confirm, read }, newVersion) {
         const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(Manifest.file));
-        const marketplace = paths.normalizeRoot(options.marketplace);
+        const marketplace = NxWorkspace.normalizeRoot(options.marketplace);
         const edits = yield* Effect.forEach(
             manifestsToUpdate,
             Effect.fnUntraced(function* (file) {

@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
-import { Ledger } from '@rasm/nx/benchmark/ledger';
 import { Policy } from '@rasm/nx/benchmark/policy';
 import { Ratchet } from '@rasm/nx/benchmark/ratchet';
 import { Sample } from '@rasm/nx/benchmark/sample';
@@ -25,16 +24,6 @@ const HOST_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.08, noiseFloorNs:
 const STRICT_POLICY = new Policy({ alpha: 0.05 });
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-class TrialRow extends Schema.Class<TrialRow, { readonly brand: unique symbol }>('TrialRow')({
-    timestamp: Schema.NonEmptyString,
-    commit: Schema.NonEmptyString,
-    benchmark: Schema.NonEmptyString,
-    baseline: Schema.Finite,
-    candidate: Schema.Finite,
-    decision: Schema.Literals(['keep', 'revert']),
-    notes: Schema.String,
-}) {}
 
 const BudgetFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite));
 
@@ -262,19 +251,6 @@ describe(Suite, () => {
             missing: Option.none(),
             files: ['boundary.json'],
         });
-    });
-});
-
-describe('ledger', () => {
-    it('appends rows below one header without losing prior entries, flattening cell breaks', async ({ workspace }) => {
-        const file = join(workspace.root, 'logs/trials.tsv');
-        const kept = TrialRow.make({ timestamp: '2026-12-10T00:00:00Z', commit: 'abc1234', benchmark: 'display_eval', baseline: 1000, candidate: 920, decision: 'keep', notes: 'cleaned\twith\nnewline' });
-        const sparse = TrialRow.make({ ...kept, commit: 'def5678', decision: 'revert', notes: '' });
-
-        workspace.write({ 'logs/trials.tsv': '   \n' });
-        await Runtime(Effect.forEach([kept, sparse], (row) => Ledger.append(TrialRow, file, [row])));
-
-        expect(readFileSync(file, 'utf-8').split('\n')).toStrictEqual(['timestamp\tcommit\tbenchmark\tbaseline\tcandidate\tdecision\tnotes', '2026-12-10T00:00:00Z\tabc1234\tdisplay_eval\t1000\t920\tkeep\tcleaned with newline', '2026-12-10T00:00:00Z\tdef5678\tdisplay_eval\t1000\t920\trevert\t', '']);
     });
 });
 

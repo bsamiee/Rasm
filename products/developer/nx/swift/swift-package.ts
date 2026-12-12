@@ -1,7 +1,7 @@
 import { dirname, join, relative } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
-import { stampedCache } from '@rasm/nx/workspace/stamped-cache';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, Effect, FileSystem, Option, Result, Schema, Struct } from 'effect';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -92,7 +92,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
         const installedStamp = hashObject([...installed.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]);
         const sourceHashes = new Map(Array.zip(manifests, sources));
         const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', installedStamp]);
-        const cache = stampedCache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
+        const cache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
         const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
         const dump = (file: string) => invoke(file, 'package', 'dump-package');
         const bin = (file: string, ...argv: readonly string[]) => Effect.map(invoke(file, 'build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));

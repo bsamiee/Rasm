@@ -4,7 +4,7 @@ import { posix, relative, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, ConfigProvider, Effect, Filter, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
@@ -16,7 +16,7 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 const DRIVE_ROOT = /^[A-Za-z]:$/u;
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[/\\]|\\\\)/u;
-const CLEANER = `${paths.library.name}:clean`;
+const CLEANER = `${NxWorkspace.library.name}:clean`;
 const MACHINE_ENV_VARS = new Set(['HOME', 'USER', 'USERNAME', 'USERPROFILE', 'LOGNAME', 'HOSTNAME', 'TMPDIR', 'TEMP', 'TMP', 'PWD', 'OLDPWD', 'SHELL', 'PATH', 'SSH_AUTH_SOCK']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -64,7 +64,7 @@ const rule = createConformanceRule({
                 Option.map((folders) => new RegExp(`(?<![\\w.~{}$/-])(?:${folders.map(RegExp.escape).join('|')})(?![\\w.-])`, 'u')),
             );
             const matchesMachinePath = (text: string) => Option.exists(machinePattern, (pattern) => pattern.test(text));
-            const outside = (path: string) => WINDOWS_EXTERNAL.test(path) || !paths.isContained(relative(root, resolve(root, path)));
+            const outside = (path: string) => WINDOWS_EXTERNAL.test(path) || !NxWorkspace.isContained(relative(root, resolve(root, path)));
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((path) => tree.read(path, 'utf-8'), ['.gitignore'], true));
             const isGitIgnored = (base: string) => ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base);
             const nxJson = readNxJson(tree) ?? {};
@@ -90,7 +90,7 @@ const rule = createConformanceRule({
             );
             const writersByFolder = Record.map(Array.groupBy(outputFolders, Struct.get('base')), (writers) => Array.dedupeWith(writers, (left, right) => left.owner === right.owner));
             const outputsByTask = Array.groupBy(outputFolders, Struct.get('label'));
-            const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && paths.isContained(base));
+            const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && NxWorkspace.isContained(base));
             const cwds = configured.flatMap(({ node, configuration, label, options }) =>
                 Option.toArray(Schema.decodeUnknownOption(RunOptions)({ ...configuration.options, ...options }))
                     .flatMap(({ cwd, commands = [] }) => [...Array.fromNullishOr(cwd), ...commands.flatMap((command) => (Predicate.isString(command) ? [] : Array.fromNullishOr(command.cwd)))])
@@ -152,14 +152,13 @@ const rule = createConformanceRule({
                     ),
                 ),
                 ...outputFolders
-                    .filter(({ base }) => paths.isContained(base) && (base === '.' || !isGitIgnored(base)))
+                    .filter(({ base }) => NxWorkspace.isContained(base) && (base === '.' || !isGitIgnored(base)))
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
                 ...Record.values(writersByFolder)
                     .flat()
-                    .filter(({ base }) => paths.isContained(base))
+                    .filter(({ base }) => NxWorkspace.isContained(base))
                     .flatMap((inner) =>
-                        paths
-                            .ancestorsOrSelf(inner.base)
+                        NxWorkspace.ancestorsOrSelf(inner.base)
                             .flatMap((folder) => writersByFolder[folder] ?? [])
                             .filter((outer) => outer.owner !== inner.owner)
                             .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
@@ -182,10 +181,10 @@ const rule = createConformanceRule({
                     ...inspected.flatMap(({ task, files }) =>
                         ownedBases(task.id)
                             .filter(isGitIgnored)
-                            .flatMap((base) => files.filter((file) => paths.isContained(posix.relative(base, file))).map((file) => ({ sourceProject: task.target.project, message: `${task.id} hashes ${file} inside its own output ${base}, exclude outputs from its inputs` }))),
+                            .flatMap((base) => files.filter((file) => NxWorkspace.isContained(posix.relative(base, file))).map((file) => ({ sourceProject: task.target.project, message: `${task.id} hashes ${file} inside its own output ${base}, exclude outputs from its inputs` }))),
                     ),
                     ...cached.flatMap(({ node, id, selfInputs }) =>
-                        ownedBases(id).flatMap((base) => selfInputs.filter((fileset) => paths.isContained(posix.relative(base, literalFolder(fileset)))).map((fileset) => ({ sourceProject: node.name, message: `${id} hashes ${fileset} inside its own output ${base}, exclude outputs from its inputs` }))),
+                        ownedBases(id).flatMap((base) => selfInputs.filter((fileset) => NxWorkspace.isContained(posix.relative(base, literalFolder(fileset)))).map((fileset) => ({ sourceProject: node.name, message: `${id} hashes ${fileset} inside its own output ${base}, exclude outputs from its inputs` }))),
                     ),
                 ]),
                 ...staticEnv.map(({ id, project, variable }) => ({ sourceProject: project, message: `${id} hashes ${variable}, which is a machine-local environment variable, drop it from the inputs` })),

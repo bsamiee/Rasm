@@ -1,4 +1,4 @@
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Number, Option, Order, Path, Record, Schema, Struct } from 'effect';
 import { Interval } from '#/nx/interval';
 
@@ -64,7 +64,7 @@ class ProfileReport extends Schema.Opaque<ProfileReport>()(
     static readonly read = Effect.fnUntraced(function* (perfDir: string) {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const entries = yield* readOptional.folder(perfDir);
+        const entries = yield* NxWorkspace.list(perfDir);
         return yield* Effect.forEach(entries.filter((name) => name.endsWith('.json')).toSorted(Order.String), (name) => fs.readFileString(path.join(perfDir, name)).pipe(Effect.flatMap(Schema.decodeEffect(ProfileReport))), { concurrency: 'unbounded' });
     });
 }

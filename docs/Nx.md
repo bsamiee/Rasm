@@ -15,7 +15,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
 - `mise install` builds .NET and Swift analyzers before graphs; missing analyzers warn and skip, while stale analyzers fail graph creation
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
-- `@rasm/nx/workspace/tsconfig` (`readTsconfigEmit`) walks `extends` and local `references` for `@rasm/nx-{typescript,vite,pulumi,workspace}`
+- `NxWorkspace.readTsconfigEmit` of `@rasm/nx/workspace` walks `extends` and local `references` for `@rasm/nx-{typescript,vite,pulumi,workspace}`
 - `@rasm/nx-typescript` sets `dependsOn` to `build--typescript` for hybrid TS/Vite deps, else `^build`, and splits `check--{typescript,publint}`
 - C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
 - Stale CMake trees (an input vanished, changed, or newly globbed) warn with those paths and `nx run rasm:configure`, as an error stops it too

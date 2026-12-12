@@ -3,15 +3,14 @@ import { env } from 'node:process';
 import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Dependencies } from '@rasm/nx/workspace/dependencies';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Match, Option, Record, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class PackageManifest extends Schema.Opaque<PackageManifest>()(
     Schema.Struct({
-        ...Dependencies.fields,
+        ...NxWorkspace.Dependencies.fields,
         nx: Schema.optionalKey(
             Schema.Struct({
                 metadata: Schema.optionalKey(
@@ -122,7 +121,7 @@ const plugin = Plugin({
                     };
                     const engine = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
                         .map(([at, project]) => [context.relativize(resolve(context.workspaceRoot, at)), project] as const)
-                        .find(([root]) => paths.isContained(root) && root !== '.');
+                        .find(([root]) => NxWorkspace.isContained(root) && root !== '.');
                     return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ['COLIMA_HOME', 'CACHE_DIR'] };
                 }),
                 Match.when(
@@ -133,7 +132,7 @@ const plugin = Plugin({
                     const root = posix.dirname(at);
                     const manifest = posix.join(root, 'package.json');
                     const parsed = at === manifest ? context.readJson(at, PackageManifest) : Option.none();
-                    const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => Dependencies.names(stated, ['dependencies', 'devDependencies']) });
+                    const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, ['dependencies', 'devDependencies']) });
                     const directTagged = Array.intersection(context.options.clients, names).length > 0;
                     const resolved = !directTagged && names.length > 0 ? names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))) : [];
                     const matched = resolved.filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
@@ -154,7 +153,7 @@ const plugin = Plugin({
                                                 target: {
                                                     executor: context.executor('upgrade'),
                                                     options: { ...(images && { manifest }), dockerfiles },
-                                                    inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => paths.fileset(dockerfile))],
+                                                    inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
                                                     metadata: {
                                                         description: 'Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl',
                                                         help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },

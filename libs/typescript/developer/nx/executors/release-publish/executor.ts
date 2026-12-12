@@ -4,7 +4,7 @@ import { Array, Cause, Config, Console, Effect, FileSystem, Option, Record, Sche
 import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
-import { releaseTag } from '#/release/tag';
+import { Release } from '#/release';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const releasePublish = executor(
     }),
     function* ({ dryRun, commands, preview, credentials, cwd, env, __unparsed__ }, context) {
         const { files, project, projectGraph, root } = context;
-        const [released, missing] = yield* Effect.all([releaseTag(context), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
+        const [released, missing] = yield* Effect.all([Release.tag(context), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
         const blocked = [...(Option.isNone(released) ? ['no tag at HEAD'] : []), ...(Array.isReadonlyArrayNonEmpty(missing) ? [`${missing.join(', ')} not set`] : [])];
         yield* Effect.forEach(blocked, (reason) => (dryRun ? Console.log(`dry-run ${project.name}: ${reason}`) : Cause.done(`skipped ${project.name}: ${reason}`)), { discard: true });
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
@@ -39,7 +39,7 @@ const releasePublish = executor(
         );
         const tree = new FsTree(root, false);
         const graph = yield* Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))
-            ? Effect.asSome(releaseTag.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true })))))
+            ? Effect.asSome(Release.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true })))))
             : Effect.succeedNone;
         const configured = graph.pipe(
             Option.flatMapNullishOr(({ finalConfigsByProject }) => finalConfigsByProject.get(project.name)?.currentVersionResolverMetadata),

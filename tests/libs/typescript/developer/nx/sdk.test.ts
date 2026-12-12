@@ -4,13 +4,13 @@ import { execPath, env } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { FsTree } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
+import { evaluate } from '@rasm/nx/evaluate';
 import { executor } from '@rasm/nx/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { selectNewest } from '@rasm/nx/release/select-newest';
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { Release } from '@rasm/nx/release';
 import { Runtime } from '@rasm/nx/runtime';
-import { evaluate } from '@rasm/nx/worker/evaluate';
-import { paths } from '@rasm/nx/workspace/paths';
+import { versionActions } from '@rasm/nx/version-actions';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { DateTime, Effect, Formatter, Option, Schema, SemVer, Stream } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -189,7 +189,7 @@ describe('worker evaluate pool', () => {
         });
 
         const plan = await Effect.runPromise(
-            evaluate.configInputs({
+            NxWorkspace.configInputs({
                 workspaceRoot: workspace.root,
                 root: 'app',
                 input: 'default',
@@ -227,10 +227,10 @@ describe(versionActions.updateLocks, () => {
     });
 });
 
-describe(selectNewest, () => {
+describe('selectNewest', () => {
     it('picks the highest release including valid newer prereleases while ignoring commit-hash and stale prereleases', () => {
         const current = parseVersion('1.0.0');
-        const picked = selectNewest(current, [
+        const picked = Release.selectNewest(current, [
             { version: parseVersion('1.0.0'), published: utc('2026-06-01T00:00:00Z') },
             { version: parseVersion('1.1.0-g1a2b3c4'), published: utc('2026-07-01T00:00:00Z') },
             { version: parseVersion('1.2.0-alpha.1'), published: utc('2026-05-01T00:00:00Z') },
@@ -283,7 +283,7 @@ describe(versionActions, () => {
 
     it('resolves preserved dependency collections and checks workspace path containment', () => {
         expect([false, ['dependencies'] as const, true].map((setting) => [...versionActions.preservedDependencyCollections(setting)])).toStrictEqual([[], ['dependencies'], ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']]);
-        expect(['', 'a/b', '..foo', '../a', '/abs'].map(paths.isContained)).toStrictEqual([true, true, true, false, false]);
+        expect(['', 'a/b', '..foo', '../a', '/abs'].map(NxWorkspace.isContained)).toStrictEqual([true, true, true, false, false]);
     });
 
     it('resolves existing multi-candidate manifests without init and refuses readVersion when no manifest is configured', async ({ workspace }) => {

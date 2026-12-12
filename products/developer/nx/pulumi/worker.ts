@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, isBuiltin, registerHooks, type ResolveFnOutput, type ResolveHookContext } from 'node:module';
 import { extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { isCallExpression, isExportDeclaration, isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isNamedExports, isNamedImports, isStringLiteral, type Node, SyntaxKind } from '@typescript/native/ast';
 import { API } from '@typescript/native/sync';
 import { Array, Cause, Effect, Match, Option, type Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
@@ -41,7 +41,7 @@ registerHooks({
 
 const real = (at: string) => UndefinedOr.liftThrowable((path: string) => realpathSync(path))(at) ?? at;
 
-const within = (folder: string | undefined) => (at: string) => folder !== undefined && paths.isContained(relative(folder, at));
+const within = (folder: string | undefined) => (at: string) => folder !== undefined && NxWorkspace.isContained(relative(folder, at));
 
 const readManifest = (file: string | undefined) => Option.fromUndefinedOr(file).pipe(Option.flatMap((at) => Result.try(() => readFileSync(at, 'utf-8')).pipe(Result.flatMap(Schema.decodeResult(PackageManifest)), Option.getSuccess)));
 
@@ -103,8 +103,8 @@ const handle = ({ entry, workspaceRoot, projectRoot, sdksRoot, workspacePackages
                   );
               const resolved = (closure: Closure, { file, specifier, parent }: { readonly file: string; readonly specifier: string; readonly parent: string }): Closure => {
                   const at = real(file);
-                  return Match.value({ external: !paths.isWorkspacePath(relative(workspace, at)), sdk: within(sdks)(at), exists: existsSync(at), seen: closure.loaded.has(at) }).pipe(
-                      Match.when({ external: true }, () => packaged(closure, specifier, paths.findManifest(specifier, parent))),
+                  return Match.value({ external: !NxWorkspace.isWorkspacePath(relative(workspace, at)), sdk: within(sdks)(at), exists: existsSync(at), seen: closure.loaded.has(at) }).pipe(
+                      Match.when({ external: true }, () => packaged(closure, specifier, NxWorkspace.findManifest(specifier, parent))),
                       Match.when({ sdk: true }, () => closure),
                       Match.when({ exists: false }, () => missing(closure, at)),
                       Match.when({ seen: true }, () => closure),

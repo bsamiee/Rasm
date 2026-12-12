@@ -3,7 +3,7 @@ import { arch, platform } from 'node:process';
 import { Array, Effect, FileSystem, Formatter, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Sample } from '#/benchmark/sample';
 import { NxError } from '#/errors';
-import { readOptional } from '#/workspace/read-optional';
+import { NxWorkspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -80,7 +80,7 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     static readonly decode = (text: string, subject: string): Effect.Effect<Suite, NxError> => Schema.decodeEffect(SuiteJson)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)));
 
     static readonly read = Effect.fnUntraced(function* (filePath: string) {
-        const text = yield* readOptional.file(filePath);
+        const text = yield* NxWorkspace.read(filePath);
         return yield* Option.map(text, (content) => Suite.decode(content, filePath)).pipe(Effect.transposeOption);
     });
 

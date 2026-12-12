@@ -1,14 +1,15 @@
 import { availableParallelism, cpus } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, DateTime, Effect, Option, pipe, Record, Schema, Struct } from 'effect';
-import { Ledger } from '#/benchmark/ledger';
+import { Array, Console, DateTime, Effect, FileSystem, Function, Option, pipe, Record, Schema, Stream, String, Struct } from 'effect';
+import { Csv } from 'effect/encoding';
 import { Policy } from '#/benchmark/policy';
 import { Ratchet } from '#/benchmark/ratchet';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
+import { NxWorkspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,19 +17,32 @@ const DECISION_BY_STATUS = { regressed: 'revert', improved: 'keep', unchanged: '
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DecisionRow = Schema.Struct({
-    timestamp: Schema.NonEmptyString,
-    commit: Schema.NonEmptyString,
-    suite: Schema.NonEmptyString,
-    benchmark: Schema.NonEmptyString,
-    metric: Schema.NonEmptyString,
-    baseline: Schema.Finite,
-    candidate: Schema.Finite,
-    delta_pct: Schema.Finite,
-    p_value: Schema.Finite,
-    decision: Schema.Literals(['keep', 'revert', 'unchanged']),
-    variable: Schema.String,
-    notes: Schema.String,
+class DecisionRow extends Schema.Opaque<DecisionRow>()(
+    Schema.Struct({
+        timestamp: Schema.NonEmptyString,
+        commit: Schema.NonEmptyString,
+        suite: Schema.NonEmptyString,
+        benchmark: Schema.NonEmptyString,
+        metric: Schema.NonEmptyString,
+        baseline: Schema.Finite,
+        candidate: Schema.Finite,
+        delta_pct: Schema.Finite,
+        p_value: Schema.Finite,
+        decision: Schema.Literals(['keep', 'revert', 'unchanged']),
+        variable: Schema.String,
+        notes: Schema.String,
+    }),
+) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const appendDecisions = Effect.fnUntraced(function* (ledger: string, rows: readonly DecisionRow[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const existing = yield* Effect.map(NxWorkspace.read(ledger), Option.getOrElse(Function.constant('')));
+    const headers = String.isEmpty(existing.trim());
+    const encoded = yield* Stream.fromIterable(rows).pipe(Stream.pipeThroughChannel(Csv.encodeSchemaString(DecisionRow)({ delimiter: '\t', newline: '\n', headers })), Stream.mkString);
+    yield* fs.makeDirectory(dirname(ledger), { recursive: true });
+    yield* fs.writeFileString(ledger, `${headers || existing.endsWith('\n') ? '' : '\n'}${encoded}`, { flag: headers ? 'w' : 'a' });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -131,7 +145,7 @@ const BenchGate = {
             }));
             yield* Effect.forEach(evaluation.comparisons, (row) => Console.log(Policy.formatComparison(row)), { discard: true });
             if (ledgerPath !== undefined && Array.isReadonlyArrayNonEmpty(rows)) {
-                yield* Ledger.append(DecisionRow, resolve(root, ledgerPath), rows);
+                yield* appendDecisions(resolve(root, ledgerPath), rows);
             }
             yield* Policy.accept(evaluation, suite);
         });

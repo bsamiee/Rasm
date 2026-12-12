@@ -31,9 +31,7 @@ import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
 import type { Runtime } from '#/runtime';
-import { freshOnDisk } from '#/workspace/fresh-on-disk';
-import type { Inputs } from '#/workspace/inputs';
-import { paths } from '#/workspace/paths';
+import { NxWorkspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -94,8 +92,7 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly resolveOutput: (template: string, root: string, projectName?: string) => string;
     readonly unregistered: (root: string, extraSources?: readonly string[]) => NodeResult;
     readonly glob: (globs: readonly string[], exclude?: readonly string[]) => Effect.Effect<readonly (readonly string[])[], Cause.UnknownError>;
-    readonly joinInputs: typeof Inputs.join;
-    readonly platformInput: ReturnType<typeof Inputs.platform>;
+    readonly platformInput: ReturnType<typeof NxWorkspace.platformInput>;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly install: (target: { readonly dependsOn: readonly string[]; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly publish: (target: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object })) => TargetRow;
@@ -158,14 +155,14 @@ const executorClosures = new Map<string, Map<string, { readonly files: readonly 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashFileMemo = (at: string): string | null => (freshOnDisk() ? hashFile(at) : fileHashes.getOrInsertComputed(at, () => hashFile(at)));
+const hashFileMemo = (at: string): string | null => (NxWorkspace.freshOnDisk() ? hashFile(at) : fileHashes.getOrInsertComputed(at, () => hashFile(at)));
 
 const realpathMemo = (at: string): string => {
     const read = () => UndefinedOr.liftThrowable((file: string) => realpathSync(file))(at) ?? at;
-    return freshOnDisk() ? read() : realpaths.getOrInsertComputed(at, read);
+    return NxWorkspace.freshOnDisk() ? read() : realpaths.getOrInsertComputed(at, read);
 };
 
-const manifestMemo = (specifier: string, file: string): string | undefined => (freshOnDisk() ? paths.findManifest(specifier, file) : manifests.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, () => paths.findManifest(specifier, file)));
+const manifestMemo = (specifier: string, file: string): string | undefined => (NxWorkspace.freshOnDisk() ? NxWorkspace.findManifest(specifier, file) : manifests.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, () => NxWorkspace.findManifest(specifier, file)));
 
 const batchMissing = <K, V>({ keys, keyOf, store, fetch, fallback }: { readonly keys: readonly K[]; readonly keyOf: (item: K) => string; readonly store: Map<string, Promise<V>>; readonly fetch: (missed: Array.NonEmptyReadonlyArray<K>) => Promise<readonly V[]>; readonly fallback: V }): readonly Promise<V>[] => {
     const keyed = keys.map((item) => [keyOf(item), item] as const);
@@ -194,9 +191,9 @@ const toEffect = <A>(value: MaybeAsync<A>): Effect.Effect<A, Error> =>
         : Effect.promise(() => Promise.resolve(value));
 
 const resolveImports: (files: readonly string[], follow: (at: string) => boolean, seen?: ReadonlySet<string>) => Effect.Effect<readonly string[]> = Effect.fnUntraced(function* (files, follow, seen = new Set(files)) {
-    const fresh = freshOnDisk();
+    const fresh = NxWorkspace.freshOnDisk();
     const uncached = fresh ? [...files] : files.filter((file) => !fileImports.has(file));
-    const scanned = Array.isReadonlyArrayNonEmpty(uncached) ? (yield* Effect.promise(() => import('nx/src/native'))).findImports({ [paths.library.name]: uncached }) : [];
+    const scanned = Array.isReadonlyArrayNonEmpty(uncached) ? (yield* Effect.promise(() => import('nx/src/native'))).findImports({ [NxWorkspace.library.name]: uncached }) : [];
     const grouped = Array.groupBy(scanned, Struct.get('file'));
     const pairs = files.flatMap((file) => {
         const read = () => (grouped[file] ?? []).flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const));
@@ -220,7 +217,7 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
     Array.match(entries, {
         onEmpty: () => Promise.resolve(Array.empty<string>()),
         onNonEmpty: (nonEmpty) => {
-            const fresh = freshOnDisk();
+            const fresh = NxWorkspace.freshOnDisk();
             const sourcePromises = batchMissing({
                 keys: nonEmpty.map(Struct.get('sources')),
                 keyOf: (sources) => hashArray([...sources]),
@@ -305,7 +302,7 @@ const resolveTargetName = (options: unknown, verb: string, tool?: string): strin
 
 const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
     const stated: unknown = target.options;
-    const scoped = (target.executor === `${paths.library.name}:run` || target.executor === `${paths.library.name}:clean`) && Predicate.isObject(stated) && (Array.isArray(stated['commands']) || Array.isArray(stated['cacheCommands']));
+    const scoped = (target.executor === `${NxWorkspace.library.name}:run` || target.executor === `${NxWorkspace.library.name}:clean`) && Predicate.isObject(stated) && (Array.isArray(stated['commands']) || Array.isArray(stated['cacheCommands']));
     const cwd = scoped && Predicate.isString(stated['cwd']) ? stated['cwd'] : undefined;
     const shared = scoped && Predicate.isObject(stated['env']) ? stated['env'] : undefined;
     const options = Predicate.isObject(stated)
@@ -372,7 +369,7 @@ const createPlugin = <Options, Encoded>(
         Schema.decodeUnknownSync(TargetOverrides)(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, key) => key.endsWith('TargetName')));
         return Schema.decodeUnknownSync(spec.options)(raw ?? {});
     };
-    const pluginName = spec.name ?? (spec.module === undefined ? '' : paths.readPackageManifest(spec.module).name);
+    const pluginName = spec.name ?? (spec.module === undefined ? '' : NxWorkspace.readPackageManifest(spec.module).name);
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
     const links = new Map<string, Map<string, readonly RawProjectGraphDependency[]>>();
 
@@ -418,8 +415,8 @@ const createPlugin = <Options, Encoded>(
                 return Array.match(files, {
                     onEmpty: () => Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()),
                     onNonEmpty: () => {
-                        const fresh = freshOnDisk();
-                        const cachePrefix = join(paths.dataDirectory(workspaceRoot), pluginName.replace(/^@/u, '').replaceAll('/', '-'));
+                        const fresh = NxWorkspace.freshOnDisk();
+                        const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, pluginName.replace(/^@/u, '').replaceAll('/', '-'));
                         const cache = new PluginCache<
                             readonly (StampTrackers & {
                                 readonly code: string;
@@ -434,10 +431,10 @@ const createPlugin = <Options, Encoded>(
                         const digestPromise: Promise<{ readonly files: readonly string[]; readonly code: string; readonly writeDigest?: () => void }> =
                             cachedMemory === undefined
                                 ? UndefinedOr.match(spec.module, {
-                                      onUndefined: () => Promise.resolve({ files: Array.empty<string>(), code: hashArray([pluginName, paths.library.version ?? '']) }),
+                                      onUndefined: () => Promise.resolve({ files: Array.empty<string>(), code: hashArray([pluginName, NxWorkspace.library.version ?? '']) }),
                                       onDefined: (url) => {
                                           const digestCache = new PluginCache<typeof DigestCache.Encoded>(`${cachePrefix}-digest.hash`);
-                                          const manifest = paths.findManifest(url);
+                                          const manifest = NxWorkspace.findManifest(url);
                                           const manifestHash = manifest === undefined ? '' : (hashFileMemo(manifest) ?? '');
                                           return Schema.decodeUnknownOption(DigestCache)(digestCache.get(DIGEST_CACHE_KEY)).pipe(
                                               Option.filter((entry) => entry.manifest === manifest && entry.manifestHash === manifestHash && entry.files.every((file, index) => hashFileMemo(file) === entry.hashes[index])),
@@ -448,12 +445,12 @@ const createPlugin = <Options, Encoded>(
                                                       return Effect.runPromise(
                                                           resolveImports(
                                                               [fileURLToPath(url), ...Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(url).resolve)('#/worker')), import.meta.filename],
-                                                              (at) => !realpathMemo(at).split(sep).includes('node_modules') || (owner !== undefined && paths.isContained(relative(owner, at))),
+                                                              (at) => !realpathMemo(at).split(sep).includes('node_modules') || (owner !== undefined && NxWorkspace.isContained(relative(owner, at))),
                                                           ),
                                                       ).then((resolved) => {
                                                           const read = Array.dedupe(resolved).filter((at) => !at.endsWith('/**/*'));
                                                           const hashes = read.map(hashFileMemo);
-                                                          const code = hashArray([pluginName, paths.library.version ?? '', manifestHash, ...hashes.map((hash) => hash ?? '')]);
+                                                          const code = hashArray([pluginName, NxWorkspace.library.version ?? '', manifestHash, ...hashes.map((hash) => hash ?? '')]);
                                                           digestCache.set(DIGEST_CACHE_KEY, { files: read, hashes, ...(manifest !== undefined && { manifest }), manifestHash, code });
                                                           return {
                                                               files: read,
@@ -511,22 +508,20 @@ const createPlugin = <Options, Encoded>(
                                                     { AggregateCreateNodesError, detectPackageManager, getPackageManagerCommand },
                                                     { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, getNamedInputs, interpolate, mergeTargetConfigurations, parseExecutor, quoteShellArg, readModulePackageJson },
                                                     { coerceToError },
-                                                    workspaceInputs,
-                                                    workspacePlatform,
-                                                ] = yield* Effect.promise(() => Promise.all([import('@nx/devkit'), import('@nx/devkit/internal'), import('nx/src/project-graph/error-types'), import('#/workspace/inputs'), import('#/workspace/platform')]));
+                                                ] = yield* Effect.promise(() => Promise.all([import('@nx/devkit'), import('@nx/devkit/internal'), import('nx/src/project-graph/error-types')]));
                                                 const quoteCommand = (command: unknown): unknown => {
                                                     const words = Array.isArray(command) && command.every(Predicate.isString) ? command.map(quoteShellArg).join(' ') : command;
                                                     return Predicate.hasProperty(words, 'command') ? Struct.evolve(words, { command: quoteCommand }) : words;
                                                 };
                                                 const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map(quoteCommand) });
-                                                const stamp = hashArray(paths.WORKSPACE_MANIFESTS.map((at) => hashFileMemo(join(workspaceRoot, at)) ?? ''));
+                                                const stamp = hashArray(NxWorkspace.MANIFESTS.map((at) => hashFileMemo(join(workspaceRoot, at)) ?? ''));
                                                 const workspace = Option.fromUndefinedOr(workspaceMatchers.get(workspaceRoot)).pipe(
                                                     Option.filter((cached) => env['VITEST'] !== 'true' && cached.stamp === stamp),
                                                     Option.getOrElse(() => ({ stamp, match: buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file)))) })),
                                                 );
                                                 workspaceMatchers.set(workspaceRoot, workspace);
                                                 const isProject = (root: string) => {
-                                                    const dir = paths.normalizeRoot(root);
+                                                    const dir = NxWorkspace.normalizeRoot(root);
                                                     return existsSync(join(workspaceRoot, dir, 'project.json')) || (workspace.match(posix.join(dir, 'package.json')) && existsSync(join(workspaceRoot, dir, 'package.json')));
                                                 };
                                                 const declaredNames = new Map<string, Option.Option<string>>();
@@ -536,7 +531,7 @@ const createPlugin = <Options, Encoded>(
                                                 });
                                                 const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.liftThrowable(readJsonFile)(isAbsolute(file) ? file : join(workspaceRoot, file)).pipe(Option.flatMap(Schema.decodeUnknownOption(schema)));
                                                 const readDeclaredProjectName = (root: string): Option.Option<string> => {
-                                                    const dir = paths.normalizeRoot(root);
+                                                    const dir = NxWorkspace.normalizeRoot(root);
                                                     return declaredNames.getOrInsertComputed(dir, () =>
                                                         readJson(posix.join(dir, 'project.json'), ProjectName).pipe(
                                                             Option.map(Struct.get('name')),
@@ -545,7 +540,7 @@ const createPlugin = <Options, Encoded>(
                                                     );
                                                 };
                                                 const readProjectName = (root: string, fallback?: string): string => {
-                                                    const dir = paths.normalizeRoot(root);
+                                                    const dir = NxWorkspace.normalizeRoot(root);
                                                     return Option.getOrElse(readDeclaredProjectName(dir), () => fallback ?? (dir === '.' ? basename(workspaceRoot) : posix.basename(dir)));
                                                 };
                                                 const inputOf = (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
@@ -556,45 +551,44 @@ const createPlugin = <Options, Encoded>(
                                                     pluginName,
                                                     exec: () => readExec(context),
                                                     executor: (name) => `${pluginName}:${name}`,
-                                                    nxExecutor: (name) => `${paths.library.name}:${name}`,
+                                                    nxExecutor: (name) => `${NxWorkspace.library.name}:${name}`,
                                                     targetName: (verb, tool) => resolveTargetName(raw, verb, tool),
                                                     targetGlob: (verb) => `${resolveTargetName(raw, verb)}{,${TOOL_SEPARATOR}*}`,
                                                     toolTarget,
                                                     toolGlob,
                                                     isProject,
                                                     input: inputOf,
-                                                    relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),
+                                                    relativize: (absolutePath) => NxWorkspace.relativize(workspaceRoot, absolutePath),
                                                     readJson,
                                                     readDeclaredProjectName,
                                                     readProjectName,
                                                     readDeclaredTargets: (root) => {
-                                                        const dir = paths.normalizeRoot(root);
+                                                        const dir = NxWorkspace.normalizeRoot(root);
                                                         return {
                                                             ...Option.match(readJson(posix.join(dir, 'package.json'), PackageTargets), { onNone: Record.empty, onSome: ({ nx }) => nx.targets }),
                                                             ...Option.match(readJson(posix.join(dir, 'project.json'), DeclaredTargets), { onNone: Record.empty, onSome: Struct.get('targets') }),
                                                         };
                                                     },
                                                     resolveOutput: (template, root, projectName) => {
-                                                        const dir = paths.normalizeRoot(root);
+                                                        const dir = NxWorkspace.normalizeRoot(root);
                                                         const interpolated = interpolate(normalizePath(template).replaceAll(/^\/+|\/+$/gu, ''), { workspaceRoot: '.', projectRoot: dir, projectName: projectName ?? readProjectName(dir) });
                                                         return posix.normalize(normalizePath(interpolated)).replaceAll(/^\/+|\/+$/gu, '') || '.';
                                                     },
                                                     unregistered: (root, extraSources = []) => {
-                                                        const dir = paths.normalizeRoot(root);
-                                                        return { sources: Array.dedupe([...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(dir, name))), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
+                                                        const dir = NxWorkspace.normalizeRoot(root);
+                                                        return { sources: Array.dedupe([...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(dir, name))), ...NxWorkspace.MANIFESTS, ...extraSources]) };
                                                     },
                                                     glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
-                                                    joinInputs: workspaceInputs.Inputs.join,
-                                                    platformInput: workspaceInputs.Inputs.platform(context.nxJsonConfiguration.namedInputs),
+                                                    platformInput: NxWorkspace.platformInput(context.nxJsonConfiguration.namedInputs),
                                                     pack: (root, { name, outputPath, dependsOn, metadata }) => ({
                                                         verb: 'pack',
                                                         release: true,
                                                         target: {
-                                                            executor: `${paths.library.name}:package`,
+                                                            executor: `${NxWorkspace.library.name}:package`,
                                                             cache: true,
                                                             dependsOn: [...dependsOn],
                                                             inputs: [inputOf(root), `^${inputOf(root)}`, { dependentTasksOutputFiles: '**/*' }],
-                                                            outputs: [paths.fileset(posix.join(outputPath, name))],
+                                                            outputs: [NxWorkspace.fileset(posix.join(outputPath, name))],
                                                             options: { outputPath, name },
                                                             metadata,
                                                         },
@@ -604,7 +598,7 @@ const createPlugin = <Options, Encoded>(
                                                         ...Struct.pick(row, ['technology']),
                                                         name: RELEASE_PUBLISH,
                                                         target: {
-                                                            executor: row.executor ?? `${paths.library.name}:release-publish`,
+                                                            executor: row.executor ?? `${NxWorkspace.library.name}:release-publish`,
                                                             ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
                                                             ...(row.files !== undefined && { inputs: row.files.map((glob) => ({ dependentTasksOutputFiles: glob })) }),
                                                             options: row.options,
@@ -616,7 +610,7 @@ const createPlugin = <Options, Encoded>(
                                                         verb: 'upgrade',
                                                         tool,
                                                         target: {
-                                                            executor: `${paths.library.name}:upgrade`,
+                                                            executor: `${NxWorkspace.library.name}:upgrade`,
                                                             ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
                                                             inputs: [...row.inputs],
                                                             options: row.options,
@@ -682,8 +676,8 @@ const createPlugin = <Options, Encoded>(
                                                         }),
                                                     }));
                                                     const platforms = Schema.decodeUnknownOption(Platforms)(metadata?.['platforms']).pipe(
-                                                        Option.map((held) => Array.sort(Array.dedupe(held.filter(Schema.is(workspacePlatform.Platform))), Order.String)),
-                                                        Option.filter((held) => held.length < workspacePlatform.Platform.literals.length),
+                                                        Option.map((held) => Array.sort(Array.dedupe(held.filter(Schema.is(NxWorkspace.Platform))), Order.String)),
+                                                        Option.filter((held) => held.length < NxWorkspace.Platform.literals.length),
                                                     );
                                                     const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (held) => ({ platforms: held }) }) };
                                                     const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
@@ -701,10 +695,12 @@ const createPlugin = <Options, Encoded>(
                                                     const combined = Record.union(
                                                         declared,
                                                         {
-                                                            ...(releaseTargets.length > 0 && { [resolveTargetName(raw, 'attach')]: { executor: `${paths.library.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } } }),
+                                                            ...(releaseTargets.length > 0 && {
+                                                                [resolveTargetName(raw, 'attach')]: { executor: `${NxWorkspace.library.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } },
+                                                            }),
                                                             ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || clean !== undefined) && {
                                                                 [resolveTargetName(raw, 'clean')]: spreadTarget({
-                                                                    executor: `${paths.library.name}:clean`,
+                                                                    executor: `${NxWorkspace.library.name}:clean`,
                                                                     ...(cleaned.dependsOn !== undefined && { dependsOn: cleaned.dependsOn }),
                                                                     ...(cleaned.parallelism !== undefined && { parallelism: cleaned.parallelism }),
                                                                     ...(Struct.keys(cleanOptions).length > 0 && { options: cleanOptions }),
@@ -740,7 +736,7 @@ const createPlugin = <Options, Encoded>(
                                                                       onNone: Effect.fnUntraced(function* () {
                                                                           const [provider, name] = parseExecutor(executor);
                                                                           const folder = Option.liftThrowable(readModulePackageJson)(provider, [workspaceRoot]).pipe(
-                                                                              Option.filter(({ path }) => Predicate.and(paths.isWorkspacePath, isProject)(paths.relativize(workspaceRoot, dirname(path)))),
+                                                                              Option.filter(({ path }) => Predicate.and(NxWorkspace.isWorkspacePath, isProject)(NxWorkspace.relativize(workspaceRoot, dirname(path)))),
                                                                               Option.flatMapNullishOr(({ path, packageJson }) => (packageJson.executors === undefined ? undefined : join(dirname(path), packageJson.executors))),
                                                                               Option.flatMapNullishOr((at) => {
                                                                                   const entry = readJsonFile<ExecutorsJson>(at).executors?.[name];
@@ -754,14 +750,14 @@ const createPlugin = <Options, Encoded>(
                                                                                       readdirSync(at, { recursive: true, withFileTypes: true })
                                                                                           .filter((entry) => entry.isFile())
                                                                                           .map((entry) => join(entry.parentPath, entry.name)),
-                                                                                      (file) => paths.isWorkspacePath(relative(workspaceRoot, file)),
+                                                                                      (file) => NxWorkspace.isWorkspacePath(relative(workspaceRoot, file)),
                                                                                   ).pipe(
                                                                                       Effect.map((closure) => {
                                                                                           const read = closure.filter((file) => !file.endsWith('/**/*'));
                                                                                           return {
                                                                                               files: read,
                                                                                               stamp: hashArray(read.map((file) => hashFileMemo(file) ?? '')),
-                                                                                              modules: Array.dedupe([join(at, '**/*'), ...closure.filter((file) => !paths.isContained(relative(at, file)))].map((file) => paths.relativize(workspaceRoot, file))),
+                                                                                              modules: Array.dedupe([join(at, '**/*'), ...closure.filter((file) => !NxWorkspace.isContained(relative(at, file)))].map((file) => NxWorkspace.relativize(workspaceRoot, file))),
                                                                                           };
                                                                                       }),
                                                                                   ),

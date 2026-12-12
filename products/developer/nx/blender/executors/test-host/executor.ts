@@ -3,8 +3,7 @@ import { platform } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/workspace/paths';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -66,7 +65,7 @@ const testHost = executor(
         const declared = yield* Manifest.parse(yield* fs.readFileString(declaredPath), manifest);
         const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => NxError.of({ _tag: 'Ambiguous', candidates: Array.isReadonlyArrayNonEmpty(archives) ? archives : [subject] }, subject)));
         yield* fs.glob(spec.glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, spec.glob) }, subject)));
-        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === paths.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
+        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === NxWorkspace.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
         const support = path.join(runner.data.root, Pyproject.file);
         const [script] = yield* Pyproject.parse(yield* fs.readFileString(path.join(root, support)), support).pipe(
             Effect.map((table) => Record.keys(table.project?.scripts ?? {})),
@@ -144,7 +143,7 @@ const testHost = executor(
         if (timed) {
             const benchmarkText = yield* fs.readFileString(benchmarkJson).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))));
             const verdictText = yield* fs.readFileString(verdict);
-            const metricsText = Option.getOrUndefined(yield* readOptional.file(path.join(artifacts, 'metrics.json')));
+            const metricsText = Option.getOrUndefined(yield* NxWorkspace.read(path.join(artifacts, 'metrics.json')));
             const candidate = yield* decodeBlenderBenchmark({ benchmarkText, verdictText, ...(metricsText !== undefined && { metricsText }), suiteName, subject: benchmarkJson, gpu });
             const ratio = candidate.host?.pCoreRatio;
             if (ratio !== undefined && ratio < 0.98) {

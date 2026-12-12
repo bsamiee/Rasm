@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Effect, Equal, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';

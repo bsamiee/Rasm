@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
-import { releaseTag } from '@rasm/nx/release/tag';
+import { Release } from '@rasm/nx/release';
 import { Cause, Console, Effect, FileSystem, Option, Pull, Schema } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
@@ -20,7 +20,7 @@ const publish = executor(
     }),
     function* ({ dryRun, credential, publisher, deployTarget }, context) {
         const fs = yield* FileSystem.FileSystem;
-        const [released, store] = yield* Effect.all([releaseTag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
+        const [released, store] = yield* Effect.all([Release.tag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
         const stop = (reason: string) => (dryRun ? Console.log(`dry-run ${context.project.name}: ${reason}`) : Cause.done(`skipped ${context.project.name}: ${reason}`));
         if (Option.isNone(released)) {
             yield* stop('no tag at HEAD');

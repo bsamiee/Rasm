@@ -7,7 +7,7 @@ import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, PathFilter, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
@@ -53,14 +53,14 @@ const unreal = executor(
             ({ project, scripts, host }) => run([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', host, `-Project=${project}`, '-WaitMutex', '-NoHotReload', ...options.arguments, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...(report === undefined ? __unparsed__ : [])], shell),
             { discard: true },
         );
-        const beside = databases.filter(Predicate.not(paths.isContained)).map((at) => resolve(dir, at));
+        const beside = databases.filter(Predicate.not(NxWorkspace.isContained)).map((at) => resolve(dir, at));
         yield* Effect.forEach(beside, (at) => Effect.when(fs.copyFile(join(dir, 'compile_commands.json'), join(at, 'compile_commands.json')), fs.exists(at)), { discard: true });
         const packaged = Array.fromNullishOr(options.package);
         const natives = yield* Effect.forEach(
             packaged.flatMap(() => Record.toEntries(manifest.nx.packages)),
             Effect.fnUntraced(function* ([at, { project, configuration = 'unreal' }]) {
                 const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[project]).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: project }, descriptor)));
-                const searched = paths.ancestorsOrSelf(paths.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
+                const searched = NxWorkspace.ancestorsOrSelf(NxWorkspace.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
                 const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
                 return { at, configuration, tree, installed: posix.relative(tree, data.root) };
             }),
@@ -125,7 +125,7 @@ const unreal = executor(
                       ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
                       ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
                       ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
-                      ...folders.filter((folder) => !paths.isContained(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
+                      ...folders.filter((folder) => !NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
                   ];
                   return yield* Effect.forEach(
                       engines,

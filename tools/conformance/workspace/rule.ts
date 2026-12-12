@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { joinPathFragments, parseJson, readNxJson } from '@nx/devkit';
 import { readNxMigrateConfig } from '@nx/devkit/internal';
-import { Platform } from '@rasm/nx/workspace/platform';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
@@ -24,7 +24,7 @@ const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema
 const CollectionEntry = Schema.Struct({ schema: Schema.String });
 
 const Metadata = Schema.Struct({
-    platforms: Schema.NonEmptyArray(Platform).check(Schema.isUnique()).pipe(Schema.optionalKey),
+    platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey),
     technologies: Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique()).pipe(Schema.optionalKey),
     host: Schema.optionalKey(Schema.NonEmptyString),
 });

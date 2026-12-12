@@ -4,11 +4,11 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
-import { releaseTag } from '#/release/tag';
+import { Release } from '#/release';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Release = Schema.fromJsonString(
+const PublishedRelease = Schema.fromJsonString(
     Schema.Struct({
         data: Schema.Struct({
             repository: Schema.NullOr(Schema.Struct({ release: Schema.NullOr(Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) })) }) })) })),
@@ -26,7 +26,7 @@ const attach = executor(
     }),
     function* ({ dryRun, __unparsed__ }, context) {
         const { files, project, root } = context;
-        const released = yield* releaseTag(context);
+        const released = yield* Release.tag(context);
         if (!dryRun && Option.isNone(released)) {
             yield* Cause.done(`skipped ${project.name}: no tag at HEAD`);
         }
@@ -41,7 +41,7 @@ const attach = executor(
             ['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', 'query=query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { releaseAssets(first: 100) { nodes { name digest } } } } }'],
             { cwd: root },
         );
-        const { data } = yield* Schema.decodeEffect(Release)(stdout);
+        const { data } = yield* Schema.decodeEffect(PublishedRelease)(stdout);
         const release = Option.fromNullishOr(data.repository?.release);
         const assets = Record.fromEntries(Option.toArray(release).flatMap(({ releaseAssets }) => releaseAssets.nodes.map(({ name, digest }) => [name, digest] as const)));
         const [present, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { readySignal } from '@rasm/nx/ready-signal';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -56,7 +56,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
                             return Option.fromUndefinedOr(resolved.format === 'builtin' ? undefined : resolved.url).pipe(
                                 Option.filter((raw) => raw.startsWith('file:')),
                                 Option.flatMap(Option.liftThrowable(fileURLToPath)),
-                                Option.filter((at) => root !== undefined && paths.isContained(relative(root, at)) && !at.split(sep).includes('.pnpm')),
+                                Option.filter((at) => root !== undefined && NxWorkspace.isContained(relative(root, at)) && !at.split(sep).includes('.pnpm')),
                                 Option.match({
                                     onNone: () => resolved,
                                     onSome: () => {

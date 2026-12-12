@@ -4,10 +4,9 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync } from '@nx/devkit';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
-import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Console, Effect, FileSystem, Formatter, Match, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -62,7 +61,7 @@ const runner = Command.make(
                 return { ...base, graph, nxJson: readNxJson(WORKSPACE) } satisfies Context;
             }),
         );
-        const committed = benchmarkPaths({ root: paths.relativize(WORKSPACE, import.meta.dirname) });
+        const committed = NxWorkspace.benchmarkPaths({ root: NxWorkspace.relativize(WORKSPACE, import.meta.dirname) });
         const selected = yield* Effect.forEach(suite === 'all' ? Struct.keys(SUITES) : [suite], (name) =>
             BenchGate.open({ root: WORKSPACE, ecosystem: 'nx', suite: name, diagnostic: mode === 'profile' || mode === 'smoke', artifact: join(artifactDir, `${name}.json`), ...committed, ...SUITES[name].thresholds, updateBaseline: mode === 'update' }).pipe(Effect.map((gate) => ({ name, gate }))),
         );

@@ -1,9 +1,8 @@
 import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
@@ -46,7 +45,7 @@ class Options extends Schema.Opaque<Options>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const located = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
-const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => paths.fileset(posix.join(workspace, name)));
+const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => NxWorkspace.fileset(posix.join(workspace, name)));
 const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShellArg).join(' ')} ${verb} --help`, example: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -60,18 +59,18 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (missed, context) {
         const [fs, { run }, { default: which }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('which'))]);
         const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, targetGlob, resolveOutput, publish, install, options } = context;
-        const testsRoot = paths.normalizeRoot(options.testsRoot);
+        const testsRoot = NxWorkspace.normalizeRoot(options.testsRoot);
         const suiteDirs = new Map(
             missed.map((file) => {
-                const root = paths.normalizeRoot(posix.dirname(file));
-                const explicit = Record.keys(Record.filter(options.suites, (manifest) => paths.normalizeRoot(manifest) === paths.normalizeRoot(file)));
-                return [file, Array.dedupe([posix.join(testsRoot, root), ...explicit].map(paths.normalizeRoot)).filter((dir) => dir !== root && options.testSupport !== undefined)] as const;
+                const root = NxWorkspace.normalizeRoot(posix.dirname(file));
+                const explicit = Record.keys(Record.filter(options.suites, (manifest) => NxWorkspace.normalizeRoot(manifest) === NxWorkspace.normalizeRoot(file)));
+                return [file, Array.dedupe([posix.join(testsRoot, root), ...explicit].map(NxWorkspace.normalizeRoot)).filter((dir) => dir !== root && options.testSupport !== undefined)] as const;
             }),
         );
-        const dirs = Array.dedupe([...missed.map((file) => paths.normalizeRoot(posix.dirname(file))), ...[...suiteDirs.values()].flat()]);
+        const dirs = Array.dedupe([...missed.map((file) => NxWorkspace.normalizeRoot(posix.dirname(file))), ...[...suiteDirs.values()].flat()]);
         const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, PATTERNS], located)];
         const found = new Map(Iterator.zip([globs, yield* glob(globs)]));
-        const roots = (found.get('**/uv.lock') ?? []).map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => paths.ancestors(left).length - paths.ancestors(right).length);
+        const roots = (found.get('**/uv.lock') ?? []).map((lock) => NxWorkspace.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => NxWorkspace.ancestors(left).length - NxWorkspace.ancestors(right).length);
         const [tools, listed, declaredNames] = yield* Effect.all(
             [
                 Effect.forEach(['uv', 'blender_ext.py'], (tool) => Effect.promise(() => which(tool, { nothrow: true }))),
@@ -94,7 +93,7 @@ const plugin = Plugin({
                             Effect.flatMap((text) => Pyproject.parse(text, file)),
                             Effect.map(({ project }) => project?.name),
                             Effect.orElseSucceed(() => undefined),
-                            Effect.map((name) => [paths.normalizeRoot(posix.dirname(file)), name] as const),
+                            Effect.map((name) => [NxWorkspace.normalizeRoot(posix.dirname(file)), name] as const),
                         ),
                     { concurrency: 'unbounded' },
                 ),
@@ -105,18 +104,17 @@ const plugin = Plugin({
         const members = new Map(listed.flat());
         const names = new Map(declaredNames);
         const ownerOf = (dir: string) =>
-            paths
-                .ancestorsOrSelf(dir)
+            NxWorkspace.ancestorsOrSelf(dir)
                 .map((each) => members.get(each) ?? (roots.includes(each) ? each : undefined))
                 .find(Predicate.isNotUndefined);
         const packTarget = targetName('pack');
         return Effect.fnUntraced(function* (file: string) {
-            const root = paths.normalizeRoot(posix.dirname(file));
+            const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
             const isProbe = root === testsRoot || root.startsWith(`${testsRoot}/`) || Array.isReadonlyArrayNonEmpty(found.get(located(root, PATTERNS)) ?? []);
             const projectName = names.get(root) ?? declared.id;
             const owner = ownerOf(root);
-            const ownerRef = paths.projectAt(root);
+            const ownerRef = NxWorkspace.projectAt(root);
             const platforms = declared.nodePlatforms;
             const source = input(root);
             const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: Manifest.runtime }];
@@ -136,13 +134,13 @@ const plugin = Plugin({
                                     cache: false,
                                     parallelism: false,
                                     dependsOn,
-                                    inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, paths.fileset(paths.normalizeRoot(testSupport), '**/*'), ...locked(workspace)],
+                                    inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, NxWorkspace.fileset(NxWorkspace.normalizeRoot(testSupport), '**/*'), ...locked(workspace)],
                                     options: {
                                         manifest: file,
                                         workspace,
-                                        testSupport: paths.normalizeRoot(testSupport),
+                                        testSupport: NxWorkspace.normalizeRoot(testSupport),
                                         ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }),
-                                        ...(prefix === 'bench' && benchmarkPaths({ root: dir, name: suiteName }, context)),
+                                        ...(prefix === 'bench' && NxWorkspace.benchmarkPaths({ root: dir, name: suiteName }, context)),
                                         ...(suitePackage !== undefined && { suitePackage }),
                                         mode: spec.mode,
                                     },
@@ -175,7 +173,7 @@ const plugin = Plugin({
                                     cache: true,
                                     ...(names.has(root) && { dependsOn: [`^${targetGlob('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
-                                    outputs: [paths.fileset(outputPath, '*.zip')],
+                                    outputs: [NxWorkspace.fileset(outputPath, '*.zip')],
                                     options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },
                                 } satisfies TargetConfiguration,

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String, Struct } from 'effect';

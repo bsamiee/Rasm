@@ -4,7 +4,7 @@ import { Array, Effect, FileSystem, Option, Order, Record, Result, Schema, Struc
 import { Policy } from '#/benchmark/policy';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
-import { readOptional } from '#/workspace/read-optional';
+import { NxWorkspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -140,7 +140,7 @@ const loosenedFindings = ({ benchmark, metric, baseline, unit, baseSample, candS
 
 const readDiskFiles = Effect.fnUntraced(function* (directory: string, suffix: string) {
     const fs = yield* FileSystem.FileSystem;
-    const files = (yield* readOptional.folder(directory)).filter((name) => name.endsWith(suffix)).toSorted(Order.String);
+    const files = (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith(suffix)).toSorted(Order.String);
     return Record.fromEntries(yield* Effect.forEach(files, (file) => fs.readFileString(join(directory, file)).pipe(Effect.map((text) => [file, text] as const)), { concurrency: 'unbounded' }));
 });
 

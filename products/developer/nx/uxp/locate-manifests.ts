@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { type ExecutorContext, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, type Cause, Effect, FileSystem, flow, Option, Path, Schema } from 'effect';
 
@@ -25,7 +25,7 @@ const locate = Effect.fnUntraced(function* ({ root, project, ...context }: Pick<
     return Array.map(found, ({ manifest, folder }) => ({
         manifest,
         folder: path.join(root, folder),
-        entries: sources.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), paths.isContained), Option.fromNullishOr(/(?<=^|\/)[^/]*\.uxpaddon(?=\/|$).*/u.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray)),
+        entries: sources.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), NxWorkspace.isContained), Option.fromNullishOr(/(?<=^|\/)[^/]*\.uxpaddon(?=\/|$).*/u.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray)),
     }));
 });
 

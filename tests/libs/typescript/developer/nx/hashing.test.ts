@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema, String } from 'effect';
 import type { GraphJson } from 'nx/src/command-line/graph/graph';
@@ -487,8 +487,8 @@ describe('inferred projects', () => {
                                     nxExec: context.nxExecutor('run'),
                                     buildTarget: context.targetName('build'),
                                     lintTarget: context.targetName('check', 'lint'),
-                                    contained: [paths.isContained('a/b'), paths.isContained('..'), paths.isContained('/abs')],
-                                    ancestors: paths.ancestors('a/b/c'),
+                                    contained: [NxWorkspace.isContained('a/b'), NxWorkspace.isContained('..'), NxWorkspace.isContained('/abs')],
+                                    ancestors: NxWorkspace.ancestors('a/b/c'),
                                     projectName: context.readProjectName(root),
                                     manifestPresent: manifestData._tag === 'Some',
                                     output: context.resolveOutput('/{workspaceRoot}/.artifacts/out/{projectName}/', root),
@@ -554,7 +554,7 @@ describe('inferred projects', () => {
                                     rootName: context.readProjectName(''),
                                     projectOutput: context.resolveOutput('{projectRoot}/dist', ''),
                                     leadingOutput: context.resolveOutput('/.artifacts/out', root),
-                                    winAncestors: paths.ancestors('a\\b\\c\\'),
+                                    winAncestors: NxWorkspace.ancestors('a\\b\\c\\'),
                                 }),
                             },
                         },

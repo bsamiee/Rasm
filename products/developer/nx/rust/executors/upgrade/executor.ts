@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { selectNewest } from '@rasm/nx/release/select-newest';
+import { Release } from '@rasm/nx/release';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -54,7 +54,7 @@ const upgrade = executor(
         const selected = Array.zip(names, releases).flatMap(([name, held]) => {
             const offered = held.filter(({ yanked }) => !yanked);
             return Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version)).pipe(
-                Option.flatMap(({ version }) => selectNewest(version, offered)),
+                Option.flatMap(({ version }) => Release.selectNewest(version, offered)),
                 Option.match({ onNone: Array.empty<string>, onSome: ({ version }) => ['--package', `${name}@${SemVer.format(version)}`] }),
             );
         });

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Effect, Order, Predicate, Result, Schema, SemVer, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';

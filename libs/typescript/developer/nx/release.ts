@@ -1,8 +1,12 @@
 import type { ExecutorContext } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Function, Predicate, Record } from 'effect';
+import { Array, DateTime, Effect, Function, Option, Order, Predicate, Record, SemVer } from 'effect';
 import { createNxReleaseConfig, handleNxReleaseConfigError } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const COMMIT = /^g?[\da-f]{7,40}$/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,8 +17,9 @@ const config = Effect.fnUntraced(function* ({ nxJsonConfiguration, projectGraph 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const releaseTag = Object.assign(
-    Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'projectName' | 'root'>) {
+const Release = {
+    config,
+    tag: Effect.fnUntraced(function* (context: Pick<ExecutorContext, 'nxJsonConfiguration' | 'projectGraph' | 'projectName' | 'root'>) {
         const project = yield* Effect.fromNullishOr(context.projectName);
         const [nxReleaseConfig, { stdout }] = yield* Effect.all([config(context), run(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: context.root })], { concurrency: 'unbounded' });
         const tags = Function.constant(Promise.resolve(stdout.split('\n').filter((line) => line.length > 0)));
@@ -25,9 +30,18 @@ const releaseTag = Object.assign(
         );
         return Array.findFirst(found, Predicate.isNotNull);
     }),
-    { config },
-);
+    selectNewest: <A extends { readonly version: SemVer.SemVer; readonly published?: DateTime.Utc | undefined }>(current: SemVer.SemVer, releases: readonly A[]): Option.Option<A> => {
+        const since = Option.flatMapNullishOr(
+            Array.findFirst(releases, ({ version }) => SemVer.equals(version, current)),
+            ({ published }) => published,
+        );
+        const counted = releases.filter(
+            ({ version, published }) => SemVer.isGreaterThan(version, current) && (!SemVer.isPrerelease(version) || (!version.prerelease.some((id) => Predicate.isString(id) && COMMIT.test(id)) && !Option.exists(Option.all([since, Option.fromUndefinedOr(published)]), ([at, held]) => DateTime.isLessThan(held, at)))),
+        );
+        return Option.map(Option.liftPredicate(counted, Array.isReadonlyArrayNonEmpty<A>), Array.max(Order.mapInput(SemVer.Order, ({ version }: A) => version)));
+    },
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { releaseTag };
+export { Release };

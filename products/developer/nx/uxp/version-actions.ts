@@ -1,4 +1,4 @@
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Effect, Schema, SemVer, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';

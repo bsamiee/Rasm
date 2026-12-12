@@ -1,6 +1,6 @@
 import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { selectNewest } from '@rasm/nx/release/select-newest';
+import { Release } from '@rasm/nx/release';
 import { run } from '@rasm/process/child/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Option, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -61,7 +61,7 @@ const upgrade = executor(
                 const tags = yield* Cache.get(tagCache, url);
                 const file = join(root, folder, 'Package.swift');
                 const stated = SemVer.format(from);
-                return Option.match(selectNewest(from, tags), {
+                return Option.match(Release.selectNewest(from, tags), {
                     onNone: () => Result.failVoid,
                     onSome: (head) => Result.succeed({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }),
                 });

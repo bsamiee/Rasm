@@ -1,14 +1,14 @@
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, type ExecutorContext, joinPathFragments, parseJson, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Ajv } from 'ajv';
 import { Array, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RELEASE_PUBLISH_EXECUTORS = new Set([`${paths.library.name}:release-publish`, '@nx/js:release-publish']);
+const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.library.name}:release-publish`, '@nx/js:release-publish']);
 const MULTI_COMMAND = /(?:\r?\n|&&|\|\||;)/u;
 const QUOTED_SEGMENT = /"(?:\\.|[^"\\])*"|'[^']*'|\\./gu;
 

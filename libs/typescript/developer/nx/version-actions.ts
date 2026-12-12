@@ -7,7 +7,7 @@ import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, Versi
 import type { BUMP_TYPE_REASON_TEXT } from 'nx/src/command-line/release/version/release-group-processor';
 import { NxError } from '#/errors';
 import { Runtime } from '#/runtime';
-import { Dependencies } from '#/workspace/dependencies';
+import { NxWorkspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -204,7 +204,7 @@ const versionActions = Object.assign(
             new Set(
                 Match.value(setting).pipe(
                     Match.when(false, () => []),
-                    Match.whenOr(true, undefined, () => Struct.keys(Dependencies.fields)),
+                    Match.whenOr(true, undefined, () => Struct.keys(NxWorkspace.Dependencies.fields)),
                     Match.orElse((collections) => collections),
                 ),
             ),

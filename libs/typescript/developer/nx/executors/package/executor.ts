@@ -3,7 +3,7 @@ import { normalizePath } from '@nx/devkit';
 import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema, UndefinedOr } from 'effect';
 import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
-import { paths } from '#/workspace/paths';
+import { NxWorkspace } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const packageArchive = executor(
             }),
             onUndefined: Effect.fnUntraced(function* () {
                 const chosen = yield* sources;
-                const ancestry = chosen.map(paths.ancestors);
+                const ancestry = chosen.map(NxWorkspace.ancestors);
                 const shared = ancestry.map((held) => new Set(held)).reduce((held, next) => held.intersection(next), new Set(ancestry[0]));
                 const common = Option.getOrElse(
                     Array.findFirst(ancestry[0] ?? [], (dir) => shared.has(dir)),

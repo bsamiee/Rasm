@@ -2,8 +2,7 @@ import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/workspace/paths';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -103,10 +102,10 @@ const install = executor(
                         const kept = Array.cartesianWith(Array.fromNullishOr(symbols), applications, (folder, { archive, FULL_PRODUCT_NAME }) => [join(archive, 'dSYMs', `${FULL_PRODUCT_NAME}.dSYM`), resolve(root, folder, `${FULL_PRODUCT_NAME}.dSYM`)] as const);
                         yield* Effect.forEach(kept, ([from, to]) => fs.remove(to, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(dirname(to), { recursive: true })), Effect.andThen(fs.copy(from, to)), Effect.when(fs.exists(from))), { concurrency: 'unbounded', discard: true });
                         const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
-                        const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(paths.ancestors)));
+                        const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(NxWorkspace.ancestors)));
                         yield* delivery.install(pairs);
                         const bundles = yield* Effect.forEach(pairs, ([, to]) =>
-                            readOptional.folder(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
+                            NxWorkspace.list(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
                                 Effect.flatMap(Effect.forEach((name) => fs.readFile(join(to, 'Contents', 'Library', 'LaunchAgents', name)).pipe(Effect.flatMap(coreFoundation.decodePropertyList), Effect.flatMap(Schema.decodeUnknownEffect(Agent))))),
                                 Effect.map((agents) => ({ to, agents })),
                             ),

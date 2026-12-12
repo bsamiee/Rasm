@@ -1,11 +1,9 @@
 import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker/evaluate';
-import { Dependencies } from '@rasm/nx/workspace/dependencies';
-import { paths } from '@rasm/nx/workspace/paths';
-import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -27,7 +25,7 @@ const PackageManifest = Schema.fromJsonString(
     Schema.Struct({
         ...Struct.pick(Commands.fields, ['bin']),
         name: Schema.optionalKey(Schema.String),
-        ...Dependencies.fields,
+        ...NxWorkspace.Dependencies.fields,
         nx: Schema.Struct({
             metadata: Schema.Struct({
                 pulumi: Schema.Struct({
@@ -50,7 +48,7 @@ const plugin = Plugin({
     technology: 'pulumi',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, configFiles, isProject, input, targetName, targetGlob, readJson, readProjectName, readDeclaredTargets, joinInputs, glob } = context;
+        const { workspaceRoot, configFiles, isProject, input, targetName, targetGlob, readJson, readProjectName, readDeclaredTargets, glob } = context;
         const manifests = yield* Effect.forEach(
             configFiles
                 .toSorted(Order.String)
@@ -65,16 +63,16 @@ const plugin = Plugin({
             { concurrency: 'unbounded' },
         );
         const workspacePackages = Record.fromEntries(manifests.flatMap(({ name, root }) => Array.fromNullishOr(name).map((held) => [held, join(workspaceRoot, root)] as const)));
-        const jsonCache: NonNullable<Parameters<typeof readTsconfigEmit>[2]> = new Map();
+        const jsonCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
         const inspect = Effect.fnUntraced(function* (root: string, entry: string, { seeds = [], ...task }: { readonly seeds?: readonly string[]; readonly sdksRoot?: string } = {}) {
             const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, source: { workspaceRoot, file: entry }, task: { ...task, projectRoot: join(workspaceRoot, root), workspacePackages } });
-            const found = evaluate.findPackages({ workspaceRoot, file: entry, specifiers: seeds, loaded: closure.loaded });
-            const config = yield* evaluate.configInputs({ workspaceRoot, root, input: input(root), loaded: closure.loaded, packages: Array.dedupe([...closure.packages, ...found.packages]), jsonCache });
+            const found = NxWorkspace.findPackages({ workspaceRoot, file: entry, specifiers: seeds, loaded: closure.loaded });
+            const config = yield* NxWorkspace.configInputs({ workspaceRoot, root, input: input(root), loaded: closure.loaded, packages: Array.dedupe([...closure.packages, ...found.packages]), jsonCache });
             return { closure, config, installed: found.installed };
         });
         const programCandidates = manifests.flatMap(({ bin, nx, ...manifest }) => {
             const commands = Predicate.isString(bin) ? [bin] : Record.values(bin ?? {});
-            return Dependencies.names(manifest, ['dependencies', 'devDependencies']).includes('@pulumi/pulumi') && Predicate.isTupleOf(commands, 1)
+            return NxWorkspace.Dependencies.names(manifest, ['dependencies', 'devDependencies']).includes('@pulumi/pulumi') && Predicate.isTupleOf(commands, 1)
                 ? [
                       {
                           ...manifest,
@@ -92,8 +90,8 @@ const plugin = Plugin({
             .filter(({ file }) => missed.includes(file) && !programCandidates.some((program) => program.file === file))
             .flatMap(({ file, root }) =>
                 Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts.config)))).map(({ program, hosts }) => {
-                    const tsEmit = readTsconfigEmit(workspaceRoot, root, jsonCache);
-                    const hasVite = paths.hasConfig(join(workspaceRoot, root), 'vite');
+                    const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, jsonCache);
+                    const hasVite = NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
                     const defaultBuild = targetName('build');
                     const requestedBuild = hosts.buildTargetName ?? defaultBuild;
                     return {
@@ -111,11 +109,11 @@ const plugin = Plugin({
             yield* Effect.forEach(
                 programCandidates.filter(({ file }) => neededFiles.has(file)),
                 Effect.fnUntraced(function* ({ root, entry, ...program }) {
-                    const compilers = Array.findFirst(paths.ancestorsOrSelf(root), (folder) => {
+                    const compilers = Array.findFirst(NxWorkspace.ancestorsOrSelf(root), (folder) => {
                         const at = join(workspaceRoot, folder, 'package.json');
-                        const providers = Option.match(readJson(at, Dependencies), { onNone: Array.empty, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) })
+                        const providers = Option.match(readJson(at, NxWorkspace.Dependencies), { onNone: Array.empty, onSome: (held) => NxWorkspace.Dependencies.names(held, ['dependencies', 'devDependencies']) })
                             .flatMap((name) =>
-                                Option.fromUndefinedOr(paths.findManifest(name, at)).pipe(
+                                Option.fromUndefinedOr(NxWorkspace.findManifest(name, at)).pipe(
                                     Option.flatMap((installed) => Option.map(readJson(installed, Commands), (stated) => ({ name, installed, stated }))),
                                     Option.toArray,
                                 ),
@@ -247,7 +245,7 @@ const plugin = Plugin({
                             [root]: {
                                 targets: runs(program, {
                                     root,
-                                    inputs: joinInputs([input(root), ...config.inputs, { input: programInput, projects }, { input: programInput, projects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]),
+                                    inputs: NxWorkspace.joinInputs([input(root), ...config.inputs, { input: programInput, projects }, { input: programInput, projects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]),
                                     before: program.hasCodegen ? [{ projects, target: targetName('codegen') }] : [],
                                     after: (name) => [buildName, `^${name}`, { projects, target: name }],
                                     ordered: [{ dependentTasksOutputFiles: '**/*' }],

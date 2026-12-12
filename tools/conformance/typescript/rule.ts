@@ -1,8 +1,7 @@
 import { dirname, join, posix, resolve } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
-import { Dependencies } from '@rasm/nx/workspace/dependencies';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { API, type CompilerOptions, ModuleKind, type ParsedCommandLine, ScriptTarget } from '@typescript/native/async';
 import { Array, Effect, Equal, Formatter, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
@@ -37,7 +36,7 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
         publishConfig: Schema.Struct({ exports: Schema.optionalKey(Schema.Unknown), imports: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.optionalKey),
         executors: Schema.optionalKey(Schema.String),
         generators: Schema.optionalKey(Schema.String),
-        ...Dependencies.fields,
+        ...NxWorkspace.Dependencies.fields,
         nx: Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }).pipe(Schema.optionalKey),
     }),
 ) {}
@@ -178,10 +177,10 @@ const check = {
                 [!isRoot && manifest.type !== 'module', 'must set "type": "module"'],
                 [!isRoot && manifest.scripts !== undefined && Record.keys(manifest.scripts).length > 0, 'must not declare package.json scripts, infer targets through Nx plugins instead'],
                 [!isRoot && tree.exists(joinPathFragments(root, 'project.json')), 'must not carry a sibling project.json alongside package.json'],
-                [libraries.some((folder) => paths.ancestors(root).includes(folder)) && manifest.sideEffects === undefined, 'must declare sideEffects in a library package manifest'],
+                [libraries.some((folder) => NxWorkspace.ancestors(root).includes(folder)) && manifest.sideEffects === undefined, 'must declare sideEffects in a library package manifest'],
             ]),
             ...LEGACY_ENTRY_FIELDS.filter((field) => manifest[field] !== undefined).map((field) => `must omit legacy ${field} field, expose entry points through exports`),
-            ...Struct.keys(Dependencies.fields).flatMap((field) =>
+            ...Struct.keys(NxWorkspace.Dependencies.fields).flatMap((field) =>
                 Record.toEntries(manifest[field])
                     .filter(([, specifier]) => !ALLOWED_DEP_SPECIFIER.test(specifier))
                     .map(([dep, specifier]) => `${field}.${dep} must use catalog: or workspace: specifier instead of ${Formatter.formatJson(specifier)}`),
@@ -218,7 +217,7 @@ const check = {
             ...collectStrings(manifest.exports)
                 .filter((target) => !target.includes('*'))
                 .map((target) => joinPathFragments(root, target))
-                .filter((target) => !tree.exists(target) && !produced.some((output) => paths.isContained(posix.relative(output, target))))
+                .filter((target) => !tree.exists(target) && !produced.some((output) => NxWorkspace.isContained(posix.relative(output, target))))
                 .map((target) => `exports names missing file ${target}`),
             ...failing([
                 [manifest.exports !== undefined && exportsRecord?.['./package.json'] !== './package.json', 'exports must expose "./package.json": "./package.json"'],
@@ -372,8 +371,8 @@ const rule = createConformanceRule<Options>({
                 ...Array.dedupe(
                     configs.flatMap(({ name, root, parsed: { options } }) =>
                         Array.fromNullishOr(options.outDir)
-                            .map((folder) => paths.relativize(tree.root, folder))
-                            .filter((outDir) => outDir !== paths.normalizeRoot(root))
+                            .map((folder) => NxWorkspace.relativize(tree.root, folder))
+                            .filter((outDir) => outDir !== NxWorkspace.normalizeRoot(root))
                             .map((outDir) => ({ sourceProject: name, file: joinPathFragments(outDir, 'package.json') })),
                     ),
                 )
@@ -382,7 +381,7 @@ const rule = createConformanceRule<Options>({
                 ...manifests.flatMap((entry) => {
                     const projectConfigs = configsByProject[entry.node.name] ?? [];
                     const produced = [
-                        ...projectConfigs.flatMap(({ parsed: { options } }) => Array.fromNullishOr(options.outDir).map((folder) => paths.relativize(tree.root, folder))),
+                        ...projectConfigs.flatMap(({ parsed: { options } }) => Array.fromNullishOr(options.outDir).map((folder) => NxWorkspace.relativize(tree.root, folder))),
                         ...Record.keys(entry.node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: entry.node.name, target }, {}, entry.node)),
                     ];
                     return [...check.manifest(tree, entry, { ...ruleOptions, concreteConfigs: projectConfigs.filter(({ isConcrete }) => isConcrete) }), ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced }), ...check.publishConfig(entry, projectConfigs.length > 0)].map((message) => ({

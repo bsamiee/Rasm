@@ -3,8 +3,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
-import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, Console, Effect, Option, Order, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -54,7 +53,7 @@ const plugin = Plugin({
         );
         const envFlags = [[], ...environments.map((environment) => ['--env', environment])];
         const technologies = [...(mise === undefined ? [] : ['mise']), ...(actions.length > 0 ? ['github-actions'] : [])];
-        const conformanceManifest = rootFile !== undefined && rootMissed ? paths.findManifest('@nx/conformance', join(workspaceRoot, rootFile)) : undefined;
+        const conformanceManifest = rootFile !== undefined && rootMissed ? NxWorkspace.findManifest('@nx/conformance', join(workspaceRoot, rootFile)) : undefined;
         const conformanceRules =
             rootMissed && conformanceManifest !== undefined
                 ? readJson('nx.json', NxConformance).pipe(
@@ -64,15 +63,15 @@ const plugin = Plugin({
                 : [];
         const ruleRoots = Array.dedupe(
             Array.filterMap(conformanceRules, ({ rule }) => {
-                const normalized = paths.normalizeRoot(normalizePath(rule));
-                return paths.isContained(normalized)
+                const normalized = NxWorkspace.normalizeRoot(normalizePath(rule));
+                return NxWorkspace.isContained(normalized)
                     ? Option.match(
-                          Array.findFirst(paths.ancestorsOrSelf(normalized), (folder) => folder !== '.' && isProject(folder)),
+                          Array.findFirst(NxWorkspace.ancestorsOrSelf(normalized), (folder) => folder !== '.' && isProject(folder)),
                           { onNone: () => Result.failVoid, onSome: Result.succeed },
                       )
                     : Result.failVoid;
             }),
-        ).map((ruleRoot) => ({ root: ruleRoot, project: readProjectName(ruleRoot), ts: readTsconfigEmit(workspaceRoot, ruleRoot) }));
+        ).map((ruleRoot) => ({ root: ruleRoot, project: readProjectName(ruleRoot), ts: NxWorkspace.readTsconfigEmit(workspaceRoot, ruleRoot) }));
         const ruleProjects = Array.dedupe(ruleRoots.map(({ project }) => project));
         const emittingRuleProjects = Array.dedupe(ruleRoots.filter(({ root, ts }) => ts.emitting || targetName('build') in readDeclaredTargets(root)).map(({ project }) => project));
         return (file: string) => {
@@ -108,7 +107,14 @@ const plugin = Plugin({
                                                     executor: nxExecutor('run'),
                                                     options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock', '--check']) },
                                                     cache: true,
-                                                    inputs: [paths.fileset(mise.dir, `${mise.stem}*.toml`), paths.fileset(mise.dir, 'mise*.lock'), paths.fileset(mise.sidecars, '**/*'), ...MISERC.map((rc) => paths.fileset(rc)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
+                                                    inputs: [
+                                                        NxWorkspace.fileset(mise.dir, `${mise.stem}*.toml`),
+                                                        NxWorkspace.fileset(mise.dir, 'mise*.lock'),
+                                                        NxWorkspace.fileset(mise.sidecars, '**/*'),
+                                                        ...MISERC.map((rc) => NxWorkspace.fileset(rc)),
+                                                        '{workspaceRoot}/rust-toolchain.toml',
+                                                        { runtime: 'mise --version' },
+                                                    ],
                                                     metadata: {
                                                         description: `Reports tool rows of ${mise.config} and each locked environment that their lock lacks for a locked platform`,
                                                         help: { command: 'mise lock --help', example: { args: ['--check'] } },

@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Data, Effect, FileSystem, Graph, Option, Order, Record, Schema, String, Struct } from 'effect';
 import type { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
@@ -54,7 +54,7 @@ const plugin = Plugin({
         const uses = Array.cartesianWith(descriptors.filter(Descriptor.$is('Plugin')), descriptors, (used, user) => ({
             used,
             user,
-            contained: Descriptor.$is('Project')(user) && folders(user.manifest).some((folder) => paths.isContained(posix.relative(posix.join(user.root, folder), used.root))) && !user.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.name),
+            contained: Descriptor.$is('Project')(user) && folders(user.manifest).some((folder) => NxWorkspace.isContained(posix.relative(posix.join(user.root, folder), used.root))) && !user.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.name),
             referenced: used !== user && user.manifest.Plugins.some(({ name, enabled }) => enabled && name === used.name),
         })).filter(({ contained, referenced }) => contained || referenced);
         const graph = Graph.fromSnapshot({ type: 'directed', nodes: descriptors.map((data, index) => ({ index, data })), edges: uses.map(({ used, user }, index) => ({ index, source: descriptors.indexOf(used), target: descriptors.indexOf(user), data: undefined })) });
@@ -86,7 +86,7 @@ const plugin = Plugin({
                         const output = resolved === '.' ? posix.join(root, 'Saved') : resolved;
                         const sourceInput = input(root);
                         const released = String.isNonEmpty(manifest.VersionName ?? '');
-                        const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [paths.fileset(root, '**/*')] })];
+                        const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [NxWorkspace.fileset(root, '**/*')] })];
                         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: install }] }) };
                         const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
                         const packaging = { ...editor, dependencies: Array.dedupe(dependencies.filter(({ referenced }) => referenced).map(({ used }) => used.file)).toSorted() };
@@ -100,11 +100,11 @@ const plugin = Plugin({
                                     row('build', `Runs build of ${base} through UnrealBuildTool`, {
                                         ...cached,
                                         outputs: [
-                                            paths.fileset(root, 'Binaries'),
+                                            NxWorkspace.fileset(root, 'Binaries'),
                                             ...folders(manifest)
                                                 .map((folder) => posix.join(root, folder))
-                                                .filter(paths.isContained)
-                                                .map((folder) => paths.fileset(folder, '**', 'Binaries')),
+                                                .filter(NxWorkspace.isContained)
+                                                .map((folder) => NxWorkspace.fileset(folder, '**', 'Binaries')),
                                         ],
                                         options: { ...editor, arguments: ['Development'] },
                                     }),
@@ -131,10 +131,10 @@ const plugin = Plugin({
                                     row('build', `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes`, {
                                         ...cached,
                                         outputs: [
-                                            paths.fileset(output, 'package'),
+                                            NxWorkspace.fileset(output, 'package'),
                                             ...Record.keys(manifest.nx.packages)
                                                 .toSorted()
-                                                .map((folder) => paths.fileset(posix.join(root, normalizePath(folder)), '*')),
+                                                .map((folder) => NxWorkspace.fileset(posix.join(root, normalizePath(folder)), '*')),
                                         ],
                                         options: { ...packaging, package: posix.join(output, 'package') },
                                     }),
@@ -147,14 +147,14 @@ const plugin = Plugin({
                                         ...cached,
                                         inputs: [...inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
                                         dependsOn: [install],
-                                        outputs: [paths.fileset(output, 'report')],
+                                        outputs: [NxWorkspace.fileset(output, 'report')],
                                         options: { ...editor, arguments: ['Development'], report: posix.join(output, 'report') },
                                     }),
                                     {
                                         ...row('pack', `Runs pack of ${base} through Fab store checks and per-engine zip archives`, {
                                             ...cached,
                                             dependsOn: [build],
-                                            outputs: [paths.fileset(output, 'archive')],
+                                            outputs: [NxWorkspace.fileset(output, 'archive')],
                                             options: { ...packaging, builds: posix.join(output, 'package'), archive: posix.join(output, 'archive') },
                                         }),
                                         release: released,

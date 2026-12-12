@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type Tree } from '@nx/devkit';
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Cause, Effect, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, Struct, flow } from 'effect';
 import { Toml } from 'effect/encoding';
 import { readReleases } from '#/read-releases';

@@ -6,7 +6,7 @@ import { Array, Config, Console, Effect, FileSystem, Glob, Option, Order, Path, 
 import { expandOutputs } from 'nx/src/native';
 import { getOutputs } from 'nx/src/tasks-runner/utils';
 import { executor } from '#/executor';
-import { paths } from '#/workspace/paths';
+import { NxWorkspace } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const FolderEntry = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parentDirs = (at: string) => paths.ancestors(at).filter((dir) => dir !== '.');
+const parentDirs = (at: string) => NxWorkspace.ancestors(at).filter((dir) => dir !== '.');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ const clean = executor(
         const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((output) => expandOutputs(root, [output, ...negated]))), ...activePatterns.flatMap((pattern) => expandOutputs(root, [pattern]))]);
         const removed = Array.dedupe(matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at)));
         const named = yield* Effect.forEach(cache ? [...folders, ...cacheFolders] : folders, ({ variable, home }) => Config.option(home === undefined ? Config.NonEmptyString(variable) : Config.withDefault(Config.NonEmptyString(variable), path.join(homedir(), home))));
-        const workspaceData = paths.dataDirectory(root);
+        const workspaceData = NxWorkspace.dataDirectory(root);
         const [emptied, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))), { concurrency: 'unbounded' });
         const cached = emptied.flat().filter((entry) => Option.isNone(path.resolveWithin(entry, path.relative(entry, workspaceData))));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => (dryRun ? Console.log(`would remove: ${at}`) : Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`removed: ${at}`))), { concurrency: 'unbounded' });

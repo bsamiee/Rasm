@@ -3,8 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { NxError } from '@rasm/nx/errors';
-import { paths } from '@rasm/nx/workspace/paths';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Config, Data, Effect, FileSystem, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { UserDirectories } from 'effect/persistence';
@@ -62,7 +61,7 @@ class Engine extends Data.Class<{
                     Effect.orElseSucceed(() => '/Applications/Xcode.app/Contents/Developer'),
                 );
                 const plist = resolve(developer, '..', 'version.plist');
-                return { text: yield* readOptional.file(plist), stampFiles: [XCODE_SELECT_LINK, plist] };
+                return { text: yield* NxWorkspace.read(plist), stampFiles: [XCODE_SELECT_LINK, plist] };
             }),
         },
         linux: {
@@ -74,7 +73,7 @@ class Engine extends Data.Class<{
             compiler: Effect.fnUntraced(function* (root: string) {
                 const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
                 const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
-                return { text: Option.orElse(yield* readOptional.file(file), () => Option.map(multiarch, basename)), stampFiles: [file] };
+                return { text: Option.orElse(yield* NxWorkspace.read(file), () => Option.map(multiarch, basename)), stampFiles: [file] };
             }),
         },
     };
@@ -89,7 +88,7 @@ class Engine extends Data.Class<{
         const epic = yield* host.settings;
         const ini = join(epic, 'UnrealEngine', 'Install.ini');
         const launcher = join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
-        const chain = paths.ancestors(project);
+        const chain = NxWorkspace.ancestors(project);
         const registry = Effect.all(
             [
                 fs.readFileString(launcher).pipe(Effect.flatMap(Schema.decodeEffect(Launcher)), Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),

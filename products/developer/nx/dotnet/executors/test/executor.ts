@@ -1,6 +1,6 @@
 import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Cause, Config, Console, Effect, Exit, FileSystem, flow, Formatter, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -59,7 +59,7 @@ const test = executor(
                 Option.match({
                     onSome: Effect.succeed,
                     onNone: () =>
-                        Effect.findFirstFilter(paths.ancestors(projectFile), (at) =>
+                        Effect.findFirstFilter(NxWorkspace.ancestors(projectFile), (at) =>
                             fs.readFileString(join(at, 'global.json')).pipe(
                                 Effect.flatMap(Schema.decodeEffect(GlobalJson)),
                                 Effect.map((decoded) => Result.succeed(decoded.test?.runner?.trim().toLowerCase())),

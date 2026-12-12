@@ -4,9 +4,7 @@ import { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
-import { paths } from '@rasm/nx/workspace/paths';
-import { Platform } from '@rasm/nx/workspace/platform';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 
@@ -22,7 +20,7 @@ const MACRO = /\$(?<namespace>penv)?\{(?<name>\w+)\}/gu;
 const ENV_REF = /\$(?<kind>p?env)\{(?<name>\w+)\}/gu;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
 const HOST_SYSTEM = '${hostSystemName}';
-const SYSTEMS: Record.ReadonlyRecord<string, typeof Platform.Type> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
+const SYSTEMS: Record.ReadonlyRecord<string, typeof NxWorkspace.Platform.Type> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -156,14 +154,14 @@ const collectStrings = (value: unknown): readonly string[] =>
 
 const envRefs = (text: string) => [...text.matchAll(ENV_REF)].flatMap(({ groups = {} }) => Array.fromNullishOr(groups['name']).map((name) => ({ name, penv: groups['kind'] === 'penv' })));
 
-const complement = (platforms: readonly (typeof Platform.Type)[]) => Platform.literals.filter((each) => !platforms.includes(each));
+const complement = (platforms: readonly (typeof NxWorkspace.Platform.Type)[]) => NxWorkspace.Platform.literals.filter((each) => !platforms.includes(each));
 const compared = (lhs: string, rhs: string) =>
     Option.map(
         Array.findFirst([[lhs, rhs] as const, [rhs, lhs] as const], ([macro, name]) => (macro === HOST_SYSTEM ? Record.get(SYSTEMS, name) : Option.none())),
         Array.of,
     );
 const searched = (string: string, list: readonly string[]) => (string === HOST_SYSTEM ? Option.some(Array.dedupe(Array.getSomes(list.map((name) => Record.get(SYSTEMS, name))))) : Option.none());
-const enabledPlatforms: (condition: Condition) => Option.Option<readonly (typeof Platform.Type)[]> = Condition.matchOrElse(
+const enabledPlatforms: (condition: Condition) => Option.Option<readonly (typeof NxWorkspace.Platform.Type)[]> = Condition.matchOrElse(
     {
         equals: ({ lhs, rhs }) => compared(lhs, rhs),
         notEquals: ({ lhs, rhs }) => Option.map(compared(lhs, rhs), complement),
@@ -198,13 +196,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     // --- [RECORDS]
 
     get records() {
-        return join(paths.dataDirectory(this.workspaceRoot), 'cpp', hashArray([this.tree]));
+        return NxWorkspace.dataDirectory(this.workspaceRoot, 'cpp', hashArray([this.tree]));
     }
 
     prune(declared: ReadonlySet<string>) {
         const { records } = this;
         return FileSystem.FileSystem.use((fs) =>
-            readOptional.folder(records).pipe(
+            NxWorkspace.list(records).pipe(
                 Effect.flatMap(
                     Effect.forEach(
                         (entry) =>
@@ -235,7 +233,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                           const macros: Record.ReadonlyRecord<string, string> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: type().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
                           return Effect.forEach(presets.include ?? [], (at) =>
                               follow(
-                                  paths.relativize(
+                                  NxWorkspace.relativize(
                                       workspaceRoot,
                                       resolve(
                                           folder,
@@ -301,13 +299,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                         const read = <S extends Schema.Decoder<unknown>>(schema: S, { jsonFile }: { readonly jsonFile: string }) => Effect.flatMap(fs.readFileString(join(located.reply, jsonFile)), decode(schema, join(located.reply, jsonFile)));
                         const configured = yield* fs.stat(join(located.reply, located.index));
                         const kinds = yield* Effect.flatMap(read(Index, { jsonFile: located.index }), ({ reply }) => Effect.fromNullishOr(reply[CLIENT]));
-                        const [{ paths: model, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], { concurrency: 'unbounded' });
-                        const source = (at: string) => paths.relativize(workspaceRoot, resolve(model.source, at));
-                        const built = (at: string) => paths.relativize(workspaceRoot, resolve(model.build, at));
+                        const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], { concurrency: 'unbounded' });
+                        const source = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.source, at));
+                        const built = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.build, at));
                         const recorded = Array.dedupe(files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => source(path)));
-                        const globbed = (files.globsDependent ?? []).map(({ expression, recurse, relative, paths: matched }) => ({
-                            glob: source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression),
-                            matched: matched.map((path) => source(join(...Array.fromNullishOr(relative), path))),
+                        const globbed = (files.globsDependent ?? []).map((dependency) => ({
+                            glob: source(dependency.recurse === true ? join(dirname(dependency.expression), '**', basename(dependency.expression)) : dependency.expression),
+                            matched: dependency.paths.map((path) => source(join(...Array.fromNullishOr(dependency.relative), path))),
                         }));
                         const directories = configurations[0].directories.map((directory) => ({ root: source(directory.source), directory: built(directory.build), install: directory.hasInstallRule === true }));
                         const projects = configurations[0].projects.flatMap(({ name, directoryIndexes }) => {
@@ -332,7 +330,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             globbed,
                             drift: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>) {
                                 const inputs = new Set(recorded);
-                                const listed = globbed.filter(({ glob }) => paths.isContained(glob));
+                                const listed = globbed.filter(({ glob }) => NxWorkspace.isContained(glob));
                                 const [held, found] = yield* Effect.all(
                                     [
                                         Effect.forEach(
@@ -362,7 +360,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                     language,
                                     launcher,
                                     config: Option.liftPredicate(parseArgs({ args: launcher.replaceAll(/(?<=^|;)-(?!-)/gu, '--').split(';'), options: { 'config-file': { type: 'string' } }, strict: false, allowPositionals: true }).values['config-file'], Predicate.isString).pipe(
-                                        Option.map((at) => paths.relativize(workspaceRoot, resolve(located.folder, at))),
+                                        Option.map((at) => NxWorkspace.relativize(workspaceRoot, resolve(located.folder, at))),
                                     ),
                                     fixesDir: Option.getOrUndefined(variable(`CMAKE_${language}_CLANG_TIDY_EXPORT_FIXES_DIR`)),
                                 })),
@@ -371,7 +369,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                 .flatMap(String.split(';'))
                                 .flatMap((flag) => Array.fromNullishOr(/^--x-(?:buildtrees|packages)-root=(?<dir>.+)$/u.exec(flag)?.groups?.['dir']))
                                 .map(source)
-                                .filter(paths.isContained),
+                                .filter(NxWorkspace.isContained),
                             manifest: Option.map(stated, ({ manifest, installed }) => ({ manifest: source(join(manifest, 'vcpkg.json')), configuration: join(manifest, 'vcpkg-configuration.json'), installed: source(installed) })),
                             tested: run(['ctest', '--test-dir', located.folder, '--show-only=json-v1'], { cwd }).pipe(
                                 Effect.flatMap(({ stdout }) => decode(Tests, `ctest --test-dir ${located.folder}`)(stdout)),
@@ -380,7 +378,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             vcpkg: stated.pipe(
                                 Option.map(
                                     Effect.fnUntraced(function* ({ manifest, installed, triplet }) {
-                                        const optional = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => readOptional.file(file).pipe(Effect.flatMap((text) => text.pipe(Option.map(decode(schema, file)), Effect.transposeOption)));
+                                        const optional = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => NxWorkspace.read(file).pipe(Effect.flatMap((text) => text.pipe(Option.map(decode(schema, file)), Effect.transposeOption)));
                                         const list = <S extends Schema.Decoder<unknown>>(schema: S, command: string, words: readonly string[]) =>
                                             run(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }).pipe(Effect.flatMap(({ stdout }) => decode(schema, `vcpkg ${command} --x-install-root=${installed}`)(stdout)));
                                         const registries = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => optional(Registries, join(manifest, file)), { concurrency: 'unbounded' }));

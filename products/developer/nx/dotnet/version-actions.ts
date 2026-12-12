@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, flow, Function, Match, Option, Predicate, Result, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';

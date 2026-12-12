@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
+import { evaluate } from '@rasm/nx/evaluate';
 import { executor } from '@rasm/nx/executor';
-import { evaluate } from '@rasm/nx/worker/evaluate';
 import { Array, Clock, Effect, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------

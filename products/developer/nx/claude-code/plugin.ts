@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
@@ -26,7 +26,7 @@ const plugin = Plugin({
             const fs = yield* FileSystem.FileSystem;
             const root = posix.dirname(posix.dirname(file));
             const packageFile = posix.join(root, 'package.json');
-            const marketplace = paths.normalizeRoot(options.marketplace);
+            const marketplace = NxWorkspace.normalizeRoot(options.marketplace);
             const [{ name, version }, listed] = yield* Effect.all([
                 fs.readFileString(join(workspaceRoot, file)).pipe(
                     Effect.flatMap(Schema.decodeEffect(Manifest.Json)),

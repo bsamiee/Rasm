@@ -2,7 +2,7 @@ import { constants, cp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { platform } from 'node:process';
 import { Array, Effect, FileSystem, Option, Record, Result, Schema } from 'effect';
-import { evaluate } from '#/worker/evaluate';
+import { evaluate } from '#/evaluate';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

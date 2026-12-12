@@ -1,4 +1,4 @@
-import { versionActions } from '@rasm/nx/release/version-actions';
+import { versionActions } from '@rasm/nx/version-actions';
 import { Cause, Effect, Schema } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 

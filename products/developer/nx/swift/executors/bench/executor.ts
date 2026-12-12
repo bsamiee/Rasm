@@ -4,7 +4,7 @@ import { Ratchet } from '@rasm/nx/benchmark/ratchet';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { spawn } from '@rasm/process/child/spawn';
 import { ExitError } from '@rasm/process/errors';
 import { Array, Console, Effect, Match, Option, Order, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
@@ -180,7 +180,7 @@ const bench = Object.assign(
                 return yield* dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
             }
             const directory = join(cwd, thresholdsPath);
-            const recorded = (yield* readOptional.folder(directory)).some((name) => name.endsWith(THRESHOLD_SUFFIX));
+            const recorded = (yield* NxWorkspace.list(directory)).some((name) => name.endsWith(THRESHOLD_SUFFIX));
             const operation = subcommand === 'check' && !recorded ? 'update' : subcommand;
             if (operation === 'update' && !recorded && (target !== undefined || words.length > 0)) {
                 return yield* NxError.of({ _tag: 'Refused', detail: 'the first benchmark thresholds cover one complete run, not a partial one' }, directory);

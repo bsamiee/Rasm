@@ -3,8 +3,7 @@ import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
-import { Dependencies } from '@rasm/nx/workspace/dependencies';
-import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
@@ -17,7 +16,7 @@ const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts
 
 const Inspected = Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
 
-const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...Dependencies.fields });
+const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...NxWorkspace.Dependencies.fields });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +32,7 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { workspaceRoot, isProject, readJson, readProjectName } = context;
         const fs = yield* FileSystem.FileSystem;
-        const jsonCache: NonNullable<Parameters<typeof readTsconfigEmit>[2]> = new Map();
+        const jsonCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
         const members = yield* Effect.cached(
             context.glob(['**/package.json']).pipe(
                 Effect.map(([files = []]) =>
@@ -42,7 +41,7 @@ const plugin = Plugin({
                         .filter(isProject)
                         .map((root) => {
                             const summary = readJson(posix.join(root, 'package.json'), PackageSummary);
-                            return { root, projectName: readProjectName(root), packageName: summary.pipe(Option.flatMapNullishOr(Struct.get('name')), Option.getOrUndefined), names: Option.match(summary, { onNone: Array.empty, onSome: Dependencies.names }) };
+                            return { root, projectName: readProjectName(root), packageName: summary.pipe(Option.flatMapNullishOr(Struct.get('name')), Option.getOrUndefined), names: Option.match(summary, { onNone: Array.empty, onSome: NxWorkspace.Dependencies.names }) };
                         }),
                 ),
             ),
@@ -60,7 +59,7 @@ const plugin = Plugin({
             );
             const requirements = yield* members;
             const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
-            const tsEmit = readTsconfigEmit(workspaceRoot, root, jsonCache);
+            const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, jsonCache);
             const hasVite = VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
             const buildDependency = tsEmit.emitting && hasVite ? context.targetName('build', 'vite') : context.targetGlob('build');
             const packTargetName = context.targetName('pack');

@@ -3,7 +3,7 @@ import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Glob, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -35,20 +35,20 @@ const plugin = Plugin({
     technology: 'vite',
     options: Options,
     nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) {
-        const [{ getServerAddress, quoteShellArg }, { evaluate }, { readTsconfigEmit }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/worker/evaluate')), Effect.promise(() => import('@rasm/nx/workspace/tsconfig'))], { concurrency: 'unbounded' });
+        const [{ getServerAddress, quoteShellArg }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/evaluate'))], { concurrency: 'unbounded' });
         const envPrefixRuntime = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
-        const tsconfigCache: NonNullable<Parameters<typeof readTsconfigEmit>[2]> = new Map();
+        const tsconfigCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
         return (file: string) => {
             const root = posix.dirname(file);
             return isProject(root)
                 ? Effect.gen(function* () {
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
                       const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(outDir !== undefined && { outDir }) } });
-                      const tsEmit = readTsconfigEmit(workspaceRoot, root, tsconfigCache);
-                      const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
+                      const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, tsconfigCache);
+                      const { packages, installed } = NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                       const sourceInput = input(root);
-                      const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetGlob('codegen'), jsonCache: tsconfigCache });
-                      const contained = (at: string) => Option.liftPredicate(relativize(at), paths.isContained);
+                      const configInput = yield* NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetGlob('codegen'), jsonCache: tsconfigCache });
+                      const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
                       const cache = Option.getOrUndefined(contained(resolved.cache));
                       const hybrid = resolved.buildable && tsEmit.emitting;
@@ -59,7 +59,7 @@ const plugin = Plugin({
                           ...configInput.inputs,
                           ...Option.fromUndefinedOr(resolved.env.directory)
                               .pipe(Option.flatMap(contained), Option.toArray)
-                              .map((at) => ({ fileset: paths.fileset(at, '.env*'), includeIgnored: true })),
+                              .map((at) => ({ fileset: NxWorkspace.fileset(at, '.env*'), includeIgnored: true })),
                           ...(resolved.env.prefixes.length > 0 ? [{ runtime: `${envPrefixRuntime} ${resolved.env.prefixes.map(quoteShellArg).join(' ')}` }] : []),
                           { env: 'NODE_ENV' },
                       ];
@@ -74,7 +74,7 @@ const plugin = Plugin({
                                         dependsOn: [...configInput.dependsOn, `^${targetGlob('build')}`],
                                         cache: true,
                                         inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }] : [])],
-                                        outputs: folders.filter((to) => !folders.some((other) => other !== to && paths.ancestors(to).includes(other))).map((at) => paths.fileset(at)),
+                                        outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
                                         metadata: { help: { command: `${exec()} vite build --help`, example: { args: ['--mode', 'production'] } } },
                                     } satisfies TargetConfiguration,
                                 },

@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob, formatFiles, globAsync, normalizePath, type Tree, writeJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Runtime } from '@rasm/nx/runtime';
-import { paths } from '@rasm/nx/workspace/paths';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
@@ -27,8 +27,8 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
     Runtime(
         Effect.gen(function* () {
             const decoded = yield* Schema.decodeEffect(Options)(raw).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, 'Invalid generator options')));
-            const marketplace = paths.normalizeRoot(decoded.marketplace);
-            const pluginsDir = paths.normalizeRoot(decoded.pluginsDir);
+            const marketplace = NxWorkspace.normalizeRoot(decoded.marketplace);
+            const pluginsDir = NxWorkspace.normalizeRoot(decoded.pluginsDir);
             const held = yield* readSchema(tree, marketplace, Marketplace.Json);
             const released = Record.fromIterableBy(
                 held.plugins.filter(({ source }) => !Predicate.isString(source)),

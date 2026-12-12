@@ -3,10 +3,8 @@ import { platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { isCI, quoteShellArg } from '@nx/devkit/internal';
-import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
-import { paths } from '@rasm/nx/workspace/paths';
-import { refuseStale } from '@rasm/nx/workspace/refuse-stale';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -127,7 +125,7 @@ const plugin = Plugin({
                                       .filter((file) => !file.startsWith('obj/') && !file.startsWith('bin/'))
                                       .map(at),
                               ]);
-                              yield* refuseStale({ artifact: context.relativize(ANALYZER), rebuild: publish, files, recorded, digest: (file) => Effect.map(fs.readFile(resolve(workspaceRoot, file)), (bytes) => hash('sha256', bytes).toUpperCase()) });
+                              yield* NxWorkspace.refuseStale({ artifact: context.relativize(ANALYZER), rebuild: publish, files, recorded, digest: (file) => Effect.map(fs.readFile(resolve(workspaceRoot, file)), (bytes) => hash('sha256', bytes).toUpperCase()) });
                               return files;
                           })
                         : Effect.succeed(Array.empty<string>());
@@ -142,7 +140,7 @@ const plugin = Plugin({
                         within: limit,
                     }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
                     const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish} builds it: ${error.message}`)));
-                    const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => paths.isContained(at) && at !== '.'));
+                    const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
                     const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed]).map(escapeGlob))).flat());
                     const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
                     const located = report.nodes.map((node) => ({
@@ -176,30 +174,30 @@ const plugin = Plugin({
                         Graph.filterEdges(mutable, ({ released }) => !released);
                     });
                     const analyzer = context.relativize(dirname(ANALYZER));
-                    const replay = paths.isContained(analyzer) ? [{ fileset: paths.fileset(analyzer, '*.{dll,json}'), includeIgnored: true }, paths.fileset(posix.dirname(analyzer), '**/*.cs')] : [];
+                    const replay = NxWorkspace.isContained(analyzer) ? [{ fileset: NxWorkspace.fileset(analyzer, '*.{dll,json}'), includeIgnored: true }, NxWorkspace.fileset(posix.dirname(analyzer), '**/*.cs')] : [];
                     const absent = probed.filter((at) => !tracked.has(at));
                     const stamps = {
-                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(paths.isContained(folder) ? [] : sources.map((at) => resolve(workspaceRoot, at)))]),
+                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(NxWorkspace.isContained(folder) ? [] : sources.map((at) => resolve(workspaceRoot, at)))]),
                         executables: ['dotnet'],
                         environment: Array.dedupe(['DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
                     const stamped = (atRoot: string, files: readonly string[]) => ({
                         ...stamps,
                         sources: Array.dedupe([
-                            ...paths.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')),
-                            ...[...files, ...absent.filter((at) => atRoot === '.' || at === atRoot || at.startsWith(`${atRoot}/`) || paths.ancestors(posix.join(atRoot, 'project.json')).includes(posix.dirname(at)))].map(escapeGlob),
-                            ...(editable && paths.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : []),
+                            ...NxWorkspace.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')),
+                            ...[...files, ...absent.filter((at) => atRoot === '.' || at === atRoot || at.startsWith(`${atRoot}/`) || NxWorkspace.ancestors(posix.join(atRoot, 'project.json')).includes(posix.dirname(at)))].map(escapeGlob),
+                            ...(editable && NxWorkspace.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : []),
                         ]),
                     });
                     return {
                         ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => Effect.fail(new Cause.UnknownError(file, message))] as const),
                         ...Record.map(report.solutions, (stated, file) => () => {
-                            const members = stated.members.filter(paths.isContained);
+                            const members = stated.members.filter(NxWorkspace.isContained);
                             const inputs = track(stated.inputs);
                             const upgrade = track(stated.upgrade);
                             const root = posix.dirname(file);
                             const solution = posix.basename(file);
-                            const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => paths.fileset(at));
+                            const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
                             const move = ['dotnet', normalizePath(relative(join(workspaceRoot, root), ANALYZER)), 'upgrade', solution] as const;
                             return {
                                 projects: {
@@ -220,7 +218,7 @@ const plugin = Plugin({
                                             },
                                             context.upgrade('dotnet', {
                                                 options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
-                                                inputs: Array.dedupe([...declared, ...upgrade.map((at) => paths.fileset(at))]),
+                                                inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
                                                 description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
                                             }),
                                         ],
@@ -245,14 +243,14 @@ const plugin = Plugin({
                                     ...rows,
                                     ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
                                         .map((at) => posix.relative(node.root, at))
-                                        .filter((at) => at !== '' && paths.isContained(at))
+                                        .filter((at) => at !== '' && NxWorkspace.isContained(at))
                                         .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
                                     { runtime: 'dotnet --version' },
                                     ...Array.dedupe(node.environment).map((name) => ({ env: name })),
                                     ...Array.dedupe(node.runtime)
                                         .filter((runtime) => runtime !== 'dotnet --version')
                                         .map((runtime) => ({ runtime })),
-                                    ...Array.dedupe(files).map((input) => paths.fileset(input)),
+                                    ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input)),
                                 ];
                                 const configure = (settings: (mode: Node['evaluated']) => object) => ({
                                     options: settings(node.evaluated),
@@ -427,7 +425,7 @@ const plugin = Plugin({
                                                                         project: node.file,
                                                                         frameworks: Array.dedupe(benchmarks.map(Struct.get('framework'))),
                                                                         outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/dotnet/bench/{projectName}', node.root, node.name),
-                                                                        ...benchmarkPaths(node, context),
+                                                                        ...NxWorkspace.benchmarkPaths(node, context),
                                                                         ecosystem: node.benchHost === 'rhino' ? 'rhino' : 'dotnet',
                                                                         ...Option.match(Option.fromNullishOr(node.benchHost), { onNone: Record.empty, onSome: (entry) => ({ benchHost: entry }) }),
                                                                     },
