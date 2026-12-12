@@ -1,39 +1,28 @@
-import { type CDPSession, expect, type Frame, type Page } from '@playwright/test';
-import { Array, Cause, Effect, Number, UndefinedOr } from 'effect';
+import { type CDPSession, expect, type Frame, type Page, type Worker } from '@playwright/test';
+import { Array, Cause, Effect, Number, Option, Schedule, UndefinedOr } from 'effect';
 import type { Extension } from '#/playwright/extension';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface NoLeakOptions {
-    readonly cycles?: number;
-    readonly command?: string;
-    readonly step?: (cycle: number) => Promise<void>;
-    readonly maxHeapDeltaBytes?: number;
-}
-
-interface DomNode {
-    readonly nodeId: number;
-    readonly nodeName: string;
-    readonly attributes?: readonly string[];
-    readonly children?: readonly DomNode[];
-    readonly shadowRoots?: readonly DomNode[];
-    readonly pseudoElements?: readonly DomNode[];
-    readonly pseudoType?: string;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const COMPOSITOR_PROPERTIES = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'filter', 'clip-path', 'clipPath']);
 const DEFAULT_CYCLES = 20;
-const DEFAULT_MAX_HEAP_DELTA = 12 * 1024 * 1024;
+const DEFAULT_MAX_HEAP_DELTA = 3 * 1024 * 1024;
 const MAX_LEAK_DELTA = 4;
 const DEFAULT_ZOOMS = [1, 1.5, 2] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const walkDom = (node: DomNode): readonly DomNode[] => [node, ...(node.children ?? []).flatMap(walkDom), ...(node.shadowRoots ?? []).flatMap(walkDom), ...(node.pseudoElements ?? []).flatMap(walkDom)];
+const walkDom = <
+    N extends {
+        readonly children?: readonly N[];
+        readonly shadowRoots?: readonly N[];
+        readonly pseudoElements?: readonly N[];
+    },
+>(
+    node: N,
+): readonly N[] => [node, ...(node.children ?? []).flatMap(walkDom), ...(node.shadowRoots ?? []).flatMap(walkDom), ...(node.pseudoElements ?? []).flatMap(walkDom)];
 
-const hasAttr = (node: DomNode, name: string): boolean => (node.attributes ?? []).some((value, index) => index % 2 === 0 && value === name);
+const hasAttr = (node: { readonly attributes?: readonly string[] }, name: string): boolean => (node.attributes ?? []).some((value, index) => index % 2 === 0 && value === name);
 
 const quadRect = (quad: readonly number[]) => {
     const xs: readonly [number, number, number, number] = [quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0];
@@ -67,6 +56,27 @@ const measurePage = Effect.fnUntraced(function* (page: Page, session: CDPSession
     };
 });
 
+const measureAlignment = (session: CDPSession) =>
+    piercedDom(session).pipe(
+        Effect.flatMap((nodes) => {
+            const popover = Array.findFirst(nodes, (node) => hasAttr(node, 'popover'));
+            const beforeNode = Option.flatMap(popover, ({ pseudoElements }) => Array.findFirst(pseudoElements ?? [], ({ pseudoType }) => pseudoType === 'before'));
+            const iframeNode = Option.flatMap(popover, (host) => Array.findFirst(walkDom(host), ({ nodeName }) => nodeName === 'IFRAME'));
+            return Option.match(Option.all({ beforeNode, iframeNode }), {
+                onNone: () => Effect.succeed(globalThis.Number.POSITIVE_INFINITY),
+                onSome: ({ beforeNode: monolith, iframeNode: frame }) =>
+                    Effect.all([Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: monolith.nodeId }), catch: () => null }), Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: frame.nodeId }), catch: () => null })]).pipe(
+                        Effect.map(([beforeBox, iframeBox]) => {
+                            const before = quadRect(beforeBox.model.border);
+                            const iframe = quadRect(iframeBox.model.border);
+                            return iframe.width > 0 && iframe.height > 0 ? Array.max([Math.abs(before.x - iframe.x), Math.abs(before.y - iframe.y), Math.abs(before.width - iframe.width), Math.abs(before.height - iframe.height)], Number.Order) : globalThis.Number.POSITIVE_INFINITY;
+                        }),
+                        Effect.orElseSucceed(() => globalThis.Number.POSITIVE_INFINITY),
+                    ),
+            });
+        }),
+    );
+
 const waitFrames = (page: Page) =>
     Effect.promise(() =>
         page.evaluate(() => {
@@ -87,12 +97,14 @@ const Budgets = {
         Effect.gen(function* () {
             yield* Effect.promise(() =>
                 page.evaluate(() => {
-                    const total = [0];
+                    const entries = new Set<PerformanceEntry>();
                     const observer = new PerformanceObserver((list) => {
-                        total[0] = (total[0] ?? 0) + list.getEntries().reduce((sum, entry) => sum + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0);
+                        list.getEntries().forEach((entry) => {
+                            entries.add(entry);
+                        });
                     });
                     observer.observe({ type: 'layout-shift', buffered: true });
-                    Reflect.set(globalThis, Symbol.for('@rasm/testing/cls'), { observer, total });
+                    Reflect.set(globalThis, Symbol.for('@rasm/testing/cls'), { observer, entries });
                 }),
             );
             if (action !== undefined) {
@@ -104,15 +116,12 @@ const Budgets = {
                     const key = Symbol.for('@rasm/testing/cls');
                     const state: unknown = Reflect.get(globalThis, key);
                     Reflect.deleteProperty(globalThis, key);
-                    if (typeof state !== 'object' || state === null || !('observer' in state) || !('total' in state)) {
+                    if (typeof state !== 'object' || state === null || !('observer' in state) || !('entries' in state) || !(state.observer instanceof PerformanceObserver) || !(state.entries instanceof Set)) {
                         return 0;
                     }
-                    const { observer, total: sum } = state;
-                    const extra = observer instanceof PerformanceObserver ? observer.takeRecords().reduce((acc, entry) => acc + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0) : 0;
-                    if (observer instanceof PerformanceObserver) {
-                        observer.disconnect();
-                    }
-                    return (globalThis.Array.isArray(sum) && typeof sum[0] === 'number' ? sum[0] : 0) + extra;
+                    const recorded: readonly unknown[] = [...state.entries, ...state.observer.takeRecords()];
+                    state.observer.disconnect();
+                    return recorded.reduce<number>((sum, entry) => sum + (typeof entry === 'object' && entry !== null && 'value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0);
                 }),
             );
             expect(total, 'cumulative layout shift').toBe(0);
@@ -135,37 +144,59 @@ const Budgets = {
             expect(violations, `non-compositor animated properties: ${violations.join(', ')}`).toEqual([]);
         }).pipe(Effect.runPromise),
 
-    assertNoLeak: (page: Page, extension: Extension, options?: number | NoLeakOptions) =>
+    assertNoLeak: (
+        page: Page,
+        extension: Extension,
+        options?:
+            | number
+            | {
+                  readonly cycles?: number;
+                  readonly command?: string;
+                  readonly dismissKey?: string;
+                  readonly framePrefix?: string;
+                  readonly step?: (cycle: number) => Promise<void>;
+                  readonly maxHeapDeltaBytes?: number;
+              },
+    ) =>
         Effect.gen(function* () {
-            const config: NoLeakOptions = typeof options === 'number' ? { cycles: options } : (options ?? {});
+            const config = typeof options === 'number' ? { cycles: options } : (options ?? {});
             const cycles = config.cycles ?? DEFAULT_CYCLES;
             const maxHeapDeltaBytes = config.maxHeapDeltaBytes ?? DEFAULT_MAX_HEAP_DELTA;
-            const commandName = yield* UndefinedOr.match(config.command, {
-                onDefined: Effect.succeed,
-                onUndefined: () => Effect.promise(() => extension.worker.evaluate(() => browser.commands.getAll().then((list) => list.find(({ name }) => name !== undefined && name !== '_execute_action')?.name ?? ''))),
+            const dismissKey = config.dismissKey ?? 'Escape';
+            const framePrefix = config.framePrefix ?? `chrome-extension://${extension.id}/`;
+            const runCycle = yield* UndefinedOr.match(config.step, {
+                onDefined: (step) => Effect.succeed((index: number) => Effect.promise(() => step(index))),
+                onUndefined: () =>
+                    UndefinedOr.match(config.command, {
+                        onDefined: Effect.succeed,
+                        onUndefined: () =>
+                            Effect.promise(() => extension.liveWorker()).pipe(
+                                Effect.flatMap((live) => Effect.promise(() => live.evaluate(() => browser.commands.getAll().then((list) => list.find(({ name }) => name !== undefined && name !== '_execute_action')?.name)))),
+                                Effect.flatMap((found) => Option.fromUndefinedOr(found).pipe(Effect.fromOption(() => new Cause.UnknownError(extension.id, `Extension ${extension.id} declares no named command for assertNoLeak; pass options.command or options.step`)))),
+                            ),
+                    }).pipe(
+                        Effect.map((commandName) =>
+                            Effect.fnUntraced(function* () {
+                                yield* Effect.promise(() => extension.command(commandName, page));
+                                yield* Effect.promise(() =>
+                                    expect
+                                        .poll(
+                                            () =>
+                                                page
+                                                    .frames()
+                                                    .find((candidate) => candidate.url().startsWith(framePrefix))
+                                                    ?.evaluate(() => document.hasFocus())
+                                                    .catch(() => false) ?? false,
+                                        )
+                                        .toBe(true),
+                                );
+                                yield* Effect.promise(() => extension.command(commandName, page));
+                                yield* Effect.promise(() => page.keyboard.press(dismissKey));
+                                yield* Effect.promise(() => expect.poll(() => page.frames().some((frame) => frame.url().startsWith(framePrefix))).toBe(false));
+                            }),
+                        ),
+                    ),
             });
-            const runCycle = (index: number) =>
-                UndefinedOr.match(config.step, {
-                    onDefined: (step) => Effect.promise(() => step(index)),
-                    onUndefined: Effect.fnUntraced(function* () {
-                        yield* Effect.promise(() => extension.command(commandName, page));
-                        yield* Effect.promise(() =>
-                            expect
-                                .poll(
-                                    () =>
-                                        page
-                                            .frames()
-                                            .find((candidate) => candidate.url().startsWith('chrome-extension://'))
-                                            ?.evaluate(() => document.hasFocus())
-                                            .catch(() => false) ?? false,
-                                )
-                                .toBe(true),
-                        );
-                        yield* Effect.promise(() => extension.command(commandName, page));
-                        yield* Effect.promise(() => page.keyboard.press('Escape'));
-                        yield* Effect.promise(() => expect.poll(() => page.frames().some((frame) => frame.url().startsWith('chrome-extension://'))).toBe(false));
-                    }),
-                });
             const session = yield* pageCdp(page);
             yield* Effect.all([Effect.promise(() => session.send('Performance.enable')), Effect.promise(() => session.send('HeapProfiler.enable'))], { discard: true });
             yield* Effect.forEach([0, 1], runCycle, { discard: true });
@@ -182,10 +213,9 @@ const Budgets = {
             expect(after.nodes - before.nodes, `DOM node delta across ${cycles} cycles`).toBeLessThanOrEqual(MAX_LEAK_DELTA);
         }).pipe(Effect.scoped, Effect.runPromise),
 
-    assertZoomAlignment: (page: Page, zooms: readonly number[] = DEFAULT_ZOOMS) =>
+    assertZoomAlignment: (page: Page, target: Extension | Worker, zooms: readonly number[] = DEFAULT_ZOOMS) =>
         Effect.gen(function* () {
-            const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-            const worker = yield* Array.head(page.context().serviceWorkers()).pipe(Effect.fromOption(() => new Cause.UnknownError(page.url(), 'No active extension service worker found on page context')));
+            const worker = yield* 'liveWorker' in target ? Effect.promise(() => target.liveWorker()) : Effect.succeed(target);
             yield* Effect.promise(() => page.bringToFront());
             const tabId = yield* Effect.promise(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.id ?? browser.tabs.TAB_ID_NONE)));
             const setZoom = (level: number) => Effect.promise(() => worker.evaluate(([id, at]) => browser.tabs.setZoomSettings(id, { scope: 'per-tab' }).then(() => browser.tabs.setZoom(id, at)), [tabId, level] as const));
@@ -197,34 +227,8 @@ const Budgets = {
                     Effect.gen(function* () {
                         yield* setZoom(level);
                         yield* Effect.promise(() => expect.poll(() => worker.evaluate((id) => browser.tabs.getZoom(id), tabId)).toBeCloseTo(level, 2));
-                        yield* Effect.promise(() =>
-                            expect
-                                .poll(
-                                    () =>
-                                        runPromise(
-                                            piercedDom(session).pipe(
-                                                Effect.flatMap((nodes) => {
-                                                    const popover = nodes.find((node) => hasAttr(node, 'popover'));
-                                                    const beforeNode = popover?.pseudoElements?.find(({ pseudoType }) => pseudoType === 'before');
-                                                    const iframeNode = popover === undefined ? undefined : walkDom(popover).find(({ nodeName }) => nodeName === 'IFRAME');
-                                                    if (beforeNode === undefined || iframeNode === undefined) {
-                                                        return Effect.succeed(globalThis.Number.POSITIVE_INFINITY);
-                                                    }
-                                                    return Effect.all([Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: beforeNode.nodeId }), catch: () => null }), Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: iframeNode.nodeId }), catch: () => null })]).pipe(
-                                                        Effect.map(([beforeBox, iframeBox]) => {
-                                                            const before = quadRect(beforeBox.model.border);
-                                                            const iframe = quadRect(iframeBox.model.border);
-                                                            return iframe.width > 0 && iframe.height > 0 ? Math.max(Math.abs(before.x - iframe.x), Math.abs(before.y - iframe.y), Math.abs(before.width - iframe.width), Math.abs(before.height - iframe.height)) : globalThis.Number.POSITIVE_INFINITY;
-                                                        }),
-                                                        Effect.orElseSucceed(() => globalThis.Number.POSITIVE_INFINITY),
-                                                    );
-                                                }),
-                                            ),
-                                        ),
-                                    { message: `monolith/iframe alignment delta at zoom ${level}` },
-                                )
-                                .toBeLessThanOrEqual(1),
-                        );
+                        const delta = yield* measureAlignment(session).pipe(Effect.repeat({ until: (value) => value <= 1, schedule: Schedule.spaced('25 millis') }), Effect.timeoutOption('5 seconds'), Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => measureAlignment(session) })));
+                        expect(delta, `monolith/iframe alignment delta at zoom ${level}`).toBeLessThanOrEqual(1);
                     }),
                 { discard: true },
             );
