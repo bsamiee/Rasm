@@ -58,7 +58,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
             ),
             ({ id }) => Effect.ignore(DevTools.invoke('close_page', `${id}`)),
         );
-    static readonly #settle = (want: Want, key: string, alarm: string) => {
+    static readonly #observe = (want: Want, key: string, alarm: string) => {
         const { promise, resolve, reject } = Promise.withResolvers<void>();
         const raised = () =>
             [...document.querySelectorAll(alarm)]
@@ -80,10 +80,10 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         };
         const check = (observer: MutationObserver) => {
             const alarmed = raised().find((text) => !before.has(text));
-            const settled = shows[want._tag]();
-            if (settled || alarmed !== undefined) {
+            const isShown = shows[want._tag]();
+            if (isShown || alarmed !== undefined) {
                 observer.disconnect();
-                (settled ? resolve : () => reject(new Error(alarmed)))();
+                (isShown ? resolve : () => reject(new Error(alarmed)))();
             }
         };
         const observer = new MutationObserver((_, self) => {
@@ -121,10 +121,10 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     }
 
     act<A, E, R>(want: Want, trigger: Effect.Effect<A, E, R>) {
-        const settling = Formatter.formatJson([want, 'rasm:chrome:devtools:settle', '[role=alert], [aria-live=assertive], [role=dialog] h4']);
-        return DevTools.invoke('evaluate_script', `() => (${DevTools.#settle.toString()})(...${settling})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false').pipe(
+        const observed = Formatter.formatJson([want, 'rasm:chrome:devtools:observed', '[role=alert], [aria-live=assertive], [role=dialog] h4']);
+        return DevTools.invoke('evaluate_script', `() => (${DevTools.#observe.toString()})(...${observed})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false').pipe(
             Effect.andThen(trigger),
-            Effect.andThen(DevTools.invoke('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, key))(...${settling})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false')),
+            Effect.andThen(DevTools.invoke('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, key))(...${observed})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false')),
         );
     }
 

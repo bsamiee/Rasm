@@ -97,11 +97,11 @@ class Workspace {
     static enter(onCleanup: (dispose: () => void) => void, shared = false) {
         const workspace = new Workspace();
         const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot: workspaceRootModule.workspaceRoot, pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) }, entered: [] }));
-        Workspace.#settle(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
+        Workspace.#activate(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
         onCleanup(() => workspace[Symbol.dispose]());
         return workspace;
     }
-    static #settle(origin: WorkspaceFrame, entered: readonly Workspace[]) {
+    static #activate(origin: WorkspaceFrame, entered: readonly Workspace[]) {
         const frame = Option.match(Array.last(entered), { onNone: () => origin, onSome: (current) => ({ cwd: current.root, workspaceRoot: current.root, pixi: {} }) });
         Record.keys(origin.pixi).forEach((name) => {
             Reflect.deleteProperty(env, name);
@@ -115,7 +115,7 @@ class Workspace {
     [Symbol.dispose]() {
         if (Option.isSome(Workspace.#scope)) {
             const { origin, entered } = Workspace.#scope.value;
-            Workspace.#settle(
+            Workspace.#activate(
                 origin,
                 entered.filter((workspace) => workspace !== this),
             );
