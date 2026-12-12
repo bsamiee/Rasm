@@ -293,6 +293,7 @@ const main = Effect.gen(function* () {
     yield* ExtensionEvents.handle(browser.tabs.onUpdated, (id, info, tab) => Effect.all([info.url === undefined ? Effect.void : updatePopup(id, info.url), tab.active && (info.status ?? info.url) !== undefined ? capture.schedule(tab) : Effect.void], UNBOUNDED));
     yield* ExtensionEvents.handle(browser.tabs.onCreated, (tab) => UndefinedOr.match(tab.id, { onUndefined: () => Effect.void, onDefined: (id) => updatePopup(id, tab.url) }));
     yield* ExtensionEvents.handle(browser.tabs.onRemoved, Tabs.removeVisit);
+    yield* ExtensionEvents.handle(browser.tabs.onReplaced, Tabs.replaceVisit);
     yield* ExtensionEvents.handle(browser.runtime.onStartup, () => Effect.all([readMaterial, syncAllPopups], UNBOUNDED));
     yield* ExtensionEvents.handle(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.all([syncMaterial, syncAllPopups, capture.survey({ windowType: 'normal' }), reason === 'install' ? openMissingShortcuts : Effect.void], UNBOUNDED));
     yield* syncAllPopups;

@@ -117,20 +117,24 @@ const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action
 
 const scrollIfPopup = (mode: typeof Message.Mode.Type, activeId: Option.Option<string>) => (mode === 'popup' ? Option.match(activeId, { onNone: () => [], onSome: (key) => [HtmlCommand.ScrollIntoView.make({ ref: CardRef.at(key), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop)] }) : []);
 
-const ACTIONS_KEYS = HtmlKeyboard.shortcuts([
-    { key: 'Escape', whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
-    { key: 'k', mod: true, whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
-]);
+const ACTIONS_KEYS = HtmlKeyboard.shortcuts(
+    ([false, true] as const).flatMap((alt) => [
+        { key: 'Escape', ...(alt ? { alt } : {}), whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
+        { key: 'k', mod: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
+    ]),
+);
 
 const BASE_KEYS = HtmlKeyboard.shortcuts([
-    ...([false, true] as const).map((alt) => ({ key: 'Escape', ...(alt ? { alt } : {}), whileTyping: true, message: Msg.Cancelled({ reason: 'escape' }) })),
-    { key: 'k', mod: true, whileTyping: true, message: Msg.ActionsChanged({ query: Option.some('') }) },
+    ...([false, true] as const).flatMap((alt) => [
+        { key: 'Escape', ...(alt ? { alt } : {}), whileTyping: true, message: Msg.Cancelled({ reason: 'escape' }) },
+        { key: 'k', mod: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.ActionsChanged({ query: Option.some('') }) },
+        ...([false, true] as const).map((shift) => ({ key: 'Tab', ...(alt ? { alt } : {}), shift, whileTyping: true, repeat: true, message: Msg.Stepped({ by: shift ? -1 : 1, kind: alt ? 'unlatch' : 'keep' }) })),
+        ...(['ArrowDown', 'ArrowUp'] as const).map((key) => ({ key, ...(alt ? { alt } : {}), whileTyping: true, repeat: true, message: Msg.Stepped({ by: key === 'ArrowDown' ? 1 : -1, kind: 'keep' }) })),
+        ...Record.collect({ m: 'mute', p: 'pin', d: 'duplicate', s: 'freeze', w: 'close' } as const, (key, action) => ({ key, ctrl: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.RanAction({ action }) })),
+        ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.Jumped({ ordinal }) })),
+    ]),
     { key: 'Enter', alt: true, whileTyping: true, message: Msg.ToggleSplit() },
     { key: 'Enter', whileTyping: true, message: Msg.Committed({ key: Option.none(), reason: 'enter' }) },
-    ...([false, true] as const).flatMap((alt) => ([false, true] as const).map((shift) => ({ key: 'Tab', ...(alt ? { alt } : {}), shift, whileTyping: true, repeat: true, message: Msg.Stepped({ by: shift ? -1 : 1, kind: alt ? 'unlatch' : 'keep' }) }))),
-    ...(['ArrowDown', 'ArrowUp'] as const).flatMap((key) => [false, true].map((alt) => ({ key, ...(alt ? { alt } : {}), whileTyping: true, repeat: true, message: Msg.Stepped({ by: key === 'ArrowDown' ? 1 : -1, kind: 'keep' }) }))),
-    ...Record.collect({ m: 'mute', p: 'pin', d: 'duplicate', s: 'freeze', w: 'close' } as const, (key, action) => ({ key, ctrl: true, whileTyping: true, message: Msg.RanAction({ action }) })),
-    ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, whileTyping: true, message: Msg.Jumped({ ordinal }) })),
     { key: 'Backspace', meta: true, whileTyping: true, message: Msg.RanAction({ action: 'close' }) },
 ]);
 
@@ -205,7 +209,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             },
             { capture: true, preventDefault: true },
         ),
-        HtmlSubscription.onDocument('keyup', ({ alt, ctrl, meta }) => (KeyboardSession.modifiersHeld({ altKey: alt, ctrlKey: ctrl, metaKey: meta }) ? undefined : Msg.SessionEvent({ event: KeyboardSession.Event.cases.ModifierReleased.make({}) })), { capture: true }),
+        HtmlSubscription.onDocument('keyup', ({ key, alt, ctrl, meta }) => (BARE_MODIFIERS.has(key) && !KeyboardSession.modifiersHeld({ altKey: alt, ctrlKey: ctrl, metaKey: meta }) ? Msg.SessionEvent({ event: KeyboardSession.Event.cases.ModifierReleased.make({}) }) : undefined), { capture: true }),
     ],
     update: ($, message) => {
         const closeCmd = $.model.mode === 'popup' ? [closeSelf.make({})] : [];
@@ -283,7 +287,13 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             Committed: ({ key, reason }) => commit(key.pipe(Option.orElse(() => $.model.strip.activeId)), reason),
             Cancelled: ({ reason }) => cancel(reason),
             FocusedWindow: () => $.evolve({ focused: true }).run(Option.match($.model.actions, { onNone: () => focusQuery, onSome: () => focusActions })),
-            ActionsChanged: ({ query }) => $.evolve({ actions: query }).run(...Option.match(query, { onNone: () => Option.match($.model.actions, { onNone: () => [], onSome: () => [focusQuery] }), onSome: () => Option.match($.model.actions, { onNone: () => [focusActions], onSome: () => [] }) })),
+            ActionsChanged: ({ query }) => {
+                const opening = Option.isSome(query) && Option.isNone($.model.actions);
+                const closing = Option.isNone(query) && Option.isSome($.model.actions);
+                const latching = opening && !KeyboardSession.State.guards.Latched($.model.session);
+                const session = latching ? stepSession($.model.session, KeyboardSession.Event.cases.LatchedExplicitly.make({})) : $.model.session;
+                return $.evolve({ actions: query, session }).run(...(latching ? [send(Message.ViewOut.cases.Latched.make({}))] : []), ...(opening ? [focusActions] : []), ...(closing ? [focusQuery] : []));
+            },
             ToggleSplit: () => findEntry($.model.strip.activeId).pipe(Option.match({ onNone: () => $.model, onSome: ({ entry }) => Rank.Entry.match(entry, { Closed: () => $.model, Open: ({ tab }) => runAction(tab.splitViewId === Rank.SPLIT_VIEW_ID_NONE ? 'split' : 'unsplit') }) })),
             RanAction: ({ action }) => runAction(action),
         });

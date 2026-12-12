@@ -36,12 +36,29 @@ const updateTab = (tabId: number, label: string, patch: (tab: chrome.tabs.Tab) =
 const editVisits = (fn: (visits: Record.ReadonlyRecord<string, number>, now: number) => Record.ReadonlyRecord<string, number>) =>
     visitLock.withPermits(1)(Effect.all([readVisits, Clock.currentTimeMillis], { concurrency: 'unbounded' }).pipe(Effect.flatMap(([visits, now]) => Storage.set('session', { [VISITS_KEY]: fn(visits, now) }))));
 
+const replaceVisit = (addedTabId: number, removedTabId: number) =>
+    editVisits((visits) =>
+        Record.get(visits, `${removedTabId}`).pipe(
+            Option.match({
+                onNone: () => Record.remove(visits, `${removedTabId}`),
+                onSome: (visitedAt) => ({ ...Record.remove(visits, `${removedTabId}`), [`${addedTabId}`]: visitedAt }),
+            }),
+        ),
+    );
+
 const ACTION_HANDLERS = {
     close: (tabId: number) => ExtensionError.call('close tab', () => browser.tabs.remove(tabId)),
     mute: (tabId: number) => updateTab(tabId, 'toggle mute', (tab) => ({ muted: !(tab.mutedInfo?.muted === true) })),
     pin: (tabId: number) => updateTab(tabId, 'toggle pin', (tab) => ({ pinned: !tab.pinned })),
-    duplicate: (tabId: number) => ExtensionError.call('duplicate tab', () => browser.tabs.duplicate(tabId)).pipe(Effect.asVoid),
-    freeze: (tabId: number) => readTab(tabId).pipe(Effect.flatMap((tab) => (tab.active || tab.discarded || tab.frozen ? Effect.void : ExtensionError.call('discard tab', () => browser.tabs.discard(tabId)).pipe(Effect.asVoid)))),
+    duplicate: (tabId: number) =>
+        readTab(tabId).pipe(
+            Effect.flatMap((tab) => ExtensionError.call('duplicate tab', () => browser.tabs.create({ url: tab.url, index: tab.index + 1, windowId: tab.windowId, pinned: tab.pinned, active: false }))),
+            Effect.asVoid,
+        ),
+    freeze: (tabId: number) =>
+        readTab(tabId).pipe(
+            Effect.flatMap((tab) => (tab.active || tab.discarded || tab.frozen ? Effect.void : ExtensionError.call('discard tab', () => browser.tabs.discard(tabId)).pipe(Effect.flatMap((discarded) => (discarded?.id !== undefined && discarded.id !== tabId ? replaceVisit(discarded.id, tabId) : Effect.void))))),
+        ),
     split: Effect.fn('Tabs.splitWith')(function* (targetTabId: number, hostTabId: number) {
         const [hostTab, targetTab] = yield* read('split view tabs', () => Promise.all([browser.tabs.get(hostTabId), browser.tabs.get(targetTabId)]));
         const none = browser.tabs.SPLIT_VIEW_ID_NONE;
@@ -59,6 +76,7 @@ const Tabs = {
     isInjectableUrl: (url: string | undefined, fileAllowed: boolean): boolean => Option.fromNullishOr(URL.parse(url ?? '')).pipe(Option.exists((parsed) => Record.get(INJECTABLE_PROTOCOLS, parsed.protocol).pipe(Option.exists((check) => check(parsed, fileAllowed))))),
     recordVisit: (tabId: number) => editVisits((visits, now) => ({ ...visits, [`${tabId}`]: now })),
     removeVisit: (tabId: number) => editVisits((visits) => Record.remove(visits, `${tabId}`)),
+    replaceVisit,
     snapshot: Effect.fn('Tabs.snapshot')(function* (hostTabId: number) {
         const [rawTabs, rawGroups, visits, rawSessions] = yield* Effect.all(
             [
