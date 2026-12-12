@@ -517,7 +517,9 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
         wire.message.fail,
         (reader) => {
             const code = reader.readUint32();
-            return ChannelMessage.OpenFailure({ detail: `${code} ${reader.readString()}`.trim() });
+            const description = reader.readString();
+            reader.readString();
+            return ChannelMessage.OpenFailure({ detail: `${code} ${description}`.trim() });
         },
     ],
     [wire.message.windowAdjust, (reader) => ChannelMessage.WindowAdjust({ bytes: reader.readUint32() })],
@@ -540,6 +542,9 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
                         Signal.parse,
                         Option.getOrElse((): ChildProcess.Signal => 'SIGTERM'),
                     );
+                    reader.readUint8();
+                    reader.readString();
+                    reader.readString();
                     return ChannelMessage.Exit({ status: { _tag: 'Signaled', signal } });
                 }),
                 Match.orElse(() => ChannelMessage.Request({ wantReply })),
