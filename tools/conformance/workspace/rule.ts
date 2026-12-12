@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
+import { layer } from '@effect/platform-node/NodeServices';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { joinPathFragments, parseJson, readNxJson } from '@nx/devkit';
 import { readNxMigrateConfig } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { run } from '@rasm/process/child/run';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
@@ -57,15 +58,8 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                         catch: (cause) => new Cause.UnknownError(cause, 'Failed to resolve nx.json release configuration'),
                     }),
                     tree.exists('.git')
-                        ? Effect.callback<string, Cause.UnknownError>((resume) => {
-                              const child = execFile('git', ['ls-files', '-s', '-i', '--exclude-standard', '-c', '-z'], { cwd: tree.root }, (err, stdout) => {
-                                  resume(err === null ? Effect.succeed(stdout) : Effect.fail(new Cause.UnknownError(err, 'Failed to query git-tracked ignored files')));
-                              });
-                              return Effect.sync(() => {
-                                  child.kill();
-                              });
-                          }).pipe(
-                              Effect.map((stdout) =>
+                        ? run(['git', 'ls-files', '-s', '-i', '--exclude-standard', '-c', '-z'], { cwd: tree.root }).pipe(
+                              Effect.map(({ stdout }) =>
                                   Array.filterMap(stdout.split('\0'), (entry) => {
                                       const tab = entry.indexOf('\t');
                                       return tab > 0 && !entry.startsWith('160000 ') ? Result.succeed(entry.slice(tab + 1)) : Result.failVoid;
@@ -118,7 +112,7 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 ...ignoredTracked.map((file) => ({ file, message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' })),
             ];
             return { severity: 'high' as const, details: { violations } };
-        }).pipe(Effect.runPromise),
+        }).pipe(Effect.provide(layer), Effect.runPromise),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
