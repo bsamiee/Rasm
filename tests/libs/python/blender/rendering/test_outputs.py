@@ -6,9 +6,9 @@ from expression import NOTHING, Option, Some
 from hypothesis import given, strategies
 import pytest
 
+from rasm.records import Reason
+from rasm.rendering.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, stepped, TextField, TextKey
 from rasm.testing import refused, settled
-from rasm_records import Reason
-from rasm_rendering import Field, Fields, NumberField, NumberKey, Output, OutputName, stepped, TextField, TextKey
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

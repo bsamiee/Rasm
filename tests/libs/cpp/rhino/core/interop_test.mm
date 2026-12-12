@@ -99,7 +99,6 @@ TEST_CASE("wide text masks an illegal Unicode code point without losing surround
 }
 
 TEST_CASE("positive and nonpositive numbers inside sentinel bounds decode without changing value or sign", "[unit][rhino]") {
-    using Outcome = std::expected<double, Refusal>;
     const auto [input, want] = GENERATE(table<double, std::optional<double>>({
         {-12.5, std::nullopt},
         {-0.0, std::nullopt},
@@ -115,7 +114,7 @@ TEST_CASE("positive and nonpositive numbers inside sentinel bounds decode withou
     REQUIRE(decoded.has_value());
     CHECK(std::bit_cast<std::uint64_t>(*decoded) == std::bit_cast<std::uint64_t>(input));
     const auto actual = positive(input);
-    const auto expected = want ? Outcome{*want} : Outcome{std::unexpect, Refusal::out_of_range};
+    const auto expected = want ? std::expected<double, Refusal>{*want} : std::expected<double, Refusal>{std::unexpect, Refusal::out_of_range};
     CAPTURE(actual, expected);
     const bool matched = actual == expected;
     CHECK(matched);

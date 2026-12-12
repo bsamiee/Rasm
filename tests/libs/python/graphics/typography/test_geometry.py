@@ -7,7 +7,9 @@ from fontTools.misc.transform import Transform
 from hypothesis import given, strategies
 import pytest
 
-from rasm_typography import area, offset, perimeter, Point, union
+from rasm.typography.faces.glyphs import Point
+from rasm.typography.outlines.measure import perimeter
+from rasm.typography.outlines.paths import area, offset, union
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

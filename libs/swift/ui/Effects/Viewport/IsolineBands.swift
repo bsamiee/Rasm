@@ -1,0 +1,34 @@
+public import CoreGraphics
+public import SwiftUI
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct IsolineBands: InlineSurfaceEffect {
+    public let interval: Float
+    public let origin: Float
+    public let indexEvery: Int
+    public let lineWidth: Float
+    public let bandFill: Float
+    public let low: Color
+    public let high: Color
+    public let ink: Color
+
+    public init(interval: Float, indexEvery: Int, lineWidth: Float, bandFill: Float, low: Color, high: Color, ink: Color, origin: Float = 0) {
+        self.interval = interval
+        self.origin = origin
+        self.indexEvery = indexEvery
+        self.lineWidth = lineWidth
+        self.bandFill = bandFill
+        self.low = low
+        self.high = high
+        self.ink = ink
+    }
+
+    public func inlinePass(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> InlinePass {
+        let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "viewport_isolines")
+        let shader = Shader(
+            function: function,
+            arguments: [.float4(max(interval, 1e-6), origin, Float(max(1, indexEvery)), max(lineWidth, 0)), .float(min(max(0, bandFill), 1)), .color(low), .color(high), .color(ink)])
+        return .layer(shader, maxSampleOffset: CGSize(width: 1, height: 1))
+    }
+}

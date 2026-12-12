@@ -1,7 +1,6 @@
 internal import CasePaths
 internal import CryptoKit
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
 internal import Subprocess

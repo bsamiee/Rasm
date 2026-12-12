@@ -40,17 +40,16 @@ public static class CurveConstruction {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling) =>
-        (from path in Products.Acquired(Products.Of(curve.ToNurbsCurve))
+        (from converted in Products.Acquired(Native.WithGeometry([curve], () => Conversions.Required(curve.ToNurbsCurve())))
+         from path in Products.Of(() => converted)
          from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))
          let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
          let heights = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
              .Map(station => new rasm_rhino_radius_spline_data { t = station.Parameter, distance = height.At(station.Normalized) }).Strict()
-         from offset in Native.Made<NurbsCurve>(path, (source, made) => {
-             fixed (rasm_rhino_radius_spline_data* first = heights.AsSpan()) {
-                 rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, first, (nuint)heights.Count, made);
-                 GC.KeepAlive(surface);
-                 return status;
-             }
+         from offset in Native.Made<NurbsCurve>(nameof(OffsetNormal), [surface, path], (_, made) => {
+             fixed (rasm_rhino_radius_spline_data* first = heights.AsSpan())
+                 return NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface),
+                     (void*)Interop.NativeGeometryConstPointer(path), first, (nuint)heights.Count, (void**)made);
          })
          select offset).Bracket();
 

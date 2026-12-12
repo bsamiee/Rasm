@@ -1,13 +1,12 @@
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
-internal import Errors
+internal import Encoding
 internal import Foundation
-internal import KeyLayout
+internal import Keyboard
 internal import System
 internal import Testing
 internal import TestSupport
-
 @testable internal import WindowControl
 
 // --- [DOUBLES] -------------------------------------------------------------------------
@@ -22,23 +21,27 @@ internal import TestSupport
     var failingSymbolic: Set<UInt32> = []
     var symbolicUpdates: [(id: UInt32, enabled: Bool)] = []
     var keyMappings: [(source: UInt64, destination: UInt64?)] = []
+    private var mapped: [HIDKeyUsage: [HIDKeyUsage]] = [:]
     var handlers: [SystemShortcut: @MainActor @Sendable (GlobalHotKeyEventKind) -> Void] = [:]
 
     func makeClient() -> HotKeyClient {
         HotKeyClient(
-            reservedShortcuts: { [self] () throws(DomainError<KeyLayoutReason>) -> Set<SystemShortcut> in
+            reservedShortcuts: { [self] () throws(DomainError<KeyboardReason>) -> Set<SystemShortcut> in
                 reservedQueryCount += 1
                 return reserved
             }, runLoopMode: { [self] in runLoopMode }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
-            setSymbolicHotKey: { [self] hotKeyID, enabled in
+            setSymbolicHotKey: { [self] hotKeyID, enabled throws(DomainError<DesktopInputReason>) in
                 symbolicUpdates.append((hotKeyID, enabled))
-                let applied: Set<UInt32> = failingSymbolic.contains(hotKeyID) ? [] : [hotKeyID]
-                enabledSymbolic = enabled ? enabledSymbolic.union(applied) : enabledSymbolic.subtracting(applied)
-                return !applied.isEmpty
-            },
-            setKeyMapping: { [self] source, destination in
-                keyMappings.append((source, destination))
-                return true
+                switch failingSymbolic.contains(hotKeyID) {
+                case true: throw .init(subject: "symbolic hotkey \(hotKeyID)", reason: .cancelled)
+                case false: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
+                }
+            }, keyMappings: { [self] sources in mapped.filter { entry in sources.contains(entry.key) } },
+            replaceKeyMappings: { [self] changes in
+                changes.forEach { source, change in
+                    keyMappings.append((source.rawValue, change.replacement.first?.rawValue))
+                    mapped[source] = change.replacement
+                }
             },
             register: { [self] shortcut, handler in
                 handlers[shortcut] = handler
@@ -115,12 +118,13 @@ internal import TestSupport
         expectNoDifference(double.reservedQueryCount, 2)
 
         let stream = events.stream()
-        double.runLoopMode = .eventTracking
         double.trigger(right.shortcut, kind: .pressed)
+        double.runLoopMode = .eventTracking
+        double.trigger(right.shortcut, kind: .released)
         double.runLoopMode = .default
         double.trigger(right.shortcut, kind: .released)
-        let delivered = await Array(stream.prefix(1))
-        expectNoDifference(delivered, [.hotKey(bindingID: right.id, shortcut: right.shortcut, kind: .released)])
+        let delivered = await Array(stream.prefix(2))
+        expectNoDifference(delivered, [.hotKey(bindingID: right.id, shortcut: right.shortcut, kind: .pressed), .hotKey(bindingID: right.id, shortcut: right.shortcut, kind: .cancelled)])
 
         double.enabledSymbolic = [79, 80]
         try registrar.takeOverSymbolicHotKeys([79, 81, 79])

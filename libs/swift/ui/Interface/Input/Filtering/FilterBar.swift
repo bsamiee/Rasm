@@ -1,8 +1,6 @@
-internal import Appearance
+internal import CasePathsCore
 public import Foundation
 internal import IdentifiedCollections
-internal import Interaction
-internal import Motion
 public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -17,7 +15,8 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
     @FocusState private var focusedCriterionID: FilterCriterion<FieldID>.ID?
     @State private var editingCriterionID: FilterCriterion<FieldID>.ID?
 
@@ -33,27 +32,27 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                if showsSearchField { FieldControl(searchPrompt, mode: .search($query.searchText, prompt: Text(searchPrompt)), chrome: .inset) }
+                (showsSearchField ? searchPrompt : nil).map { prompt in FieldControl(prompt, mode: .search($query.searchText, prompt: Text(prompt)), chrome: .inset) }
 
-                if !fields.isEmpty { addFilterMenu }
+                fields.isEmpty ? nil : addFilterMenu
 
-                if query.criteria.count > 1 { conjunctionButton }
+                query.criteria.count > 1 ? conjunctionButton : nil
 
-                if !query.isEmpty {
+                (query.isEmpty ? nil : $query).map { query in
                     Button {
-                        query.clear()
+                        query.wrappedValue.clear()
                     } label: {
                         Text("Clear", bundle: .module).font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
-                    }.buttonStyle(.plain).disabled(!isEnabled)
+                    }.buttonStyle(.plain)
                 }
             }
 
             if !query.criteria.isEmpty {
                 FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
-                    ForEach($query.criteria) { $criterion in if let descriptor = fields[id: criterion.fieldID] { criterionPill(criterion: $criterion, descriptor: descriptor) } }
+                    ForEach(query.criteria) { criterion in criterionPill(criterion: criterion, descriptor: fields[id: criterion.fieldID]) }
                 }
             }
-        }.motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: query.criteria.map(\.id)).trackFocusModality()
+        }.onChange(of: query.criteria.map(\.id)) { _, ids in editingCriterionID = editingCriterionID.flatMap { ids.contains($0) ? $0 : nil } }.motionAnimation(.micro, value: query.criteria.map(\.id))
     }
 
     // --- [TOOLBAR_ITEMS]
@@ -62,13 +61,13 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
         Menu {
             ForEach(fields) { field in
                 Button {
-                    let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition())
+                    let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition(referenceDate: .now))
                     query.add(created)
                     editingCriterionID = created.id
                 } label: {
                     HStack {
-                        if let icon = field.systemImage { Image(systemName: icon).accessibilityHidden(true) }
-                        Text(verbatim: field.title)
+                        field.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+                        Text(field.title)
                     }
                 }
             }
@@ -91,14 +90,27 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
 
     // --- [CRITERION_PILL]
 
-    private func criterionPill(criterion: Binding<FilterCriterion<FieldID>>, descriptor: FilterFieldDescriptor<FieldID>) -> some View {
-        let value = criterion.wrappedValue
+    private func criterionPill(criterion value: FilterCriterion<FieldID>, descriptor: FilterFieldDescriptor<FieldID>?) -> some View {
+        let criterion = Binding(
+            get: { query.criteria.first { $0.id == value.id } ?? value },
+            set: { updated, transaction in
+                var current = query
+                current.criteria.firstIndex { $0.id == value.id && $0.fieldID == value.fieldID }.map { index in
+                    current.criteria[index] = updated
+                    $query.transaction(transaction).wrappedValue = current
+                }
+            })
         let isPopoverPresented = Binding<Bool>(
             get: { editingCriterionID == value.id }, set: { presented in editingCriterionID = presented ? value.id : (editingCriterionID == value.id ? nil : editingCriterionID) })
-        let summaryValue = value.condition.valueSummary(choiceTitles: descriptor.choiceTitles)
-        let title = Text(verbatim: descriptor.title)
+        let choiceTitles: [String: String] =
+            switch descriptor?.kind {
+            case .choice(let options): Dictionary(options.map { option in (option.id, option.title.resolved(in: locale)) }, uniquingKeysWith: { first, _ in first })
+            default: [:]
+            }
+        let summaryValue = value.condition.valueSummary(choiceTitles: choiceTitles, locale: locale, calendar: calendar)
+        let title = descriptor.map { Text($0.title) } ?? Text("Unavailable filter", bundle: .module)
         let comparison = Text(value.condition.operatorLabel)
-        let summaryLabel = if summaryValue.isEmpty { Text("\(title): \(comparison)", bundle: .module) } else { Text("\(title) \(comparison) \(Text(verbatim: summaryValue))", bundle: .module) }
+        let summaryLabel = summaryValue.isEmpty ? Text("\(title): \(comparison)", bundle: .module) : Text("\(title) \(comparison) \(Text(verbatim: summaryValue))", bundle: .module)
 
         return HStack(spacing: theme.spacing.xxs) {
             Button {
@@ -106,18 +118,19 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             } label: {
                 Badge(
                     summaryLabel, tone: value.isEnabled ? .accent : .secondary, appearance: value.isEnabled ? .subtle : .outline, isSelected: value.isEnabled,
-                    leading: { if let icon = descriptor.systemImage { Image(systemName: icon).font(theme.typography.caption2).accessibilityHidden(true) } })
+                    leading: { descriptor?.systemImage.map { Image(systemName: $0).font(theme.typography.caption2).accessibilityHidden(true) } })
             }.buttonStyle(.plain).focused($focusedCriterionID, equals: value.id).focusEffectDisabled().focusVisibleRing(isFocused: focusedCriterionID == value.id, tier: .pill).accessibilityHint(
-                Text("Edit filter", bundle: .module))
+                Text("Edit filter", bundle: .module)
+            ).disabled(descriptor == nil)
 
             Button {
                 query.remove(id: value.id)
-                if editingCriterionID == value.id { editingCriterionID = nil }
+                editingCriterionID = editingCriterionID == value.id ? nil : editingCriterionID
             } label: {
                 Image(systemName: "xmark").font(theme.typography.caption2).foregroundStyle(theme.colors.muted)
             }.buttonStyle(.plain).accessibilityLabel(Text("Remove \(summaryLabel)", bundle: .module))
         }.disabled(!isEnabled).popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
-            FilterCriterionEditor(criterion: criterion, descriptor: descriptor).frame(minWidth: 260).padding(theme.spacing.sm)
+            descriptor.map { field in FilterCriterionEditor(criterion: criterion, descriptor: field).frame(minWidth: 260).padding(theme.spacing.sm) }
         }
     }
 }
@@ -131,7 +144,7 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             HStack(spacing: theme.spacing.xs) {
-                Text(verbatim: descriptor.title).font(theme.typography.headline)
+                Text(descriptor.title).font(theme.typography.headline)
                 Spacer(minLength: 0)
                 Toggle(isOn: $criterion.isEnabled) { Text("Enabled", bundle: .module) }.labelsHidden().toggleStyle(.control(.switch))
             }
@@ -174,10 +187,13 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
     @ContentBuilder private func textEditor(operator op: TextFilterOperator, needle: String) -> some View {
         operatorPicker(op, among: TextFilterOperator.allCases, label: \.label) { .text($0, needle) }
 
-        if op != .isEmpty {
-            FieldControl(
-                LocalizedStringResource("Value", bundle: .module), text: Binding(get: { needle }, set: { updated in criterion.condition = .text(op, updated) }),
-                mode: .plain(prompt: Text("Value", bundle: .module)), chrome: .inset)
+        switch op {
+        case .isEmpty: EmptyView()
+        default:
+            let text = Binding(
+                get: { criterion.condition[case: \.text]?.1 ?? needle },
+                set: { updated, transaction in criterion.condition[case: \.text].map { current in $criterion.condition.transaction(transaction).wrappedValue = .text(current.0, updated) } })
+            FieldControl(LocalizedStringResource("Value", bundle: .module), mode: .plain(text, prompt: Text("Value", bundle: .module)), chrome: .inset)
         }
     }
 
@@ -189,27 +205,27 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
             updated.map { .number($0, range.lowerBound) } ?? .numberRange(range)
         }
 
-        if let scale {
+        scale.map { scale in
             let endpoints: [KeyPath<ClosedRange<Double>, Double>] = op == nil ? [\.lowerBound, \.upperBound] : [\.lowerBound]
-            ForEach(endpoints, id: \.self) { endpoint in
+            return ForEach(endpoints, id: \.self) { endpoint in
                 let isLower = endpoint == \.lowerBound
                 let title: LocalizedStringResource =
-                    if op != nil { LocalizedStringResource("Value", bundle: .module) } else if isLower { LocalizedStringResource("Lower bound", bundle: .module) } else {
-                        LocalizedStringResource("Upper bound", bundle: .module)
+                    switch op {
+                    case .some: LocalizedStringResource("Value", bundle: .module)
+                    case nil: isLower ? LocalizedStringResource("Lower bound", bundle: .module) : LocalizedStringResource("Upper bound", bundle: .module)
                     }
-                FieldControl(
-                    title,
-                    value: Binding(
-                        get: { range[keyPath: endpoint] },
-                        set: { updated in
-                            let value = bounds.map { limits in min(max(updated, limits.lowerBound), limits.upperBound) } ?? updated
-                            switch criterion.condition {
-                            case .number(let current, _): criterion.condition = .number(current, value)
-                            case .numberRange(let current): criterion.condition = .numberRange(isLower ? value...max(value, current.upperBound) : min(value, current.lowerBound)...value)
-                            default: break
-                            }
-                        }), scale: scale, chrome: .inset
-                ).disabled(bounds.map { limits in limits.lowerBound == limits.upperBound } ?? false)
+                let binding = Binding(
+                    get: { criterion.condition[case: \.numberRange].map { $0[keyPath: endpoint] } ?? criterion.condition[case: \.number]?.1 ?? range[keyPath: endpoint] },
+                    set: { updated, transaction in
+                        let value = bounds.map { limits in min(max(updated, limits.lowerBound), limits.upperBound) } ?? updated
+                        let condition = $criterion.condition.transaction(transaction)
+                        switch condition.wrappedValue {
+                        case .number(let current, _): condition.wrappedValue = .number(current, value)
+                        case .numberRange(let current): condition.wrappedValue = .numberRange(isLower ? value...max(value, current.upperBound) : min(value, current.lowerBound)...value)
+                        default: break
+                        }
+                    })
+                return FieldControl(title, mode: .numeric(binding, scale: scale), chrome: .inset).disabled(bounds.map { limits in limits.lowerBound == limits.upperBound } ?? false)
             }
         }
     }
@@ -220,19 +236,26 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
         } update: { updated in
             updated.map { .date($0, range.lowerBound) } ?? .dateRange(range)
         }
-        if let op {
-            DateControl(
-                LocalizedStringResource("Date", bundle: .module), selection: .single(Binding(get: { range.lowerBound }, set: { updated in criterion.condition = .date(op, updated) })), in: bounds)
-        } else {
-            DateControl(LocalizedStringResource("Date Range", bundle: .module), selection: .range(Binding(get: { range }, set: { updated in criterion.condition = .dateRange(updated) })), in: bounds)
+        switch op {
+        case .some:
+            let selection = Binding(
+                get: { criterion.condition[case: \.date]?.1 ?? range.lowerBound },
+                set: { updated, transaction in criterion.condition[case: \.date].map { current in $criterion.condition.transaction(transaction).wrappedValue = .date(current.0, updated) } })
+            DateControl(LocalizedStringResource("Date", bundle: .module), selection: .single(selection), in: bounds, presentation: .compact())
+        case nil:
+            let selection = Binding(
+                get: { criterion.condition[case: \.dateRange] ?? range },
+                set: { updated, transaction in criterion.condition[case: \.dateRange].map { _ in $criterion.condition.transaction(transaction).wrappedValue = .dateRange(updated) } })
+            DateControl(LocalizedStringResource("Date Range", bundle: .module), selection: .range(selection), in: bounds)
         }
     }
 
     @ContentBuilder private func choiceEditor(operator op: ChoiceFilterOperator, selected: Set<String>, options: [OptionItem<String>]) -> some View {
         operatorPicker(op, among: ChoiceFilterOperator.allCases, label: \.label) { .choice($0, selected) }
 
-        OptionControl(
-            LocalizedStringResource("Options", bundle: .module), items: options, selection: .multiple(Binding(get: { selected }, set: { updated in criterion.condition = .choice(op, updated) })),
-            presentation: .inlineList(searchable: options.count > 6, maxHeight: 200))
+        let selection = Binding(
+            get: { criterion.condition[case: \.choice]?.1 ?? selected },
+            set: { updated, transaction in criterion.condition[case: \.choice].map { current in $criterion.condition.transaction(transaction).wrappedValue = .choice(current.0, updated) } })
+        OptionControl(LocalizedStringResource("Options", bundle: .module), items: options, selection: .multiple(selection), presentation: .inlineList(searchable: options.count > 6))
     }
 }

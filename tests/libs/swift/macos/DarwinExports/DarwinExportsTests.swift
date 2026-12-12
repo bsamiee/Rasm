@@ -2,11 +2,12 @@ import CoreFoundation
 import CoreGraphics
 import CoreText
 import CustomDump
-@testable import DarwinExports
-import Encoding
+import DarwinExports
+import DarwinExportsABI
 import Foundation
 import Testing
 import Vision
+import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,11 +28,21 @@ private struct WireError: Decodable {
     }
 }
 
+private struct DocumentResult: Decodable {
+    struct Container: Decodable {
+        struct Text: Decodable { let transcript: String }
+        let text: Text
+    }
+
+    let documents: [Container]
+}
+
+private struct Transcript: Decodable { let text: String }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func renderTextImage(_ text: String) throws -> CGImage {
+private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImage {
     let width = 640
-    let height = 160
     let space = CGColorSpaceCreateDeviceRGB()
     let maybeContext = unsafe CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -48,111 +59,103 @@ private func renderTextImage(_ text: String) throws -> CGImage {
     return try #require(context.makeImage())
 }
 
-private func recognizeJSON(_ image: CGImage, options: String, invoke: (UnsafeRawPointer, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?) throws -> String {
-    let opaque = unsafe Unmanaged.passUnretained(image).toOpaque()
-    let result: String? = options.withCString { pointer in
-        guard let raw = unsafe invoke(opaque, pointer) else { return nil }
-        return unsafe Unmanaged<CFString>.fromOpaque(raw).takeRetainedValue() as String
+private func recognizeJSON(_ image: CGImage, options: String, invoke: (CGImage, UnsafePointer<UInt8>, Int, UnsafeMutablePointer<CFString?>) -> RecognitionStatus) throws -> String {
+    let bytes = Array(options.utf8) + [0]
+    var result: CFString?
+    try bytes.withUnsafeBufferPointer { storage in
+        let pointer = try unsafe #require(storage.baseAddress)
+        let status = unsafe invoke(image, pointer, storage.count - 1, &result)
+        expectNoDifference(status, .ready)
     }
-    return try #require(result)
+    return try #require(result) as String
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @Suite("DarwinExports") struct DarwinExportsTests {
-    @Test("CFNumber UInt64 export preserves full unsigned 64-bit bounds") func cfNumberUInt64PreservesBounds() {
-        for expected: UInt64 in [0, 42, UInt64(Int64.max) + 1, UInt64.max] {
-            let raw = unsafe createCFNumberUInt64(expected)
-            let number = unsafe Unmanaged<CFNumber>.fromOpaque(raw).takeRetainedValue()
+    @Test("CFNumber UInt64 export preserves full unsigned 64-bit bounds") func cfNumberUInt64PreservesBounds() throws {
+        let values: [UInt64] = [0, 42, UInt64(Int64.max) + 1, UInt64.max]
+        try values.forEach { expected in
+            var result: CFNumber?
+            unsafe DarwinExportsABI.createUnsignedNumber(expected, &result)
+            let number = try #require(result)
             expectNoDifference(CFGetTypeID(number), CFNumberGetTypeID())
             #expect(!CFNumberIsFloatType(number))
             expectNoDifference((number as NSNumber).uint64Value, expected)
-            var signedValue: Int64 = 0
-            let converted = unsafe CFNumberGetValue(number, .sInt64Type, &signedValue)
-            let exceedsSigned = expected > UInt64(Int64.max)
-            #expect(converted || exceedsSigned)
-            let actual = UInt64(bitPattern: signedValue)
-            expectNoDifference(actual, expected)
+            var bits: UInt64 = 0
+            let representation = unsafe DarwinExportsABI.readInteger(number, &bits)
+            let expectedTag: IntegerRepresentation = expected > UInt64(Int64.max) ? .unsigned : .signed
+            expectNoDifference(representation, expectedTag)
+            expectNoDifference(bits, expected)
         }
     }
 
-    @Test("Host low power mode export returns a binary byte") func lowPowerModeReturnsBinaryByte() {
-        let value = readHostLowPowerMode()
-        let isBinary = value == 0 || value == 1
-        #expect(isBinary)
+    @Test("Host low power mode export matches the current Foundation state") func lowPowerModeMatchesFoundation() {
+        #expect(DarwinExportsABI.readLowPowerMode() == ProcessInfo.processInfo.isLowPowerModeEnabled)
     }
 
-    @Test("Unified log exports open, check severity, write, and close cleanly") func unifiedLogLifecycle() {
+    @Test("Unified log exports open, check severity, write, and close cleanly") func unifiedLogLifecycle() throws {
         let invalidUTF8: [CChar] = [-1, -2, 0]
         let rejectedNil: Bool = invalidUTF8.withUnsafeBufferPointer { subsystem in
-            "suite".withCString { category in unsafe subsystem.baseAddress.map { base in unsafe openLog(base, category) == nil } ?? false }
+            "suite".withCString { category in unsafe subsystem.baseAddress.map { base in unsafe DarwinExportsABI.openUnifiedLog(base, category) == nil } ?? false }
         }
         #expect(rejectedNil)
 
-        let maybeLog: OpaquePointer? = "com.rasm.darwin-exports.tests".withCString { subsystem in "suite".withCString { category in unsafe openLog(subsystem, category) } }
-        guard let log = unsafe maybeLog else {
-            Issue.record("Expected non-null rasm_log handle")
-            return
+        let subsystem = "DarwinExportsTests"
+        let category = "suite"
+        let native = OSLog(subsystem: subsystem, category: category)
+        let maybeLog = subsystem.withCString { subsystem in category.withCString { category in unsafe DarwinExportsABI.openUnifiedLog(subsystem, category) } }
+        let log = try unsafe #require(maybeLog, "Expected an open unified log")
+        [OSLogType.default, .info, .debug, .error, .fault].forEach { severity in
+            let enabled = unsafe DarwinExportsABI.isUnifiedLogEnabled(log, severity)
+            #expect(enabled == native.isEnabled(type: severity))
         }
-        for severity: UInt8 in 0...4 {
-            let enabled = unsafe isLogEnabled(log, severity)
-            let isBinary = enabled == 0 || enabled == 1
-            #expect(isBinary)
-        }
-        let invalidEnabled = unsafe isLogEnabled(log, 255)
-        expectNoDifference(invalidEnabled, 0)
-        "darwin exports smoke log".withCString { message in unsafe writeLog(log, 1, message) }
-        unsafe closeLog(log)
-        closeLog(nil)
+        let invalidEnabled = unsafe DarwinExportsABI.isUnifiedLogEnabled(log, OSLogType(rawValue: 255))
+        #expect(!invalidEnabled)
+        let written = "darwin exports smoke log".withCString { message in unsafe DarwinExportsABI.writeUnifiedLog(log, .info, message, .private) }
+        #expect(written)
+        unsafe DarwinExportsABI.closeUnifiedLog(log)
+        DarwinExportsABI.closeUnifiedLog(nil)
     }
 
-    @Test("Document recognition ABI encodes blocks and DarwinExportsError envelopes") func documentRecognitionABI() throws {
-        let image = try renderTextImage("RASM 2026")
+    @Test("Document recognition ABI preserves small text and DarwinExportsError envelopes") func documentRecognitionABI() throws {
+        let image = try renderTextImage("RASM 2026", height: 1600)
 
-        let malformedJSON = try unsafe recognizeJSON(image, options: "{", invoke: recognizeDocument)
+        let malformedJSON = try unsafe recognizeJSON(image, options: "{", invoke: DarwinExportsABI.recognizeDocument)
         let malformed = try JSONDecoder().decode(WireErrorEnvelope.self, from: Data(malformedJSON.utf8))
         expectNoDifference(malformed.error.tag, "DarwinExportsError")
         expectNoDifference(malformed.error.reason, "malformed")
 
-        let unsupportedJSON = try unsafe recognizeJSON(image, options: #"{"languages":["xx-Unsupported"],"words":[]}"#, invoke: recognizeDocument)
+        let unsupportedJSON = try unsafe recognizeJSON(image, options: #"{"languages":["xx-Unsupported"],"words":[]}"#, invoke: DarwinExportsABI.recognizeDocument)
         let unsupported = try JSONDecoder().decode(WireErrorEnvelope.self, from: Data(unsupportedJSON.utf8))
         expectNoDifference(unsupported.error.tag, "DarwinExportsError")
         expectNoDifference(unsupported.error.reason, "unsupported")
 
-        let validJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":["RASM"]}"#, invoke: recognizeDocument)
-        let document = try JSONDecoder().decode(JSONValue.self, from: Data(validJSON.utf8))
-        guard case .object(let fields) = document, case .array(let blocks) = fields["blocks"], !blocks.isEmpty else {
-            Issue.record("Expected document object with non-empty blocks array, got: \(validJSON)")
-            return
-        }
-        let hasExpectedText = validJSON.contains("RASM")
-        #expect(hasExpectedText)
+        let validJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":["RASM"]}"#, invoke: DarwinExportsABI.recognizeDocument)
+        let document = try JSONDecoder().decode(DocumentResult.self, from: Data(validJSON.utf8))
+        #expect(document.documents.contains { $0.text.transcript.contains("RASM") })
     }
 
     @Test("Text recognition ABI recognizes rendered text and validates options") func textRecognitionRecognizesRenderedText() throws {
         let image = try renderTextImage("RASM 2026")
-        for level in ["Accurate", "Fast"] {
-            let answerJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)"}"#, invoke: recognizeText)
-            let decoded = try JSONDecoder().decode([JSONValue].self, from: Data(answerJSON.utf8))
-            let transcripts: [String] = decoded.compactMap { entry in
-                guard case .object(let fields) = entry, case .string(let text) = fields["text"] else { return nil }
-                return text
-            }
-            let hasExpectedText = transcripts.contains { text in text.contains("RASM") }
+        try ["Accurate", "Fast"].forEach { level in
+            let answerJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)"}"#, invoke: DarwinExportsABI.recognizeText)
+            let transcripts = try JSONDecoder().decode([Transcript].self, from: Data(answerJSON.utf8))
+            let hasExpectedText = transcripts.contains { entry in entry.text.contains("RASM") }
             #expect(hasExpectedText)
         }
 
-        let malformedJSON = try unsafe recognizeJSON(image, options: "{", invoke: recognizeText)
+        let malformedJSON = try unsafe recognizeJSON(image, options: "{", invoke: DarwinExportsABI.recognizeText)
         let malformed = try JSONDecoder().decode(WireErrorEnvelope.self, from: Data(malformedJSON.utf8))
         expectNoDifference(malformed.error.tag, "DarwinExportsError")
         expectNoDifference(malformed.error.reason, "malformed")
 
-        let unsupportedJSON = try unsafe recognizeJSON(image, options: #"{"languages":["xx-Unsupported"],"words":[],"level":"Accurate"}"#, invoke: recognizeText)
+        let unsupportedJSON = try unsafe recognizeJSON(image, options: #"{"languages":["xx-Unsupported"],"words":[],"level":"Accurate"}"#, invoke: DarwinExportsABI.recognizeText)
         let unsupported = try JSONDecoder().decode(WireErrorEnvelope.self, from: Data(unsupportedJSON.utf8))
         expectNoDifference(unsupported.error.tag, "DarwinExportsError")
         expectNoDifference(unsupported.error.reason, "unsupported")
 
-        let badLevelJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":[],"level":"Unknown"}"#, invoke: recognizeText)
+        let badLevelJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":[],"level":"Unknown"}"#, invoke: DarwinExportsABI.recognizeText)
         let badLevel = try JSONDecoder().decode(WireErrorEnvelope.self, from: Data(badLevelJSON.utf8))
         expectNoDifference(badLevel.error.tag, "DarwinExportsError")
         expectNoDifference(badLevel.error.reason, "malformed")
@@ -163,5 +166,15 @@ private func recognizeJSON(_ image: CGImage, options: String, invoke: (UnsafeRaw
         let result = RecognizeDocumentsRequest.recognitionLanguages(for: [Locale.Language(identifier: "en-US"), unsupported])
         expectNoDifference(result.matched.count, 1)
         expectNoDifference(result.unmatched, [unsupported])
+        let supported = RecognizeDocumentsRequest().supportedRecognitionLanguages
+        let scripts = ["zh-Hans", "zh-Hant"].map(Locale.Language.init(identifier:))
+        scripts.forEach { language in
+            let matched = RecognizeDocumentsRequest.recognitionLanguages(for: [language])
+            let candidates = supported.filter { candidate in
+                candidate.languageCode == language.languageCode && Locale.Language(identifier: candidate.maximalIdentifier).script == Locale.Language(identifier: language.maximalIdentifier).script
+            }
+            expectNoDifference(matched.unmatched, candidates.isEmpty ? [language] : [])
+            #expect(matched.matched.allSatisfy(candidates.contains))
+        }
     }
 }

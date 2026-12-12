@@ -1,16 +1,17 @@
+internal import Pointer
 import AppKit
 import CoreGraphics
 import CustomDump
 import Foundation
-internal import Canvas
+@testable internal import Canvas
 import SwiftUI
 import Testing
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
 @Suite("Canvas Viewport & Navigation") struct CanvasViewportTests {
-    @Test("CanvasViewport enforces scale bounds, configurable thresholds, and anchor-preserving zoom/rotation") func viewportThresholdsAndTransforms() {
-        var viewport = CanvasViewport(nearestSamplingMinimumZoom: 3.0, pixelGridMinimumZoom: 10.0)
+    @Test("CanvasViewport enforces scale bounds, configurable thresholds, and anchor-preserving zoom/rotation") func viewportThresholdsAndTransforms() throws {
+        var viewport = try #require(CanvasViewport(nearestSamplingMinimumZoom: 3.0, pixelGridMinimumZoom: 10.0))
         expectNoDifference(viewport.scaleRange, 0.001...32)
         #expect(!viewport.usesNearestSampling)
         #expect(!viewport.showsPixelGrid)
@@ -74,8 +75,8 @@ import Testing
         expectNoDifference((aligned.y * 2).rounded(), aligned.y * 2)
     }
 
-    @Test("DecelerationCurve closed-form displacement matches terminal integral") func decelerationCurveClosedForm() {
-        let curve = DecelerationCurve(initialVelocity: CGVector(dx: 1200, dy: -600))
+    @Test("CanvasCoast closed-form displacement matches terminal integral") func decelerationCurveClosedForm() {
+        let curve = CanvasCoast(initialVelocity: CGVector(dx: 1200, dy: -600))
         let hasPositiveDuration = curve.duration > 0
         #expect(hasPositiveDuration)
         expectNoDifference(curve.displacement(at: 0), .zero)
@@ -97,18 +98,48 @@ import Testing
         #expect(spring.isSettled(at: spring.settlingDuration))
     }
 
-    @Test("CanvasWheelSequence routes direct pan, modifier zoom, and momentum") func wheelSequenceRouting() {
-        var sequence = CanvasWheelSequence.idle
-        expectNoDifference(sequence.route(.began, momentumPhase: [], modifiers: []), .pan)
-        expectNoDifference(sequence.route(.changed, momentumPhase: [], modifiers: [.command]), .pan)
-        expectNoDifference(sequence.route(.ended, momentumPhase: [], modifiers: []), nil)
-        expectNoDifference(sequence.route([], momentumPhase: .changed, modifiers: []), .pan)
-        expectNoDifference(sequence.route([], momentumPhase: .ended, modifiers: []), nil)
+    @Test("Canvas preserves the admitted wheel owner through modifier changes and momentum") func wheelSequenceRouting() throws {
+        let began = WheelTiming(direct: .began, timestamp: 1)
+        let update = WheelTiming(direct: .changed, timestamp: 2)
+        let release = WheelTiming(direct: .ended, timestamp: 3)
+        let momentum = WheelTiming(direct: [], momentum: .changed, timestamp: 3.01)
+        let ended = WheelTiming(direct: [], momentum: .ended, timestamp: 4)
+        let idle = WheelOwnership<CanvasWheelMode>.idle
+        let policy = CanvasWheelPolicy()
+        let anchor = CGPoint(x: 12, y: 22)
+        let zoom = CanvasWheelMode.zoom(anchor: anchor)
+        let delta = CGVector(dx: 1, dy: -4)
+        let command = WheelEvent(delta: delta, unit: .points, timing: began, modifiers: .command)
+        let plain = WheelEvent(delta: delta, unit: .points, timing: began)
+        let pan = idle.routing(began) { CanvasWheelMode(plain, at: anchor, policy: policy) }
+        expectNoDifference(pan.owner, .pan)
+        #expect(pan.startsSequence)
+        let moving = pan.ownership.routing(update) { zoom }
+        expectNoDifference(moving.owner, .pan)
+        #expect(!moving.startsSequence)
+        let impulse = moving.ownership.routing(WheelTiming(direct: [], timestamp: 2.05)) { zoom }
+        expectNoDifference(impulse.owner, zoom)
+        expectNoDifference(impulse.ownership, moving.ownership)
+        let released = moving.ownership.routing(release) { nil }
+        #expect(released.ownership.isAwaitingMomentum)
+        let coast = released.ownership.routing(momentum) { nil }
+        expectNoDifference(coast.owner, .pan)
+        expectNoDifference(coast.ownership.routing(ended) { nil }.ownership, .idle)
 
-        var zoomSequence = CanvasWheelSequence.idle
-        expectNoDifference(zoomSequence.route(.began, momentumPhase: [], modifiers: [.command]), .zoom)
-        expectNoDifference(zoomSequence.route(.ended, momentumPhase: [], modifiers: [.command]), nil)
-        expectNoDifference(zoomSequence.route([], momentumPhase: .changed, modifiers: [.command]), nil)
+        let magnified = idle.routing(update) { CanvasWheelMode(command, at: anchor, policy: policy) }
+        #expect(magnified.startsSequence)
+        expectNoDifference(magnified.owner, zoom)
+        let handoff = magnified.ownership.routing(release) { nil }
+        #expect(handoff.ownership.isAwaitingMomentum)
+        let owner = try #require(handoff.ownership.routing(momentum) { nil }.owner)
+        let sample = WheelEvent(delta: delta, unit: .points, timing: momentum, modifiers: .command)
+        let viewport = CanvasViewport()
+        expectNoDifference(owner.applying(sample, to: viewport, policy: policy), viewport)
+
+        let cancellation = WheelTiming(direct: .cancelled, timestamp: 2.25)
+        let cancelled = magnified.ownership.routing(cancellation) { nil }
+        expectNoDifference(cancelled.owner, zoom)
+        expectNoDifference(cancelled.ownership, .idle)
     }
 
     @Test("CanvasPointSnapping enforces capture radius, hysteresis, and exclusion") func pointSnappingHysteresis() throws {

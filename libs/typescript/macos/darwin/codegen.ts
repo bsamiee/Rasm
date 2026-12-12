@@ -63,18 +63,30 @@ runMain(
         const [products, clangxx, sdkPath] = yield* Effect.all([capture('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--show-bin-path']), capture('xcrun', ['--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], { concurrency: 'unbounded' }).pipe(
             Effect.map(([bin, compiler, sysroot]) => [bin.trim(), compiler.trim(), sysroot.trim()] as const),
         );
-        const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${path.join(workspace, 'libs/swift/macos/DarwinExports/include')}`, ...WARNING_FLAGS] as const;
+        const headers = path.join(workspace, 'libs/swift/macos/DarwinExports/include');
+        const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
         yield* run(clangxx, [...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp']);
         const sdkTs = path.join(scratch, 'sdk.ts');
         const dylib = `lib${PRODUCT}.dylib`;
         const stagedDylib = path.join(scratch, dylib);
+        yield* fs.makeDirectory('include', { recursive: true });
         const stagedCompileCommands = path.join(scratch, 'compile_commands.json');
         const compileDb = yield* Schema.encodeEffect(CompileCommands)([{ directory: path.resolve('.'), file: path.resolve('sdk.cpp'), arguments: [clangxx, ...compileArgs, 'sdk.cpp'] }]);
         yield* Effect.all([capture(binary, []).pipe(Effect.flatMap((output) => fs.writeFileString(sdkTs, output))), fs.writeFileString(stagedCompileCommands, `${compileDb}\n`), fs.copyFile(path.join(products, dylib), stagedDylib)], { concurrency: 'unbounded', discard: true });
-        yield* Effect.all([fs.rename(sdkTs, 'sdk.ts'), fs.rename(stagedDylib, dylib), fs.rename(stagedCompileCommands, path.join(artifacts, 'compile_commands.json'))], {
-            concurrency: 'unbounded',
-            discard: true,
-        });
+        yield* Effect.all(
+            [
+                fs.rename(sdkTs, 'sdk.ts'),
+                fs.rename(stagedDylib, dylib),
+                fs.rename(stagedCompileCommands, path.join(artifacts, 'compile_commands.json')),
+                fs.copyFile(path.join(headers, 'darwin_exports.h'), path.join('include', 'darwin_exports.h')),
+                fs.copyFile(path.join(headers, 'module.modulemap'), path.join('include', 'module.modulemap')),
+                fs.copyFile(path.join(headers, 'ABI.md'), path.join('include', 'ABI.md')),
+            ],
+            {
+                concurrency: 'unbounded',
+                discard: true,
+            },
+        );
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );

@@ -1,8 +1,9 @@
 {
     // --- [CLANGD] ----------------------------------------------------------------------
 
-    "clangd.arguments": ["--background-index-priority=background", "-j=4"],
-    "clangd.path": "${workspaceFolder}/.cache/mise-vscode/clangd",
+    // Bootstrap the workspace editor binaries with `nix run .#editor-setup`.
+    "clangd.arguments": ["--background-index-priority=background", "--query-driver=/usr/bin/clang,/usr/bin/clang++", "-j=1"],
+    "clangd.path": "${workspaceFolder}/.cache/editor-tools/bin/clangd",
 
     // --- [CMAKE] -----------------------------------------------------------------------
 
@@ -37,7 +38,7 @@
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
-        "config.toml": "config.*.toml, mise*.lock",
+        "config.toml": "config.*.toml",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
         "hk.pkl": "*.config.ts, .globalconfig, jscpd.json, pmd.xml, ryl.toml, swift*",
         "nx.json": ".editorconfig, sgconfig.yml",
@@ -59,8 +60,7 @@
         "*.xcproj": "jsonc",
         "*.{aepx,csproj.template,entitlements,ghx,idms,rhw,rui,xcscheme,xcworkspacedata,xfdf,xmp}": "xml",
         "*.{gltf,uplugin,uproject,xcstrings,xctestplan}": "json",
-        "Package.resolved": "json",
-        "pixi.lock": "yaml"
+        "Package.resolved": "json"
     },
 
     // --- [EXCLUSIONS]
@@ -71,7 +71,6 @@
         "**/.cache": true,
         "**/.cloudflare": true,
         "**/.nx": true,
-        "**/.pixi": true,
         "**/.swiftpm": true,
         "**/.types": true,
         "**/.venv": true,
@@ -89,7 +88,6 @@
         "**/.cache/**": true,
         "**/.cloudflare/**": true,
         "**/.nx/**": true,
-        "**/.pixi/**": true,
         "**/.swiftpm/**": true,
         "**/.types/**": true,
         "**/.venv/**": true,
@@ -144,21 +142,10 @@
     // --- [METAL] -----------------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/xcode/metal.cfg"],
-    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal", "libs/swift/ui/Effects/Metal"],
-    "metal-analyzer.indexing.excludePaths": ["assets", "docs"],
-    "metal-analyzer.serverPath": ".cache/mise-vscode/metal-analyzer",
-
-    // --- [MISE] ------------------------------------------------------------------------
-
-    "mise.configureExtensionsSymLinksFolder": ".cache/mise-vscode",
-    "mise.configureExtensionsUseSymLinks": true,
-    "mise.customBinaryExtensions": [
-        { "binName": "metal-analyzer", "extensionId": "eugenebokhan.metal-analyzer", "toolSources": ["github:computer-graphics-tools/metal-analyzer"], "vscodeSetting": { "key": "metal-analyzer.serverPath" } },
-        { "extensionId": "justinwme.swiftlint-vsx", "toolSources": ["swiftlint"], "vscodeSetting": { "key": "swiftlint.path" } },
-        { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } }
-    ],
-    "mise.enableCodeLens": false,
-    "mise.enableConfigDiagnostics": false,
+    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/Rendering/Metal", "libs/swift/ui/Effects/Metal"],
+    "metal-analyzer.indexing.excludePaths": [".artifacts", ".cache", ".nx", "assets", "docs", "node_modules"],
+    "metal-analyzer.serverPath": ".cache/editor-tools/bin/metal-analyzer",
+    "metal-analyzer.threadPool.workerThreads": 2,
 
     // --- [OXC] -------------------------------------------------------------------------
 
@@ -167,7 +154,7 @@
 
     // --- [RUFF] ------------------------------------------------------------------------
 
-    "ruff.path": ["${workspaceFolder}/.cache/mise-vscode/ruff"],
+    "ruff.path": ["${workspaceFolder}/.cache/editor-tools/bin/ruff"],
 
     // --- [STYLELINT] -------------------------------------------------------------------
 
@@ -178,11 +165,16 @@
     "swiftlint.autoLintWorkspace": false,
     "swiftlint.configSearchPaths": [".config/swiftlint.yml"],
     "swiftlint.lintOnType": true,
-    "swiftlint.path": ".cache/mise-vscode/swiftlint",
+    "swiftlint.path": ".cache/editor-tools/bin/swiftlint",
+
+    // --- [TY] --------------------------------------------------------------------------
+
+    "ty.path": ["${workspaceFolder}/.cache/editor-tools/bin/ty"],
 
     // --- [TYPESCRIPT] ------------------------------------------------------------------
 
     "js/ts.experimental.useTsgo": true,
+    "js/ts.server.goMemLimit": "1280MiB",
     "js/ts.tsdk.path": "./node_modules/@typescript/native",
     "js/ts.tsserver.automaticTypeAcquisition.enabled": false
 }

@@ -9,7 +9,15 @@ import msgspec
 import pytest
 
 from rasm.testing import settled
-from rasm_typography import Anchor, Binary, Corpus, Face, imported, Joining, Letter, Lifts, Metrics, OrnamentFace, Pairs, planned, Point, Records, Sheared, Source, Spacing, TextNaskh
+from rasm.typography.faces.declaration import Face, OrnamentFace, Sheared, TextNaskh
+from rasm.typography.faces.glyphs import Anchor, Joining, Letter, Point, Source
+from rasm.typography.faces.importing import imported
+from rasm.typography.faces.layout import Lifts, Pairs
+from rasm.typography.rules.metrics import Metrics, Records
+from rasm.typography.rules.plans import planned
+from rasm.typography.rules.spacing import Spacing
+from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

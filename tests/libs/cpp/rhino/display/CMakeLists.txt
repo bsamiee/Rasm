@@ -41,19 +41,20 @@ set(objects
     $<TARGET_OBJECTS:rasm-rhino-modeling>
     $<TARGET_OBJECTS:rasm-rhino-document>
     $<TARGET_OBJECTS:rasm-rhino-events>
+    $<TARGET_OBJECTS:rasm-rhino-render>
     $<TARGET_OBJECTS:rasm-rhino-viewport>
     $<TARGET_OBJECTS:rasm-rhino-interactive>
 )
 add_executable(rasm-rhino-display-tests list_validation_test.mm evaluations_formats_test.mm frames_hit_testing_test.mm ${objects})
 target_compile_definitions(rasm-rhino-display-tests PRIVATE RASM_LIST_VALIDATION_SEED_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/list_validation_fuzzer_seed_corpus")
-target_link_libraries(rasm-rhino-display-tests PRIVATE rasm-rhino-display-model rasm-test-catch2-main)
+target_link_libraries(rasm-rhino-display-tests PRIVATE rasm-rhino-display-model rasm-test-catch2-main rhino_sdk_cpp::RhCommon)
 target_link_options(rasm-rhino-display-tests PRIVATE "SHELL:-framework AppKit" "LINKER:-needed_library,${rhino_open_image_io}")
 set_target_properties(rasm-rhino-display-tests PROPERTIES LINKER_LANGUAGE OBJCXX BUILD_RPATH "${rhino_frameworks};${rhino_contents}/MacOS")
 catch_discover_tests(rasm-rhino-display-tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "rasm-rhino-display-tests::" ADD_TAGS_AS_LABELS SKIP_IS_FAILURE PROPERTIES TIMEOUT 30)
 
 if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
     add_executable(rasm-rhino-display-fuzzer ${objects})
-    target_link_libraries(rasm-rhino-display-fuzzer PRIVATE rasm-rhino-display-model)
+    target_link_libraries(rasm-rhino-display-fuzzer PRIVATE rasm-rhino-display-model rhino_sdk_cpp::RhCommon)
     set_target_properties(rasm-rhino-display-fuzzer PROPERTIES LINKER_LANGUAGE OBJCXX BUILD_RPATH "${rhino_frameworks};${rhino_contents}/MacOS")
     target_link_options(rasm-rhino-display-fuzzer PRIVATE -fsanitize=fuzzer "SHELL:-framework AppKit" "LINKER:-needed_library,${rhino_open_image_io}")
     add_test(

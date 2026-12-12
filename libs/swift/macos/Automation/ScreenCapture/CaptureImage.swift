@@ -1,7 +1,8 @@
 @unsafe @preconcurrency internal import CoreGraphics
 internal import CoreText
-internal import Errors
+internal import Encoding
 internal import Foundation
+internal import Desktop
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -42,7 +43,7 @@ extension CGImage {
         let context: CGContext =
             switch space.flatMap({ space in
                 unsafe CGContext(
-                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
             }) {
             case let context?: context
             case nil: throw absent

@@ -41,3 +41,10 @@ typedef struct Outlines_silhouette_parameters {
     uint32_t first;
     float step_squared;
 } Outlines_silhouette_parameters;
+
+typedef struct Outlines_silhouette_fused_parameters {
+    Outlines_silhouette_parameters marking;
+    uint32_t orthographic;
+} Outlines_silhouette_fused_parameters;
+
+static_assert(sizeof(Outlines_silhouette_fused_parameters) == 12U);

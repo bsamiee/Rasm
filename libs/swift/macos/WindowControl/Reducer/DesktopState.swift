@@ -2,12 +2,12 @@ internal import Algorithms
 internal import CasePaths
 public import CoreGraphics
 internal import Encoding
-internal import Errors
 public import Foundation
-internal import KeyLayout
+public import Desktop
+public import Keyboard
 public import Tagged
-public import WindowLayout
-public import WindowServer
+internal import WindowServer
+internal import Interface
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,11 +29,12 @@ public enum VirtualWorkspace: Sendable {}
     case dragging(DragSession)
     case switcher(SwitcherState)
     case zoneEditing(ZoneEditState)
+    case capturingWorkspace(DesktopCaptureEditorModel<WindowSnapshot.ID>)
     case swiping(StripSwipeState)
 
     var isModal: Bool {
         switch self {
-        case .switcher, .zoneEditing: true
+        case .switcher, .zoneEditing, .capturingWorkspace: true
         case .idle, .radial, .dragging, .swiping: false
         }
     }
@@ -70,61 +71,58 @@ enum DesktopEvent: Equatable, Sendable {
     case input(InputEvent)
     case windowServer(WindowServerEvent)
     case windowObserved(WindowSnapshot)
+    case applicationsObserved([SwitcherApplication])
+    case keyboardLayoutChanged
+    case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
     case displaysChanged(displays: [DisplayFrame], activeDisplayID: DisplayFrame.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>])
     case radialCycleAdvance
     case cooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect)
-    case switcherOpen(slot: Int)
-    case switcherQueryChanged(String)
-    case switcherSelect(WindowSnapshot.ID)
-    case switcherCommit
-    case switcherCancel
-    case stripCentered(columnID: UUID)
-    case zoneQuickSwitch(hotkey: Int, displayID: DisplayFrame.ID?)
-    case zoneAssignLayout(layout: ZoneLayout, surface: ZoneSurfaceKey)
-    case zoneEditBegin(surface: ZoneSurfaceKey)
+    case switcherInteraction(session: UInt64, action: SwitcherInteraction)
+    case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
+    case stripCentered(workspace: LogicalWorkspaceKey, columnID: UUID)
+    case tabSelected(workspace: LogicalWorkspaceKey, member: WindowSnapshot)
     case zoneEditUpdate(layout: ZoneLayout, selectedIndices: Set<Int>)
     case zoneEditCommit
     case zoneEditCancel
-    case zoneCycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, order: SortOrder)
+    case workspaceCaptureCancel
     case stashRevealDue(windowID: WindowSnapshot.ID)
-    case workspaceLayoutCapture(name: String, id: WorkspaceLayoutSnapshot.ID = .init(UUID()))
-    case workspaceLayoutApply(id: WorkspaceLayoutSnapshot.ID)
-    case workspaceLayoutSave(WorkspaceLayoutSnapshot)
-    case workspaceLayoutDelete(id: WorkspaceLayoutSnapshot.ID)
-    case virtualWorkspaceSwitch(slot: Tagged<VirtualWorkspace, Int>)
-    case toggleScratchpad(name: String)
-    case setSpaceLayoutMode(spaceID: Tagged<Space, UInt64>, mode: LayoutMode)
     case shutdown
 }
 
 @CasePathable enum DesktopEffect: Equatable, Sendable {
+    case animateStrip(workspace: LogicalWorkspaceKey, motion: StripMotion)
     case writeFrames([FrameWriteRequest])
     case focusWindow(windowID: WindowSnapshot.ID, pid: pid_t, sameAppHandoff: Bool)
+    case activateApplication(pid: pid_t)
+    case hideApplication(pid: pid_t)
+    case quitApplication(pid: pid_t)
     case warpCursor(CGPoint)
     case setWindowAlpha(windowID: WindowSnapshot.ID, alpha: Float)
-    case setWindowTransform(windowID: WindowSnapshot.ID, transform: CGAffineTransform)
     case performSystemCommand(windowID: WindowSnapshot.ID, pid: pid_t, command: SystemWindowCommand)
-    case parkWindow(windowID: WindowSnapshot.ID, pid: pid_t, originalFrame: CGRect, displayBounds: CGRect, currentSpaceID: Tagged<Space, UInt64>?)
+    case parkWindow(windowID: WindowSnapshot.ID, displayBounds: CGRect)
     case unparkWindow(windowID: WindowSnapshot.ID, targetSpaceID: Tagged<Space, UInt64>?)
     case switchNativeSpace(NativeSpaceTarget)
-    case presentRadialMenu(state: RadialState, selection: WindowCommand?)
+    case presentRadialMenu(state: RadialState, selection: WindowCommand?, canAdvance: Bool)
     case hideRadialMenu
     case presentZonePreview(snapshot: ZonePreviewSnapshot, cursor: CGPoint?)
     case hideZonePreview
     case presentFocusBorder(WindowSnapshot)
     case hideFocusBorder
-    case presentStripEdgePeeks(peeks: [StripEdgePeek], displayBounds: CGRect)
-    case hideStripEdgePeeks
+    case refreshWorkspaceNavigation(LogicalWorkspaceKey)
+    case hideWorkspaceNavigation
     case presentSwitcher(SwitcherState)
     case hideSwitcher
     case presentZoneEditor(ZoneEditState)
     case hideZoneEditor
+    case presentWorkspaceCapture(DesktopCaptureEditorModel<WindowSnapshot.ID>)
+    case hideWorkspaceCapture
     case flashToast(title: String, subtitle: String?, displayID: DisplayFrame.ID?)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
     case persistWorkspaceLayout(WorkspaceLayoutSnapshot)
     case deleteWorkspaceLayout(id: WorkspaceLayoutSnapshot.ID)
     case syncWindowNotifications([WindowSnapshot.ID])
+    case reconcileHotKeys
     case scheduleStashReveal(windowID: WindowSnapshot.ID, delay: Duration)
     case cancelStashReveal(windowID: WindowSnapshot.ID)
 }
@@ -151,6 +149,7 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var isSticky = false
     public internal(set) var opacity: Float = 1
     public internal(set) var mruRank = 0
+    public internal(set) var stackingOrder = Int.max
     public internal(set) var creationRank = 0
     public internal(set) var tabGroupID: String?
 
@@ -215,6 +214,8 @@ public struct StashInteractionPolicy: Hashable, Codable, Sendable {
     public var hoverThrottle = Duration.milliseconds(32)
     public var revealOnApplicationActivate = true
     public var restoreOnShutdown = true
+
+    public init() {}
 }
 
 public struct DesktopPolicy: Hashable, Codable, Sendable {
@@ -234,10 +235,12 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         uniqueKeysWithValues: product(3...5, DisplayDirection.allCases).map { (count: Int, direction: DisplayDirection) -> (GestureBinding, GestureBinding.Action) in
             (
                 .swipe(direction: direction, fingerCount: count),
-                (count, direction.axis) == (3, .horizontal) ? .stripViewport(fallback: .tileFocus(direction: direction)) : .execute(.tileFocus(direction: direction))
+                count == 3 ? .stripViewport(fallback: .tileFocus(direction: direction)) : .execute(.tileFocus(direction: direction))
             )
         })
     public var stripDynamics = StripDynamicsPolicy.standard
+    public var stripLayout = StripLayoutPolicy.standard
+    public var maximumTileStack = 32
     public var stash = StashInteractionPolicy()
     public var switcherProfiles: [SwitcherProfile] = [
         SwitcherProfile(slot: 1, title: "All Windows"), SwitcherProfile(slot: 2, title: "Active App", filter: SwitcherFilter(conditions: [.activeApp])),
@@ -254,6 +257,10 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var minimumWindowSize = CGSize(width: 100, height: 100)
     public var flashDuration = Duration.milliseconds(1_200)
     public var defaultLayoutMode = LayoutMode.float
+    public var spaceSwitchTimeout = Duration.milliseconds(250)
+    public var focusHandoffDelay = Duration.milliseconds(12)
+
+    public init() {}
 
     // --- [LIMITS]
 
@@ -261,10 +268,13 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         radialSlotCount = max(1, radialSlotCount)
         switcherProfiles = switcherProfiles.isEmpty ? Self.standard.switcherProfiles : switcherProfiles
         switcherColumns = max(1, switcherColumns)
-        dragOpacity = dragOpacity.clamped(to: 0.1...1)
+        maximumTileStack = max(1, maximumTileStack)
+        dragOpacity = min(max(dragOpacity, 0.1), 1)
         cooperativeResizeTolerance = max(0, cooperativeResizeTolerance)
         minimumWindowSize = CGSize(width: max(1, minimumWindowSize.width), height: max(1, minimumWindowSize.height))
         flashDuration = max(.zero, flashDuration)
+        spaceSwitchTimeout = max(.zero, spaceSwitchTimeout)
+        focusHandoffDelay = max(.zero, focusHandoffDelay)
         stash.hoverRevealDebounce = max(.zero, stash.hoverRevealDebounce)
         stash.hoverThrottle = max(.zero, stash.hoverThrottle)
     }
@@ -277,29 +287,45 @@ struct DesktopState: Equatable, Sendable {
     var activeDisplayID: DisplayFrame.ID?
     var activeSpaceByDisplay: [UUID: Tagged<Space, UInt64>] = [:]
     var windows: [WindowSnapshot.ID: WindowSnapshot] = [:]
+    var applications: [SwitcherApplication] = []
     var focusedWindowID: WindowSnapshot.ID?
-    var layoutModes: [Tagged<Space, UInt64>: LayoutMode] = [:]
-    var tilingWorkspaces: [Tagged<Space, UInt64>: TilingWorkspace<WindowSnapshot.ID>] = [:]
-    var stripWorkspaces: [Tagged<Space, UInt64>: StripWorkspace<WindowSnapshot.ID>] = [:]
+    var frontmostPID: pid_t?
+    var switcherGeneration: UInt64 = 0
+    var layoutWorkspaces: [LogicalWorkspaceKey: LogicalWorkspace] = [:]
+    var activeWorkspaceSlots: [ZoneSurfaceKey: Tagged<VirtualWorkspace, Int>] = [:]
+    var windowMembership: [WindowSnapshot.ID: LogicalWorkspaceKey] = [:]
+    var layoutParkedWindows: Set<WindowSnapshot.ID> = []
     var ledger = WindowLedger<WindowSnapshot.ID>()
     var cycles = CycleProgressStore<WindowSnapshot.ID, String, WindowCommand, UUID>()
     var stash = StashLedger<WindowSnapshot.ID>()
     var pendingStashReveals: Set<WindowSnapshot.ID> = []
     var deferredUnstashFrames: [WindowSnapshot.ID: CGRect] = [:]
+    var deferredStashEdges: [WindowSnapshot.ID: DisplayDirection] = [:]
     var lastStashHoverTimestamp: Duration?
-    var zones = ZoneStore()
     var zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:]
-    var rules = RuleMatcher()
     var consumedOneShotRuleIDs: Set<UUID> = []
     var scratchpads: [String: WindowSnapshot.ID] = [:]
     var workspaceLayouts: [WorkspaceLayoutSnapshot.ID: WorkspaceLayoutSnapshot] = [:]
-    var virtualWorkspaces: [Tagged<VirtualWorkspace, Int>: Set<WindowSnapshot.ID>] = [:]
-    var activeVirtualWorkspace: Tagged<VirtualWorkspace, Int> = 1
-    var bindings = BindingStore<SystemShortcut>()
     var interactionMode = InteractionMode.idle
-    var policy = DesktopPolicy.standard
+    var settings = WindowSettings.default
+    var bindings = BindingStore<SystemShortcut>()
     var nextMRURank = 1
     var nextCreationRank = 1
+
+    var zones: ZoneStore {
+        get { settings.zones }
+        set { settings.zones = newValue }
+    }
+
+    var rules: RuleMatcher {
+        get { settings.rules }
+        set { settings.rules = newValue }
+    }
+
+    var policy: DesktopPolicy {
+        get { settings.policy }
+        set { settings.policy = newValue }
+    }
 
     // --- [DISPLAYS]
 
@@ -311,46 +337,35 @@ struct DesktopState: Equatable, Sendable {
 
     func display(uuid: UUID) -> DisplayFrame? { displays.first { display in display.uuid == uuid } }
 
-    func display(containing point: CGPoint) -> DisplayFrame? {
-        displays.first { display in display.isUsable && display.bounds.contains(point) } ?? DisplayFrame.greatestOverlap(for: CGRect(origin: point, size: CGSize(width: 1, height: 1)), in: displays)
-            ?? activeDisplay
-    }
+    func display(containing point: CGPoint) -> DisplayFrame? { DisplayFrame.containing(point, in: displays) ?? activeDisplay }
 
     func display(for window: WindowSnapshot) -> DisplayFrame? { display(id: window.displayID) ?? DisplayFrame.greatestOverlap(for: window.frame, in: displays) ?? activeDisplay }
 
     func surfaceKey(for display: DisplayFrame) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 
-    func layoutMode(for spaceID: Tagged<Space, UInt64>) -> LayoutMode { layoutModes[spaceID] ?? policy.defaultLayoutMode }
-
-    func canvas(of spaceID: Tagged<Space, UInt64>?) -> (spaceID: Tagged<Space, UInt64>, mode: LayoutMode, display: DisplayFrame, bounds: CGRect)? {
-        spaceID.flatMap { id in
-            displays.first { display in activeSpaceByDisplay[display.uuid] == id }.map { display in (id, layoutMode(for: id), display, display.paddedBounds(using: policy.padding)) }
-        }
-    }
-
     // --- [WINDOWS]
 
     var orderedWindows: [WindowSnapshot] { windows.values.sorted(by: Self.precedes) }
 
-    var frontmostWindow: WindowSnapshot? { firstWindow(where: \.isVisible) }
+    var frontmostWindow: WindowSnapshot? { firstWindow(where: isProjectedVisible) }
 
     func resolveWindow(for target: WindowTarget) -> WindowSnapshot? {
         switch target {
-        case .focused: focusedWindowID.flatMap { id in windows[id] } ?? frontmostWindow
+        case .focused: focusedWindowID.flatMap { windows[$0] }.flatMap { isProjectedVisible($0) ? $0 : nil } ?? frontmostWindow
         case .window(let id): windows[id]
         case .frontmost: frontmostWindow
-        case .underCursor(let point): firstWindow { window in window.isVisible && window.frame.contains(point) }
-        case .application(let bundleID): firstWindow { window in window.bundleID == bundleID }
+        case .underCursor(let point): firstWindow { window in isProjectedVisible(window) && window.frame.contains(point) }
+        case .application(let bundleID): firstWindow { window in window.bundleID == bundleID && isProjectedVisible(window) }
         }
     }
 
-    private func firstWindow(where predicate: @escaping (WindowSnapshot) -> Bool) -> WindowSnapshot? { windows.values.lazy.filter(predicate).min(by: Self.precedes) }
+    private func firstWindow(where predicate: @escaping (WindowSnapshot) -> Bool) -> WindowSnapshot? { windows.values.lazy.filter(predicate).min { lhs, rhs in (lhs.stackingOrder, lhs.mruRank, lhs.id) < (rhs.stackingOrder, rhs.mruRank, rhs.id) } }
 
     private static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
 
     // --- [FOCUS_BORDER]
 
-    var focusBorder: DesktopEffect { focusedWindowID.flatMap { id in windows[id] }.flatMap { window in window.isVisible ? DesktopEffect.presentFocusBorder(window) : nil } ?? .hideFocusBorder }
+    var focusBorder: DesktopEffect { focusedWindowID.flatMap { id in windows[id] }.flatMap { window in isProjectedVisible(window) ? DesktopEffect.presentFocusBorder(window) : nil } ?? .hideFocusBorder }
 
     func focusBorder(affecting windowIDs: Set<WindowSnapshot.ID>) -> [DesktopEffect] { focusedWindowID.map { id in windowIDs.contains(id) } == true ? [focusBorder] : [] }
 }

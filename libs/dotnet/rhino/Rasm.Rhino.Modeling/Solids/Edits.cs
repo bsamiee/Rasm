@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Units;
 
@@ -24,6 +25,10 @@ public abstract partial record EdgeReplacement {
                     select replaced),
             };
 }
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public enum BrepCurveSet { Edges = 0, Trims = 1, Both = 2 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,14 +66,49 @@ public static class SolidEdits {
     public static Step<Brep> JoinEdges(Tolerances tolerances, Seq<(int Edge0, int Edge1)> pairs) =>
         Step.Derived<Brep>(brep =>
             from held in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, pairs.Bind(static pair => Seq(pair.Edge0, pair.Edge1))))
-            from joined in pairs.TraverseM(pair => Products.Accepted(() => brep.JoinEdges(pair.Edge0, pair.Edge1, tolerances.Absolute, compact: false))).As()
+            from results in IO.lift(() => pairs.Map(pair => brep.JoinEdges(pair.Edge0, pair.Edge1, tolerances.Absolute, compact: false)).Strict())
+            from joined in IO.lift(Fault.Unless(results.IsEmpty || results.Exists(static success => success), RhinoReason.Declined, pairs))
             from compacted in IO.lift(brep.Compact)
             select brep);
 
     [SupportedOSPlatform("macos")]
-    public static unsafe Step<Brep> Combine(Tolerances tolerances, Seq<int> vertexMarks, Seq<int> edgeMarks) =>
-        Step.Derived<Brep>(brep => Native.Made<Brep>(brep, (source, made) => {
+    public static Step<Brep> Combine(Tolerances tolerances, Seq<int> vertexMarks, Seq<int> edgeMarks) =>
+        Step.Derived<Brep>(brep => Combine(tolerances, brep, vertexMarks, edgeMarks).Map(static result => result.Geometry));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<(Brep Geometry, bool Complete)> Combine(Tolerances tolerances, Brep brep, Seq<int> vertexMarks, Seq<int> edgeMarks) =>
+        from complete in IO.lift(static () => new StrongBox<bool>())
+        from geometry in Native.Made<Brep>(brep, (source, made) => {
             fixed (int* vertices = vertexMarks.AsSpan(), edges = edgeMarks.AsSpan())
-                return NativeMethods.rasm_rhino_modeling_topology_combine(source, vertices, (nuint)vertexMarks.Count, edges, (nuint)edgeMarks.Count, tolerances.Absolute, made);
-        }));
+            fixed (bool* all = &complete.Value)
+                return NativeMethods.rasm_rhino_modeling_topology_combine(source, vertices, (nuint)vertexMarks.Count, edges, (nuint)edgeMarks.Count, tolerances.Absolute, made, all);
+        })
+        select (geometry, complete.Value);
+
+    [SupportedOSPlatform("macos")]
+    public static Step<Brep> CollapseEdge(int edge, Option<int> vertex, bool closeTrimGap = true) =>
+        Topology(new() {
+            kind = rasm_rhino_brep_topology_kind.collapse_edge, edit = new() {
+                collapse = new() { edge = edge, vertex = vertex.IfNone(-1), close_trim_gap = closeTrimGap },
+            },
+        });
+
+    [SupportedOSPlatform("macos")]
+    public static Step<Brep> DisconnectEdge(int edge) =>
+        Topology(new() { kind = rasm_rhino_brep_topology_kind.disconnect_edge, edit = new() { edge = edge } });
+
+    [SupportedOSPlatform("macos")]
+    public static Step<Brep> RemoveNesting(BrepCurveSet curveSet, bool extractSingleSegments) =>
+        Topology(new() {
+            kind = rasm_rhino_brep_topology_kind.unnest, edit = new() {
+                unnest = new() {
+                    curves = (rasm_rhino_unnest_curves)curveSet,
+                    extract_single_segments = extractSingleSegments,
+                },
+            },
+        });
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe Step<Brep> Topology(rasm_rhino_brep_topology_edit edit) =>
+        Step.Derived<Brep>(brep => Native.Made<Brep>(brep, (source, made) => NativeMethods.rasm_rhino_modeling_brep_edit(source, edit, made)));
 }

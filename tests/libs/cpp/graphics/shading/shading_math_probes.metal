@@ -92,8 +92,8 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
     const auto lens = lenses[index];
     const float2 point = float2(points[index]);
     const auto forward = distorted(lens, point);
-    const auto inverse = ideal(lens, point);
-    const auto a = ideal(lens, forward.value);
+    const auto inverse = undistorted(lens, point);
+    const auto a = undistorted(lens, forward.value);
     const auto b = distorted(lens, inverse.value);
     output[4U * index] = packed_float4(forward.value, float(forward.has_value), 0.0F);
     output[4U * index + 1U] = packed_float4(inverse.value, float(inverse.has_value), 0.0F);
@@ -156,7 +156,7 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
     const half4 color = half4(float4(inputs[index]));
     output[index * 3U] = packed_float4(float4(unpremultiply(color)));
     output[index * 3U + 1U] = packed_float4(float4(premultiply(unpremultiply(color))));
-    output[index * 3U + 2U] = packed_float4(unpremultiply(float4(inputs[index]), Alpha_association::stored));
+    output[index * 3U + 2U] = packed_float4(unpremultiply_translucent(float4(inputs[index])));
 }
 
 [[kernel]] void

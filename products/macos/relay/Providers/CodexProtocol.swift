@@ -1,7 +1,7 @@
 internal import Applications
 internal import Encoding
-internal import Errors
 internal import Foundation
+import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,40 +47,47 @@ nonisolated enum CodexProtocol {
         let usedPercent: Double
         let windowDurationMins: Int?
         let resetsAt: Int?
-
-        var isWeeklyOrLonger: Bool { (windowDurationMins ?? 0) >= 7 * 24 * 60 }
     }
 
     struct RateLimitSnapshot: Decodable, Sendable {
         static let codexLimitID: String = "codex"
 
         let limitId: String?
+        let limitName: String?
         let primary: RateLimitWindow?
         let secondary: RateLimitWindow?
+
+        var windows: [(kind: RateLimitKind, window: RateLimitWindow)] {
+            let available = [primary, secondary].compactMap(\.self)
+            let weekly = available.filter { ($0.windowDurationMins ?? 0) >= 7 * 24 * 60 }
+            return switch weekly.first {
+            case let first?: weekly.map { ($0.windowDurationMins == first.windowDurationMins ? .weekly : .secondaryWeekly, $0) }
+            case nil: available.map { (.interval(minutes: $0.windowDurationMins), $0) }
+            }
+        }
     }
 
     struct AccountRateLimits: Decodable, Sendable {
         let accountId: String?
         let ordinaryUsageAllowed: Bool?
-        let rateLimits: RateLimitSnapshot
+        let rateLimits: RateLimitSnapshot?
         let rateLimitsByLimitId: [String: RateLimitSnapshot]?
 
         func usage(identity: AccountIdentity, observedAt: Date) throws(DomainError<AccountReason>) -> AccountUsage {
-            guard accountId == nil || accountId == identity.organizationID else { throw .init(.openAI, .signInRequired(.otherAccount)) }
-            let fallback = [nil, RateLimitSnapshot.codexLimitID].contains(rateLimits.limitId) ? rateLimits : nil
-            guard let limits = rateLimitsByLimitId?[RateLimitSnapshot.codexLimitID] ?? fallback else { throw .init(subject: "Codex \(RateLimitSnapshot.codexLimitID) rate limits", reason: .missing) }
-            let primary = limits.primary.flatMap { window in window.isWeeklyOrLonger ? window : nil }
-            let secondary = limits.secondary.flatMap { window in window.isWeeklyOrLonger ? window : nil }
-            let weekly: [(kind: RateLimitKind, window: RateLimitWindow)] =
-                switch (primary, secondary) {
-                case (nil, nil): []
-                case (let only?, nil), (nil, let only?): [(.weekly, only)]
-                case (let first?, let second?) where first.windowDurationMins != second.windowDurationMins: [(.weekly, first), (.secondaryWeekly, second)]
-                case (let first?, let second?): [(.weekly, first), (.weekly, second)]
+            let codex = RateLimitSnapshot.codexLimitID
+            let buckets = rateLimitsByLimitId ?? [:]
+            let windows = [buckets[codex], rateLimits].lazy.compactMap(\.self).filter { $0.limitId == nil || $0.limitId == codex }
+                .map(\.windows).first { !$0.isEmpty } ?? buckets.sorted { $0.key < $1.key }.flatMap { id, limits in
+                    limits.windows.map { (RateLimitKind.model([limits.limitName ?? id, $0.kind.name].joined(separator: " ")), $0.window) }
                 }
-            return try AccountUsage(windows: weekly, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) {
-                entry throws(DomainError<AccountReason>) in
-                try Relay.RateLimitWindow(kind: entry.kind, percent: entry.window.usedPercent, resetsAt: entry.window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
+            return switch accountId {
+            case let account? where account != identity.organizationID: throw .init(.openAI, .signInRequired(.otherAccount))
+            case _ where windows.isEmpty: throw .init(.openAI, .usageUnavailable)
+            default:
+                try AccountUsage(windows: windows, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) {
+                    entry throws(DomainError<AccountReason>) in
+                    try Relay.RateLimitWindow(kind: entry.kind, percent: entry.window.usedPercent, resetsAt: entry.window.resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+                }
             }
         }
     }
@@ -114,7 +121,7 @@ nonisolated enum CodexProtocol {
 }
 
 nonisolated enum CodexAuthFile {
-    private static let decoder = JSONLines.decoder(keys: .convertFromSnakeCase)
+    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
     private struct Document: Decodable, Sendable {
         struct Tokens: Decodable, Sendable {

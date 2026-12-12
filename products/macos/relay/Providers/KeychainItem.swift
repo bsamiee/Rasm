@@ -1,5 +1,4 @@
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
 internal import Processes

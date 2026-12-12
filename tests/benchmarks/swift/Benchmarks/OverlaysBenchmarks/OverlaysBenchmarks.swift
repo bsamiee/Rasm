@@ -1,8 +1,7 @@
 internal import Benchmark
 internal import BenchmarkSupport
 internal import Foundation
-internal import Motion
-internal import Overlays
+internal import Interface
 
 // --- [MODELS] --------------------------------------------------------------------------
 

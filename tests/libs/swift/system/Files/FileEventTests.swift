@@ -19,7 +19,7 @@ import Testing
             FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified), FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated), FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
         ]
         let ids: [FSEventStreamEventId] = [101, 102, 103]
-        let parsed = FileEvent.parseBatch(entries: entries, flags: flags, ids: ids)
+        let parsed = FileEvent.parseBatch(entries: entries, flags: flags, ids: ids).compactMap { $0.resolved() }
         expectNoDifference(
             parsed,
             [
@@ -33,9 +33,9 @@ import Testing
         let first = URL(filePath: "/tmp/first")
         let second = URL(filePath: "/tmp/second")
         let third = URL(filePath: "/tmp/third")
-        let changed = FileEvent.diffModifications(
-            before: [[first: .testEpoch], [second: .testEpoch], [third: nil]], after: [[first: .testEpoch], [second: .testEpoch.addingTimeInterval(5)], [third: .testEpoch]],
-            files: [first, second, third])
+        let before: [[URL: Date?]] = [[first: .testEpoch], [second: .testEpoch], [third: nil]]
+        let after: [[URL: Date?]] = [[first: .testEpoch], [second: .testEpoch.addingTimeInterval(5)], [third: .testEpoch]]
+        let changed = FileEvent.diffModifications(before: before, after: after, files: [first, second, third])
         expectNoDifference(changed, [second, third])
     }
 

@@ -33,9 +33,10 @@ extern "C" {
 using Catch::Matchers::WithinAbs;
 using rasm::test::approx_vec;
 using rasm::test::metal::Buffer_binding;
-using rasm::test::metal::Compute_error;
+using rasm::test::metal::checked;
 using rasm::test::metal::Compute_harness;
 using rasm::test::metal::Texture_binding;
+using rasm::test::metal::upload_buffer;
 
 namespace {
 
@@ -60,12 +61,6 @@ static_assert(sizeof(Pixel) == 4 * sizeof(float) && sizeof(Transfer_sample) == 2
 
 // --- [GPU]
 
-constexpr auto require_value = [](auto outcome) {
-    INFO(outcome.error_or(Compute_error{}).detail);
-    REQUIRE(outcome.has_value());
-    return *std::move(outcome);
-};
-
 constexpr auto guard_of(std::type_identity<Pixel>) -> Pixel { return sentinel; }
 
 constexpr auto guard_of(std::type_identity<Transfer_sample>) -> Transfer_sample { return {unwritten, unwritten}; }
@@ -73,18 +68,18 @@ constexpr auto guard_of(std::type_identity<Transfer_sample>) -> Transfer_sample 
 template <typename Output = Pixel, std::ranges::contiguous_range Inputs>
 auto compute(std::string_view entry, const Inputs& input) -> std::vector<Output> {
     @autoreleasepool {
-        const auto harness = require_value(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto source = require_value(harness.buffer(std::as_bytes(std::span{input})));
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
+        const auto source = upload_buffer(harness, input);
         constexpr Output guard = guard_of(std::type_identity<Output>{});
         constexpr std::size_t padding = std::tuple_size_v<Pixel> / std::tuple_size_v<Output>;
         const std::vector initialized(input.size() + (2 * padding), guard);
-        const auto destination = require_value(harness.buffer(std::as_bytes(std::span{initialized})));
+        const auto destination = upload_buffer(harness, initialized);
         const std::array bindings{
             Buffer_binding{.index = 0, .buffer = source},
             Buffer_binding{.index = 1, .buffer = destination, .offset = padding * sizeof(Output)},
         };
-        require_value(harness.dispatch(entry, MTLSizeMake(input.size(), 1, 1), bindings));
-        const auto observed = require_value(harness.read<Output>(destination));
+        checked(harness.dispatch(entry, MTLSizeMake(input.size(), 1, 1), bindings));
+        const auto observed = checked(harness.read<Output>(destination));
         REQUIRE(observed.size() == initialized.size());
         CHECK(std::ranges::equal(observed | std::views::take(padding), initialized | std::views::take(padding)));
         CHECK(std::ranges::equal(observed | std::views::drop(input.size() + padding), initialized | std::views::take(padding)));
@@ -92,15 +87,15 @@ auto compute(std::string_view entry, const Inputs& input) -> std::vector<Output>
     }
 }
 
-constexpr auto composite = [](std::span<const Pixel> backdrop, std::span<const Pixel> source, Composited_parameters parameters, rasm_metal_grid_origin origin = {}) -> std::vector<Pixel> {
+constexpr auto composite = [](std::span<const Pixel> backdrop, std::span<const Pixel> source, Composited_parameters parameters, rasm_metal_grid_origin origin = {}) static -> std::vector<Pixel> {
     @autoreleasepool {
         REQUIRE(backdrop.size() == source.size());
         REQUIRE(origin.x < source.size());
         REQUIRE(origin.y == 0U);
-        const auto harness = require_value(Compute_harness::open(RASM_TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const MTLSize extent = MTLSizeMake(source.size(), 1, 1);
         const auto texture = [&](std::span<const Pixel> pixels, MTLTextureUsage usage) {
-            return require_value(harness.texture(extent, MTLPixelFormatRGBA32Float, usage, std::as_bytes(pixels), pixels.size_bytes()));
+            return checked(harness.texture(extent, MTLPixelFormatRGBA32Float, usage, std::as_bytes(pixels), pixels.size_bytes()));
         };
         const std::vector initialized(source.size(), sentinel);
         const auto output = texture(initialized, MTLTextureUsageShaderWrite);
@@ -110,11 +105,11 @@ constexpr auto composite = [](std::span<const Pixel> backdrop, std::span<const P
             Texture_binding{.index = 2, .texture = texture(source, MTLTextureUsageShaderRead)},
         };
         const std::array bindings{
-            Buffer_binding{.index = 0, .buffer = require_value(harness.buffer(std::as_bytes(std::span{&parameters, 1})))},
-            Buffer_binding{.index = 1, .buffer = require_value(harness.buffer(std::as_bytes(std::span{&origin, 1})))},
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::array{parameters})},
+            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{origin})},
         };
-        require_value(harness.dispatch("composited", MTLSizeMake(source.size() - origin.x, 1, 1), bindings, {}, textures));
-        return require_value(harness.read_texture<Pixel>(output));
+        checked(harness.dispatch("composited", MTLSizeMake(source.size() - origin.x, 1, 1), bindings, {}, textures));
+        return checked(harness.read_texture<Pixel>(output));
     }
 };
 
@@ -389,7 +384,8 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
     const auto backdrop = alphas | std::views::transform([&](const auto& pair) { return premultiplied(backdrop_color, std::get<1>(pair)); }) | std::ranges::to<std::vector>();
     const auto result = composite(backdrop, source, {.mode = blending_mode_code_normal, .opacity = 1.0F, .alpha = mode, .masks = 0U});
     REQUIRE(result.size() == alphas.size());
-    for (const auto [alpha, actual] : std::views::zip(alphas, result)) {
+    std::ranges::for_each(std::views::zip(alphas, result), [&, mode](const auto& row) {
+        const auto& [alpha, actual] = row;
         const auto [src_alpha, dst_alpha] = alpha;
         const double intersection = src_alpha * dst_alpha;
         const double src = (source_only ? src_alpha - intersection : 0.0) + (source_overlap ? intersection : 0.0);
@@ -402,7 +398,7 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
         };
         CAPTURE(magic_enum::enum_name(mode), src_alpha, dst_alpha);
         CHECK_THAT(actual, approx_vec(expected, fp32_tolerance, fp32_tolerance));
-    }
+    });
 }
 
 TEST_CASE("Partial opacity weights the source-only and overlapping regions of a multiply blend", "[gpu][color]") {
@@ -435,9 +431,10 @@ TEST_CASE("Offset compositing writes only the dispatched pixels and ignores hidd
     const auto actual = composite(backdrop, source, {.mode = blending_mode_code_normal, .opacity = 1.0F, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U}, {.x = 1U, .y = 0U});
     const std::array expected{sentinel, Pixel{0.5F, 0.125F, 0.0F, 0.625F}, backdrop[2], source[3]};
     REQUIRE(actual.size() == expected.size());
-    for (const auto [got, want] : std::views::zip(actual, expected)) {
+    std::ranges::for_each(std::views::zip(actual, expected), [](const auto& row) static {
+        const auto& [got, want] = row;
         CHECK_THAT(got, approx_vec(want, fp32_tolerance, fp32_tolerance));
-    }
+    });
 }
 
 TEST_CASE("Dissolve chooses covered or uncovered pixels rather than interpolating colors", "[gpu][color]") {

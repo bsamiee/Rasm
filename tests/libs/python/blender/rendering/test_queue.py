@@ -17,9 +17,11 @@ from expression import Ok
 import msgspec
 import pytest
 
+from rasm.records import Outcome, Reason, RecordFile
+from rasm.rendering.batch import supervision
+from rasm.rendering.batch.queue import Ending, Frames, FrameTime, Job, Liveness, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.rendering.batch.supervision import cleared, HostCommands, LocalMachine, Run, RunFile
 from rasm.testing import refused, settled
-from rasm_records import Outcome, Reason, RecordFile
-from rasm_rendering import cleared, Ending, Frames, FrameTime, HostCommands, Job, Liveness, LocalMachine, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, Run, RunFile, supervision
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

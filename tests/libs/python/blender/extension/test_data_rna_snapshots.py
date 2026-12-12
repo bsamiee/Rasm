@@ -7,11 +7,11 @@ from expression import NOTHING, Some
 import numpy as np
 import pytest
 
+from rasm.blender.data import assigned, BeforeAfter, Descriptor, id_path, Identity, Snapshot, stored, written
+from rasm.blender.settings import Attachment, Recovery
 from rasm.blender_host.plugin import Registered
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_extension.data import assigned, BeforeAfter, Descriptor, id_path, Identity, Snapshot, stored, written
-from rasm_extension.settings import Attachment, Recovery
-from rasm_records import Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

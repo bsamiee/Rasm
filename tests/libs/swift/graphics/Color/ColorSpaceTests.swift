@@ -109,13 +109,13 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
         #expect(sightRoundTripsTranslucent)
     }
 
-    @Test func wcag21AndApcaMatchSpecificationOraclesAndSolverPromotesContrast() {
-        let wcagMax = PerceptualColor.white.contrast(against: .black, algorithm: .wcag21)
-        let wcagMin = PerceptualColor.black.contrast(against: .black, algorithm: .wcag21)
-        let apcaDarkOnLight = PerceptualColor.black.contrast(against: .white, algorithm: .apca)
-        let apcaLightOnDark = PerceptualColor.white.contrast(against: .black, algorithm: .apca)
+    @Test func wcag21AndApcaMatchSpecificationOraclesAndSolverPromotesContrast() throws {
+        let wcagMax = try #require(PerceptualColor.white.contrast(against: .black, algorithm: .wcag21))
+        let wcagMin = try #require(PerceptualColor.black.contrast(against: .black, algorithm: .wcag21))
+        let apcaDarkOnLight = try #require(PerceptualColor.black.contrast(against: .white, algorithm: .apca))
+        let apcaLightOnDark = try #require(PerceptualColor.white.contrast(against: .black, algorithm: .apca))
         let midGray = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.5, 0.5, 0.5))
-        let apcaMidOnWhite = midGray.contrast(against: .white, algorithm: .apca)
+        let apcaMidOnWhite = try #require(midGray.contrast(against: .white, algorithm: .apca))
         let weakInk = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.45, 0.45, 0.5))
         let solvedBody = weakInk.withContrast(against: [.white], requirement: .body)
         let maxValid = abs(wcagMax - 21.0) < 1e-3
@@ -123,7 +123,7 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
         let apcaDarkValid = apcaDarkOnLight > 105.0
         let apcaLightValid = apcaLightOnDark < -105.0
         let apcaMidValid = abs(apcaMidOnWhite - 67.187) < 0.2
-        let meetsBody = solvedBody.meetsMinimum(against: [.white], requirement: .body)
+        let meetsBody = solvedBody.color.meetsMinimum(against: [.white], requirement: .body)
 
         #expect(maxValid)
         #expect(minValid)
@@ -148,7 +148,7 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
         #expect(positive)
     }
 
-    @Test(arguments: CAMModel.allCases) func camModelsRoundTripColorsAndVeilingSightReducesContrast(model: CAMModel) {
+    @Test(arguments: CAMModel.allCases) func camModelsRoundTripColorsAndVeilingSightReducesContrast(model: CAMModel) throws {
         let clearConditions = ViewingConditions(white: .white, adapting: 40.0, background: 0.2, surround: 0.69, glare: 0.01)
         let veiledConditions = ViewingConditions(white: .white, adapting: 40.0, background: 0.2, surround: 0.69, glare: 0.25)
         let color = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.24, 0.56, 0.88))
@@ -157,8 +157,8 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
         let difference = clearConditions.difference(color, roundTripped)
         let clear = SightModel(conditions: clearConditions)
         let veiled = SightModel(conditions: veiledConditions)
-        let clearContrast = PerceptualColor.black.contrast(against: .white, algorithm: .wcag21, view: clear.view)
-        let veiledContrast = PerceptualColor.black.contrast(against: .white, algorithm: .wcag21, view: veiled.view)
+        let clearContrast = try #require(PerceptualColor.black.contrast(against: .white, algorithm: .wcag21, view: clear.view))
+        let veiledContrast = try #require(PerceptualColor.black.contrast(against: .white, algorithm: .wcag21, view: veiled.view))
         let roundTripClose = difference < 0.5
         let glareReducesContrast = veiledContrast < clearContrast && veiledContrast > 1.0
 
@@ -214,7 +214,7 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
             stops: [.init(color: coral, location: 1.0, id: secondID), .init(color: blue, location: 0.0, id: firstID)], geometry: .linear(angleDegrees: 45), interpolation: .oklab)
         let encoded = try JSONEncoder().encode(gradient)
         let decoded = try JSONDecoder().decode(ColorGradient.self, from: encoded)
-        let cg = gradient.cgGradient(subdivisionsPerSegment: 4)
+        let cg = gradient.cgGradient()
         let mid = gradient.color(at: 0.5)
         let avg = gradient.approximateAverageColor()
         let firstAtZero = gradient.stops.first?.location == 0.0

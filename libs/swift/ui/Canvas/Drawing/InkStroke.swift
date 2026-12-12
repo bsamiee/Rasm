@@ -1,56 +1,65 @@
+internal import Algorithms
 public import CoreGraphics
-internal import Errors
-public import Foundation
+internal import Desktop
+internal import Foundation
 public import PaperKit
 public import PencilKit
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct FinitePoint: Equatable, Hashable, Sendable {
-    public let x: CGFloat
-    public let y: CGFloat
+struct FinitePoint: Equatable, Hashable, Sendable {
+    let x: CGFloat
+    let y: CGFloat
 
-    public init?(x: CGFloat, y: CGFloat) {
-        guard x.isFinite, y.isFinite else { return nil }
-        self.x = x
-        self.y = y
+    init?(x: CGFloat, y: CGFloat) {
+        switch (x, y) {
+        case let (x, y) where x.isFinite && y.isFinite:
+            self.x = x
+            self.y = y
+        default: return nil
+        }
     }
 
-    public init?(_ point: CGPoint) { self.init(x: point.x, y: point.y) }
+    init?(_ point: CGPoint) { self.init(x: point.x, y: point.y) }
 
-    public var cgPoint: CGPoint { CGPoint(x: x, y: y) }
+    var cgPoint: CGPoint { CGPoint(x: x, y: y) }
 }
 
-public struct UnitInterval: RawRepresentable, Equatable, Hashable, Comparable, Sendable {
-    public static let zero = Self(unchecked: 0)
-    public static let one = Self(unchecked: 1)
+struct UnitInterval: RawRepresentable, Equatable, Hashable, Comparable, Sendable {
+    static let zero = Self(unchecked: 0)
+    static let one = Self(unchecked: 1)
 
-    public let rawValue: CGFloat
+    let rawValue: CGFloat
 
-    public init?(rawValue: CGFloat) {
-        guard rawValue.isFinite, rawValue >= 0, rawValue <= 1 else { return nil }
-        self.rawValue = rawValue
+    init?(rawValue: CGFloat) {
+        switch rawValue {
+        case 0...1: self.rawValue = rawValue
+        default: return nil
+        }
     }
 
     private init(unchecked rawValue: CGFloat) { self.rawValue = rawValue }
 
-    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-public struct ValidatedStrokePoint: Sendable {
-    public let strokePoint: PKStrokePoint
+struct ValidatedStrokePoint: Sendable {
+    let strokePoint: PKStrokePoint
 
-    public init?(_ point: PKStrokePoint) {
+    init?(_ point: PKStrokePoint) {
         let offset = point.timeOffset
         let location = point.location
         let size = point.size
-        guard offset.isFinite, offset >= 0, location.isFinite, size.isFinite, size.width >= 0, size.height >= 0, point.opacity.isFinite, point.force.isFinite, point.azimuth.isFinite,
-            point.altitude.isFinite, point.secondaryScale.isFinite, point.threshold.isFinite, point.lateralJitter.isFinite
-        else { return nil }
-        strokePoint = point
+        let angles = point.azimuth.isFinite && point.altitude.isFinite
+        let dynamics = point.secondaryScale.isFinite && point.threshold.isFinite && point.lateralJitter.isFinite
+        switch offset {
+        case 0... where offset.isFinite && location.isFinite && size.isFinite && size.width >= 0 && size.height >= 0 && point.opacity.isFinite && point.force.isFinite && angles && dynamics:
+            strokePoint = point
+        default: return nil
+        }
     }
 
-    public init?(
+    init?(
         location: FinitePoint, timeOffset: TimeInterval, size: CGSize, opacity: UnitInterval = .one, force: UnitInterval = .one, azimuth: CGFloat = 0, altitude: CGFloat = .pi / 2,
         secondaryScale: CGFloat = 1, threshold: CGFloat = 0, lateralJitter: CGFloat = 0
     ) {
@@ -61,78 +70,86 @@ public struct ValidatedStrokePoint: Sendable {
     }
 }
 
-public struct InProgressInkStroke: ~Copyable, Sendable {
+struct InProgressInkStroke: ~Copyable, Sendable {
     // --- [SESSION]
 
-    public let id: UUID
-    public let randomSeed: UInt32
+    let id: UUID
+    let randomSeed: UInt32
     private let ink: PKInk
     private let creationDate: Date
-    private var points: [PKStrokePoint] = []
-    private var actualCount = 0
+    private var confirmed: [PKStrokePoint] = []
+    private var forecast: [PKStrokePoint] = []
 
-    public init?<RNG: RandomNumberGenerator>(ink: PKInk, creationDate: Date, using rng: inout RNG) {
+    init?<RNG: RandomNumberGenerator>(ink: PKInk, creationDate: Date, using rng: inout RNG) {
         self.init(ink: ink, creationDate: creationDate, randomSeed: UInt32.random(in: .min ... .max, using: &rng))
     }
 
-    public init?(ink: PKInk, creationDate: Date, randomSeed: UInt32) {
-        guard creationDate.timeIntervalSinceReferenceDate.isFinite else { return nil }
-        self.id = UUID()
-        self.ink = ink
-        self.creationDate = creationDate
-        self.randomSeed = randomSeed
+    init?(ink: PKInk, creationDate: Date, randomSeed: UInt32, startingWith point: ValidatedStrokePoint? = nil) {
+        switch creationDate.timeIntervalSinceReferenceDate {
+        case let time where time.isFinite:
+            self.id = UUID()
+            self.ink = ink
+            self.creationDate = creationDate
+            self.randomSeed = randomSeed
+            confirmed = point.map { [$0.strokePoint] } ?? []
+        default: return nil
+        }
     }
 
-    public init?(ink: PKInk, creationDate: Date) {
-        var generator = SystemRandomNumberGenerator()
-        self.init(ink: ink, creationDate: creationDate, using: &generator)
+    init?(ink: PKInk, creationDate: Date, startingWith point: ValidatedStrokePoint? = nil) {
+        self.init(ink: ink, creationDate: creationDate, randomSeed: .random(in: .min ... .max), startingWith: point)
     }
 
     // --- [INPUT]
 
-    @discardableResult public mutating func append(actual: some Collection<ValidatedStrokePoint>, predicted: some Collection<ValidatedStrokePoint> = EmptyCollection<ValidatedStrokePoint>()) -> Bool {
+    @discardableResult mutating func append(_ validated: ValidatedStrokePoint) -> Bool {
+        let point = validated.strokePoint
+        switch confirmed.last {
+        case let previous? where point.timeOffset < previous.timeOffset: return false
+        case let previous? where point.timeOffset == previous.timeOffset && point.location == previous.location && point.force == previous.force:
+            let changed = !forecast.isEmpty
+            forecast.removeAll(keepingCapacity: true)
+            return changed
+        default:
+            confirmed.append(point)
+            forecast.removeAll(keepingCapacity: true)
+            return true
+        }
+    }
+
+    @discardableResult mutating func append(actual: some Collection<ValidatedStrokePoint>, predicted: some Collection<ValidatedStrokePoint> = EmptyCollection<ValidatedStrokePoint>()) -> Bool {
         append(actual: actual.map(\.strokePoint), predicted: predicted.map(\.strokePoint))
     }
 
-    @discardableResult public mutating func append(actual: some Collection<PKStrokePoint>, predicted: some Collection<PKStrokePoint> = EmptyCollection<PKStrokePoint>()) -> Bool {
-        let lastActual = actualCount > 0 ? points[actualCount - 1] : nil
-        guard let confirmed = Self.validatedBatch(actual, after: lastActual) else { return false }
-        let lastConfirmed = confirmed.latest ?? lastActual
-        guard let forecasted = Self.validatedBatch(predicted, after: lastConfirmed) else { return false }
-
-        let hadPredictions = actualCount < points.count
-        if hadPredictions { points.removeSubrange(actualCount..<points.count) }
-        points.append(contentsOf: confirmed.appended)
-        actualCount += confirmed.appended.count
-        points.append(contentsOf: forecasted.appended)
-        return hadPredictions || !confirmed.appended.isEmpty || !forecasted.appended.isEmpty
+    @discardableResult mutating func append(actual: some Collection<PKStrokePoint>, predicted: some Collection<PKStrokePoint> = EmptyCollection<PKStrokePoint>()) -> Bool {
+        switch Self.validatedBatch(actual, after: confirmed.last) {
+        case let next?:
+            switch Self.validatedBatch(predicted, after: next.last ?? confirmed.last) {
+            case let predictions?:
+                let changed = !forecast.isEmpty || !next.isEmpty || !predictions.isEmpty
+                confirmed.append(contentsOf: next)
+                forecast = predictions
+                return changed
+            case nil: return false
+            }
+        case nil: return false
+        }
     }
 
-    private static func validatedBatch(_ batch: some Collection<PKStrokePoint>, after previous: PKStrokePoint?) -> (appended: [PKStrokePoint], latest: PKStrokePoint?)? {
-        let seed: (appended: [PKStrokePoint], latest: PKStrokePoint?)? = ([], previous)
-        return batch.reduce(seed) { accumulator, point in
-            guard var state = accumulator, let validated = ValidatedStrokePoint(point)?.strokePoint else { return nil }
-            if let current = state.latest {
-                let lastOffset = current.timeOffset
-                guard validated.timeOffset >= lastOffset else { return nil }
-                if validated.timeOffset == lastOffset, validated.location == current.location { return state }
-            }
-            state.appended.append(validated)
-            state.latest = validated
-            return state
-        }
+    private static func validatedBatch(_ batch: some Collection<PKStrokePoint>, after previous: PKStrokePoint?) -> [PKStrokePoint]? {
+        let all = chain(CollectionOfOne(previous), batch.lazy.map(Optional.some)).adjacentPairs()
+        let validated = all.allSatisfy { earlier, later in later.flatMap(ValidatedStrokePoint.init).map { point in point.strokePoint.timeOffset >= (earlier?.timeOffset ?? 0) } == true }
+        return validated ? all.compactMap { earlier, later in earlier?.timeOffset == later?.timeOffset && earlier?.location == later?.location ? nil : later } : nil
     }
 
     // --- [SNAPSHOTS]
 
-    public var preview: PKStroke? { stroke(from: points) }
+    var preview: PKStroke? { stroke(from: chain(confirmed, forecast)) }
 
-    public consuming func finish() -> PKStroke? { stroke(from: points.prefix(actualCount)) }
+    consuming func finish() -> PKStroke? { stroke(from: confirmed) }
 
     private func stroke(from controlPoints: some Collection<PKStrokePoint>) -> PKStroke? {
-        guard !controlPoints.isEmpty else { return nil }
-        let path = PKStrokePath(controlPoints: controlPoints, creationDate: creationDate)
-        return PKStroke(ink: ink, path: path, randomSeed: randomSeed, id: id)
+        controlPoints.isEmpty ? nil : PKStroke(ink: ink, path: PKStrokePath(controlPoints: controlPoints, creationDate: creationDate, id: id), randomSeed: randomSeed, id: id)
     }
 }
 
@@ -145,15 +162,21 @@ extension PaperMarkup {
 
 extension PKDrawing {
     public init?(paperMarkup: PaperMarkup) {
-        guard paperMarkup.backgroundColor == nil else { return nil }
         let elements = paperMarkup.subelements
         let decoded: [PKStroke] = elements.ids.compactMap { element in
-            guard case .stroke(let id) = element, let stroke = elements[id] else { return nil }
-            return PKStroke(
-                ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed, id: id, renderGroupID: stroke.renderGroupID,
-                renderState: stroke.renderState)
+            switch element {
+            case .stroke(let id):
+                elements[id].map { stroke in
+                    PKStroke(
+                        ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed, id: id, renderGroupID: stroke.renderGroupID,
+                        renderState: stroke.renderState)
+                }
+            default: nil
+            }
         }
-        guard decoded.count == elements.count else { return nil }
-        self.init(strokes: decoded)
+        switch paperMarkup.backgroundColor {
+        case nil where decoded.count == elements.count: self.init(strokes: decoded)
+        default: return nil
+        }
     }
 }

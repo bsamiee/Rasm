@@ -1,5 +1,6 @@
 import { join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -27,36 +28,24 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 
 const readEnv = (name: string) => Option.fromNullishOr(env[name]).pipe(Option.filter(String.isNonEmpty));
 
-const engineTarget = ({ verb, command, description, help, continuous }: { readonly verb: 'serve' | 'upgrade'; readonly command: string; readonly description: string; readonly help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>; readonly continuous: boolean }) => ({
+const engineTarget = ({
+    verb,
+    command,
+    description,
+    help,
+    readyWhen,
+}: {
+    readonly verb: 'serve' | 'upgrade';
+    readonly command: readonly string[];
+    readonly description: string;
+    readonly help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>;
+    readonly readyWhen?: NonNullable<TargetConfiguration['readyWhen']>;
+}) => ({
     verb,
     ...(verb === 'upgrade' && { tool: 'colima' }),
     technology: 'docker',
-    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(continuous && { continuous, readyWhen: { logMatches: 'Docker Engine ready' } }), metadata: { description, help } } satisfies TargetConfiguration,
+    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(readyWhen && { continuous: true, readyWhen }), metadata: { description, help } } satisfies TargetConfiguration,
 });
-
-const leased = (held: string, start: string) =>
-    [
-        'if command -v flock > /dev/null 2>&1; then hold() { flock "$@"; }; try() { flock -n "$@"; }',
-        'else hold() { lockf -k -s "$@"; }; try() { lockf -k -s -t 0 "$@"; }; fi',
-        'reap() {',
-        "    trap '' HUP INT",
-        '    exec > "$COLIMA_HOME/reaper.log" 2>&1',
-        '    while :; do',
-        '        for lease in "$COLIMA_HOME"/leases/*; do [ -e "$lease" ] && hold "$lease" true; done',
-        '        exec 9>> "$COLIMA_HOME/state.lock" && hold 9',
-        '        held=',
-        '        for lease in "$COLIMA_HOME"/leases/*; do if [ ! -e "$lease" ]; then :; elif try "$lease" true; then rm -f "$lease"; else held=1; fi; done',
-        '        [ -z "$held" ] && break',
-        '        exec 9>&-',
-        '    done',
-        `    docker ps --format '{{.Label "org.testcontainers"}}' | grep -qvx true || { ids=$(docker ps --all --quiet --filter label=org.testcontainers=true); [ -z "$ids" ] || docker rm --force --volumes $ids; docker network prune --force --filter label=org.testcontainers=true; colima stop; }`,
-        '    exec 7>&- 9>&-',
-        '}',
-        'mkdir -p "$COLIMA_HOME/leases" && exec 9>> "$COLIMA_HOME/state.lock" && hold 9 && exec 8>> "$COLIMA_HOME/leases/$$" && hold 8 && exec 7>> "$COLIMA_HOME/reaper.lock" || exit',
-        '! try 7 || ( exec 8>&- 9>&-; reap < /dev/null & )',
-        'exec 7>&-',
-        `( exec 7>&- 8>&- 9>&-; colima status > /dev/null 2>&1 || { ${start}; }; ) && exec 9>&- && docker version > /dev/null 8>&- && ${held}`,
-    ].join('\n');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -65,7 +54,7 @@ const plugin = Plugin({
     glob: '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
     options: Schema.Struct({
         clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))),
-        memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+        memory: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
         disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         tag: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('docker'))),
     }),
@@ -75,34 +64,32 @@ const plugin = Plugin({
         return (file) =>
             Match.value(file).pipe(
                 Match.when('nx.json', () => {
-                    const flags = (['memory', 'disk'] as const).flatMap((flag) => Array.fromNullishOr(context.options[flag]).map((value) => `--${flag} ${value} `)).join('');
-                    const start = (args: string) =>
-                        `colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`;
+                    const script = fileURLToPath(import.meta.resolve('@rasm/nx-docker/colima.bash'));
+                    const resources = (['memory', 'disk'] as const).flatMap((flag) => Array.fromNullishOr(context.options[flag]).map((value) => `--${flag}=${value}`));
+                    const colima = (action: 'serve' | 'upgrade' | 'clean' | 'reset') => ['bash', script, action, ...(action === 'reset' ? [] : resources)] as const;
                     const base = { name: 'docker', metadata: { technologies: ['docker'] } };
                     const colimaProject = {
                         ...base,
                         targets: [
                             engineTarget({
                                 verb: 'serve',
-                                command: leased(`printf '%s ready at %s\\n' 'Docker Engine' "$DOCKER_HOST" && exec tail -f /dev/null`, start(' {args}')),
-                                description:
-                                    'Holds a lease on the Colima VM while dependent tasks run, starting it on half the cores with /var/lib/docker mounted with discard where none runs, and leaves a reaper that removes testcontainers containers and networks and stops the VM once the last lease ends while no other container runs',
+                                command: colima('serve'),
+                                description: 'Shares the workspace Colima VM across Nx runs and releases it after the last dependent task',
                                 help: { command: 'colima start --help', example: { args: ['--verbose'] } },
-                                continuous: true,
+                                readyWhen: { logMatches: 'Docker Engine ready' },
                             }),
                             engineTarget({
                                 verb: 'upgrade',
-                                command: leased('colima update 8>&-', start('')),
-                                description: 'Updates the container runtime inside the Colima VM under a lease, with colima update',
+                                command: colima('upgrade'),
+                                description: 'Updates the container runtime in the idle workspace Colima VM',
                                 help: { command: 'colima update --help', example: { args: [] } },
-                                continuous: false,
                             }),
                         ],
                         clean: {
-                            commands: [['sh', '-c', leased('docker image prune --all --force 8>&- && docker builder prune --force 8>&-', start(''))] as const],
-                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'] as const, ['colima', 'prune', '--all', '--force'] as const] } },
+                            commands: [{ command: colima('clean'), forwardAllArgs: false }],
+                            configurations: { cache: { commands: [{ command: colima('reset'), forwardAllArgs: false }] } },
                             metadata: {
-                                description: 'Removes images no container uses and dangling build cache under a lease, and under configuration cache deletes the VM with its data and every asset Colima downloaded',
+                                description: 'Prunes unused images and build cache, or deletes the idle workspace VM and its data under the cache configuration',
                                 help: { command: 'colima delete --help', example: { args: [] } },
                             },
                         },
@@ -112,10 +99,9 @@ const plugin = Plugin({
                         targets: [
                             engineTarget({
                                 verb: 'serve',
-                                command: 'docker version',
+                                command: ['docker', 'version'],
                                 description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version',
                                 help: { command: 'docker version --help', example: { args: [] } },
-                                continuous: false,
                             }),
                         ],
                     };

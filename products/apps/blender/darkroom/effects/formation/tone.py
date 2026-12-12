@@ -18,10 +18,10 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm_extension.commands import Answer, Call, Done, Empty, Operator
-from rasm_extension.data import Identity, Key, Value
-from rasm_extension.nodes import composed, directed, Expr, functions, grouped, Interface, InterfacePanel, inverted, item_key, math, matrix, mixed, RESULT, Socket, StockInput, vector, where, xyz
-from rasm_extension.render import (
+from rasm.blender.commands import Answer, Call, Done, Empty, Operator
+from rasm.blender.data import Identity, Key, Value
+from rasm.blender.nodes import composed, directed, Expr, functions, grouped, Interface, InterfacePanel, inverted, item_key, math, matrix, mixed, RESULT, Socket, StockInput, vector, where, xyz
+from rasm.blender.render import (
     AXES,
     captured,
     ColorSpace,
@@ -44,8 +44,13 @@ from rasm_extension.render import (
     value,
     valued,
 )
-from rasm_imaging import ConfigBuild, GRAY, ImageFile, Lattice, Logarithmic, pixels, processor, REC709_SCENE, rendering_basis, Samples
-from rasm_records import accumulated, committed, Fault, Outcome, Reason
+from rasm.imaging.analysis.metering import Samples
+from rasm.imaging.color.authoring import ConfigBuild
+from rasm.imaging.color.luts import Lattice, Logarithmic
+from rasm.imaging.color.processors import GRAY, processor, REC709_SCENE, rendering_basis
+from rasm.imaging.files.buffers import pixels
+from rasm.imaging.files.images import ImageFile
+from rasm.records import accumulated, committed, Fault, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -23,6 +23,7 @@ add_library(
     $<TARGET_OBJECTS:rasm-rhino-modeling>
     $<TARGET_OBJECTS:rasm-rhino-document>
     $<TARGET_OBJECTS:rasm-rhino-events>
+    $<TARGET_OBJECTS:rasm-rhino-render>
     $<TARGET_OBJECTS:rasm-rhino-viewport>
     $<TARGET_OBJECTS:rasm-rhino-interactive>
 )
@@ -31,6 +32,7 @@ target_link_libraries(
     rasm-rhino
     PRIVATE
         $<BUILD_INTERFACE:rasm-rhino-abi>
+        $<BUILD_INTERFACE:rhino_sdk_cpp::RhCommon>
         $<BUILD_INTERFACE:rhino_sdk_cpp::RhMaterialEditor>
         $<BUILD_INTERFACE:magic_enum::magic_enum>
         $<BUILD_INTERFACE:Boost::scope>

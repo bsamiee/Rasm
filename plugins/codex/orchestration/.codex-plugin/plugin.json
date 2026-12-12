@@ -1,12 +1,12 @@
 {
     "name": "orchestration",
-    "description": "Codex threads, parallel agents, and reviews across models",
+    "description": "Antigravity CLI tasks and council reviews across models",
     "author": {
         "name": "Bardia Samiee"
     },
     "interface": {
         "displayName": "Orchestration",
-        "shortDescription": "Codex threads, parallel agents, and reviews across models",
+        "shortDescription": "Antigravity CLI tasks and council reviews across models",
         "brandColor": "#090909"
     }
 }

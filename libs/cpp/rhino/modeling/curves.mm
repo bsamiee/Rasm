@@ -3,10 +3,12 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <expected>
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
@@ -21,30 +23,77 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::span<const rasm_rhino_radius_spline_data> heights) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-    if (heights.empty() || !std::in_range<int>(heights.size())) {
-        return std::unexpected{Refusal::out_of_range};
-    }
-    if (!std::ranges::all_of(heights, [](const rasm_rhino_radius_spline_data& height) { return ON_IsValid(height.t) && ON_IsValid(height.distance); })
-        || std::ranges::adjacent_find(heights, std::ranges::greater_equal{}, &rasm_rhino_radius_spline_data::t) != heights.end()) {
-        return std::unexpected{Refusal::invalid};
-    }
-    return simple_array_of(heights, [](const rasm_rhino_radius_spline_data& height) { return MakeRadiusSplineData{.m_t = height.t, .m_distance = height.distance}; })
-        .and_then([&surface, &curve](const ON_SimpleArray<MakeRadiusSplineData>& data) {
-            const std::unique_ptr<const ON_NurbsCurve> spline{RhinoMakeRadiusSpline(curve.Domain(), data, curve.IsClosed())};
-            return spline == nullptr                                              ? std::unexpected{Refusal::declined}
-                   : curve.Dimension() != 3 || spline->Domain() != curve.Domain() ? std::unexpected{Refusal::mismatched}
-                                                                                  : adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, spline.get())});
+    const auto domain = curve.Domain();
+    return require(!heights.empty() && std::in_range<int>(heights.size()), Refusal::out_of_range)
+        .and_then([&] {
+            return require(std::ranges::all_of(heights, [](const rasm_rhino_radius_spline_data& height) { return ON_IsValid(height.t) && ON_IsValid(height.distance); })
+                               && std::ranges::adjacent_find(heights, std::ranges::greater_equal{}, &rasm_rhino_radius_spline_data::t) == heights.end(),
+                Refusal::invalid);
+        })
+        .and_then([&] { return require(curve.Dimension() == 3 && domain.Includes(heights.front().t) && domain.Includes(heights.back().t), Refusal::mismatched); })
+        .and_then([&] { return simple_array_of(heights, [](const rasm_rhino_radius_spline_data& height) { return MakeRadiusSplineData{.m_t = height.t, .m_distance = height.distance}; }); })
+        .and_then([&](const ON_SimpleArray<MakeRadiusSplineData>& data) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+            const std::unique_ptr<const ON_NurbsCurve> spline{RhinoMakeRadiusSpline(domain, data, curve.IsClosed())};
+            return require(spline != nullptr, Refusal::declined)
+                .and_then([&] { return require(spline->Domain() == domain, Refusal::mismatched); })
+                .and_then([&] {
+                    std::vector<double> stations = heights | std::views::transform(&rasm_rhino_radius_spline_data::t) | std::ranges::to<std::vector>();
+                    stations.append_range(std::views::indices(curve.CVCount()) | std::views::transform([&](int index) {
+                        return curve.GrevilleAbcissa(index);
+                    }) | std::views::filter([&](double parameter) { return domain.Includes(parameter); }));
+                    std::ranges::sort(stations);
+                    const auto duplicates = std::ranges::unique(stations);
+                    stations.erase(duplicates.begin(), duplicates.end());
+                    return simple_array_of(stations);
+                })
+                .and_then([&](const ON_SimpleArray<double>& stations) { return adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, stations, spline.get())}); });
         });
+}
+
+auto reflection_planes(const ON_NurbsCurve& curve, double tolerance, double angle, ON_SimpleArray<ON_Plane>& planes) -> std::expected<void, Refusal> {
+    ON_SimpleArray<ON_PlaneEquation> equations;
+    const int found = ON_Symmetry::FindNurbsCurveReflectionSymmetries(curve, tolerance, angle, equations);
+    return require(found == equations.Count(), Refusal::failed).and_then([&] {
+        return require(assign_range(planes, equations, [](const ON_PlaneEquation& equation) { return ON_Plane{equation}; }), Refusal::out_of_memory);
+    });
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status
-rasm_rhino_modeling_curve_offset_normal(const void* surface, const void* curve, const rasm_rhino_radius_spline_data* _Nullable heights, size_t count, void* _Nullable* _Nonnull offset) noexcept {
-    return boundary(borrowed(offset),
-                    [surface, curve, heights, count] { return build_from(offset_normal, geometry_of<ON_Surface>(surface), geometry_of<ON_NurbsCurve>(curve), elements_of(heights, count)); });
+extern "C" rasm_rhino_status rasm_rhino_modeling_curve_offset_normal(
+    const void* surface, const void* curve, const rasm_rhino_radius_spline_data* _Nullable heights, size_t count, void* _Nullable* _Nonnull offset) noexcept {
+    return boundary(
+        borrowed(offset), [surface, curve, heights, count] { return build_from(offset_normal, geometry_of<ON_Surface>(surface), geometry_of<ON_NurbsCurve>(curve), elements_of(heights, count)); });
+}
+
+extern "C" rasm_rhino_status rasm_rhino_modeling_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, void* planes) noexcept {
+    return boundary(
+        [=](ON_SimpleArray<ON_Plane>& out) {
+            return build_from([&](const ON_NurbsCurve& source, double tol, double angle) { return reflection_planes(source, tol, angle, out); },
+                geometry_of<ON_NurbsCurve>(curve),
+                positive(tolerance),
+                positive(angle_tolerance));
+        },
+        borrowed(static_cast<ON_SimpleArray<ON_Plane>*>(planes)));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_modeling_curve_symmetry_set(
+    const void* curve, rasm_rhino_plane plane, double radius, double tolerance, bool rotate, void* _Nullable* _Nonnull result) noexcept {
+    return boundary(borrowed(result), [=] {
+        return build_from(
+            [&](const ON_NurbsCurve& source, const ON_Plane& axis, double tol) {
+                return modify(std::unique_ptr<ON_NurbsCurve>{ON_NurbsCurve::New(source)}, [&](ON_NurbsCurve& made) {
+                    return rotate ? ON_Symmetry::MakeNurbsCurveRotationSymmetric(
+                                        axis, std::bit_cast<std::uint64_t>(radius) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE) ? ON_DBL_QNAN : radius, tol, made)
+                                  : ON_Symmetry::MakeNurbsCurveReflectionSymmetric(axis.plane_equation, tol, made);
+                });
+            },
+            geometry_of<ON_NurbsCurve>(curve),
+            plane_of(plane),
+            positive(tolerance));
+    });
 }
 
 }

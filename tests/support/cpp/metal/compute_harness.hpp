@@ -5,8 +5,10 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLLibrary.h>
 #import <Metal/MTLTexture.h>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -14,11 +16,15 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
+
+#include "metal/buffer.hpp"
 
 namespace rasm::test::metal {
 
@@ -83,7 +89,7 @@ public:
             buffer != nil && buffer.device == device_ && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0 && buffer.length % sizeof(T) == 0;
         return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
             std::vector<T> output(buffer.length / sizeof(T));
-            std::ranges::copy(buffer_bytes(static_cast<id<MTLBuffer> _Nonnull>(buffer)), std::as_writable_bytes(std::span{output}).begin());
+            std::ranges::copy(buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)), std::as_writable_bytes(std::span{output}).begin());
             return output;
         }()
                      : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a shared buffer with complete output elements"}};
@@ -92,8 +98,8 @@ public:
     template <typename T>
         requires std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>)
     auto read_texture(id<MTLTexture> _Nullable texture) const -> std::expected<std::vector<T>, Compute_error> {
-        const bool valid = texture != nil && texture.device == device_ && texture.storageMode == MTLStorageModeShared && texture.width != 0 && texture.height != 0 && texture.depth == 1
-                           && texture.width <= std::numeric_limits<std::size_t>::max() / texture.height && texture.width <= std::numeric_limits<std::size_t>::max() / sizeof(T);
+        const bool valid = texture != nil && texture.device == device_ && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D && texture.width != 0
+                           && texture.height != 0 && texture.width <= std::numeric_limits<std::size_t>::max() / sizeof(T) / texture.height;
         return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
             @autoreleasepool {
                 std::vector<T> output(texture.width * texture.height);
@@ -105,8 +111,6 @@ public:
     }
 
 private:
-    static auto buffer_bytes(id<MTLBuffer> _Nonnull buffer) noexcept -> std::span<const std::byte>;
-
     Compute_harness(id<MTLDevice> _Nonnull device, id<MTLCommandQueue> _Nonnull queue, id<MTLLibrary> _Nonnull library)
         : device_{device}, queue_{queue}, library_{library} {}
 
@@ -114,5 +118,25 @@ private:
     id<MTLCommandQueue> _Nonnull queue_;
     id<MTLLibrary> _Nonnull library_;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Value>
+auto checked(std::expected<Value, Compute_error> result) -> Value {
+    INFO(result.error_or(Compute_error{}).detail);
+    REQUIRE(result.has_value());
+    return *std::move(result);
+}
+
+template <typename Values>
+    requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values> && std::is_trivially_copyable_v<std::ranges::range_value_t<Values>>
+auto upload_buffer(const Compute_harness& harness, const Values& values) {
+    return checked(harness.buffer(std::as_bytes(std::span{values})));
+}
+
+auto rgba32f_pass(const Compute_harness& harness, std::string_view entry, MTLSize extent, std::span<const Buffer_binding> buffers, std::span<const std::array<float, 4>> input_pixels = {})
+    -> std::vector<std::array<float, 4>>;
+
+auto assert_pixels(std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, double tolerance) -> void;
 
 }

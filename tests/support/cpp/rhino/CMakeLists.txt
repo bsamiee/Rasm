@@ -16,6 +16,6 @@ find_package(unordered_dense CONFIG REQUIRED)
 add_library(rasm-rhino-bench STATIC $<TARGET_OBJECTS:rasm-rhino-core> $<TARGET_OBJECTS:rasm-rhino-viewport> $<TARGET_OBJECTS:rasm-rhino-interactive>)
 target_link_libraries(
     rasm-rhino-bench
-    PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
+    PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor rhino_sdk_cpp::RhCommon magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
 target_link_options(rasm-rhino-bench INTERFACE "SHELL:-framework AppKit")

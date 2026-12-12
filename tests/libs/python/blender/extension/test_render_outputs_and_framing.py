@@ -10,14 +10,16 @@ from expression import NOTHING, Some
 import PyOpenColorIO
 import pytest
 
+from rasm.blender import render
+from rasm.blender.data import Identity, Refusal
 from rasm.blender_host.plugin import Registered
+from rasm.imaging.files.buffers import Depth
+from rasm.imaging.files.images import ImageFile, Storage
+from rasm.imaging.geometry.frames import Region
+from rasm.records import Reason
+from rasm.rendering.outputs import Output
 from rasm.testing import refused, settled
 from rasm.testing.arrays import uniform_rgba
-from rasm_extension import render
-from rasm_extension.data import Identity, Refusal
-from rasm_imaging import Depth, ImageFile, Region, Storage
-from rasm_records import Reason
-from rasm_rendering import Output
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 @testable internal import Color
 internal import CustomDump
-internal import Errors
+internal import Encoding
 internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,11 +30,12 @@ internal import Testing
         let roles = solved.roles(for: mode)
         let allAchromatic = SchemeRoleKey.allCases.allSatisfy { role in roles[role].oklch.chroma <= 5e-3 }
 
-        let apcaContrast: Double = abs(roles[.foreground].contrast(against: roles[.canvas], algorithm: .apca))
+        let apcaContrast: Double = abs(try #require(roles[.foreground].contrast(against: roles[.canvas], algorithm: .apca)))
+        let wcagContrast = try #require(roles[.foreground].contrast(against: roles[.canvas], algorithm: .wcag21))
         let apcaMinimum: Double = 75
         #expect(solved.verify().isEmpty)
         #expect(allAchromatic)
-        #expect(roles[.foreground].contrast(against: roles[.canvas], algorithm: .wcag21) >= 7)
+        #expect(wcagContrast >= 7)
         #expect(apcaContrast >= apcaMinimum)
         #expect(mode == .light ? solved.seeds.dark == tightMonoSeeds.dark : solved.seeds.light == tightMonoSeeds.light)
     }
@@ -60,8 +61,8 @@ internal import Testing
         let tightLightSeeds = SchemeSeeds(light: PerceptualColor(oklchLightness: 0.78, chroma: 0.01, hue: 260))
         let solvedDark = try SolvedColorScheme.solve(mode: .dark, seeds: tightDarkSeeds, contrast: .standard, gamut: .displayP3)
         let solvedLight = try SolvedColorScheme.solve(mode: .light, seeds: tightLightSeeds, contrast: .standard, gamut: .displayP3)
-        let darkPrimaryContrast = solvedDark.dark[.foreground].contrast(against: solvedDark.dark[.canvas], algorithm: .wcag21)
-        let lightPrimaryContrast = solvedLight.light[.foreground].contrast(against: solvedLight.light[.canvas], algorithm: .wcag21)
+        let darkPrimaryContrast = try #require(solvedDark.dark[.foreground].contrast(against: solvedDark.dark[.canvas], algorithm: .wcag21))
+        let lightPrimaryContrast = try #require(solvedLight.light[.foreground].contrast(against: solvedLight.light[.canvas], algorithm: .wcag21))
         let darkValid = darkPrimaryContrast >= 7.0
         let lightValid = lightPrimaryContrast >= 7.0
 
@@ -90,6 +91,7 @@ internal import Testing
         let error = try #require(failure)
         switch error.reason {
         case .unsolvedContrast(let residual): #expect(residual > 0)
+        case .outOfGamut: Issue.record("Expected the infeasible distinction requirement to be reported.")
         }
         #expect(!error.subject.isEmpty)
     }

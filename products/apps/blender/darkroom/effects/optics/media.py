@@ -6,11 +6,12 @@ import bpy
 import colour
 from expression import Ok, Some
 
-from rasm_extension.nodes import Expr, Interface, InterfacePanel, math, mixed, Socket, switched, textures, vector, where, xyz
-from rasm_extension.render import blurred, CLOCK, Clock, clocked, CompositorEffect, CompositorRecord, depth_precise, FRAME_METERS, GraphInputs, lenses, Mix, precise, SEED, timing, turned, with_alpha
-from rasm_extension.scene import cameras
-from rasm_imaging import GRAY, stream
-from rasm_records import Outcome
+from rasm.blender.nodes import Expr, Interface, InterfacePanel, math, mixed, Socket, switched, textures, vector, where, xyz
+from rasm.blender.render import blurred, CLOCK, Clock, clocked, CompositorEffect, CompositorRecord, depth_precise, FRAME_METERS, GraphInputs, lenses, Mix, precise, SEED, timing, turned, with_alpha
+from rasm.blender.scene import cameras
+from rasm.imaging.color.processors import GRAY
+from rasm.imaging.sampling.tiles import stream
+from rasm.records import Outcome
 
 from .bases import bases, Basis, Perlin, textured
 from .emission import Emission, emission, emitted, Incandescence

@@ -8,11 +8,11 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import pytest
 
+from rasm.blender.commands import Answer, Call, Done, Empty, Gesture, Modal, Operator, Travel
+from rasm.blender.data import Registration
 from rasm.blender_host.plugin import UiPump
+from rasm.records import Outcome
 from rasm.testing import settled
-from rasm_extension.commands import Answer, Call, Done, Empty, Gesture, Modal, Operator, Travel
-from rasm_extension.data import Registration
-from rasm_records import Outcome
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

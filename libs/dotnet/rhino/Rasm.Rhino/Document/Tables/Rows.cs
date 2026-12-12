@@ -139,9 +139,9 @@ public static class Rows {
         new(new Step<T>(row => write(row).Map(_ => row), (member, line)), None);
 
     public static IO<T> Edit<T>(RhinoDoc doc, TableKind<T> kind, ComponentRef<T> address, Seq<RowEdit<T>> edits) where T : ModelComponent =>
-        (from live in Find(kind.Table(doc), address)
+        (from live in IO.pure(doc).Bind(document => Find(kind.Table(document), address))
          from edited in Edits.Apply(Staged(doc, kind, edits), live, edits.Map(static edit => edit.Write))
-         select edited).Bracket();
+         select edited).Bracket().OnUiThread();
 
     public static IO<T> Add<T>(RhinoDoc doc, TableKind<T> kind, Option<string> key, Seq<RowEdit<T>> edits) where T : ModelComponent =>
         (from fresh in use(kind.Fresh)
@@ -155,7 +155,7 @@ public static class Rows {
 
     private static Stage<T> Staged<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowEdit<T>> edits) where T : ModelComponent =>
         new(
-            Copy: live => use(() => kind.Copy(live)),
+            Copy: live => IO.lift(() => kind.Copy(live)),
             Unchanged: (live, staged) => Satisfied(edits, live) || (edits.ForAll(edit => edit.Holds.ForAll(holds => holds(live))) && kind.Unchanged.Exists(same => same(live, staged))),
             Commit: (live, staged) => Products.Accepted(() => kind.Modify(doc, staged, live.Index)).Map(_ => live));
 

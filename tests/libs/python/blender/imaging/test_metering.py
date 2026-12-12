@@ -8,8 +8,11 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.analysis.metering import Bands, Chromaticity, Clipping, Histogram, Meter, Samples
+from rasm.imaging.color import colorimetry
+from rasm.imaging.color.processors import DisplayView, GRAY
+from rasm.imaging.geometry.frames import Region
 from rasm.testing import settled
-from rasm_imaging import Bands, Chromaticity, Clipping, colorimetry, DisplayView, GRAY, Histogram, Meter, Region, Samples
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

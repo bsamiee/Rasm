@@ -1,11 +1,10 @@
-import Appearance
+import Interface
 import CoreGraphics
 @testable import Effects
-import Errors
+import Encoding
 import Foundation
 @unsafe @preconcurrency import Metal
-import MetalPipeline
-import Motion
+import Rendering
 import SwiftUI
 import TestSupport
 import Testing
@@ -13,14 +12,14 @@ import Testing
 // --- [SUITE] ---------------------------------------------------------------------------
 
 @Suite("Effects Unit & Hardware Oracle Tests") struct EffectsOracleTests {
-    @SurfaceEffectBuilder private static func composedFour() -> some SurfaceEffect {
+    @EffectChain private static func composedFour() -> EffectChain {
         SurfaceFinishEffect.foil(variant: .etched)
         SurfaceFinishEffect.glitter(density: 64)
         SurfaceFinishEffect.specularSweep(progress: 0.5)
         BlurEffect.backdrop(radius: 14)
     }
 
-    @SurfaceEffectBuilder private static func composedTwenty() -> some SurfaceEffect {
+    @EffectChain private static func composedTwenty() -> EffectChain {
         SurfaceFinishEffect.foil()
         SurfaceFinishEffect.glitter()
         SurfaceFinishEffect.metallicCoat(preset: .gold)
@@ -32,7 +31,7 @@ import Testing
         ColorGradeEffect.colorMixer()
         ColorGradeEffect.parametricCurves()
         FieldEffect.sdfComposer()
-        BlurEffect.gaussian()
+        BlurEffect.gaussian().spatial
         OpticsEffect.adaptiveSharpen()
         GlassEffect.enclosureBevel()
         LiquidDynamicsEffect.waterCaustics()
@@ -43,28 +42,28 @@ import Testing
         ParticleEffect.fluidDust()
     }
 
-    @Test("SurfaceEffectBuilder composes unbounded PairedEffect chains and flags without a 16-pass cap") func surfaceEffectBuilderComposition() {
-        let empty = SurfaceEffectBuilder.buildBlock()
-        let emptyOK = empty.resolvedPasses(in: CGSize(width: 100, height: 100), context: .idle, budget: .full).isEmpty
+    @Test("EffectChain composes unbounded chains and flags without a 16-pass cap") func surfaceEffectBuilderComposition() {
+        let empty = EffectChain.buildBlock()
+        let emptyOK = empty.passes(context: .idle, budget: .full).isEmpty
         #expect(emptyOK)
 
         let four = Self.composedFour()
-        #expect(four.requiresClock)
+        #expect(four.drivers.contains(.clock))
         #expect(four.degradesOnReduceTransparency)
-        let fourFull = four.resolvedPasses(in: CGSize(width: 200, height: 120), context: .idle, budget: .full).count == 4
-        let fourMinimal = four.resolvedPasses(in: CGSize(width: 200, height: 120), context: .idle, budget: .minimal).isEmpty
+        let fourFull = four.passes(context: .idle, budget: .full).count == 4
+        let fourMinimal = four.passes(context: .idle, budget: .minimal).isEmpty
         #expect(fourFull)
         #expect(fourMinimal)
 
-        let optionalIncluded = SurfaceEffectBuilder.buildOptional(WarpEffect.embossRelief())
-        let optionalSkipped: OptionalEffect<WarpEffect> = SurfaceEffectBuilder.buildOptional(nil)
-        let includedOK = optionalIncluded.resolvedPasses(in: CGSize(width: 64, height: 64), context: .idle, budget: .full).count == 1
-        let skippedOK = optionalSkipped.resolvedPasses(in: CGSize(width: 64, height: 64), context: .idle, budget: .full).isEmpty
+        let optionalIncluded = EffectChain.buildOptional(EffectChain.buildExpression(WarpEffect.embossRelief()))
+        let optionalSkipped = EffectChain.buildOptional(nil)
+        let includedOK = optionalIncluded.passes(context: .idle, budget: .full).count == 1
+        let skippedOK = optionalSkipped.passes(context: .idle, budget: .full).isEmpty
         #expect(includedOK)
         #expect(skippedOK)
 
         let twenty = Self.composedTwenty()
-        let twentyOK = twenty.resolvedPasses(in: CGSize(width: 200, height: 120), context: .idle, budget: .full).count == 20
+        let twentyOK = twenty.passes(context: .idle, budget: .full).count == 21
         #expect(twentyOK)
     }
 
@@ -76,7 +75,7 @@ import Testing
         let pausedOK = EffectBudget.resolve(renderActivity: .paused, motionPolicy: .system, thermalState: .nominal, lowPowerMode: false) == .paused
         let reducedOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false) == .reduced
         let seriousOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .serious, lowPowerMode: false) == .reduced
-        let disabledOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false) == .minimal
+        let disabledOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false) == .still
         let criticalOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .critical, lowPowerMode: false) == .minimal
         let durationOK = EffectBudget.reduced.transitionDuration == MotionScale.reducedDuration
         #expect(fullOK)
@@ -137,7 +136,7 @@ import Testing
     @Test("Tight algebraic maxSampleOffset bounds across optics, caustics, emboss, and ripple") func sampleOffsetContracts() {
         let size = CGSize(width: 240, height: 160)
         if case .layer(_, let fringeOffset) = OpticsEffect.chromaticFringe(separation: 10).inlinePass(in: size, context: .idle, budget: .full) {
-            let valid = abs(fringeOffset.width - 16.82) < 0.01
+            let valid = fringeOffset == CGSize(width: 10, height: 10)
             #expect(valid)
         } else {
             Issue.record("Expected layer pass for chromaticFringe")
@@ -180,7 +179,7 @@ import Testing
         let sensor = try SurfaceLumaSensor(device: harness.device, maxAnalysisDimension: 128)
         let limitOK = sensor.maxAnalysisDimension == 128
         #expect(limitOK)
-        let defaultSensor = try #require(SurfaceLumaSensor())
+        let defaultSensor = try SurfaceLumaSensor()
         let defaultLimitOK = defaultSensor.maxAnalysisDimension == SurfaceLumaSensor.defaultMaxAnalysisDimension
         #expect(defaultLimitOK)
 
@@ -239,8 +238,7 @@ import Testing
         let src = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float) { _, _ in SIMD4<Float16>(SIMD4<Float>(180, 120, 60, 255) / 255) }
         let dst = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float)
 
-        let slot = try await ring.acquireSlot()
-        let submissionID = try ring.submit(slot, label: "EffectsOracleTests.ComputeSuite") { graph throws(DomainError<MetalPipelineReason>) in
+        let submissionID = try await ring.submit(label: "EffectsOracleTests.ComputeSuite") { graph throws(DomainError<MetalPipelineReason>) in
             try BlurEffect.dualKawase(radius: 8, passes: 2).encode(source: src, destination: dst, session: session, budget: .full, into: &graph)
             try BlurEffect.gaussian(radius: 4).encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
             try LightingEffect.layerStylesSDF().encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
@@ -254,11 +252,10 @@ import Testing
         #expect(noError)
     }
 
-    @Test("ShaderCatalog.allDescriptors matches allEntries and preserves dithersColor") func shaderCatalogDescriptorsPreserveDithersColor() {
-        let descriptors = ShaderCatalog.allDescriptors()
-        let countMatches = descriptors.count == ShaderCatalog.allEntries.count
-        let themeIndex = ShaderCatalog.allEntries.firstIndex { entry in entry.name == "theme_backdrop" }
-        let dithersPreserved = themeIndex.map { index in descriptors[index].shader.dithersColor } ?? false
+    @Test("The built-in shader catalog preserves names and dithering") func shaderCatalogDescriptorsPreserveDithersColor() {
+        let descriptors = EffectShaderID.allCases.map(\.zeroed)
+        let countMatches = Set(descriptors.map(\.function.name)).count == EffectShaderID.allCases.count
+        let dithersPreserved = descriptors.first { shader in shader.function.name == "theme_backdrop" }?.dithersColor == true
         #expect(countMatches)
         #expect(dithersPreserved)
     }

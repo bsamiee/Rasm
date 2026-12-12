@@ -3,7 +3,7 @@ internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
 internal import Darwin
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import RPC
 internal import Synchronization
@@ -12,7 +12,7 @@ internal import Tagged
 internal import Testing
 internal import TestSupport
 @testable internal import WindowControl
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -128,12 +128,12 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let revealedAfterDelay = await controller.state.stash.entries[77]?.isRevealed
         expectNoDifference(revealedAfterDelay, true)
 
-        _ = await controller.dispatch(.workspaceLayoutCapture(name: "Daily"))
+        _ = await controller.dispatch(.execute(command: .workspace(action: .capture(named: "Daily"))))
         let saved = layouts.withLock { $0 }
         expectNoDifference(saved.map(\.name), ["Daily"])
         #expect(recordedToasts.withLock { log in log.contains("Daily") })
 
-        let missingLayout = await #expect(throws: DomainError<ControlReason>.self) { try await controller.applyWorkspaceLayout(named: "Nonexistent") }
+        let missingLayout = await #expect(throws: DomainError<ControlReason>.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
         expectNoDifference(missingLayout?.reason, .layoutNotFound("Nonexistent"))
 
         _ = await controller.shutdown()

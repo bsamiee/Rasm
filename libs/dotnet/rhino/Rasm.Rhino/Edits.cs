@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rhino.Runtime;
 
 namespace Rasm.Rhino;
 
@@ -91,14 +93,11 @@ public static class Stage {
 
     public static Stage<T> Geometry<T>() where T : GeometryBase =>
         new(
-            Copy: static live =>
-                from copy in Products.Copied(live)
-                from cached in IO.lift(() => (Copy: copy, Live: live) switch {
-                    (Copy: SubD edited, Live: SubD original) => ignore(edited.CopyEvaluationCache(in original)),
-                    _ => unit,
-                })
-                select copy,
-            Unchanged: static (_, _) => false,
+            Copy: static live => Products.Copied(live, copy => ignore((Copy: copy, Live: live) switch {
+                (SubD edited, SubD original) => edited.CopyEvaluationCache(in original),
+                _ => false,
+            })),
+            Unchanged: ReferenceEquals,
             Commit: static (_, staged) =>
                 from settled in IO.lift(() => Optional(staged as SubD).Iter(static subd => {
                     subd.UpdateAllTagsAndSectorCoefficients();
@@ -113,11 +112,22 @@ public static class Edits {
     // --- [APPLICATION]
 
     public static IO<T> Apply<T>(Stage<T> stage, T live, Seq<Step<T>> steps) where T : class =>
-        from staged in stage.Copy(live)
-        from edited in steps.Map(static (step, index) => (Step: step, Index: index)).FoldM(staged, static (current, entry) =>
-            entry.Step.Run(current).Catch(error => IO.fail<T>(Indexed(error, entry.Step.Subject, entry.Index)))).As()
-        from committed in stage.Unchanged(live, edited) ? IO.pure(live) : stage.Commit(live, edited)
-        select committed;
+        (from staged in Retained(live, Products.OnGeometry(live is GeometryBase source ? [source] : [], IO.pure(live).Bind(stage.Copy)))
+         from edited in steps.Map(static (step, index) => (Step: step, Index: index)).FoldM((Current: staged, Versions: Seq(staged)), (edit, entry) =>
+             from next in Retained(live, Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [], IO.pure(edit.Current).Bind(entry.Step.Run))
+                 | @catch(static error => !error.Is(Errors.Cancelled), error => IO.fail<T>(Indexed(error, entry.Step.Subject, entry.Index))))
+             select (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next))).As()
+         from committed in Retained(live, Products.OnGeometry(toSeq(new[] { live, edited.Current }.OfType<GeometryBase>()),
+             IO.lift(() => stage.Unchanged(live, edited.Current)).Bind(unchanged => unchanged ? IO.pure(live) : stage.Commit(live, edited.Current))))
+         from released in Products.Each(toSeq(edited.Versions.Reverse().DistinctBy(static value => value, ReferenceEqualityComparer.Instance))
+             .Filter(value => value is IDisposable && !ReferenceEquals(value, committed) && !ReferenceEquals(value, live)).Map(static value => release(value)))
+         select committed).BracketFail();
+
+    internal static IO<T> Retained<T>(T live, IO<T> acquire) where T : class =>
+        IO.env.Bind(environment => acquire.Scoped(environment).Bind(value =>
+            !ReferenceEquals(value, live) && value is IDisposable owned and not CommonObject { IsDocumentControlled: true }
+                ? Products.Acquired(IO.pure(value), _ => IO.lift(owned.Dispose))
+                : IO.pure(value)).Uninterruptible());
 
     private static Fault<RhinoReason> Indexed(Error error, object subject, int index) =>
         error.Count is 1 && error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault

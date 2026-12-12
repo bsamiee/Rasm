@@ -4,10 +4,10 @@ internal import AsyncAlgorithms
 package import CasePaths
 internal import Concurrency
 package import CoreGraphics
-internal import Desktop
-package import Errors
+package import Desktop
+package import Encoding
+internal import Foundation
 internal import Synchronization
-package import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -110,11 +110,16 @@ package struct FocusDriver: Sendable {
 package final class FrameWriter: Sendable {
     // --- [STATE]
 
+    private struct Pending: Sendable {
+        let generation = UUID()
+        let request: FrameWriteRequest
+    }
+
     private static let turns = TurnQueue<pid_t>()
     private static let unanswered: [WindowServerReason] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
     private static let unsupported: [WindowServerReason] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
 
-    private let ledger = Mutex<(pending: [CGWindowID: FrameWriteRequest], writing: [CGWindowID: FrameWriteRequest])>(([:], [:]))
+    private let ledger = Mutex<(pending: [CGWindowID: Pending], writing: [CGWindowID: UUID])>(([:], [:]))
     private let accessor: AXWindowAccess
     private let policy: FrameWritePolicy
     private let isAssistiveTechnologyActive: @Sendable () async -> Bool
@@ -131,8 +136,9 @@ package final class FrameWriter: Sendable {
     package func enqueue(_ requests: Span<FrameWriteRequest>) {
         ledger.withLock { state in
             requests.indices.forEach { index in
-                state.pending[requests[index].windowID] = requests[index]
-                state.writing[requests[index].windowID] = nil
+                let request = requests[index]
+                state.pending[request.windowID] = Pending(request: request)
+                state.writing[request.windowID] = nil
             }
         }
     }
@@ -140,18 +146,19 @@ package final class FrameWriter: Sendable {
     package func flush() async -> [CGWindowID: FrameWriteOutcome] {
         let drained = ledger.withLock { state in
             let taken = exchange(&state.pending, with: [:])
-            state.writing.merge(taken) { _, latest in latest }
+            state.writing.merge(taken.mapValues(\.generation)) { _, latest in latest }
             return taken
         }
-        let settled = await outcomes(of: drained.values, workAreas: nil) { [self] request in ledger.withLock { state in state.writing[request.windowID] == request ? request : nil } }
-        ledger.withLock { state in state.writing = state.writing.filter { windowID, request in drained[windowID] != request } }
+        let settled = await outcomes(of: drained.values, workAreas: nil) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
+        ledger.withLock { state in state.writing = state.writing.filter { windowID, generation in drained[windowID]?.generation != generation } }
         return settled
     }
 
     // --- [WRITES]
 
     package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, workAreas: [DisplayFrame]? = nil) async throws(DomainError<WindowServerReason>) -> CGRect {
-        switch await outcomes(of: [FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target)], workAreas: workAreas, held: { request in request })[windowID] {
+        let pending = Pending(request: FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target))
+        return switch await outcomes(of: [pending], workAreas: workAreas, held: { _ in true })[windowID] {
         case .applied(let frame): frame
         case .failure(let error): throw error
         case .skippedStale, nil: throw .init(subject: "window \(windowID) frame", reason: .cancelled)
@@ -173,13 +180,11 @@ package final class FrameWriter: Sendable {
         return try verify(attributes.isEmpty ? before : accessor.frame(windowID, pid), against: target, windowID: windowID, required: policy.verifyReadBack || uncertain.contains(true))
     }
 
-    private func outcomes(
-        of requests: some Sequence<FrameWriteRequest>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (FrameWriteRequest) -> FrameWriteRequest?
-    ) async -> [CGWindowID: FrameWriteOutcome] {
-        let ordered = requests.sorted { lhs, rhs in (rhs.lane, lhs.windowID) < (lhs.lane, rhs.windowID) }
-        let own = await ordered.filter { request in request.pid == getpid() }.async.reduce(into: [CGWindowID: FrameWriteOutcome]()) { claimed, request in
+    private func outcomes(of requests: some Sequence<Pending>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (Pending) -> Bool) async -> [CGWindowID: FrameWriteOutcome] {
+        let ordered = requests.sorted { lhs, rhs in (rhs.request.lane, lhs.request.windowID) < (lhs.request.lane, rhs.request.windowID) }
+        let own = await ordered.filter { pending in pending.request.pid == getpid() }.async.reduce(into: [CGWindowID: FrameWriteOutcome]()) { claimed, pending in
             let settled = await MainActor.run {
-                settle([request], held: held) { request throws(DomainError<WindowServerReason>) -> CGRect? in
+                settle([pending], held: held) { request throws(DomainError<WindowServerReason>) -> CGRect? in
                     try DomainError<WindowServerReason>.catching(subject: "window \(request.windowID) frame") { try Task.checkCancellation() }
                     return try NSApp?.window(withWindowNumber: Int(request.windowID)).map { window throws(DomainError<WindowServerReason>) -> CGRect in
                         window.setFrame(request.targetFrame.applying(.quartzToAppKit), display: true, animate: false)
@@ -196,16 +201,14 @@ package final class FrameWriter: Sendable {
             case nil: await Display.workAreas().map(\.displayFrame)
             }
         return await withTaskGroup(of: [CGWindowID: FrameWriteOutcome].self) { group in
-            Dictionary(grouping: ordered.filter { request in claimed[request.windowID] == nil }, by: \.pid).forEach { pid, batch in
+            Dictionary(grouping: ordered.filter { pending in claimed[pending.request.windowID] == nil }, by: \.request.pid).forEach { pid, batch in
                 group.addTask { [self] in await write(batch, of: pid, in: areas, held: held) }
             }
             return await group.reduce(into: claimed) { all, settled in all.merge(settled) { _, latest in latest } }
         }
     }
 
-    private func write(
-        _ batch: [FrameWriteRequest], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (FrameWriteRequest) -> FrameWriteRequest?
-    ) async -> [CGWindowID: FrameWriteOutcome] {
+    private func write(_ batch: [Pending], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (Pending) -> Bool) async -> [CGWindowID: FrameWriteOutcome] {
         let suspending = policy.suspendEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
         let written = await Result { () async throws(DomainError<WindowServerReason>) -> [CGWindowID: FrameWriteOutcome] in
             try await Self.turns.perform(for: pid, cancelled: DomainError<WindowServerReason>(subject: "frame write for pid \(pid)", reason: .cancelled)) {
@@ -246,13 +249,13 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    private func settle(
-        _ requests: [FrameWriteRequest], held: (FrameWriteRequest) -> FrameWriteRequest?, by write: (FrameWriteRequest) throws(DomainError<WindowServerReason>) -> CGRect?
-    ) -> [CGWindowID: FrameWriteOutcome] {
+    private func settle(_ requests: [Pending], held: (Pending) -> Bool, by write: (FrameWriteRequest) throws(DomainError<WindowServerReason>) -> CGRect?) -> [CGWindowID: FrameWriteOutcome] {
         Dictionary(
-            uniqueKeysWithValues: requests.compactMap { request -> (CGWindowID, FrameWriteOutcome)? in
+            uniqueKeysWithValues: requests.compactMap { pending -> (CGWindowID, FrameWriteOutcome)? in
+                let request = pending.request
+                let written: Result<CGRect?, DomainError<WindowServerReason>>? = held(pending) ? Result(catching: { () throws(DomainError<WindowServerReason>) in try write(request) }) : nil
                 let outcome: FrameWriteOutcome? =
-                    switch held(request).map({ current in Result { () throws(DomainError<WindowServerReason>) -> CGRect? in try write(current) } }) {
+                    switch written {
                     case nil: .skippedStale
                     case .success(let frame): frame.map(FrameWriteOutcome.applied)
                     case .failure(let error): .failure(error)
@@ -292,7 +295,7 @@ package final class FrameWriter: Sendable {
             }
         try await DomainError<WindowServerReason>.catching(subject: "focus window \(windowID)") {
             try Task.checkCancellation()
-            try await [handoff].async.compacted().reduce(into: ()) { _, settle in
+            try await [handoff].async.compacted().forEach { settle in
                 try driver.postHandoff(serial)
                 try await clock.sleep(for: settle)
             }

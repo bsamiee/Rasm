@@ -3,6 +3,10 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
+#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
+#include <assert.h>
+#include <stdalign.h>
+#endif
 #include <simd/vector_types.h>
 #include <stdint.h>
 #endif
@@ -117,7 +121,8 @@ typedef struct rasm_radial_menu_uniforms {
     simd_float2 center;
     simd_float2 pointer;
     simd_float2 sector_axis;
-    simd_float2 sector_arc;
+    float sector_cosine;
+    float commit_radius;
     float time;
     float progress;
     float inner_radius;
@@ -134,6 +139,8 @@ typedef struct rasm_radial_menu_uniforms {
     uint32_t max_visited_ring;
     uint32_t segment_count;
     rasm_radial_menu_flags flags;
+    float ring_origin;
+    uint32_t reserved[3];
 } rasm_radial_menu_uniforms;
 
 typedef struct rasm_zone_pass_uniforms {
@@ -233,153 +240,156 @@ typedef struct rasm_window_proxy_instance {
     rasm_window_proxy_flags flags;
 } rasm_window_proxy_instance;
 
-static_assert(sizeof(rasm_radial_menu_flags) == 4U);
+static_assert(sizeof(rasm_radial_menu_flags) == 4U, "sizeof(rasm_radial_menu_flags) == 4U");
 
-static_assert(sizeof(rasm_zone_flags) == 4U);
+static_assert(sizeof(rasm_zone_flags) == 4U, "sizeof(rasm_zone_flags) == 4U");
 
-static_assert(sizeof(rasm_zone_appearance) == 4U);
+static_assert(sizeof(rasm_zone_appearance) == 4U, "sizeof(rasm_zone_appearance) == 4U");
 
-static_assert(sizeof(rasm_guide_kind) == 4U);
+static_assert(sizeof(rasm_guide_kind) == 4U, "sizeof(rasm_guide_kind) == 4U");
 
-static_assert(sizeof(rasm_border_flags) == 4U);
+static_assert(sizeof(rasm_border_flags) == 4U, "sizeof(rasm_border_flags) == 4U");
 
-static_assert(sizeof(rasm_border_style) == 4U);
+static_assert(sizeof(rasm_border_style) == 4U, "sizeof(rasm_border_style) == 4U");
 
-static_assert(sizeof(rasm_border_alignment) == 4U);
+static_assert(sizeof(rasm_border_alignment) == 4U, "sizeof(rasm_border_alignment) == 4U");
 
-static_assert(sizeof(rasm_window_proxy_flags) == 4U);
+static_assert(sizeof(rasm_window_proxy_flags) == 4U, "sizeof(rasm_window_proxy_flags) == 4U");
 
-static_assert(sizeof(rasm_window_proxy_mode) == 4U);
+static_assert(sizeof(rasm_window_proxy_mode) == 4U, "sizeof(rasm_window_proxy_mode) == 4U");
 
-static_assert(sizeof(rasm_edge_direction) == 4U);
+static_assert(sizeof(rasm_edge_direction) == 4U, "sizeof(rasm_edge_direction) == 4U");
 
-static_assert(sizeof(rasm_overlay_viewport) == 16U);
-static_assert(alignof(rasm_overlay_viewport) == 8U);
-static_assert(__builtin_offsetof(rasm_overlay_viewport, inv_size) == 0U);
-static_assert(__builtin_offsetof(rasm_overlay_viewport, pixel_scale) == 8U);
-static_assert(__builtin_offsetof(rasm_overlay_viewport, inv_pixel_scale) == 12U);
+static_assert(sizeof(rasm_overlay_viewport) == 16U, "sizeof(rasm_overlay_viewport) == 16U");
+static_assert(alignof(rasm_overlay_viewport) == 8U, "alignof(rasm_overlay_viewport) == 8U");
+static_assert(__builtin_offsetof(rasm_overlay_viewport, inv_size) == 0U, "__builtin_offsetof(rasm_overlay_viewport, inv_size) == 0U");
+static_assert(__builtin_offsetof(rasm_overlay_viewport, pixel_scale) == 8U, "__builtin_offsetof(rasm_overlay_viewport, pixel_scale) == 8U");
+static_assert(__builtin_offsetof(rasm_overlay_viewport, inv_pixel_scale) == 12U, "__builtin_offsetof(rasm_overlay_viewport, inv_pixel_scale) == 12U");
 
-static_assert(sizeof(rasm_radial_menu_uniforms) == 176U);
-static_assert(alignof(rasm_radial_menu_uniforms) == 16U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, viewport) == 0U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, primary_color) == 16U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, secondary_color) == 32U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, border_color) == 48U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, glow_color) == 64U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, center) == 80U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, pointer) == 88U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, sector_axis) == 96U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, sector_arc) == 104U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, time) == 112U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, progress) == 116U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, inner_radius) == 120U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, outer_radius) == 124U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, corner_radius) == 128U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, border_width) == 132U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, deadzone_radius) == 136U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ring_step_width) == 140U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, rim_intensity) == 144U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ripple_amplitude) == 148U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, hdr_boost) == 152U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, entry_scale) == 156U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ring_index) == 160U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, max_visited_ring) == 164U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, segment_count) == 168U);
-static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, flags) == 172U);
+static_assert(sizeof(rasm_radial_menu_uniforms) == 192U, "sizeof(rasm_radial_menu_uniforms) == 192U");
+static_assert(alignof(rasm_radial_menu_uniforms) == 16U, "alignof(rasm_radial_menu_uniforms) == 16U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, viewport) == 0U, "__builtin_offsetof(rasm_radial_menu_uniforms, viewport) == 0U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, primary_color) == 16U, "__builtin_offsetof(rasm_radial_menu_uniforms, primary_color) == 16U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, secondary_color) == 32U, "__builtin_offsetof(rasm_radial_menu_uniforms, secondary_color) == 32U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, border_color) == 48U, "__builtin_offsetof(rasm_radial_menu_uniforms, border_color) == 48U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, glow_color) == 64U, "__builtin_offsetof(rasm_radial_menu_uniforms, glow_color) == 64U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, center) == 80U, "__builtin_offsetof(rasm_radial_menu_uniforms, center) == 80U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, pointer) == 88U, "__builtin_offsetof(rasm_radial_menu_uniforms, pointer) == 88U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, sector_axis) == 96U, "__builtin_offsetof(rasm_radial_menu_uniforms, sector_axis) == 96U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, sector_cosine) == 104U, "__builtin_offsetof(rasm_radial_menu_uniforms, sector_cosine) == 104U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, commit_radius) == 108U, "__builtin_offsetof(rasm_radial_menu_uniforms, commit_radius) == 108U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, time) == 112U, "__builtin_offsetof(rasm_radial_menu_uniforms, time) == 112U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, progress) == 116U, "__builtin_offsetof(rasm_radial_menu_uniforms, progress) == 116U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, inner_radius) == 120U, "__builtin_offsetof(rasm_radial_menu_uniforms, inner_radius) == 120U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, outer_radius) == 124U, "__builtin_offsetof(rasm_radial_menu_uniforms, outer_radius) == 124U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, corner_radius) == 128U, "__builtin_offsetof(rasm_radial_menu_uniforms, corner_radius) == 128U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, border_width) == 132U, "__builtin_offsetof(rasm_radial_menu_uniforms, border_width) == 132U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, deadzone_radius) == 136U, "__builtin_offsetof(rasm_radial_menu_uniforms, deadzone_radius) == 136U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ring_step_width) == 140U, "__builtin_offsetof(rasm_radial_menu_uniforms, ring_step_width) == 140U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, rim_intensity) == 144U, "__builtin_offsetof(rasm_radial_menu_uniforms, rim_intensity) == 144U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ripple_amplitude) == 148U, "__builtin_offsetof(rasm_radial_menu_uniforms, ripple_amplitude) == 148U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, hdr_boost) == 152U, "__builtin_offsetof(rasm_radial_menu_uniforms, hdr_boost) == 152U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, entry_scale) == 156U, "__builtin_offsetof(rasm_radial_menu_uniforms, entry_scale) == 156U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ring_index) == 160U, "__builtin_offsetof(rasm_radial_menu_uniforms, ring_index) == 160U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, max_visited_ring) == 164U, "__builtin_offsetof(rasm_radial_menu_uniforms, max_visited_ring) == 164U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, segment_count) == 168U, "__builtin_offsetof(rasm_radial_menu_uniforms, segment_count) == 168U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, flags) == 172U, "__builtin_offsetof(rasm_radial_menu_uniforms, flags) == 172U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, ring_origin) == 176U, "__builtin_offsetof(rasm_radial_menu_uniforms, ring_origin) == 176U");
+static_assert(__builtin_offsetof(rasm_radial_menu_uniforms, reserved) == 180U, "__builtin_offsetof(rasm_radial_menu_uniforms, reserved) == 180U");
 
-static_assert(sizeof(rasm_zone_pass_uniforms) == 80U);
-static_assert(alignof(rasm_zone_pass_uniforms) == 16U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, viewport) == 0U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, glow_color) == 16U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, shadow_color) == 32U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, morph_k) == 48U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, shadow_feather) == 52U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, hdr_boost) == 56U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, glass_rim_intensity) == 60U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, zone_offset) == 64U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, zone_count) == 68U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, appearance) == 72U);
-static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, flags) == 76U);
+static_assert(sizeof(rasm_zone_pass_uniforms) == 80U, "sizeof(rasm_zone_pass_uniforms) == 80U");
+static_assert(alignof(rasm_zone_pass_uniforms) == 16U, "alignof(rasm_zone_pass_uniforms) == 16U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, viewport) == 0U, "__builtin_offsetof(rasm_zone_pass_uniforms, viewport) == 0U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, glow_color) == 16U, "__builtin_offsetof(rasm_zone_pass_uniforms, glow_color) == 16U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, shadow_color) == 32U, "__builtin_offsetof(rasm_zone_pass_uniforms, shadow_color) == 32U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, morph_k) == 48U, "__builtin_offsetof(rasm_zone_pass_uniforms, morph_k) == 48U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, shadow_feather) == 52U, "__builtin_offsetof(rasm_zone_pass_uniforms, shadow_feather) == 52U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, hdr_boost) == 56U, "__builtin_offsetof(rasm_zone_pass_uniforms, hdr_boost) == 56U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, glass_rim_intensity) == 60U, "__builtin_offsetof(rasm_zone_pass_uniforms, glass_rim_intensity) == 60U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, zone_offset) == 64U, "__builtin_offsetof(rasm_zone_pass_uniforms, zone_offset) == 64U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, zone_count) == 68U, "__builtin_offsetof(rasm_zone_pass_uniforms, zone_count) == 68U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, appearance) == 72U, "__builtin_offsetof(rasm_zone_pass_uniforms, appearance) == 72U");
+static_assert(__builtin_offsetof(rasm_zone_pass_uniforms, flags) == 76U, "__builtin_offsetof(rasm_zone_pass_uniforms, flags) == 76U");
 
-static_assert(sizeof(rasm_zone_instance) == 112U);
-static_assert(alignof(rasm_zone_instance) == 16U);
-static_assert(__builtin_offsetof(rasm_zone_instance, bounds) == 0U);
-static_assert(__builtin_offsetof(rasm_zone_instance, corner_radii) == 16U);
-static_assert(__builtin_offsetof(rasm_zone_instance, fill_color) == 32U);
-static_assert(__builtin_offsetof(rasm_zone_instance, accent_color) == 48U);
-static_assert(__builtin_offsetof(rasm_zone_instance, border_color) == 64U);
-static_assert(__builtin_offsetof(rasm_zone_instance, border_width) == 80U);
-static_assert(__builtin_offsetof(rasm_zone_instance, glow_radius) == 84U);
-static_assert(__builtin_offsetof(rasm_zone_instance, sensitivity_halo) == 88U);
-static_assert(__builtin_offsetof(rasm_zone_instance, halo_width) == 92U);
-static_assert(__builtin_offsetof(rasm_zone_instance, progress) == 96U);
-static_assert(__builtin_offsetof(rasm_zone_instance, state_flags) == 100U);
-static_assert(__builtin_offsetof(rasm_zone_instance, shadow_offset) == 104U);
+static_assert(sizeof(rasm_zone_instance) == 112U, "sizeof(rasm_zone_instance) == 112U");
+static_assert(alignof(rasm_zone_instance) == 16U, "alignof(rasm_zone_instance) == 16U");
+static_assert(__builtin_offsetof(rasm_zone_instance, bounds) == 0U, "__builtin_offsetof(rasm_zone_instance, bounds) == 0U");
+static_assert(__builtin_offsetof(rasm_zone_instance, corner_radii) == 16U, "__builtin_offsetof(rasm_zone_instance, corner_radii) == 16U");
+static_assert(__builtin_offsetof(rasm_zone_instance, fill_color) == 32U, "__builtin_offsetof(rasm_zone_instance, fill_color) == 32U");
+static_assert(__builtin_offsetof(rasm_zone_instance, accent_color) == 48U, "__builtin_offsetof(rasm_zone_instance, accent_color) == 48U");
+static_assert(__builtin_offsetof(rasm_zone_instance, border_color) == 64U, "__builtin_offsetof(rasm_zone_instance, border_color) == 64U");
+static_assert(__builtin_offsetof(rasm_zone_instance, border_width) == 80U, "__builtin_offsetof(rasm_zone_instance, border_width) == 80U");
+static_assert(__builtin_offsetof(rasm_zone_instance, glow_radius) == 84U, "__builtin_offsetof(rasm_zone_instance, glow_radius) == 84U");
+static_assert(__builtin_offsetof(rasm_zone_instance, sensitivity_halo) == 88U, "__builtin_offsetof(rasm_zone_instance, sensitivity_halo) == 88U");
+static_assert(__builtin_offsetof(rasm_zone_instance, halo_width) == 92U, "__builtin_offsetof(rasm_zone_instance, halo_width) == 92U");
+static_assert(__builtin_offsetof(rasm_zone_instance, progress) == 96U, "__builtin_offsetof(rasm_zone_instance, progress) == 96U");
+static_assert(__builtin_offsetof(rasm_zone_instance, state_flags) == 100U, "__builtin_offsetof(rasm_zone_instance, state_flags) == 100U");
+static_assert(__builtin_offsetof(rasm_zone_instance, shadow_offset) == 104U, "__builtin_offsetof(rasm_zone_instance, shadow_offset) == 104U");
 
-static_assert(sizeof(rasm_tiling_guide_instance) == 80U);
-static_assert(alignof(rasm_tiling_guide_instance) == 16U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, bounds) == 0U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, primary_color) == 16U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, secondary_color) == 32U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, pointer) == 48U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, line_width) == 56U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, center_ratio) == 60U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, corner_radius) == 64U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, progress) == 68U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, kind) == 72U);
-static_assert(__builtin_offsetof(rasm_tiling_guide_instance, active_sector) == 76U);
+static_assert(sizeof(rasm_tiling_guide_instance) == 80U, "sizeof(rasm_tiling_guide_instance) == 80U");
+static_assert(alignof(rasm_tiling_guide_instance) == 16U, "alignof(rasm_tiling_guide_instance) == 16U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, bounds) == 0U, "__builtin_offsetof(rasm_tiling_guide_instance, bounds) == 0U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, primary_color) == 16U, "__builtin_offsetof(rasm_tiling_guide_instance, primary_color) == 16U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, secondary_color) == 32U, "__builtin_offsetof(rasm_tiling_guide_instance, secondary_color) == 32U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, pointer) == 48U, "__builtin_offsetof(rasm_tiling_guide_instance, pointer) == 48U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, line_width) == 56U, "__builtin_offsetof(rasm_tiling_guide_instance, line_width) == 56U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, center_ratio) == 60U, "__builtin_offsetof(rasm_tiling_guide_instance, center_ratio) == 60U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, corner_radius) == 64U, "__builtin_offsetof(rasm_tiling_guide_instance, corner_radius) == 64U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, progress) == 68U, "__builtin_offsetof(rasm_tiling_guide_instance, progress) == 68U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, kind) == 72U, "__builtin_offsetof(rasm_tiling_guide_instance, kind) == 72U");
+static_assert(__builtin_offsetof(rasm_tiling_guide_instance, active_sector) == 76U, "__builtin_offsetof(rasm_tiling_guide_instance, active_sector) == 76U");
 
-static_assert(sizeof(rasm_focus_border_uniforms) == 40U);
-static_assert(alignof(rasm_focus_border_uniforms) == 8U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, viewport) == 0U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, time) == 16U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, hdr_boost) == 20U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, rail_width) == 24U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, sheen_width) == 28U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, style) == 32U);
-static_assert(__builtin_offsetof(rasm_focus_border_uniforms, flags) == 36U);
+static_assert(sizeof(rasm_focus_border_uniforms) == 40U, "sizeof(rasm_focus_border_uniforms) == 40U");
+static_assert(alignof(rasm_focus_border_uniforms) == 8U, "alignof(rasm_focus_border_uniforms) == 8U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, viewport) == 0U, "__builtin_offsetof(rasm_focus_border_uniforms, viewport) == 0U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, time) == 16U, "__builtin_offsetof(rasm_focus_border_uniforms, time) == 16U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, hdr_boost) == 20U, "__builtin_offsetof(rasm_focus_border_uniforms, hdr_boost) == 20U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, rail_width) == 24U, "__builtin_offsetof(rasm_focus_border_uniforms, rail_width) == 24U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, sheen_width) == 28U, "__builtin_offsetof(rasm_focus_border_uniforms, sheen_width) == 28U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, style) == 32U, "__builtin_offsetof(rasm_focus_border_uniforms, style) == 32U");
+static_assert(__builtin_offsetof(rasm_focus_border_uniforms, flags) == 36U, "__builtin_offsetof(rasm_focus_border_uniforms, flags) == 36U");
 
-static_assert(sizeof(rasm_focus_border_instance) == 112U);
-static_assert(alignof(rasm_focus_border_instance) == 16U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, bounds) == 0U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, corner_radii) == 16U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, primary_color) == 32U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, secondary_color) == 48U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, glow_color) == 64U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, thickness) == 80U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, glow_radius) == 84U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, progress) == 88U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, animation_speed) == 92U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, rail_offset) == 96U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, rail_span) == 100U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, alignment) == 104U);
-static_assert(__builtin_offsetof(rasm_focus_border_instance, flags) == 108U);
+static_assert(sizeof(rasm_focus_border_instance) == 112U, "sizeof(rasm_focus_border_instance) == 112U");
+static_assert(alignof(rasm_focus_border_instance) == 16U, "alignof(rasm_focus_border_instance) == 16U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, bounds) == 0U, "__builtin_offsetof(rasm_focus_border_instance, bounds) == 0U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, corner_radii) == 16U, "__builtin_offsetof(rasm_focus_border_instance, corner_radii) == 16U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, primary_color) == 32U, "__builtin_offsetof(rasm_focus_border_instance, primary_color) == 32U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, secondary_color) == 48U, "__builtin_offsetof(rasm_focus_border_instance, secondary_color) == 48U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, glow_color) == 64U, "__builtin_offsetof(rasm_focus_border_instance, glow_color) == 64U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, thickness) == 80U, "__builtin_offsetof(rasm_focus_border_instance, thickness) == 80U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, glow_radius) == 84U, "__builtin_offsetof(rasm_focus_border_instance, glow_radius) == 84U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, progress) == 88U, "__builtin_offsetof(rasm_focus_border_instance, progress) == 88U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, animation_speed) == 92U, "__builtin_offsetof(rasm_focus_border_instance, animation_speed) == 92U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, rail_offset) == 96U, "__builtin_offsetof(rasm_focus_border_instance, rail_offset) == 96U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, rail_span) == 100U, "__builtin_offsetof(rasm_focus_border_instance, rail_span) == 100U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, alignment) == 104U, "__builtin_offsetof(rasm_focus_border_instance, alignment) == 104U");
+static_assert(__builtin_offsetof(rasm_focus_border_instance, flags) == 108U, "__builtin_offsetof(rasm_focus_border_instance, flags) == 108U");
 
-static_assert(sizeof(rasm_window_proxy_uniforms) == 96U);
-static_assert(alignof(rasm_window_proxy_uniforms) == 16U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, viewport) == 0U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, rim_color) == 16U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, shadow_color) == 32U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, burn_color) == 48U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, shadow_feather) == 64U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, rim_width) == 68U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, hdr_boost) == 72U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, burn_ember_width) == 76U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, shadow_offset) == 80U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, mode) == 88U);
-static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, flags) == 92U);
+static_assert(sizeof(rasm_window_proxy_uniforms) == 96U, "sizeof(rasm_window_proxy_uniforms) == 96U");
+static_assert(alignof(rasm_window_proxy_uniforms) == 16U, "alignof(rasm_window_proxy_uniforms) == 16U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, viewport) == 0U, "__builtin_offsetof(rasm_window_proxy_uniforms, viewport) == 0U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, rim_color) == 16U, "__builtin_offsetof(rasm_window_proxy_uniforms, rim_color) == 16U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, shadow_color) == 32U, "__builtin_offsetof(rasm_window_proxy_uniforms, shadow_color) == 32U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, burn_color) == 48U, "__builtin_offsetof(rasm_window_proxy_uniforms, burn_color) == 48U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, shadow_feather) == 64U, "__builtin_offsetof(rasm_window_proxy_uniforms, shadow_feather) == 64U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, rim_width) == 68U, "__builtin_offsetof(rasm_window_proxy_uniforms, rim_width) == 68U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, hdr_boost) == 72U, "__builtin_offsetof(rasm_window_proxy_uniforms, hdr_boost) == 72U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, burn_ember_width) == 76U, "__builtin_offsetof(rasm_window_proxy_uniforms, burn_ember_width) == 76U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, shadow_offset) == 80U, "__builtin_offsetof(rasm_window_proxy_uniforms, shadow_offset) == 80U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, mode) == 88U, "__builtin_offsetof(rasm_window_proxy_uniforms, mode) == 88U");
+static_assert(__builtin_offsetof(rasm_window_proxy_uniforms, flags) == 92U, "__builtin_offsetof(rasm_window_proxy_uniforms, flags) == 92U");
 
-static_assert(sizeof(rasm_window_proxy_instance) == 96U);
-static_assert(alignof(rasm_window_proxy_instance) == 16U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, bounds) == 0U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, target_bounds) == 16U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, uv_bounds) == 32U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, corner_radii) == 48U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, progress) == 64U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, opacity) == 68U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, pixel_block_size) == 72U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, edge_peek_extent) == 76U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, feather) == 80U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, shadow_pad) == 84U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, edge) == 88U);
-static_assert(__builtin_offsetof(rasm_window_proxy_instance, flags) == 92U);
+static_assert(sizeof(rasm_window_proxy_instance) == 96U, "sizeof(rasm_window_proxy_instance) == 96U");
+static_assert(alignof(rasm_window_proxy_instance) == 16U, "alignof(rasm_window_proxy_instance) == 16U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, bounds) == 0U, "__builtin_offsetof(rasm_window_proxy_instance, bounds) == 0U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, target_bounds) == 16U, "__builtin_offsetof(rasm_window_proxy_instance, target_bounds) == 16U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, uv_bounds) == 32U, "__builtin_offsetof(rasm_window_proxy_instance, uv_bounds) == 32U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, corner_radii) == 48U, "__builtin_offsetof(rasm_window_proxy_instance, corner_radii) == 48U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, progress) == 64U, "__builtin_offsetof(rasm_window_proxy_instance, progress) == 64U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, opacity) == 68U, "__builtin_offsetof(rasm_window_proxy_instance, opacity) == 68U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, pixel_block_size) == 72U, "__builtin_offsetof(rasm_window_proxy_instance, pixel_block_size) == 72U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, edge_peek_extent) == 76U, "__builtin_offsetof(rasm_window_proxy_instance, edge_peek_extent) == 76U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, feather) == 80U, "__builtin_offsetof(rasm_window_proxy_instance, feather) == 80U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, shadow_pad) == 84U, "__builtin_offsetof(rasm_window_proxy_instance, shadow_pad) == 84U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, edge) == 88U, "__builtin_offsetof(rasm_window_proxy_instance, edge) == 88U");
+static_assert(__builtin_offsetof(rasm_window_proxy_instance, flags) == 92U, "__builtin_offsetof(rasm_window_proxy_instance, flags) == 92U");

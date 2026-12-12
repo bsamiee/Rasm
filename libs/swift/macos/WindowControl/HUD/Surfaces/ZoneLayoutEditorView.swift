@@ -1,11 +1,9 @@
-internal import Appearance
+internal import Interface
 internal import CoreGraphics
-internal import Errors
 internal import Foundation
-internal import Interaction
 internal import SwiftUI
 internal import Tagged
-internal import WindowLayout
+internal import Desktop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -134,7 +132,7 @@ struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equ
     let displayFrame: DisplayFrame
     var launchTarget: WorkspaceLaunchTarget?
     var isIncluded = true
-    var matchedZoneIndex: Int?
+    var zones: [Int] = []
 }
 
 struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
@@ -148,7 +146,9 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
         (self.snapshotID, self.displays, self.name, selectedID) = (snapshotID, displays, name, windows.first?.id)
         candidates = windows.map { window in
             var matched = window
-            matched.matchedZoneIndex = window.matchedZoneIndex ?? activeLayout?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY), in: window.displayFrame.usableBounds)
+            matched.zones =
+                window.zones.isEmpty
+                ? activeLayout?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY), in: window.displayFrame.usableBounds).map { index in [index] } ?? [] : window.zones
             return matched
         }
     }
@@ -157,7 +157,7 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
         let apps = candidates.filter(\.isIncluded).map { candidate in
             WorkspaceAppSnapshot(
                 bundleID: candidate.bundleID, displayUUID: candidate.displayFrame.uuid, normalizedFrame: DisplayFrame.normalizedRect(candidate.frame, within: candidate.displayFrame.usableBounds),
-                zoneIndices: candidate.matchedZoneIndex.map { index in [index] } ?? [], launchTarget: candidate.launchTarget)
+                zoneIndices: candidate.zones, launchTarget: candidate.launchTarget)
         }
         return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
     }
@@ -225,7 +225,7 @@ struct ZoneLayoutEditorView: View {
                         ? (theme.colors.accent, theme.colors[.selected], theme.colors.accent, 2) : (theme.colors.borderSubtle, theme.colors.surface, theme.colors.border, 1)
                     let tile = RoundedRectangle(cornerRadius: 8, style: .continuous)
                     ZStack {
-                        tile.strokeBorder(style.halo, style: StrokeStyle(lineWidth: 1, dash: [4, 4])).padding(-model.sensitivityRadius.clamped(to: 0...40) * 0.35)
+                        tile.strokeBorder(style.halo, style: StrokeStyle(lineWidth: 1, dash: [4, 4])).padding(-min(max(model.sensitivityRadius, 0), 40) * 0.35)
                         tile.fill(style.fill).overlay { tile.strokeBorder(style.stroke, lineWidth: style.width) }
                         VStack(spacing: 4) {
                             Text("Zone \(zone + 1)").font(.headline.monospacedDigit())
@@ -272,7 +272,7 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     Toggle(candidate.title, isOn: $candidate.isIncluded)
                     Spacer()
                     Text(candidate.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    candidate.matchedZoneIndex.map { zone in Text("Zone \(zone + 1)").font(.caption2.monospacedDigit()) }
+                    Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)") }.formatted()).font(.caption2.monospacedDigit())
                 }
             }.frame(minHeight: 140)
         }.padding(16)

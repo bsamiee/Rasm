@@ -1,6 +1,4 @@
-internal import Appearance
 internal import Foundation
-internal import Interaction
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,7 +37,7 @@ struct FieldChromeModifier: ViewModifier {
     @Environment(\.isFocused) private var inheritedFocus
 
     func body(content: Content) -> some View {
-        let (status, caption, role) = (validation ?? inheritedValidation).traits
+        let (status, caption, role) = (validation ?? .valid).merging(with: inheritedValidation).traits
         let chrome = self.chrome ?? inheritedChrome
         let shape = theme.radii.concentricShape(tier: .control)
         let error = status == .invalid ? caption : nil
@@ -64,7 +62,7 @@ struct FieldChromeModifier: ViewModifier {
             ).accessibilityCustomContent(AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: .module)), error, importance: .high)
 
             caption.map { text in text.font(theme.typography.caption).foregroundStyle(theme.colors[role ?? .secondary]).transition(.opacity) }
-        }.trackFocusModality()
+        }
     }
 }
 

@@ -56,7 +56,6 @@ describe('workspace root checks', () => {
                 ...ROOT,
                 '.config/knip.json': '{"ignoreBinaries":["uv"]}',
                 '.github/workflows/ci.yml': 'on: push\n',
-                '.config/mise.toml': '[tools]\n',
                 'libs/lib/package.json': '{"name":"lib"}',
                 'libs/lib/tsconfig.json': '{"include":["*.ts"]}',
                 'libs/lib/index.ts': 'export {};',
@@ -67,7 +66,7 @@ describe('workspace root checks', () => {
             })
             .graph(plugin, { knipConfig: '.config/knip.json' });
 
-        await expect(hashed(workspace, { graph, target: 'check--typescript', tool: 'knip' })).resolves.toStrictEqual(['.config/knip.json', '.config/mise.toml', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
+        await expect(hashed(workspace, { graph, target: 'check--typescript', tool: 'knip' })).resolves.toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
     });
 
     it('wires root clean -c cache and mergeable root fix for unowned scripts', async ({ workspace }) => {

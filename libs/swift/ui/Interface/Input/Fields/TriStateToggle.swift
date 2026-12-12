@@ -1,8 +1,5 @@
 public import AppKit
-internal import Appearance
 public import Foundation
-public import Interaction
-internal import Motion
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,7 +61,6 @@ private struct ControlToggleBody<Label: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.motionPolicy) private var motionPolicy
 
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -73,8 +69,8 @@ private struct ControlToggleBody<Label: View>: View {
     var body: some View {
         Button(action: action) { content }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: controlTier).interactiveControl(
             selection: presentation == .card || presentation == .pill ? selectionState : .unselected, in: theme.radii.concentricShape(tier: controlTier)
-        ).opacity(isEnabled ? 1 : 0.45).motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: selectionState).accessibilityValue(accessibilityValueText)
-            .trackFocusModality()
+        ).opacity(isEnabled ? 1 : 0.45).motionAnimation(.micro, value: selectionState).accessibilityValue(accessibilityValueText).accessibilityAddTraits(
+            presentation == .radio ? (selectionState == .selected ? .isSelected : []) : .isToggle)
     }
 
     private var indicatorSize: CGFloat {
@@ -110,7 +106,10 @@ private struct ControlToggleBody<Label: View>: View {
         switch presentation {
         case .checkbox, .radio:
             HStack(spacing: theme.spacing.xs) {
-                if presentation == .radio { indicator(in: Circle()) } else { indicator(in: RoundedRectangle(cornerRadius: indicatorSize / 4, style: .continuous)) }
+                switch presentation {
+                case .radio: indicator(in: Circle())
+                case .checkbox, .card, .pill, .switch: indicator(in: RoundedRectangle(cornerRadius: indicatorSize / 4, style: .continuous))
+                }
                 label.foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
             }
 
@@ -165,14 +164,14 @@ private struct ControlToggleBody<Label: View>: View {
 
             ZStack {
                 Circle().fill(theme.colors.canvas)
-                if differentiateWithoutColor {
-                    let symbol: String =
-                        switch selectionState {
+                (differentiateWithoutColor ? selectionState : nil).map { state in
+                    let symbol =
+                        switch state {
                         case .selected: "I"
                         case .mixed: "–"
                         case .unselected: "O"
                         }
-                    Text(verbatim: symbol).font(.system(size: indicatorSize * 0.5, weight: .semibold)).foregroundStyle(theme.colors.primary).accessibilityHidden(true)
+                    return Text(verbatim: symbol).font(.system(size: indicatorSize * 0.5, weight: .semibold)).foregroundStyle(theme.colors.primary).accessibilityHidden(true)
                 }
             }.frame(width: indicatorSize * 0.875, height: indicatorSize * 0.875).padding(indicatorSize / 8)
         }

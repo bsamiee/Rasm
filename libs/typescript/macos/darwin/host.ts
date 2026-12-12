@@ -48,7 +48,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(detailed).pipe(Option.getOrUndefined)).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', functions.IOCopySystemLoadAdvisoryDetailed, factor))));
             }).pipe(Effect.scoped),
-            lowPowerMode: Effect.sync(() => functions.rasm_host_low_power_mode_read() !== 0),
+            lowPowerMode: Effect.sync(() => functions.darwin_low_power_mode_read() !== 0),
             power: Effect.gen(function* () {
                 const stack = yield* Ffi.scopedStack;
                 const blob = yield* cf.adoptOrFail(stack, functions.IOPSCopyPowerSourcesInfo(), call('power', functions.IOPSCopyPowerSourcesInfo));
@@ -83,7 +83,10 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
             Stream.unwrap(
                 Effect.gen(function* () {
                     const bridge = `${call(method, functions.strdup).module}/${yield* random.uuidV7()}`;
-                    const posted = yield* notifications.watch([bridge, 'com.apple.system.lowpowermode', ...names]);
+                    const posted = yield* notifications.watch([bridge, ...names]);
+                    yield* Effect.acquireRelease(Effect.sync(() => functions.darwin_low_power_mode_observe(bridge)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(method, functions.darwin_low_power_mode_observe, bridge) }))), (observer) =>
+                        Effect.sync(() => functions.darwin_low_power_mode_stop(observer)),
+                    );
                     yield* Effect.acquireRelease(
                         checkErrno(
                             call(method, functions.strdup, bridge),

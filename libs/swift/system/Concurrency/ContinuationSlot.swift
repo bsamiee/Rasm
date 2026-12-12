@@ -3,30 +3,47 @@ private import Synchronization
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable {
-    private struct Entry: ~Copyable {
-        var continuation: Continuation<Value, Failure>?
-        var cancellation: Failure?
+    private enum State: ~Copyable {
+        case pending(Continuation<Value, Failure>?)
+        case ready(Result<Value, Failure>)
+        case finished
     }
 
-    private let state = Mutex(Entry())
+    private let state = Mutex<State>(.pending(nil))
 
-    var isCancelled: Bool { state.withLock { held in held.cancellation != nil } }
-
-    func install(_ continuation: inout Continuation<Value, Failure>?) -> Bool {
-        state.withLock { held in
-            guard held.cancellation == nil else { return false }
-            held.continuation = continuation.take()
-            return true
+    func wait(start: () -> Void = {}) async throws(Failure) -> Value {
+        try await withContinuation(of: Value.self, throwing: Failure.self) { continuation in
+            var incoming = Optional.some(continuation)
+            let outcome = state.withLock { held -> Result<Value, Failure>? in
+                switch exchange(&held, with: .finished) {
+                case .pending(nil):
+                    held = .pending(incoming.take())
+                    return nil
+                case .ready(let result): return result
+                case .pending(.some): preconditionFailure("The continuation is already waiting")
+                case .finished: preconditionFailure("The continuation has already finished")
+                }
+            }
+            switch outcome {
+            case .some(let result): incoming.take()?.resume(with: result)
+            case nil: start()
+            }
         }
     }
 
-    func cancel(throwing failure: Failure) {
-        let pending = state.withLock { held in
-            held.cancellation = failure
-            return held.continuation.take()
+    func resolve(_ result: Result<Value, Failure>) {
+        let continuation = state.withLock { held -> Continuation<Value, Failure>? in
+            switch exchange(&held, with: .finished) {
+            case .pending(nil):
+                held = .ready(result)
+                return nil
+            case .pending(let continuation?): return continuation
+            case .ready(let previous):
+                held = .ready(previous)
+                return nil
+            case .finished: return nil
+            }
         }
-        pending?.resume(throwing: failure)
+        continuation?.resume(with: result)
     }
-
-    func take() -> Continuation<Value, Failure>? { state.withLock { held in held.continuation.take() } }
 }

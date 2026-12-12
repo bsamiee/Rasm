@@ -2,8 +2,7 @@ internal import AppKit
 internal import Clocks
 internal import CustomDump
 internal import Foundation
-internal import Interaction
-internal import Interface
+@testable internal import Interface
 internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
@@ -137,20 +136,17 @@ private struct SampleRecord: Sendable {
     @MainActor @Test func secretClipboardWritesConcealedTypesAndExpiresWithTestClock() async {
         let pasteboard = NSPasteboard.withUniqueName()
         let clock = TestClock()
-        let clipboard = SecretClipboard(clock: clock, pasteboard: pasteboard)
-        let clipboardType = type(of: clipboard)
-
-        let count = clipboard.copy("top-secret-token", ttl: .seconds(5))
+        let count = pasteboard.writeSecret("top-secret-token", expiringAfter: .seconds(5), on: clock)
         let storedTypes = pasteboard.types ?? []
-        expectNoDifference(pasteboard.changeCount, count)
+        expectNoDifference(Optional(pasteboard.changeCount), count)
         expectNoDifference(pasteboard.string(forType: .string), "top-secret-token")
-        #expect(storedTypes.contains(clipboardType.concealedType))
-        #expect(storedTypes.contains(clipboardType.transientType))
+        #expect(storedTypes.contains(.concealed))
+        #expect(storedTypes.contains(.transient))
 
         await clock.advance(by: .seconds(5))
         expectNoDifference(pasteboard.string(forType: .string), nil)
 
-        _ = clipboard.copy("second-secret", ttl: .seconds(10))
+        _ = pasteboard.writeSecret("second-secret", expiringAfter: .seconds(10), on: clock)
         pasteboard.clearContents()
         pasteboard.setString("user-replacement", forType: .string)
         await clock.advance(by: .seconds(10))
@@ -190,21 +186,21 @@ private struct SampleRecord: Sendable {
                 FilterCriterion(fieldID: .score, condition: .number(.lessThan, 1), isEnabled: false)
             ])
 
-        let matched = records.filter { record in FilterEvaluator.matches(record, query: query, valueForField: readField, searchableText: \.title, calendar: calendar, locale: .testPOSIX) }
+        let matched = records.filter { record in query.matches(record, value: readField, searchableText: \.title, calendar: calendar, locale: .testPOSIX) }
         expectNoDifference(matched.count, 1)
         expectNoDifference(matched.first?.title, "Café Launch")
 
         var anyQuery = FilterQuery<RecordField>(
             conjunction: .any, criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true)), FilterCriterion(fieldID: .score, condition: .number(.greaterThan, 80))])
-        let anyCount = records.count { record in FilterEvaluator.matches(record, query: anyQuery, valueForField: readField, calendar: calendar, locale: .testPOSIX) }
+        let anyCount = records.count { record in anyQuery.matches(record, value: readField, calendar: calendar, locale: .testPOSIX) }
         expectNoDifference(anyCount, 2)
 
         let disabledOnly = FilterQuery<RecordField>(criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true), isEnabled: false)])
         #expect(!disabledOnly.isEmpty)
         #expect(disabledOnly.activeCriteria.isEmpty)
         let fuzzy = FilterQuery<RecordField>(searchText: "cflnch")
-        let firstFuzzyMatch = FilterEvaluator.matches(records[0], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX)
-        let secondFuzzyMatch = FilterEvaluator.matches(records[1], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX)
+        let firstFuzzyMatch = fuzzy.matches(records[0], value: readField, searchableText: \.title, locale: .testPOSIX)
+        let secondFuzzyMatch = fuzzy.matches(records[1], value: readField, searchableText: \.title, locale: .testPOSIX)
         #expect(firstFuzzyMatch)
         #expect(!secondFuzzyMatch)
 
@@ -212,7 +208,7 @@ private struct SampleRecord: Sendable {
         let decoded = try JSONDecoder().decode(FilterQuery<RecordField>.self, from: encoded)
         expectNoDifference(decoded, query)
 
-        let mismatched = FilterEvaluator.matches(.flag(true), condition: .number(.equal, 1), calendar: calendar, locale: .testPOSIX)
+        let mismatched = FilterCondition.number(.equal, 1).matches(.flag(true), calendar: calendar, locale: .testPOSIX)
         #expect(!mismatched)
 
         let descriptors = [

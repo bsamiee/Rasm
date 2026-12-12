@@ -1,15 +1,50 @@
 internal import CasePaths
 internal import CoreGraphics
 internal import Foundation
-internal import KeyLayout
+internal import Desktop
+internal import Keyboard
 internal import Tagged
-internal import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum InputTriggerPhase: Hashable, Sendable { case began, changed, ended, cancelled }
 
+enum SwitcherKeyEvent: Hashable, Sendable {
+    case begin(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
+    case cycle(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
+    case move(hold: SwitcherHold, direction: SwitcherNavigation)
+    case perform(hold: SwitcherHold, command: SystemWindowCommand)
+    case commit(SwitcherHold)
+    case release(SwitcherHold)
+    case latch(SwitcherHold)
+    case cancel(SwitcherHold)
+}
+
+extension SystemWindowCommand {
+    var switcherShortcut: (key: Character, modifiers: Set<Modifier>) {
+        switch self {
+        case .close: ("w", [.command])
+        case .minimize: ("m", [.command])
+        case .minimizeOthers: ("m", [.command, .option])
+        case .fullscreen: ("f", [.command])
+        case .hide: ("h", [.command])
+        case .quit: ("q", [.command])
+        }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct SwitcherHold: Hashable, Sendable {
+    let bindingID: UUID
+    let shortcut: SystemShortcut
+    let beganAt: Duration
+
+    var modifiers: Set<Modifier> {
+        let primary = shortcut.modifiers.subtracting([.shift])
+        return primary.isEmpty ? shortcut.modifiers : primary
+    }
+}
 
 struct ModifierTriggerEvent: Hashable, Sendable {
     let modifier: Modifier
@@ -66,6 +101,7 @@ struct DragHoverEvent: Hashable, Sendable {
 
 @CasePathable enum InputEvent: Hashable, Sendable {
     case hotKey(bindingID: UUID, shortcut: SystemShortcut, kind: GlobalHotKeyEventKind)
+    case switcherKey(SwitcherKeyEvent)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)
     case keyChord(SystemShortcut)

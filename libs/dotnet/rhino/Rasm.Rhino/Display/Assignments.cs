@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Files;
@@ -9,7 +11,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Display;
 
@@ -22,16 +23,21 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     // --- [OVERRIDES]
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe IO<HashMap<Guid, Guid>> DisplayMaterialRefs(RhinoDoc doc, Guid id) =>
-        (from viewports in use(static () => new SimpleArrayGuid())
-         from materials in use(static () => new SimpleArrayGuid())
-         from read in Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_refs_read(
-             new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer()))
-         select toHashMap(viewports.ToArray().Zip(materials.ToArray()))).Bracket();
+    internal static IO<HashMap<Guid, HashMap<Guid, Guid>>> DisplayMaterialRefs(RhinoDoc doc, Seq<Guid> ids) =>
+        IO.lift(() => DocumentRows.Read<HashMap<Guid, HashMap<Guid, Guid>>>(ids, context => ReadOverrides(doc, ids, context))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> RemoveDisplayMaterialRef(RhinoDoc doc, Guid id) =>
-        Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_ref_remove(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }));
+    private static unsafe rasm_rhino_status ReadOverrides(RhinoDoc doc, Seq<Guid> ids, nint context) {
+        Guid[] objects = [.. ids];
+        fixed (Guid* held = objects)
+            return NativeMethods.rasm_rhino_document_overrides_read(doc.RuntimeSerialNumber, held, (nuint)objects.Length, (void*)context, &ReceiveOverrides);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveOverrides(void* context, rasm_rhino_override* rows, nuint count) =>
+        DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_override>(rows, checked((int)count)).ToArray())
+            .Fold(HashMap<Guid, HashMap<Guid, Guid>>(), static (held, row) =>
+                held.AddOrUpdate(row.object_id, held.Find(row.object_id).IfNone(HashMap<Guid, Guid>()).AddOrUpdate(row.viewport, row.material))));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>
@@ -60,18 +66,15 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
             from slots in Products.Each(rules.Map(rule => rule.Viewport
                 .Match(Some: target => Viewports.With(doc, target, static row => IO.pure(row.Viewport.Id)), None: static () => IO.pure(Guid.Empty))
                 .Map(slot => (Slot: slot, Rule: rule))))
-            from planned in Products.Each(objects.Map(found => Planned(doc, found, slots)))
-            from written in Products.Each(planned.Somes().Map(row =>
-                from removed in when(row.Writes.Find(Guid.Empty).Exists(static mode => mode.IsNone), RemoveDisplayMaterialRef(doc, row.Id)).As()
-                from found in new ObjectTarget.Ids(Seq(row.Id)).Objects(doc)
-                from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write], quiet: true)
-                select modified))
-            select written.Flatten());
+            from current in DisplayMaterialRefs(doc, objects.Map(static found => found.Id))
+            from planned in Products.Each(objects.Map(found => Planned(found, slots, current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))))
+            let writes = toHashMap(planned.Somes().Map(static row => (row.Id, row)))
+            from written in AttributeEdits.Modify(doc, objects, found =>
+                writes.Find(found.Id).Map(static row => Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write).ToSeq(), quiet: true)
+            select written);
 
-    [SupportedOSPlatform("macos")]
-    private static IO<Option<RuledObject>> Planned(RhinoDoc doc, RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
+    private static IO<Option<RuledObject>> Planned(RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots, HashMap<Guid, Guid> current) =>
         from marked in Marked(found.Attributes)
-        from current in DisplayMaterialRefs(doc, found.Id)
         from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
         let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
         let planned = new RuledObject(
@@ -80,10 +83,11 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
             desired.Filter((slot, _) => ruled.Contains(slot)))
         select Conversions.Present(!planned.Writes.IsEmpty || planned.Mark != marked, planned);
 
+    [SupportedOSPlatform("macos")]
     private static IO<Unit> Written(ObjectAttributes staged, RuledObject row) =>
         from overridden in Products.Each(toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes).Map(write => write.Mode.Match(
             Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
-            None: () => when(write.Slot != Guid.Empty, IO.lift(() => staged.RemoveDisplayModeOverride(write.Slot))).As())))
+            None: () => AttributeEdits.ClearOverride(staged, write.Slot))))
         let owner = DictionaryOwner.Of(IO.pure(staged))
         from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, s_mark) : ArchivableDictionaries.Write(owner, s_mark, row.Mark)
         select unit;

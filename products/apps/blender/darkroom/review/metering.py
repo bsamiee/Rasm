@@ -13,13 +13,13 @@ import msgspec
 import numpy as np
 import PyOpenColorIO
 
-from rasm_extension import render
-from rasm_extension.commands import Answer, Button, Call, Chord, Done, Empty, Operator, Placement
-from rasm_extension.data import Acquisitions, assigned, Declaration, Descriptor, Handle, Handler, Identity, Job, Resource, root_in, rooted, Setting, Timer
-from rasm_extension.render import Enabled, entered, fingerprinted, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, rate, READ, value, valued, viewed
-from rasm_extension.scene import camera_frame
-from rasm_extension.settings import Attachment
-from rasm_extension.ui import (
+from rasm.blender import render
+from rasm.blender.commands import Answer, Button, Call, Chord, Done, Empty, Operator, Placement
+from rasm.blender.data import Acquisitions, assigned, Declaration, Descriptor, Handle, Handler, Identity, Job, Resource, root_in, rooted, Setting, Timer
+from rasm.blender.render import Enabled, entered, fingerprinted, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, rate, READ, value, valued, viewed
+from rasm.blender.scene import camera_frame
+from rasm.blender.settings import Attachment
+from rasm.blender.ui import (
     AreaQuery,
     Canvas,
     captured,
@@ -41,8 +41,13 @@ from rasm_extension.ui import (
     Tool,
     Tools,
 )
-from rasm_imaging import applied, DisplayView, ImageFile, Lattice, Logarithmic, Meter, processor, Quad, Region
-from rasm_records import accumulated, ContentHash, Fault, Outcome, paired, Reason
+from rasm.imaging.analysis.metering import Meter
+from rasm.imaging.color.luts import Lattice, Logarithmic
+from rasm.imaging.color.processors import DisplayView, processor
+from rasm.imaging.files.buffers import applied
+from rasm.imaging.files.images import ImageFile
+from rasm.imaging.geometry.frames import Quad, Region
+from rasm.records import accumulated, ContentHash, Fault, Outcome, paired, Reason
 
 from ..catalog import chain
 from ..effects.grade.exposure import exposure, gain, STOPS

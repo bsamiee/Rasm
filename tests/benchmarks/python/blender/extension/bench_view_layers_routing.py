@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_extension.render` `OfferedEffects` phase ordering, rival arbitration, and `LayerStack` reconciliation."""
+"""Benchmarks for `rasm.blender.render` `OfferedEffects` phase ordering, rival arbitration, and `LayerStack` reconciliation."""
 
 from typing import override
 
@@ -6,13 +6,13 @@ import bpy
 from expression import Ok, Some
 import pytest
 
+from rasm.blender.data import Mark
+from rasm.blender.nodes import Expr, Interface, Socket
+from rasm.blender.render import CompositorEffect, CompositorRecord, Entry, GraphInputs, OfferedEffects, Phase, Toward
 from rasm.blender_host.plugin import datablock_counts, Registered
+from rasm.records import Outcome
 from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture
-from rasm_extension.data import Mark
-from rasm_extension.nodes import Expr, Interface, Socket
-from rasm_extension.render import CompositorEffect, CompositorRecord, Entry, GraphInputs, OfferedEffects, Phase, Toward
-from rasm_records import Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

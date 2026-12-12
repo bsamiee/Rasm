@@ -8,9 +8,11 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.color import processors
+from rasm.imaging.color.processors import basis, bracketed, captured_scene_source, converted, converted_image, DisplayView, GRAY, hdr, lin_to_log, luma, pq, REC709_SCENE, rendering_basis
+from rasm.imaging.files.images import ImageFile
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import basis, bracketed, captured_scene_source, converted, converted_image, DisplayView, GRAY, hdr, ImageFile, lin_to_log, luma, pq, processors, REC709_SCENE, rendering_basis
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

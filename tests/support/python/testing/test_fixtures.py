@@ -12,11 +12,11 @@ from fontTools.ttLib import TTFont
 import numpy as np
 import pytest
 
+from rasm.records import Fault, Outcome, Reason
 from rasm.testing import bench, raised, refused, settled
 from rasm.testing.arrays import digest_array, swatch_row, synthetic_hdr_grid, uniform_rgba
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.testing.hosting import Answer, Hosted, Received
-from rasm_records import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

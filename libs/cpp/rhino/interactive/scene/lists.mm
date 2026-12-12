@@ -11,12 +11,14 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
 
+#include "rhino/core/boundary.hpp"
 #include "rhino/core/callbacks.hpp"
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/main_thread.hpp"
@@ -37,6 +39,14 @@ namespace {
 // --- [REDEFINITION]
 
 auto alike(const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool { return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components); }
+
+auto same_scalar(const Rows& rows, const rasm_rhino_scalar& from, const rasm_rhino_scalar& to) -> bool {
+    return identical(from.constant, to.constant) && std::ranges::equal(slice(rows.operations, from.program), slice(rows.operations, to.program), identical<rasm_rhino_operation>);
+}
+
+auto same_scalars(const Rows& rows, rasm_rhino_range from, rasm_rhino_range to) -> bool {
+    return std::ranges::equal(slice(rows.scalars, from), slice(rows.scalars, to), std::bind_front(same_scalar, std::cref(rows)));
+}
 
 auto keeps(const List_snapshot& live, const Rows& next) -> bool {
     return live.interaction.held()
@@ -95,23 +105,20 @@ auto decode(const State& state, const rasm_rhino_display_list& spec, std::option
 
 auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, Refusal> {
     const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
-    return require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
-                   Refusal::invalid)
+    return require(
+        std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2), Refusal::invalid)
         .transform([&transition] { return transition; });
 }
 
 auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool {
-    const auto scalar = [&rows](const rasm_rhino_scalar& from, const rasm_rhino_scalar& to) {
-        return identical(from.constant, to.constant) && std::ranges::equal(slice(rows.operations, from.program), slice(rows.operations, to.program), identical<rasm_rhino_operation>);
-    };
-    const auto scalars = [&rows, scalar](rasm_rhino_range from, rasm_rhino_range to) { return std::ranges::equal(slice(rows.scalars, from), slice(rows.scalars, to), scalar); };
     const auto origin = [](const rasm_rhino_motion& motion) { return std::array{motion.origin.x, motion.origin.y, motion.origin.z}; };
-    const auto rail = [&](const rasm_rhino_rail& from, const rasm_rhino_rail& to) {
-        return from.degree == to.degree && from.flags == to.flags && scalar(from.from, to.from) && scalar(from.to, to.to) && scalars(from.places, to.places)
-               && (from.places.count != 0U || rows.geometries[from.geometry] == rows.geometries[to.geometry]);
-    };
-    return alike(left, right) && left.flags == right.flags && identical(left.plane, right.plane) && std::ranges::equal(origin(left), origin(right), scalar) && scalars(left.spans, right.spans)
-           && (left.kind != rasm_rhino_motion_kind_along || rail(rows.rails[left.rail], rows.rails[right.rail]));
+    return alike(left, right) && left.flags == right.flags && identical(left.plane, right.plane) && std::ranges::equal(origin(left), origin(right), std::bind_front(same_scalar, std::cref(rows)))
+           && same_scalars(rows, left.spans, right.spans) && (left.kind != rasm_rhino_motion_kind_along || same(rows, rows.rails[left.rail], rows.rails[right.rail]));
+}
+
+auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& to) -> bool {
+    return from.degree == to.degree && from.flags == to.flags && same_scalar(rows, from.from, to.from) && same_scalar(rows, from.to, to.to) && same_scalars(rows, from.places, to.places)
+           && (from.places.count != 0U || rows.geometries[from.geometry] == rows.geometries[to.geometry]);
 }
 
 // --- [LIFETIME]
@@ -164,19 +171,28 @@ auto define_list(State& state, rasm_rhino_handle handle, const rasm_rhino_displa
 }
 
 auto release(State& state, rasm_rhino_handle handle) -> std::expected<void, Refusal> {
-    const auto end_host = [&state](rasm_rhino_handle host) {
-        return state.hosts.take(host).transform([](std::shared_ptr<Host> taken) {
-            redraw(*taken);
-            Protected_region::end(std::move(taken));
+    const auto refresh = [](const auto& retired) {
+        Protected_region::end(retired);
+        contain([&] {
+            const Protected_region region;
+            redraw(*retired);
         });
     };
-    const std::vector<rasm_rhino_handle> showing = hosts_of(state, handle) | std::views::transform([](const auto host) { return host.handle; }) | std::ranges::to<std::vector>();
-    return state.lists.take(handle)
-        .transform([&showing, end_host](std::shared_ptr<List> taken) {
-            std::ranges::for_each(showing, end_host);
-            Protected_region::end(std::move(taken));
-        })
-        .or_else([end_host, handle](Refusal refusal) { return refusal == Refusal::mismatched ? end_host(handle) : std::expected<void, Refusal>{std::unexpect, refusal}; });
+    const auto taken = state.lists.take(handle);
+    if (!taken) {
+        return taken.error() == Refusal::mismatched ? state.hosts.take(handle).transform(refresh) : std::unexpected{taken.error()};
+    }
+    {
+        const Protected_region region;
+        std::ranges::for_each(hosts_of(state, handle), [&state](const auto& entry) {
+            auto retired = state.hosts.take(entry.handle);
+            if (retired) {
+                Protected_region::end(*std::move(retired));
+            }
+        });
+    }
+    refresh(*taken);
+    return {};
 }
 
 }

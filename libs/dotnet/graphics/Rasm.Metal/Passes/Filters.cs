@@ -107,7 +107,7 @@ internal static class Filters {
                 [] => target.Scope.Copy(target.Source, target.Destination, target.Extent),
                 [var only] => Convolve(target, only),
                 [var across, var down, ..] => (
-                    from row in target.Scratch
+                    from row in target.Scope.Scratch(target.Extent, (int)target.Source.FeatureChannels)
                     from swept in Convolve(target with { Destination = row }, across)
                     from convolved in Convolve(target with { Source = row }, down)
                     select convolved).Bracket(),
@@ -116,28 +116,28 @@ internal static class Filters {
     private static IO<Unit> Box(Target target, int width, int height) =>
         Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / width, width)], [.. Enumerable.Repeat(1d / height, height)], WrapMode.Clamp));
 
-    private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) =>
-        Convolve(
-            target, convolution.Width, convolution.Height, -(convolution.Width / 2), -(convolution.Height / 2),
-            convolution.Border, convolution.Border, convolution.Weights.AsMemory());
+    private static Convolution Window(ImageFilter.Convolution kernel) => new() {
+        width = (uint)kernel.Width, height = (uint)kernel.Height, origin_x = -(kernel.Width / 2), origin_y = -(kernel.Height / 2),
+        across = kernel.Border.Code, down = kernel.Border.Code,
+    };
 
-    private static IO<Unit> Convolve(
-        Target target, int width, int height, int originX, int originY, WrapMode across, WrapMode down, ReadOnlyMemory<float> weights) {
-        if (width < 1 || height < 1 || (long)width * height != weights.Length)
-            return IO.fail<Unit>(Fault.Of(ImagingReason.Miscounted, (width, height, weights.Length)));
-        bool vertical = width is 1 && height > width;
-        long groupWidth = vertical ? 8L : 32L;
-        long groupHeight = vertical ? 32L : 8L;
-        long tileCount = (groupWidth + width - 1L) * (groupHeight + height - 1L);
-        bool tiled = tileCount <= 1024L;
-        KernelDispatch dispatch = new(
-            typeof(Filters).Assembly,
-            tiled ? "convolution_tiled" : "convolution",
-            Parameters.Of(new Convolution {
-                width = (uint)width, height = (uint)height, origin_x = originX, origin_y = originY, across = across.Code, down = down.Code,
-            })) { WorkUnits = (long)width * height, Vertical = vertical };
-        return target.Scope.Dispatch(dispatch, target.Destination, [target.Source], inlineWeights: weights);
+    private static bool Vertical(Convolution window) => window.width is 1 && window.height > 1;
+
+    private static bool Tiled(Convolution window) {
+        (long width, long height) = Vertical(window) ? (8L, 32L) : (32L, 8L);
+        return (width + window.width - 1L) * (height + window.height - 1L) <= 1024L;
     }
+
+    private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) =>
+        Convolve(target, Window(convolution), convolution.Weights.AsMemory());
+
+    private static IO<Unit> Convolve(Target target, Convolution window, ReadOnlyMemory<float> weights) =>
+        ((int)window.width, (int)window.height) switch {
+            var (width, height) when width > 0 && height > 0 && (long)width * height == weights.Length => target.Scope.Dispatch(
+                Parameters.Of(window).Called(Tiled(window) ? "convolution_tiled" : "convolution") with { WorkUnits = weights.Length, Vertical = Vertical(window) },
+                target.Destination, [target.Source], inlineWeights: weights),
+            var (width, height) => IO.fail<Unit>(Fault.Of(ImagingReason.Miscounted, (width, height, weights.Length))),
+        };
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(int width, int height, ReadOnlySpan<float> values, float fill) {
         if (width < 1 || height < 1 || (long)width * height != values.Length)
@@ -230,7 +230,7 @@ internal static class Filters {
          from matched in radius.Colored.Bind(extent => IO.lift(Fault.Unless(extent == target.Extent, MetalReason.Mismatch, (extent, target.Extent))))
          from radii in gather.Smoothing > 0d ? Smooth(target, radius, gather.Smoothing) : IO.pure(radius)
          from strip in IO.lift(PixelExtent.Validated(2, 1))
-         from extremes in target.Scope.Scratch(strip)
+         from extremes in target.Scope.Scratch(strip, (int)radii.FeatureChannels)
          from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), radii, extremes)
          from across in IO.lift(Gaussian.Taps(gather.Cap * gather.Iris.Circumradius / gather.Iris.Squeeze))
          from down in IO.lift(Gaussian.Taps(gather.Cap * gather.Iris.Circumradius))
@@ -240,9 +240,9 @@ internal static class Filters {
          select gathered).Bracket();
 
     private static IO<MPSImage> Smooth(Target target, MPSImage radius, double sigma) =>
-        from magnitude in target.Scratch
-        from blurred in target.Scratch
-        from smoothed in target.Scratch
+        from magnitude in target.Scope.Scratch(target.Extent, 1)
+        from blurred in target.Scope.Scratch(target.Extent, 1)
+        from smoothed in target.Scope.Scratch(target.Extent, 1)
         from sized in target.Scope.Dispatch("bokeh_magnitude", magnitude, [radius])
         from spread in Blur(target with { Source = magnitude, Destination = blurred }, sigma, WrapMode.Clamp)
         from signed in target.Scope.Dispatch("bokeh_radii", smoothed, [radius, blurred])
@@ -299,24 +299,25 @@ internal static class Filters {
         from wide in IO.lift(PixelExtent.Validated(target.Extent.Width + reach, target.Extent.Height))
         from grown in IO.lift(PixelExtent.Validated(target.Extent.Width + reach, target.Extent.Height + reach))
         let weights = Enumerable.Repeat(1f / (reach + 1), reach + 1).ToArray()
+        let window = new Convolution { width = (uint)weights.Length, height = 1, origin_x = -reach, across = WrapMode.Clamp.Code, down = WrapMode.Clamp.Code }
         from row in target.Scope.Scratch(wide)
         from mean in target.Scope.Scratch(grown)
-        from swept in Convolve(target with { Destination = row }, reach + 1, 1, -reach, 0, WrapMode.Clamp, WrapMode.Clamp, weights)
-        from climbed in Convolve(target with { Source = row, Destination = mean }, 1, reach + 1, 0, -reach, WrapMode.Clamp, WrapMode.Clamp, weights)
+        from swept in Convolve(target with { Destination = row }, window, weights)
+        from climbed in Convolve(target with { Source = row, Destination = mean }, window with { width = 1, height = window.width, origin_x = 0, origin_y = window.origin_x }, weights)
         select mean;
 
     private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
-        ImageFilter.Convolution across = EdgeOperator.Scharr.Kernels[0] with { Weights = [.. EdgeOperator.Scharr.Kernels[0].Weights.Select(static weight => weight * EdgeOperator.Scharr.Gain)] };
-        ImageFilter.Convolution down = new(
-            across.Height, across.Width, [.. Enumerable.Range(0, across.Weights.Length).Select(at => across.Weights[(at % across.Height * across.Width) + (at / across.Height)])], across.Border);
+        EdgeOperator scharr = EdgeOperator.Scharr;
+        ImageFilter.Convolution kernel = scharr.Kernels[0];
+        float gain = scharr.Gain;
+        float[] across = [.. kernel.Weights.Select(weight => weight * gain)];
+        float[] weights = [.. across, .. Range(0, across.Length).Select(at => across[(at % kernel.Height * kernel.Width) + (at / kernel.Height)])];
+        Convolution window = Window(kernel);
         return (
-            from horizontal in target.Scratch
-            from vertical in target.Scratch
             from tensor in target.Scratch
             from structure in target.Scratch
-            from swept in Convolve(target with { Destination = horizontal }, across)
-            from climbed in Convolve(target with { Destination = vertical }, down)
-            from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [horizontal, vertical])
+            from multiplied in target.Scope.Dispatch(
+                Parameters.Of(window).Called("convolution_tensor_tiled") with { WorkUnits = weights.Length }, tensor, [target.Source], inlineWeights: weights)
             from smoothed in Blur(target with { Source = tensor, Destination = structure }, sectors.Uniformity, WrapMode.Clamp)
             from side in IO.lift(Gaussian.Taps(sectors.Radius * double.Max(1d + sectors.Eccentricity, 1d / (1d + sectors.Eccentricity))))
             from filtered in target.Dispatch(
@@ -327,12 +328,27 @@ internal static class Filters {
 
     // --- [EDGES]
 
-    private static IO<Unit> Respond(Target target, ImageFilter.EdgeResponse edges) =>
-        (from folded in edges.Operator.Kernels.Fold(
+    private static IO<Unit> Respond(Target target, ImageFilter.EdgeResponse edges) {
+        EdgeOperator edge = edges.Operator;
+        Edge_response_parameters response = new() { strongest = edge.Strongest.Flag, gain = edge.Gain };
+        return edge.Kernels switch {
+            [var first, ..] when first is { Width: > 0, Height: > 0 } && Window(first) is var window && Tiled(window) && edge.Kernels.All(kernel =>
+                (kernel.Width, kernel.Height, kernel.Border, kernel.Weights.Length) == (first.Width, first.Height, first.Border, (long)first.Width * first.Height)) =>
+                target.Scope.Dispatch(
+                    Parameters.Of(new Convolution_edges { window = window, response = response, count = (uint)edge.Kernels.Count }).Called("convolution_edges_tiled") with {
+                        WorkUnits = (long)first.Weights.Length * edge.Kernels.Count,
+                        Vertical = Vertical(window),
+                    }, target.Destination, [target.Source], inlineWeights: edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()),
+            _ => Respond(target, edge, response),
+        };
+    }
+
+    private static IO<Unit> Respond(Target target, EdgeOperator edge, Edge_response_parameters response) =>
+        (from folded in edge.Kernels.Fold(
              IO.pure(Option<MPSTemporaryImage>.None),
-             (held, kernel) => held.Bind(prior => Fold(target, kernel, edges.Operator.Strongest, prior)))
-         from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.Empty, edges.Operator.Key)))
-         from scaled in target.Dispatch(Parameters.Of(new Edge_response_parameters { strongest = edges.Operator.Strongest.Flag, gain = edges.Operator.Gain }).Called(ShaderCalls.Named(edges)), [total])
+             (held, kernel) => held.Bind(prior => Fold(target, kernel, edge.Strongest, prior)))
+         from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.Empty, edge.Key)))
+         from scaled in target.Dispatch(Parameters.Of(response).Called("edge_response"), [total])
          select scaled).Bracket();
 
     private static IO<Option<MPSTemporaryImage>> Fold(Target target, ImageFilter.Convolution kernel, bool strongest, Option<MPSTemporaryImage> prior) =>
@@ -410,27 +426,17 @@ internal static class Filters {
             from drawn in marks.Switch((Target: target, Outlines: outlines, First: first, Guide: guide, Depth: depth, Held: held, Marked: marked),
                 identity: static (state, ids) => state.Target.Scope.Dispatch(
                     Parameters.Of(new Outlines_identity_parameters { first = state.First }).Called(ShaderCalls.Named(state.Outlines, ids)), state.Marked, [state.Guide, state.Depth, state.Held]),
-                silhouette: static (state, silhouette) => Silhouette(state.Target, state.Outlines, silhouette, state.First, state.Guide, state.Depth, state.Held, state.Marked),
+                silhouette: static (state, silhouette) => state.Target.Scope.Dispatch(
+                    Parameters.Of(new Outlines_silhouette_fused_parameters {
+                        marking = new Outlines_silhouette_parameters { first = state.First, step_squared = (float)(silhouette.Step * silhouette.Step) },
+                        orthographic = (silhouette.Lens is Projection.Orthographic).Flag,
+                    }).Called("outlines_silhouette_fused") with { WorkUnits = 9L }, state.Marked, [state.Guide, state.Depth, state.Held]),
                 crease: static (state, crease) => state.Target.Scope.Dispatch(
                     Parameters.Of(new Outlines_crease_parameters { first = state.First, cosine = (float)double.Cos(crease.Angle) }).Called(ShaderCalls.Named(state.Outlines, crease)), state.Marked,
                     [state.Guide, state.Depth, state.Held]))
             from freed in IO.lift(() => prior.Iter(static image => image.Free()))
             select Some(marked);
     }
-
-    private static IO<Unit> Silhouette(
-        Target target, ImageFilter.Outlines outlines, ContourMarks.Silhouette silhouette, uint first, MPSImage guide, MPSImage depth, MPSImage prior, MPSImage marked) =>
-        from disparity in target.Scratch
-        from across in target.Scratch
-        from down in target.Scratch
-        from inverted in target.Scope.Dispatch(new Outline_disparity { orthographic = (silhouette.Lens is Projection.Orthographic).Flag }, disparity, [guide])
-        from swept in Convolve(target with { Source = disparity, Destination = across }, new ImageFilter.Convolution(3, 1, [1f, -2f, 1f], WrapMode.Clamp))
-        from climbed in Convolve(target with { Source = disparity, Destination = down }, new ImageFilter.Convolution(1, 3, [1f, -2f, 1f], WrapMode.Clamp))
-        from drawn in target.Scope.Dispatch(
-            Parameters.Of(new Outlines_silhouette_parameters { first = first, step_squared = (float)(silhouette.Step * silhouette.Step) }).Called(ShaderCalls.Named(outlines, silhouette)), marked,
-            [disparity, depth, prior, across, down])
-        from freed in IO.lift(() => Seq(disparity, across, down).Iter(static image => image.Free()))
-        select freed;
 
     private static Outlines_parameters Widths(ContourLine stroke, bool first) =>
         new Outlines_parameters {

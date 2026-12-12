@@ -1,4 +1,8 @@
 using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using QuikGraph;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Files;
@@ -7,6 +11,7 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Blocks;
 
@@ -54,9 +59,53 @@ public sealed record LinkClosure(LinkedModel Root, ArrayBidirectionalGraph<Linke
         select (Link: edge, FileUnits: reading.Units);
 }
 
+public sealed record LayerLook(Color Color, bool Visible, int LinetypeIndex);
+
+public sealed record LinkedLayer(Guid Id, LayerLook Authored, LayerLook Current);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Links {
+
+    // --- [LAYERS]
+
+    [SupportedOSPlatform("macos")]
+    public static IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default) =>
+        IO.lift(() => DocumentRows.Read<Seq<LinkedLayer>>(definition, context => ReadLayers(doc, definition, nested, context))).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe rasm_rhino_status ReadLayers(RhinoDoc doc, Guid definition, Seq<Guid> nested, nint context) {
+        Guid[] path = [.. nested];
+        fixed (Guid* ids = path)
+            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)path.Length, (void*)context, &ReceiveLayers);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveLayers(void* context, rasm_rhino_linked_layer* rows, nuint count) =>
+        DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_linked_layer>(rows, checked((int)count)).ToArray())
+            .Map(static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current))).Strict());
+
+    private static LayerLook Look(rasm_rhino_layer_look row) =>
+        new(Color.FromArgb(unchecked((int)row.color.argb)), row.visible is not 0, row.linetype_index);
+
+    public static IO<Unit> Reset(RhinoDoc doc, Seq<LinkedLayer> layers) =>
+        Products.Each(layers.Map(layer =>
+            (from staged in use(Products.Of(() => doc.Layers.FindId(layer.Id)))
+             from modified in when(layer.Authored != new LayerLook(staged.Color, staged.IsVisible, staged.LinetypeIndex), Products.Accepted(() => {
+                 staged.EnsurePrivateCopy();
+                 staged.Color = layer.Authored.Color;
+                 staged.IsVisible = layer.Authored.Visible;
+                 staged.LinetypeIndex = layer.Authored.LinetypeIndex;
+                 return doc.Layers.Modify(staged, layer.Id, quiet: true);
+             })).As()
+             select modified).Bracket())).Map(unit).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default) =>
+        IO.lift(() => {
+            using StringWrapper? text = name.Map(static held => new StringWrapper(held)).ValueUnsafe();
+            return NativeMethods.rasm_rhino_document_block_keep(doc.RuntimeSerialNumber, definition, (void*)(text?.ConstPointer ?? 0)).ToFin(definition, unit);
+        }).OnUiThread();
 
     // --- [CLOSURE]
 

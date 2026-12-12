@@ -1,4 +1,4 @@
-internal import Errors
+internal import Encoding
 internal import Algorithms
 internal import AppKit
 internal import Applications
@@ -27,11 +27,6 @@ extension ApplicationSession {
         case held(Container)
         case step(ref: Int, index: Int)
         case unreachable(DomainError<AutomationReason>)
-    }
-
-    private enum Opened: Sendable {
-        case container(Container?)
-        case window
     }
 
     // --- [MENUS]
@@ -93,7 +88,7 @@ extension ApplicationSession {
         _ body: ([Container]) async throws(DomainError<AutomationReason>) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Value, activation: ActivationState?, restored: DomainError<AutomationReason>?) {
         let process: pid_t = instance.process.pid
-        let front: RunningApplication? = try RunningApplication.front
+        let front: RunningApplication? = try refs.isEmpty ? nil : RunningApplication.front
         let (levels, reached) = await reach(refs, by: opening, keeping: keeping, clock: clock)
         let containers: [Container] = levels.compactMap(\.container)
         let value: Result<Value, DomainError<AutomationReason>> = await Result { () async throws(DomainError<AutomationReason>) -> Value in
@@ -124,7 +119,7 @@ extension ApplicationSession {
         let restoration = DomainError<AutomationReason>.joined([restoring[case: \.failure], closed[case: \.failure]], subject: instance.displayName)
         let presented: Value = try value.mapError { failure in DomainError<AutomationReason>.joined([failure, restoration], subject: instance.displayName) ?? failure }.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
+        let fronted: pid_t? = try shown.isEmpty ? nil : DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
         let stated: ActivationState? = (standing && !shown.isEmpty && front?.process.pid != process && fronted == process) || shown.contains(.foreground) ? .foreground : shown.first
         return (presented, restoring[case: \.success].flatMap(\.self) ?? stated, restoration)
     }
@@ -182,35 +177,33 @@ extension ApplicationSession {
             try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() } == process ? nil : application
         }?.application.activate()
         let events = live.stream()
-        let before: Set<CGWindowID> = Set(InstanceState.Window.listed(in: connection, of: process) { row in row.onScreen && !row.desktop }.map(\.number))
-        let existing: Set<Int> = Set(open.values.filter { held in !held.anchored(under: control) }.map(\.ref))
+        let existing = Set(open.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
         let (replies, reply) = AsyncStream<Result<AXError, DomainError<AutomationReason>>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let hold = try await foregroundGrant.holding(excluding: { application in application.processIdentifier == process }) {
-            () async throws(DomainError<AutomationReason>) -> (Opened?, Task<Result<AXError, DomainError<AutomationReason>>, Never>) in
-            let pressed = Task {
-                let answer = await Result { () async throws(DomainError<AutomationReason>) -> AXError in try await Self.press(element, action: action, within: self.policy.messagingTimeout) }
+            () async throws(DomainError<AutomationReason>) -> (Container?, Result<AXError, DomainError<AutomationReason>>) in
+            async let pressed = { () async -> Result<AXError, DomainError<AutomationReason>> in
+                let answer = await Result { () async throws(DomainError<AutomationReason>) -> AXError in try await self.press(element, action: action) }
                 reply.yield(answer)
                 reply.finish()
                 return answer
-            }
-            let readback: Opened? = try await Task.withTimeout(self.policy.messagingTimeout, clock: clock) { () async throws(DomainError<AutomationReason>) -> Opened in
+            }()
+            let readback: Container? = try await Task.withTimeout(self.policy.messagingTimeout, clock: clock) { () async throws(DomainError<AutomationReason>) -> Container in
                 let wakes = chain(
                     [Result<AXError, DomainError<AutomationReason>>?.none].async,
                     merge(events.filter { message in message.is(\.state) }.map { _ in Result<AXError, DomainError<AutomationReason>>?.none }, replies.map(Optional.some)))
-                let settled: Result<Opened, DomainError<AutomationReason>>? = await wakes.compactMap { wake async -> Result<Opened, DomainError<AutomationReason>>? in
-                    switch (
-                        await Result(catching: { () async throws(DomainError<AutomationReason>) in try await self.opened(by: control, after: existing, windows: before, collapsed: collapsed) }), wake
-                    ) {
+                let settled: Result<Container, DomainError<AutomationReason>>? = await wakes.compactMap { wake async -> Result<Container, DomainError<AutomationReason>>? in
+                    switch (await Result(catching: { () async throws(DomainError<AutomationReason>) in try await self.opened(by: control, after: existing, collapsed: collapsed) }), wake) {
                     case (.success(let opened?), _): .success(opened)
                     case (.failure(let failure), _), (.success(nil), .failure(let failure)): .failure(failure)
-                    case (.success(nil), .success(let code)) where code != .success: .failure(DomainError<AutomationReason>(code, subject: subject, process: self.instance.process, call: .action))
+                    case (.success(nil), .success(let code)) where code != .success && code != .cannotComplete:
+                        .failure(DomainError<AutomationReason>(code, subject: subject, process: self.instance.process, call: .action))
                     case (.success(nil), .success), (.success(nil), nil): nil
                     }
                 }.first { _ in true }
                 return try (settled ?? .failure(DomainError<AutomationReason>(subject: subject, reason: .unanswered))).get()
             }
-            return (readback, pressed)
+            return await (readback, pressed)
         }
         let (readback, pressed) =
             switch (hold.released, hold.value) {
@@ -219,15 +212,21 @@ extension ApplicationSession {
             case (nil, .success(let held)): held
             }
         let activation: ActivationState = instance.isActive ? .foreground : .background
-        let container: Container? =
+        let container: Container =
             switch readback {
-            case .container(let container): container
-            case .window, nil: try await pressed.value.map { _ in Container?.none }.get()
+            case let container?: container
+            case nil:
+                throw try pressed.map { answer in
+                    switch answer {
+                    case .success, .cannotComplete: DomainError<AutomationReason>(subject: subject, reason: .unansweredMayHaveRun)
+                    case let refused: DomainError<AutomationReason>(refused, subject: subject, process: instance.process, call: .action)
+                    }
+                }.get()
             }
         return Level(container: container, activation: activation, keeping: keeping && terminal)
     }
 
-    private func opened(by opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(DomainError<AutomationReason>) -> Opened? {
+    private func opened(by opener: Control, after existing: Set<Int>, collapsed: Bool) throws(DomainError<AutomationReason>) -> Container? {
         let shown: AccessibilityElement? =
             switch handleStore.element(opener.ref).map({ element in (element, read(element)) }) {
             case let (element, (.apiDisabled, _))?: throw element.failure(.apiDisabled, reading: "attributes")
@@ -235,26 +234,14 @@ extension ApplicationSession {
             case .some, nil: nil
             }
         let children: [AccessibilityElement.ID] = shown?.elementChildren ?? []
-        let elements: [AXUIElement] = children.compactMap { child in handleStore.handles[child] }
-        let related = Set(children + (shown?.values[.linkedUIElements]?.elements ?? []))
-        let failures: [DomainError<AutomationReason>] = elements.compactMap { (child: AXUIElement) -> DomainError<AutomationReason>? in
-            Result(catching: { () throws(DomainError<AutomationReason>) in try track(child, openedBy: opener) })[case: \.failure]
-        }
-        let (refused, unanswered) = failures.partitioned { (failure: DomainError<AutomationReason>) -> Bool in failure.reason == .unanswered }
-        let ready: [Container] = open.values.filter { held in !existing.contains(held.ref) && usable(held) }
-        let found: Container? = ready.first { held in handleStore.located[held.ref].map { id in held.anchored(under: opener) || related.contains(id) } == true } ?? ready.first
-        let menu: AXUIElement? = collapsed && shown?.flag(.expanded) == true ? elements.first { child in child.role == .menu } : nil
-        return switch (shown, refused.first, found, menu) {
-        case (nil, _, _, _): nil
-        case (_, let failure?, _, _): throw failure
-        case (_, nil, let found?, _): .container(found)
-        case (_, nil, nil, let menu?): .container(try track(menu, openedBy: opener)?.containers.first ?? open.values.first { held in handleStore.element(held.ref) == menu })
-        case (_, nil, nil, nil):
-            switch (InstanceState.Window.listed(in: connection, of: instance.process.pid, where: { row in row.onScreen && !row.desktop && !windows.contains(row.number) }).first, unanswered.first) {
-            case (_?, _): .window
-            case (nil, let failure?): throw failure
-            case (nil, nil): nil
-            }
+        let related = OrderedSet(children + (shown?.values[.linkedUIElements]?.elements ?? []))
+        let menus = related.compactMap { id in handleStore.handles[id] }.filter { element in element.role == .menu || (collapsed && shown?.flag(.expanded) == true && element.role == .popover) }
+        _ = try menus.map { menu throws(DomainError<AutomationReason>) in try track(menu, openedBy: opener) }
+        let ready = open.values.filter { held in !existing.contains(held.ref) && usable(held) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true) }
+        return switch ready.count {
+        case 0: nil
+        case 1: ready.first
+        default: throw .init(subject: "presentation by \(opener.named)", reason: .refused)
         }
     }
 
@@ -291,6 +278,13 @@ extension ApplicationSession {
     // --- [REFERENCES]
 
     func resolve(_ ref: Int) async throws(DomainError<AutomationReason>) -> AXUIElement {
+        switch ref {
+        case ..<0: try element(ElementReference(session: referenceScope, slot: ~ref))
+        default: try await resolveLocator(ref)
+        }
+    }
+
+    private func resolveLocator(_ ref: Int) async throws(DomainError<AutomationReason>) -> AXUIElement {
         let scope: InterfaceTree.ReadScope? =
             switch handleStore.locator(ref) {
             case let locator?:

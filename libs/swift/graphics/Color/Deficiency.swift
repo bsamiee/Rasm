@@ -7,13 +7,6 @@ public enum ConeType: String, CaseIterable, Codable, CodingKeyRepresentable, Has
     case m
     case s
 
-    fileprivate var anchorXYZs: [SIMD3<Double>] {
-        switch self {
-        case .l, .m: [SIMD3(0.1421, 0.1126, 1.0419), SIMD3(0.8425, 0.9154, 0.0018)]
-        case .s: [SIMD3(0.05795, 0.1693, 0.6162), SIMD3(0.1649, 0.061, 0.0)]
-        }
-    }
-
     fileprivate var unitAxis: SIMD3<Double> {
         switch self {
         case .l: SIMD3(1, 0, 0)
@@ -37,13 +30,30 @@ private let ss2000FromXYZ = simd_double3x3(rows: [SIMD3(0.210576, 0.855098, -0.0
 
 private let ss2000ToXYZ = ss2000FromXYZ.inverse
 
-private let daltonizeRedistribution = simd_double3x3(rows: [SIMD3(0.0, 0.0, 0.0), SIMD3(0.7, 1.0, 0.0), SIMD3(0.7, 0.0, 1.0)])
-
-private let d65XYZWhite = SIMD3<Double>(0.9504559270516716, 1.0, 1.0890577507598784)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ConeType {
+    private static let redGreenAnchors: [SIMD3<Double>] = [SIMD3(0.1421, 0.1126, 1.0419), SIMD3(0.8425, 0.9154, 0.0018)]
+    private static let blueYellowAnchors: [SIMD3<Double>] = [SIMD3(0.05795, 0.1693, 0.6162), SIMD3(0.1649, 0.061, 0.0)]
+
+    private static let projectionBases = Dictionary(
+        uniqueKeysWithValues: allCases.map { cone in
+            let white = ss2000FromXYZ * d65WhiteXYZ
+            let anchors = cone == .s ? blueYellowAnchors : redGreenAnchors
+            return (cone, anchors.map { simd_double3x3(cone.unitAxis, ss2000FromXYZ * $0, white).inverse })
+        })
+
+    fileprivate func deprived(_ lms: SIMD3<Double>, severity: Double) -> SIMD3<Double> {
+        let coordinates = Self.projectionBases[self, default: []].map { $0 * lms }
+        let along = coordinates.max { lhs, rhs in lhs.y < rhs.y }?.x ?? 0
+        return lms - unitAxis * (severity * along)
+    }
+
+    fileprivate func redistribute(_ error: SIMD3<Double>) -> SIMD3<Double> {
+        let loss = simd_dot(error, unitAxis)
+        return (error + SIMD3(repeating: 0.7 * loss)) * (SIMD3.one - unitAxis)
+    }
+
     private static let protanomalyMatrices: [simd_double3x3] = [
         rowMatrix((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), rowMatrix((0.856167, 0.182038, -0.038205), (0.029342, 0.955115, 0.015544), (-0.00288, -0.001563, 1.004443)),
         rowMatrix((0.734766, 0.334872, -0.069637), (0.05184, 0.919198, 0.028963), (-0.004928, -0.004209, 1.009137)),
@@ -86,21 +96,31 @@ extension ConeType {
 extension ColorDeficiency {
     public func simulate(_ color: PerceptualColor) -> PerceptualColor {
         switch self {
-        case .dichromacy(let cone): PerceptualColor(xyz: ss2000ToXYZ * deprive(cone: cone, severity: 1.0, lms: ss2000FromXYZ * color.xyz), alpha: color.alpha)
+        case .dichromacy(let cone): PerceptualColor(xyz: ss2000ToXYZ * cone.deprived(ss2000FromXYZ * color.xyz, severity: 1), alpha: color.alpha, headroom: color.headroom)
+        case .anomaly(_, 0): color
         case .anomaly(let cone, let severity):
-            cone.anomalyMatrices.map { table in
-                let matrix = interpolatedMatrix(table, severity: min(max(severity, 0.0), 1.0))
-                return PerceptualColor(gamut: .sRGB, linear: matrix * color.linear(.sRGB), alpha: color.alpha)
-            } ?? PerceptualColor(xyz: ss2000ToXYZ * deprive(cone: cone, severity: min(max(severity, 0.0), 1.0), lms: ss2000FromXYZ * color.xyz), alpha: color.alpha)
-        case .monochromacy: PerceptualColor(xyz: d65XYZWhite * color.luminance, alpha: color.alpha)
+            {
+                let amount = severity.isNaN ? 0 : min(max(severity, 0), 1)
+                return cone.anomalyMatrices.map { table in
+                    let matrix = interpolatedMatrix(table, severity: amount)
+                    return PerceptualColor(gamut: .sRGB, linear: matrix * color.linear(.sRGB), alpha: color.alpha, headroom: color.headroom)
+                } ?? PerceptualColor(xyz: ss2000ToXYZ * cone.deprived(ss2000FromXYZ * color.xyz, severity: amount), alpha: color.alpha, headroom: color.headroom)
+            }()
+        case .monochromacy: PerceptualColor(xyz: d65WhiteXYZ * color.luminance, alpha: color.alpha, headroom: color.headroom)
         }
     }
 
-    public func daltonize(_ color: PerceptualColor) -> PerceptualColor {
+    public func daltonize(_ color: PerceptualColor, redistributeError: ((SIMD3<Double>) -> SIMD3<Double>)? = nil) -> PerceptualColor {
         let linear = color.linear(.sRGB)
         let simulated = simulate(color).linear(.sRGB)
-        let shift = daltonizeRedistribution * (linear - simulated)
-        return PerceptualColor(gamut: .sRGB, linear: linear + shift, alpha: color.alpha)
+        let error = linear - simulated
+        let shift: SIMD3<Double> =
+            switch (redistributeError, self) {
+            case (let redistribute?, _): redistribute(error)
+            case (nil, .dichromacy(let cone)), (nil, .anomaly(let cone, _)): cone.redistribute(error)
+            case (nil, .monochromacy): .zero
+            }
+        return shift == .zero ? color : PerceptualColor(gamut: .sRGB, linear: linear + shift, alpha: color.alpha, headroom: color.headroom)
     }
 
     public static func isConfusable(
@@ -109,17 +129,6 @@ extension ColorDeficiency {
         let checked = deficiencies ?? standardDichromacies
         return checked.contains { deficiency in deficiency.simulate(lhs).deltaE(to: deficiency.simulate(rhs), method: method) < minimumDistance }
     }
-
-    private func deprive(cone: ConeType, severity: Double, lms: SIMD3<Double>) -> SIMD3<Double> {
-        let whiteLMS = ss2000FromXYZ * d65XYZWhite
-        let axis = cone.unitAxis
-        let coordsList = cone.anchorXYZs.map { anchorXYZ in
-            let anchorLMS = ss2000FromXYZ * anchorXYZ
-            return simd_double3x3(axis, anchorLMS, whiteLMS).inverse * lms
-        }
-        let along = coordsList.max { lhs, rhs in lhs.y < rhs.y }?.x ?? 0.0
-        return lms - axis * (severity * along)
-    }
 }
 
 private func interpolatedMatrix(_ table: [simd_double3x3], severity: Double) -> simd_double3x3 {
@@ -127,6 +136,6 @@ private func interpolatedMatrix(_ table: [simd_double3x3], severity: Double) -> 
     let index = Int(floor(scaled))
     let weight = scaled - Double(index)
     let lower = table[index]
-    guard weight > 0, index < table.count - 1 else { return lower }
-    return lower + (table[index + 1] - lower) * weight
+    let upper = table[min(index + 1, table.count - 1)]
+    return lower + (upper - lower) * weight
 }

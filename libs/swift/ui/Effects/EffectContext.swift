@@ -1,6 +1,6 @@
-public import Appearance
+public import Interface
 public import CoreGraphics
-public import Motion
+public import Rendering
 internal import ShaderLayout
 public import SwiftUI
 
@@ -21,15 +21,41 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 extension ThemeUniforms {
-    internal var abiUniforms: rasm_theme_uniforms {
-        rasm_theme_uniforms(
-            canvas: canvas, surface: surface, panel: panel, overlay: overlay, primary_ink: primaryInk, secondary_ink: secondaryInk, muted_ink: mutedInk, border: border, border_subtle: borderSubtle,
-            accent: accent, selection: selection, scrim: scrim, shadow: shadow, corner_radius: cornerRadius, hairline_width: hairlineWidth, contrast_scale: contrastScale, pixel_scale: pixelScale)
+    internal var abiUniforms: ShaderThemeUniforms {
+        ShaderThemeUniforms(
+            canvas: canvas, surface: surface, panel: panel, overlay: overlay, primaryInk: primaryInk, secondaryInk: secondaryInk, mutedInk: mutedInk, border: border, borderSubtle: borderSubtle,
+            accent: accent, selection: selection, scrim: scrim, shadow: shadow, cornerRadius: cornerRadius, hairlineWidth: hairlineWidth, contrastScale: contrastScale, pixelScale: pixelScale)
     }
 }
 
 public struct EffectContext: Equatable, Sendable {
+    private struct ResolvedColor: Equatable, Sendable {
+        let sRGB: SIMD4<Float>
+        let displayP3: SIMD4<Float>
+
+        init(_ color: Color.ResolvedHDR) {
+            sRGB = SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity)
+            displayP3 = EffectContext.convert(sRGB, from: EffectContext.linearSRGB, to: EffectContext.linearDisplayP3)
+        }
+    }
+
+    public struct FrameTiming: Equatable, Sendable {
+        public let presentationTimestamp: Double
+        public let submissionDeadline: Double?
+        public let elapsed: Double
+
+        public init(presentationTimestamp: Double, submissionDeadline: Double?, elapsed: Double) {
+            self.presentationTimestamp = presentationTimestamp
+            self.submissionDeadline = submissionDeadline
+            self.elapsed = elapsed.isFinite ? max(elapsed, 0) : 0
+        }
+
+        public init(presentationTimestamp: Double, elapsed: Double) { self.init(presentationTimestamp: presentationTimestamp, submissionDeadline: nil, elapsed: elapsed) }
+    }
+
     public static let idle = Self()
+    private static let linearSRGB = PixelColorSpace.extendedLinearSRGB.cgColorSpace
+    private static let linearDisplayP3 = PixelColorSpace.extendedLinearDisplayP3.cgColorSpace
 
     public let interaction: SurfaceInteraction
     public let time: Double
@@ -39,38 +65,83 @@ public struct EffectContext: Equatable, Sendable {
     public let pixelLength: CGFloat
     public let reduceTransparency: Bool
     public let isRTL: Bool
+    public let destination: PixelColorSpace
+    public let frameTiming: FrameTiming?
+    private let resolvedColors: [Color: ResolvedColor]
 
     public init(
         interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms = Theme.default.uniforms(colorScheme: .dark), colorScheme: ColorScheme = .dark,
-        contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 0.5, reduceTransparency: Bool = false, isRTL: Bool = false
+        contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1, reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3,
+        frameTiming: FrameTiming? = nil
+    ) {
+        self.init(
+            interaction: interaction, time: time, theme: theme, colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength, reduceTransparency: reduceTransparency, isRTL: isRTL,
+            destination: destination, frameTiming: frameTiming, resolvedColors: [:])
+    }
+
+    private init(
+        interaction: SurfaceInteraction, time: Double, theme: ThemeUniforms, colorScheme: ColorScheme, contrast: ColorSchemeContrast, pixelLength: CGFloat, reduceTransparency: Bool, isRTL: Bool,
+        destination: PixelColorSpace, frameTiming: FrameTiming?, resolvedColors: [Color: ResolvedColor]
     ) {
         self.interaction = interaction
         self.time = time.isFinite ? time : 0
         self.theme = theme
         self.colorScheme = colorScheme
         self.contrast = contrast
-        self.pixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 0.5
+        self.pixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1
         self.reduceTransparency = reduceTransparency
         self.isRTL = isRTL
+        self.destination = destination
+        self.frameTiming = frameTiming
+        self.resolvedColors = resolvedColors
     }
 
-    @MainActor internal init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0) {
+    @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, authoredColors: Set<Color> = []) {
         self.init(
-            interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle, time: time,
-            theme: environment.theme.uniforms(colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast, pixelLength: environment.pixelLength),
-            colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast, pixelLength: environment.pixelLength, reduceTransparency: environment.accessibilityReduceTransparency,
-            isRTL: environment.layoutDirection == .rightToLeft)
+            interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle, time: time, theme: environment.theme.uniforms(in: environment), colorScheme: environment.colorScheme,
+            contrast: environment.colorSchemeContrast, pixelLength: environment.pixelLength, reduceTransparency: environment.accessibilityReduceTransparency,
+            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil,
+            resolvedColors: Dictionary(uniqueKeysWithValues: authoredColors.map { ($0, ResolvedColor($0.resolveHDR(in: environment))) }))
     }
 
-    internal var abiUniforms: rasm_theme_uniforms { theme.abiUniforms }
+    internal var abiUniforms: ShaderThemeUniforms { theme.abiUniforms }
 
-    internal func withTime(_ newTime: Double) -> Self {
-        Self(interaction: interaction, time: newTime, theme: theme, colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength, reduceTransparency: reduceTransparency, isRTL: isRTL)
+    internal func withTime(_ newTime: Double, destination: PixelColorSpace? = nil, interaction: SurfaceInteraction? = nil, frameTiming: FrameTiming? = nil, pixelLength: CGFloat? = nil) -> Self {
+        Self(
+            interaction: interaction ?? self.interaction, time: newTime, theme: theme, colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength ?? self.pixelLength,
+            reduceTransparency: reduceTransparency, isRTL: isRTL, destination: destination ?? self.destination, frameTiming: frameTiming ?? self.frameTiming, resolvedColors: resolvedColors)
     }
 
-    internal func resolveRGBA(_ color: Color) -> SIMD4<Float> {
-        let resolved = color.resolve(in: resolutionEnvironment)
-        return SIMD4(resolved.linearRed, resolved.linearGreen, resolved.linearBlue, resolved.opacity)
+    internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> {
+        switch resolvedColors[color] {
+        case let cached?: return cached.sRGB
+        case nil:
+            let resolved = color.resolveHDR(in: resolutionEnvironment)
+            return SIMD4(resolved.linearRed, resolved.linearGreen, resolved.linearBlue, resolved.opacity)
+        }
+    }
+
+    public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(color.resolveHDR(in: resolutionEnvironment)).displayP3 }
+
+    public func themeColor(_ token: KeyPath<ThemeUniforms, SIMD4<Float>>) -> Color { Self.color(inLinearDisplayP3: theme[keyPath: token]) }
+
+    internal static func color(inLinearDisplayP3 rgba: SIMD4<Float>) -> Color { cgColor(rgba, in: linearDisplayP3).map(Color.init(cgColor:)) ?? .clear }
+
+    internal static func convertLinearDisplayP3(_ rgba: SIMD4<Float>, to destination: PixelColorSpace) -> SIMD4<Float> {
+        destination == .extendedLinearDisplayP3 ? rgba : convert(rgba, from: linearDisplayP3, to: destination.cgColorSpace)
+    }
+
+    private static func convert(_ rgba: SIMD4<Float>, from source: CGColorSpace?, to destination: CGColorSpace?) -> SIMD4<Float> {
+        let components = destination.flatMap { space in cgColor(rgba, in: source)?.converted(to: space, intent: .relativeColorimetric, options: nil)?.components }
+        return switch components {
+        case let values? where values.count == 4: SIMD4(Float(values[0]), Float(values[1]), Float(values[2]), Float(values[3]))
+        default: rgba
+        }
+    }
+
+    private static func cgColor(_ rgba: SIMD4<Float>, in space: CGColorSpace?) -> CGColor? {
+        let components = [CGFloat(rgba.x), CGFloat(rgba.y), CGFloat(rgba.z), CGFloat(rgba.w)]
+        return space.flatMap { unsafe CGColor(colorSpace: $0, components: components) }
     }
 
     internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> { color.map(resolveRGBA) ?? theme[keyPath: fallback] }
@@ -83,6 +154,9 @@ public struct EffectContext: Equatable, Sendable {
     private var resolutionEnvironment: EnvironmentValues {
         var env = EnvironmentValues()
         env.colorScheme = colorScheme
+        env._colorSchemeContrast = contrast
+        env.displayScale = 1 / pixelLength
+        env.layoutDirection = isRTL ? .rightToLeft : .leftToRight
         return env
     }
 }

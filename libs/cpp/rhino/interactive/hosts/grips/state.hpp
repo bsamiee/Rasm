@@ -16,14 +16,13 @@
 
 namespace rasm::rhino::grips {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Drop = std::function<std::unique_ptr<CRhinoObject>(scene::List& list, input::Hold held, scene::Clock::time_point now)>;
+class State;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Grip_owner {
     std::weak_ptr<scene::State> display;
+    std::weak_ptr<State> grips;
     rasm_rhino_handle list;
     unsigned int document;
     ON_UUID object;
@@ -37,11 +36,10 @@ struct Active_grips {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class State;
-
 struct Enabler_slot {
-    std::optional<State&> state{};
+    std::vector<State*> states{};
     std::unique_ptr<CRhinoGripsEnabler> enabler{};
+    std::uint64_t next_token{};
 };
 
 class State : public std::enable_shared_from_this<State> {
@@ -53,7 +51,7 @@ public:
 
     auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
 
-    auto allocate_token() noexcept -> std::uint64_t { return next_token_ += 1U; }
+    auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
 
     auto reserve_owner() -> void { ensure_slot(owners_); }
 
@@ -74,19 +72,19 @@ private:
     std::shared_ptr<Enabler_slot> slot_;
     std::vector<Grip_owner> owners_;
     std::vector<Active_grips> active_;
-    std::uint64_t next_token_{1U};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto enable(const CRhinoObject& object,
-            std::weak_ptr<scene::State> display,
-            rasm_rhino_handle list,
-            const ON_UUID& id,
-            std::optional<std::uint32_t> inputs,
-            Drop drop,
-            scene::Clock::time_point now,
-            std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;
+    std::weak_ptr<scene::State> display,
+    rasm_rhino_handle list,
+    const ON_UUID& id,
+    std::optional<std::uint32_t> inputs,
+    std::function<std::unique_ptr<CRhinoObject>(scene::List&, input::Hold, scene::Clock::time_point)> drop,
+    scene::Clock::time_point now,
+    std::weak_ptr<State> registration = {},
+    std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;
 
 auto attach_grips(scene::State& scene_state, State& grips, rasm_rhino_handle list, rasm_rhino_object object, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal>;
 

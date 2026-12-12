@@ -24,3 +24,12 @@ typedef struct Channels_parameters {
     Channel_source_code blue;
     Channel_source_code alpha;
 } Channels_parameters;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+inline auto selected_channels(const float4 primary, const float4 secondary, const uint4 routes) -> float4 {
+    const auto picked = [&](const uint route) { return (route >= channel_source_code_source_red ? secondary : primary)[route % channel_source_code_source_red]; };
+    return float4(picked(routes.x), picked(routes.y), picked(routes.z), picked(routes.w));
+}
+#endif

@@ -6,20 +6,28 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73'
+        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         - 'bsamiee/parametric_forge@e9fc41c5c94d78110809676040b177324e71567b'
-        - 'maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90'
-        - 'runs-on/cache@88d90644011a3a9957fd141a106f5a94f9794203'
+        - 'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756'
+        - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
+        - 'taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579'
     '.github/workflows/deploy.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'bsamiee/parametric_forge@e9fc41c5c94d78110809676040b177324e71567b'
         - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
     '.github/workflows/host-tests.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73'
+        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'bsamiee/parametric_forge@e9fc41c5c94d78110809676040b177324e71567b'
+        - 'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756'
         - 'mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af'
+        - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
+        - 'taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579'
     '.github/workflows/maintenance.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'bsamiee/parametric_forge@e9fc41c5c94d78110809676040b177324e71567b'
@@ -30,7 +38,6 @@ workflows:
         - 'apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         - 'bsamiee/parametric_forge@e9fc41c5c94d78110809676040b177324e71567b'
         - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
-        - 'maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90'
         - 'nuget/login@8d196754b4036150537f80ac539e15c2f1028841'
         - 'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9'
     '.github/workflows/update-pins.yml':
@@ -65,6 +72,16 @@ dependencies:
         commit: 'sha1-9000827ccba6bdab643e8b6fd33ac0654aef8333'
         owner_id: 44036562
         repo_id: 192626254
+    'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73':
+        ref: 'v6.1.0'
+        commit: 'sha1-0f4a354dd5547a28c70b7853dbd95d5b67886e73'
+        owner_id: 44036562
+        repo_id: 192625306
+    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce':
+        ref: 'v7.2.0'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
+        owner_id: 44036562
+        repo_id: 189476904
     'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9':
         ref: 'v7.0.2'
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
@@ -85,11 +102,11 @@ dependencies:
         commit: 'sha1-7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
         owner_id: 71461757
         repo_id: 407242578
-    'maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90':
-        ref: 'v1.7.0'
-        commit: 'sha1-ed7a3b1fda3918c0306d1b724322adc0b8cc0a90'
-        owner_id: 16715858
-        repo_id: 259068051
+    'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756':
+        ref: 'v1.13.0'
+        commit: 'sha1-0b201ec74fa43914dc39ae48a89fd1d8cb592756'
+        owner_id: 1256587
+        repo_id: 212181767
     'mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af':
         ref: 'v4.0.0'
         commit: 'sha1-095a5ff63cdb7dc8383e229fc40ffa779915b0af'
@@ -100,13 +117,18 @@ dependencies:
         commit: 'sha1-8d196754b4036150537f80ac539e15c2f1028841'
         owner_id: 968310
         repo_id: 1037624552
-    'runs-on/cache@88d90644011a3a9957fd141a106f5a94f9794203':
-        ref: 'v5.0.7'
-        commit: 'sha1-88d90644011a3a9957fd141a106f5a94f9794203'
-        owner_id: 150241074
-        repo_id: 757037315
+    'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115':
+        ref: 'v6.1.1'
+        commit: 'sha1-73e46992e05b19abd31f2f3c20e0e7370d762115'
+        owner_id: 21320719
+        repo_id: 262289747
     'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9':
         ref: 'v1.0.6'
         commit: 'sha1-3268eb413133e2960fa4ae0e963ca76380c54cd9'
         owner_id: 5430905
         repo_id: 1008931044
+    'taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579':
+        ref: 'v2.91.0'
+        commit: 'sha1-6b1983e84476c97f6b18dcdbcd440e2c7b9cb579'
+        owner_id: 43724913
+        repo_id: 442947557

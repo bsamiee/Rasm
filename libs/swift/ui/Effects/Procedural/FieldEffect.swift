@@ -1,9 +1,8 @@
-internal import Appearance
+internal import Interface
 public import CoreGraphics
-public import Errors
+public import Encoding
 @unsafe @preconcurrency public import Metal
-public import MetalPipeline
-internal import Motion
+public import Rendering
 internal import ShaderLayout
 public import SwiftUI
 
@@ -51,56 +50,57 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
     public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         switch self {
         case .themeBackdrop(let speed, let accentStrength, let seed):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.theme.accent, secondary: context.theme.canvas, params0: SIMD4(Float(max(0, speed)), Float(min(max(accentStrength, 0), 1)), 0, 0), seed: seed, time: Float(context.time)
             )
             return .color(EffectShaderID.themeBackdrop.shader(uniforms))
         case .starfield(let speed, let density, let nebulaMix, let starColor, let nebulaColor, let seed):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(starColor, fallback: \.primaryInk), secondary: context.resolveColor(nebulaColor, fallback: \.accent),
                 params0: SIMD4(Float(speed), Float(min(max(density, 8), 128)), Float(min(max(nebulaMix, 0), 1)), 0), seed: seed, time: Float(context.time))
             return .color(EffectShaderID.warpStarfieldNebula.shader(uniforms))
         case .depthFog(let density, let scale, let speed, let fogColor, let seed):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(fogColor, fallback: \.mutedInk), params0: SIMD4(Float(min(max(density, 0), 3)), Float(max(0.5, scale)), Float(speed), 0), seed: seed,
                 time: Float(context.time))
             return .color(EffectShaderID.volumetricDepthFog.shader(uniforms))
         case .noiseField(let basis, let scale, let speed, let opacity, let primaryColor, let secondaryColor, let seed):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(primaryColor, fallback: \.primaryInk), secondary: context.resolveColor(secondaryColor, fallback: \.canvas),
                 params0: SIMD4(Float(max(1, scale)), Float(speed), Float(min(max(opacity, 0), 1)), 0), mode: basis.rawValue, seed: seed, time: Float(context.time))
             return .color(EffectShaderID.multiBasisNoiseField.shader(uniforms))
         case .plasma(let frequency, let speed, let intensity, let primaryColor, let secondaryColor):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.selection),
                 params0: SIMD4(Float(max(1, frequency)), Float(speed), Float(min(max(intensity, 0), 1)), 0), time: Float(context.time))
             return .color(EffectShaderID.plasmaEnergyField.shader(uniforms))
         case .lightning(let start, let end, let jitter, let thickness, let coreColor, let glowColor, let seed):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(coreColor, fallback: \.primaryInk), secondary: context.resolveColor(glowColor, fallback: \.accent),
                 params0: SIMD4(Float(start.x), Float(start.y), Float(end.x), Float(end.y)), params1: SIMD4(Float(max(0, jitter)), Float(max(0.004, thickness)), 0, 0), seed: seed,
                 time: Float(context.time))
             return .color(EffectShaderID.proceduralLightningBolt.shader(uniforms))
         case .patternGrid(let pattern, let spacing, let strokeWidth, let dotRadius, let color, let opacity):
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(color, fallback: \.border, opacity: min(max(opacity, 0), 1)),
                 params0: SIMD4(Float(max(4, spacing)), Float(max(0.5, strokeWidth)), Float(max(0.5, dotRadius)), 0), mode: pattern.rawValue)
             return .color(EffectShaderID.aaPatternGrid.shader(uniforms))
         case .sdfComposer(let cornerRadius, let morphSmoothness, let rimWidth, let secondaryCenter, let secondaryRadius, let primaryColor, let secondaryColor):
             let sec = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: secondaryCenter.x, y: secondaryCenter.y)
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.selection),
                 params0: SIMD4(Float(max(0, cornerRadius)), Float(max(1, morphSmoothness)), Float(max(0.5, rimWidth)), 0), params1: SIMD4(Float(sec.x), Float(sec.y), Float(max(8, secondaryRadius)), 0)
             )
             return .color(EffectShaderID.sdfShapeComposer.shader(uniforms))
         case .jumpFloodOutline(let maxDistance, let strokeWidth, let color):
             let clampedDistance = min(max(maxDistance, 1), 24)
-            let uniforms = rasm_effect_uniforms.make(primary: context.resolveColor(color, fallback: \.accent), params0: SIMD4(Float(clampedDistance), Float(min(max(strokeWidth, 0.5), 8)), 0, 0))
+            let uniforms = EffectUniforms.make(primary: context.resolveColor(color, fallback: \.accent), params0: SIMD4(Float(clampedDistance), Float(min(max(strokeWidth, 0.5), 8)), 0, 0))
             return .layer(EffectShaderID.jumpFloodOutline.shader(uniforms), maxSampleOffset: CGSize(width: clampedDistance, height: clampedDistance))
-        case .reactionDiffusion(let scale, let feedRate, _, _, _, let opacity, let primaryColor, let secondaryColor, let seed):
-            let uniforms = rasm_effect_uniforms.make(
+        case .reactionDiffusion(let scale, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, let primaryColor, let secondaryColor, let seed):
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.canvas),
-                params0: SIMD4(Float(max(2, scale)), Float(min(max(feedRate, 0.01), 0.12)), Float(min(max(opacity, 0), 1)), 0), seed: seed, time: Float(context.time))
+                params0: SIMD4(Float(max(2, scale)), Float(min(max(feedRate, 0.01), 0.12)), Float(min(max(opacity, 0), 1)), Float(min(max(killRate, 0.03), 0.08))),
+                params1: SIMD4(Float(max(0, diffusionA)), Float(max(0, diffusionB)), 0, 0), seed: seed, time: Float(context.time))
             return .color(EffectShaderID.reactionDiffusionPattern.shader(uniforms))
         }
     }
@@ -108,17 +108,18 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
     public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         switch self {
         case .plasma(let frequency, let speed, let intensity, _, _):
-            let uniforms = rasm_plasma_uniforms(
+            let uniforms = PlasmaUniforms(
                 bounds: SIMD4(0, 0, Float(destination.width), Float(destination.height)), time: Float(context.time), frequency: Float(max(1, frequency)), speed: Float(speed),
                 intensity: Float(min(max(intensity, 0), 1)))
-            try EffectLibrary.dispatchCompute(functionName: "field_procedural_plasma", label: "Effects.PlasmaEnergyField", uniforms: uniforms, source: nil, destination: destination, into: &graph)
+            try EffectLibrary.dispatchCompute(label: "Effects.PlasmaEnergyField", uniforms: uniforms, steps: [("field_procedural_plasma", nil, destination)], into: &graph)
         case .reactionDiffusion:
-            guard source.width == destination.width, source.height == destination.height, source !== destination else {
-                throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Reaction diffusion requires distinct, equal-sized state textures"))
-            }
+            let _: Void =
+                switch source.width == destination.width && source.height == destination.height && source !== destination && source.device === destination.device {
+                case true: ()
+                case false: throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Reaction diffusion requires distinct, equal-sized textures on one Metal device"))
+                }
             let uniforms = try reactionUniforms(budget: budget)
-            try EffectLibrary.dispatchCompute(
-                functionName: "field_reaction_diffusion", label: "Effects.ReactionDiffusionSim", uniforms: uniforms, source: source, destination: destination, into: &graph)
+            try EffectLibrary.dispatchCompute(label: "Effects.ReactionDiffusionSim", uniforms: uniforms, steps: [("field_reaction_diffusion", source, destination)], into: &graph)
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
             throw .init(subject: "Effects.FieldEffect", reason: .invalidPassUsage("Effect case has no compute path"))
         }
@@ -135,39 +136,31 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             return output
         case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             let fieldScale = Float(max(1, scale))
-            let field = try session.resources(
-                of: Self.self, for: (width, height, pixelFormat, fieldScale, seed), by: ==, on: graph.commandQueue,
-                next: { field in (current: field.next, next: field.current, initialized: field.initialized) }
-            ) { () throws(DomainError<MetalPipelineReason>) in
-                (
+            let field = try session.resources(of: Self.self, for: (width, height, pixelFormat, fieldScale, seed), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+                let initialized = try session.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared, label: label)
+                unsafe initialized.contents().storeBytes(of: UInt32(0), as: UInt32.self)
+                return (
                     current: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label),
-                    next: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label),
-                    initialized: try session.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared, label: label)
+                    next: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label), initialized: initialized
                 )
             }
-            let unseeded = unsafe field.initialized.contents().load(as: UInt32.self) == 0
-            let seeding: [(function: String, buffers: [BufferBinding], textures: [any MTLTexture])] =
-                unseeded
-                ? [
-                    (
-                        "field_reaction_diffusion_seed",
-                        [.address(try graph.scratch.allocate(seed).gpuAddress), .address(try graph.scratch.allocate(fieldScale).gpuAddress), .buffer(field.initialized)], [field.current]
-                    )
-                ] : []
-            let stepping = ("field_reaction_diffusion", [BufferBinding.address(try graph.scratch.allocate(reactionUniforms(budget: budget)).gpuAddress)], [field.next, field.current])
-            let dispatches = try (seeding + [stepping]).map { dispatch throws(DomainError<MetalPipelineReason>) in
+            let seedArguments = try graph.scratch.allocate(seed)
+            let scaleArguments = try graph.scratch.allocate(fieldScale)
+            let uniforms = try graph.scratch.allocate(reactionUniforms(budget: budget))
+            let steps: [(function: String, buffers: [BufferBinding], textures: [any MTLTexture])] = [
                 (
-                    pipeline: try EffectLibrary.cachedComputePipeline(functionName: dispatch.function, subject: label, device: session.device),
-                    table: try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures)
-                )
+                    "field_reaction_diffusion_seed",
+                    [.buffer(seedArguments.buffer, offset: seedArguments.offset), .buffer(scaleArguments.buffer, offset: scaleArguments.offset), .buffer(field.initialized)], [field.current]
+                ), ("field_reaction_diffusion", [.buffer(uniforms.buffer, offset: uniforms.offset)], [field.next, field.current])
+            ]
+            let dispatches = try steps.map { dispatch throws(DomainError<MetalPipelineReason>) in
+                (pipeline: try EffectLibrary.computePipeline(dispatch.function, device: session.device), table: try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures))
             }
             let usages = [
-                PassResourceUsage(resource: ResourceID(field.current), access: .readWrite(stages: .dispatch)),
-                PassResourceUsage(resource: ResourceID(field.initialized), access: .readWrite(stages: [.dispatch, .blit])),
-                PassResourceUsage(resource: ResourceID(field.next), access: .write(stages: .dispatch))
+                PassResourceUsage(resource: field.current, access: .readWrite(stages: [.dispatch, .blit])),
+                PassResourceUsage(resource: field.initialized, access: .readWrite(stages: [.dispatch, .blit])), PassResourceUsage(resource: field.next, access: .readWrite(stages: [.dispatch, .blit]))
             ]
             try graph.computePass(label: label, usages: usages) { scope in
-                scope.barrier(afterQueueStages: [.dispatch, .blit, .vertex, .fragment], beforeStages: [.dispatch, .blit])
                 dispatches.forEach { dispatch in
                     scope.setComputePipelineState(dispatch.pipeline)
                     scope.setArgumentTable(dispatch.table)
@@ -175,6 +168,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
                     scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit])
                 }
                 scope.fill(buffer: field.initialized, range: 0..<MemoryLayout<UInt32>.stride, value: 1)
+                scope.copy(from: field.next, to: field.current)
             }
             return field.next
         case .reactionDiffusion: throw .init(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
@@ -183,16 +177,13 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    private func reactionUniforms(budget: EffectBudget) throws(DomainError<MetalPipelineReason>) -> rasm_reaction_diffusion_uniforms {
-        guard case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, _, _, _) = self else {
-            throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Effect case has no reaction state"))
+    private func reactionUniforms(budget: EffectBudget) throws(DomainError<MetalPipelineReason>) -> ReactionDiffusionUniforms {
+        switch self {
+        case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, _, _, _):
+            ReactionDiffusionUniforms(
+                feedRate: Float(min(max(feedRate, 0.01), 0.12)), killRate: Float(min(max(killRate, 0.03), 0.08)), diffusionA: Float(max(0, diffusionA)), diffusionB: Float(max(0, diffusionB)),
+                deltaTime: budget.isPaused ? 0 : 0.85, tintShift: Float(min(max(opacity, 0), 1)))
+        default: throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Effect case has no reaction state"))
         }
-        return rasm_reaction_diffusion_uniforms(
-            feed_rate: Float(min(max(feedRate, 0.01), 0.12)), kill_rate: Float(min(max(killRate, 0.03), 0.08)), diffusion_a: Float(max(0, diffusionA)), diffusion_b: Float(max(0, diffusionB)),
-            delta_time: budget.isPaused ? 0 : 0.85, tint_shift: Float(min(max(opacity, 0), 1)))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == FieldEffect { public static func field(_ effect: FieldEffect) -> FieldEffect { effect } }

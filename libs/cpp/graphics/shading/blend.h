@@ -33,6 +33,11 @@ static inline auto set_lum(const float3 color, const float level) -> float3 {
 
 // --- [SEPARABLE]
 
+template <typename T, int N>
+static inline auto premul_screen(const metal::vec<T, N> backdrop, const metal::vec<T, N> source) -> metal::vec<T, N> {
+    return metal::fma(metal::vec<T, N>(T(1)) - backdrop, source, backdrop);
+}
+
 static inline auto hard_light(const float3 backdrop, const float3 source) -> float3 { return metal::select(premul_screen(backdrop, 2.0F * source - 1.0F), 2.0F * backdrop * source, source <= 0.5F); }
 
 static inline auto soft_light(const float3 backdrop, const float3 source) -> float3 {

@@ -116,6 +116,9 @@ typedef struct rasm_rhino_handle {
     uint32_t index;
     uint32_t generation;
     uint32_t pool;
+#ifdef __cplusplus
+    constexpr auto operator==(const rasm_rhino_handle&) const noexcept -> bool = default;
+#endif
 } rasm_rhino_handle;
 
 // --- [ERRORS] --------------------------------------------------------------------------

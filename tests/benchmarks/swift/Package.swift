@@ -13,9 +13,9 @@ let swiftSettings: [SwiftSetting] = [
 let benchmark: Target.Dependency = .product(name: "Benchmark", package: "benchmark")
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
-    "DataBenchmarks": ["Rasm": ["Encoding", "Errors", "Search"]], "WindowLayoutBenchmarks": ["Rasm": ["WindowLayout"], "swift-tagged": ["Tagged"]], "AppearanceBenchmarks": ["Rasm": ["Color"]],
-    "MotionBenchmarks": ["Rasm": ["Motion"]], "OverlaysBenchmarks": ["Rasm": ["Motion", "Overlays"]], "ConcurrencyRPCBenchmarks": ["Rasm": ["Concurrency", "Encoding", "Errors", "RPC"]],
-    "MetalBenchmarks": ["Rasm": ["Errors", "MetalPipeline", "TestSupport"]], "ScalingBenchmarks": ["Rasm": ["Color", "Search", "WindowLayout"]]
+    "DataBenchmarks": ["Rasm": ["Encoding", "Search"]], "WindowLayoutBenchmarks": ["Rasm": ["Desktop", "Interface"], "swift-tagged": ["Tagged"]], "AppearanceBenchmarks": ["Rasm": ["Color"]],
+    "MotionBenchmarks": ["Rasm": ["Interface"]], "OverlaysBenchmarks": ["Rasm": ["Interface"]], "ConcurrencyRPCBenchmarks": ["Rasm": ["Concurrency", "Encoding", "RPC"]],
+    "MetalBenchmarks": ["Rasm": ["Encoding", "Rendering", "ShaderLayout", "TestSupport"]], "ScalingBenchmarks": ["Rasm": ["Color", "Desktop", "Search"]]
 ]
 
 // --- [MODELS] --------------------------------------------------------------------------

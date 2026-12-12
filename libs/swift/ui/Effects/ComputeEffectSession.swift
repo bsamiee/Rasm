@@ -1,6 +1,7 @@
-internal import Errors
+internal import Encoding
+public import Foundation
 @unsafe @preconcurrency public import Metal
-internal import MetalPipeline
+internal import Rendering
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -9,20 +10,42 @@ public final class ComputeEffectSession: Sendable {
     // --- [STATE]
 
     public let device: any MTLDevice
-    private let held = Mutex<(queue: (any MTL4CommandQueue)?, resources: [ObjectIdentifier: (key: any Sendable, value: any Sendable)])>((nil, [:]))
+    private let storage: Storage
+    private let instanceID: UUID?
 
-    public init(device: any MTLDevice) { self.device = device }
+    private struct ResourceSlot: Hashable {
+        let instanceID: UUID?
+        let effect: ObjectIdentifier
+    }
 
-    public func reset() { held.withLock { held in held = (nil, [:]) } }
+    private final class Storage: Sendable { let held = Mutex<(queue: (any MTL4CommandQueue)?, resources: [ResourceSlot: (key: any Sendable, value: any Sendable)])>((nil, [:])) }
+
+    public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(), instanceID: nil) }
+
+    private init(device: any MTLDevice, storage: Storage, instanceID: UUID?) {
+        self.device = device
+        self.storage = storage
+        self.instanceID = instanceID
+    }
+
+    public func instance(_ id: UUID) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, instanceID: id) }
+
+    public func reset() {
+        storage.held.withLock { held in
+            switch instanceID {
+            case let id?: held.resources = held.resources.filter { slot, _ in slot.instanceID != id }
+            case nil: held = (nil, [:])
+            }
+        }
+    }
 
     // --- [RESOURCES]
 
     internal func resources<Key: Sendable, Value: Sendable>(
-        of effect: Any.Type, for key: Key, by areEqual: (Key, Key) -> Bool, on queue: any MTL4CommandQueue, next: (Value) -> Value = { value in value },
-        make: () throws(DomainError<MetalPipelineReason>) -> Value
+        of effect: Any.Type, for key: Key, by areEqual: (Key, Key) -> Bool, on queue: any MTL4CommandQueue, make: () throws(DomainError<MetalPipelineReason>) -> Value
     ) throws(DomainError<MetalPipelineReason>) -> Value {
-        try held.withLock { held throws(DomainError<MetalPipelineReason>) in
-            let slot = ObjectIdentifier(effect)
+        try storage.held.withLock { held throws(DomainError<MetalPipelineReason>) in
+            let slot = ResourceSlot(instanceID: instanceID, effect: ObjectIdentifier(effect))
             let current = held.resources[slot].flatMap { entry in (entry.key as? Key).flatMap { heldKey in areEqual(heldKey, key) ? entry.value as? Value : nil } }
             let value =
                 switch (held.queue ?? queue, current) {
@@ -32,7 +55,7 @@ public final class ComputeEffectSession: Sendable {
                 case (_, nil): try make()
                 }
             held.queue = queue
-            held.resources[slot] = (key, next(value))
+            held.resources[slot] = (key, value)
             return value
         }
     }
@@ -40,9 +63,9 @@ public final class ComputeEffectSession: Sendable {
     internal func pyramid(
         of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
     ) throws(DomainError<MetalPipelineReason>) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-        let count = levels.clamped(to: 1...max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
+        let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
         let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
-            let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, levels: count, label: "Effects.Pyramid")
+            let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
             let levels = try (0..<count).map { level throws(DomainError<MetalPipelineReason>) in
                 try created(texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1), "Level \(level)", label: "Effects.Pyramid.\(level)")
             }
@@ -52,10 +75,12 @@ public final class ComputeEffectSession: Sendable {
         return pyramid
     }
 
-    internal func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = 1, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
+    internal func makeTexture(
+        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+    ) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
         descriptor.mipmapLevelCount = levels
-        descriptor.usage = [.shaderRead, .shaderWrite]
+        descriptor.usage = usage
         descriptor.storageMode = .private
         return try created(min(width, height) > 0 ? device.makeTexture(descriptor: descriptor) : nil, "MTLTexture(\(width)x\(height))", label: label)
     }

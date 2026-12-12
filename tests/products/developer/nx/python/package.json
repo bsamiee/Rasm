@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-python",
     "private": true,
-    "description": "@rasm/nx-python suites over uv workspaces in temporary folders, inferred targets, Pixi integration, and release version actions",
+    "description": "@rasm/nx-python tests for uv workspaces, inferred targets, and release version actions",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

@@ -78,24 +78,6 @@ describe('uv workspace members', () => {
         expect(graph.nodes['library']?.data.targets?.['nx-release-publish']?.dependsOn).toContain('build');
     });
 
-    test('absorbs Pixi root targets (upgrade--pixi and clean -c cache pixi clean) when a pixi.lock exists', async ({ workspace }) => {
-        uv.lock(workspace, { ...MEMBERS, '.config/pixi.toml': '[workspace]\nname = "repo"\n', '.config/pixi.lock': 'version: 6\n' });
-
-        const graph = await workspace.graph(python);
-        const rootNode = graph.nodes['uv-tutorial']?.data;
-
-        expect(rootNode?.metadata?.technologies).toStrictEqual(['python', 'pixi']);
-        expect(rootNode?.targets?.['upgrade--pixi']).toMatchObject({
-            executor: '@rasm/nx:upgrade',
-            options: { cwd: '.', commands: [{ apply: ['pixi', 'update', '--manifest-path', '.config/pixi.toml'], preview: ['pixi', 'update', '--manifest-path', '.config/pixi.toml', '--dry-run'] }] },
-        });
-        expect(rootNode?.targets?.['clean']).toMatchObject({
-            executor: '@rasm/nx:clean',
-            options: { cacheCommands: [{ command: ['pixi', 'clean', '--manifest-path', '.config/pixi.toml'], cwd: '.' }] },
-            configurations: { cache: { cache: true } },
-        });
-    });
-
     test.for([
         { case: 'locked manifests', edit: {}, success: true },
         { case: 'dependency added after locking', edit: { 'nested/proj/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["internal"]\n\n[tool.uv.sources]\ninternal = { workspace = true }\n${uv.built}` }, success: false },

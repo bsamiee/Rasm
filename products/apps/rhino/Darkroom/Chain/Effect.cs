@@ -7,7 +7,9 @@ using Rasm.Metal;
 using Rasm.Rhino;
 using Rasm.Rhino.Objects;
 using Rasm.Rhino.Render.Effects;
+using Rasm.Rhino.Render.Sessions;
 using Rhino;
+using Rhino.Render;
 using Rhino.Render.PostEffects;
 
 namespace Darkroom.Chain;
@@ -66,7 +68,7 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
     PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
 internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>, IDefined<EffectDefinition<ChainState>> {
     public static EffectDefinition<ChainState> Definition { get; } = new(ChainState.Default, Encoded) {
-        Channels = static state => state.Needs.Map(static role => role.Channel),
+        Channels = static state => state.Needs.Map<RenderChannel>(static role => new RenderChannel.Standard(role.Channel)),
         CanSynchronize = static state => state.Frame.IsNone,
         Runs = static state => state.Entries.Exists(static entry => entry.On),
     };
@@ -75,13 +77,13 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
         from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
         from captured in ChainFrame.Bound(state, extent)
         from integration in DarkroomPlugIn.Integration
-        let guides = captured.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel))
+        let guides = captured.Guides.Filter(role => frame.Guides.ContainsKey(RenderWindow.ChannelId(role.Channel)))
         from graph in captured.State.Graph(new PixelPass.Frame(), captured.Scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering })
         let gamma = captured.Gamma.Filter(_ => graph.Context.Formed)
         from encoder in PassEncoder.For(frame.Write.Device)
         from buffer in encoder.Encode(
             gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
-            new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel])),
+            new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[RenderWindow.ChannelId(role.Channel)])),
             Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height)))))
         select (IMTLCommandBuffer)buffer;
 }

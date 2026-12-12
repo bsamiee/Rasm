@@ -1,20 +1,17 @@
 import AppKit
-import Appearance
+import Interface
 internal import CasePathsCore
 import CustomDump
 import Effects
 import Foundation
-internal import Interaction
-import MetalPipeline
-import Motion
+import Rendering
 internal import ShaderLayout
 import SwiftUI
 internal import Tagged
 import Testing
 @testable internal import WindowControl
-import WindowLayout
+import Desktop
 import WindowServer
-import Windowing
 import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,17 +28,17 @@ extension ZoneEditorMode {
 // --- [SUITES] --------------------------------------------------------------------------
 
 @Suite struct WindowHUDSurfacesTests {
-    @Test func radialMenuPassInputMatchesRadialStateSectorMathAndClamping() {
+    @Test func radialMenuPassInputMatchesRadialStateSectorMathAndAuthoredGeometry() {
         let clamped = RadialMenuConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6).clamped
         expectNoDifference(clamped.size, CGSize(width: 180, height: 180))
-        expectNoDifference(clamped.cornerRadius, 50)
-        expectNoDifference(clamped.thickness, 10)
+        expectNoDifference(clamped.cornerRadius, 80)
+        expectNoDifference(clamped.thickness, 6)
 
-        let viewport = HUDOverlayViewport(size: CGSize(width: 180, height: 180), pixelScale: 2)
+        let viewport = HUDOverlayViewport(size: clamped.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
         let axes = [0, 2, 4, 6].map { slot in
             RadialState(origin: .zero, slotCount: 8, currentSlot: slot).uniforms(
-                metrics: .standard, centered: false, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0
-            ).sector_axis
+                metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0
+            ).sectorAxis
         }
         #expect(abs(axes[0].x) < 1e-4 && axes[0].y < -0.999)
         #expect(axes[1].x > 0.999 && abs(axes[1].y) < 1e-4)
@@ -49,10 +46,14 @@ extension ZoneEditorMode {
         #expect(axes[3].x < -0.999 && abs(axes[3].y) < 1e-4)
 
         let state = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: 2, ringIndex: 1, maxVisitedRing: 2)
-        let uniforms = state.uniforms(metrics: .standard, centered: false, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0)
-        expectNoDifference(uniforms.flags.contains(.has_selection), true)
-        expectNoDifference(uniforms.ring_index, 1)
-        expectNoDifference(uniforms.max_visited_ring, 2)
+        let uniforms = state.uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0)
+        expectNoDifference(uniforms.flags.contains(.hasSelection), true)
+        expectNoDifference(uniforms.outerRadius, Float(RadialMetrics.standard.outerRadius))
+        expectNoDifference(uniforms.innerRadius, uniforms.outerRadius - Float(clamped.thickness))
+        expectNoDifference(uniforms.commitRadius, Float(RadialMetrics.standard.commitRadius))
+        expectNoDifference(uniforms.ringOrigin, Float(RadialMetrics.standard.innerRadius))
+        expectNoDifference(uniforms.ringIndex, 1)
+        expectNoDifference(uniforms.maxVisitedRing, 2)
     }
 
     @Test @MainActor func zonePreviewResolvesOriginsSpannedTargetAndSnapPresenterVisibility() throws {
@@ -102,7 +103,7 @@ extension ZoneEditorMode {
         }
 
         let reducedMotion = ProxyAnimationItem(
-            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, flags: [.continuous_corners, .reduce_motion]), mode: .genie)
+            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, flags: [.continuousCorners, .reduceMotion]), mode: .genie)
         expectNoDifference(reducedMotion.transform, CGAffineTransform.identity)
         let isHalfAlpha = abs(reducedMotion.alpha - 0.5) < 1e-6
         #expect(isHalfAlpha)
@@ -156,23 +157,26 @@ extension ZoneEditorMode {
             DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.mitchellh.ghostty", appName: "Ghostty", title: "Build Log", mruRank: 0),
             DesktopFixtures.makeWindow(id: 3, pid: 103, bundleID: "com.apple.Preview", appName: "Preview", title: "Diagram", spaceID: 20, mruRank: 1)
         ]
-        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 2, policy: DesktopPolicy(switcherProfiles: profiles))
+        var policy = DesktopPolicy.standard
+        policy.switcherProfiles = profiles
+        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 2, policy: policy)
 
-        _ = state.reduce(.switcherOpen(slot: 1))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [2, 3, 1])
+        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(3), .window(1)])
 
-        _ = state.reduce(.switcherQueryChanged("Build"))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [2])
+        let session = try #require(state.interactionMode[case: \.switcher]?.id)
+        _ = state.reduce(.switcherInteraction(session: session, action: .query("Build")))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2)])
 
-        _ = state.reduce(.switcherQueryChanged(""))
+        _ = state.reduce(.switcherInteraction(session: session, action: .query("")))
         _ = state.reduce(.execute(command: .switcherMove(direction: .next)))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).selectedCandidate?.id, 3)
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).selectedCandidate?.id, .window(3))
 
         let effects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
         expectNoDifference(effects, [.performSystemCommand(windowID: 3, pid: 103, command: .minimize)])
 
-        _ = state.reduce(.switcherOpen(slot: 2))
-        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [2, 1])
+        _ = state.reduce(.execute(command: .switcherOpen(slot: 2)))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(1)])
     }
 
     @Test func stripEdgePeekFindsOffscreenColumnsAndNamesTheColumnToCenter() throws {
@@ -183,13 +187,13 @@ extension ZoneEditorMode {
         let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
 
         let peeks = workspace.edgePeeks(in: display, gap: 16)
-        #expect(peeks.contains { peek in peek.index == 2 && peek.edge == .trailing })
+        #expect(peeks.contains { peek in peek.index == 2 && peek.edge == .right })
 
         let trailing = try #require(peeks.first { peek in peek.index == 2 })
         expectNoDifference(trailing.column, columns[2].id)
     }
 
-    @Test @MainActor func integrationAdaptersGateAndCleanUpSafelyWithoutLiveProbes() { #expect(ActiveGlassPanel(glassVariant: nil).allowsKeyFocus) }
+    @Test @MainActor func integrationAdaptersGateAndCleanUpSafelyWithoutLiveProbes() { #expect(ActiveGlassPanel(glassVariant: { nil }).allowsKeyFocus) }
 
     @Test @MainActor func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() throws {
         let item = ProxyAnimationItem(
@@ -212,9 +216,9 @@ extension ZoneEditorMode {
         ]
         let display = CGRect(x: 100, y: 200, width: 1000, height: 800)
         let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
-        let config = StripEdgePeekConfiguration(peekSize: 4, verticalMarginRatio: 0.1)
-        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.edge == .trailing })
-        let band = config.band(along: trailing.edge, of: display.size, width: config.peekSize)
+        let config = WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1)
+        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.edge == .right })
+        let band = config.band(along: trailing.edge, of: display.size)
         expectNoDifference(band.minX, 996)
         expectNoDifference(band.minY, 80)
     }
@@ -266,7 +270,7 @@ extension ZoneEditorMode {
         radialController.hide()
         #expect(!radialController.isVisible)
 
-        let stripController = StripEdgePeekOverlayController(presenter: .headless, onCenter: { _ in })
+        let stripController = WorkspaceNavigationController(presenter: .headless, send: { _ in })
         #expect(!stripController.isVisible)
     }
 }

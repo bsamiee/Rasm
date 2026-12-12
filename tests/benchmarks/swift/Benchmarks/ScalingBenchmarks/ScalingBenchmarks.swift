@@ -2,9 +2,9 @@ internal import Color
 internal import Benchmark
 internal import BenchmarkSupport
 internal import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import Search
-internal import WindowLayout
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -73,7 +73,7 @@ private func makeColorPairs(count: Int) -> [(PerceptualColor, PerceptualColor)] 
 
 private func measureScalingSearch(_ items: [SearchItem]) -> Int {
     let matcher = SearchMatcher("window act", locale: Locale(identifier: "en_US_POSIX"))
-    let ranked = matcher.ranked(items, limit: 25) { item in (title: item.title, keywords: item.keywords, subtitle: nil) }
+    let ranked = matcher.ranked(items, limit: 25) { item in .init(title: item.title, keywords: item.keywords) }
     var digest = Hasher()
     digest.combine(ranked.count)
     for item in ranked.prefix(8) { digest.combine(item.id) }

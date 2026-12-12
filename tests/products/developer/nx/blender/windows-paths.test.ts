@@ -31,7 +31,7 @@ const FILES = {
 
 describe('@rasm/nx-blender under Windows path separators', () => {
     it('emits strictly workspace-relative POSIX paths across every root, input, output, and target option', async ({ workspace }) => {
-        const graph = await workspace.write(FILES).graph(blender, { testSupport: 'tests/support/python/blender-host' });
+        const graph = await workspace.write(FILES).graph(blender, { testSupport: 'tests/support/python/blender_host' });
 
         const leaking = Record.keys(
             Record.filter(

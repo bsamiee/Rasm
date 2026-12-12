@@ -1,11 +1,18 @@
 #pragma once
 
+#include <boost/scope/scope_exit.hpp>
+#include <os/lock.h>
+
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
@@ -22,12 +29,15 @@ namespace rasm::rhino::events {
 
 struct Watch {
     ON_UUID product;
-    rasm_rhino_event_kind kind;
-    bool headless_documents;
-    bool headless_application;
+    ON_UUID subject;
+    rasm_rhino_headless_flags headless;
 
     friend auto operator==(const Watch&, const Watch&) -> bool = default;
 };
+
+constexpr auto bit_for(rasm_rhino_event_kind kind) noexcept -> std::uint64_t { return std::to_underlying(kind) < 64U ? std::uint64_t{1U} << std::to_underlying(kind) : 0U; }
+
+constexpr auto bits_between(rasm_rhino_event_kind first, rasm_rhino_event_kind last) noexcept -> std::uint64_t { return bit_for(last) | (bit_for(last) - bit_for(first)); }
 
 struct Event {
     std::vector<std::uint32_t> numbers{};
@@ -42,7 +52,16 @@ struct Event {
     std::int32_t index{};
     bool flag{};
 
-    auto encode(std::span<std::int32_t> layers) const -> rasm_rhino_event {
+    template <typename Value, std::ranges::input_range First, std::ranges::input_range Second>
+    auto with_groups(std::vector<Value> Event::* member, First&& first, Second&& second) && -> Event {
+        auto& rows = this->*member;
+        rows = std::ranges::to<std::vector<Value>>(std::forward<First>(first));
+        split = rows.size();
+        rows.append_range(std::forward<Second>(second));
+        return std::move(*this);
+    }
+
+    auto encode(rasm_rhino_event_kind kind, std::span<std::int32_t> layers = {}) const -> rasm_rhino_event {
         return {
             .ids = ids.data(),
             .numbers = numbers.data(),
@@ -54,6 +73,7 @@ struct Event {
             .layer_count = layers.size(),
             .split = split,
             .id = id,
+            .kind = kind,
             .document = document,
             .serial = serial,
             .value = value,
@@ -65,82 +85,132 @@ struct Event {
     }
 };
 
+enum class Delivery : std::uint8_t {
+    posted,
+    opening,
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Watcher : public std::enable_shared_from_this<Watcher> {
+class Event_gate {
 public:
-    // --- [LIFETIME]
+    auto run(std::invocable auto work) {
+        os_unfair_lock_lock(&lock_);
+        const auto unlock = boost::scope::make_scope_exit([this] noexcept { os_unfair_lock_unlock(&lock_); });
+        return std::invoke(work);
+    }
 
+private:
+    os_unfair_lock lock_{OS_UNFAIR_LOCK_INIT};
+};
+
+class Subscription {
+public:
+    Subscription(std::uint64_t kinds, rasm_rhino_event_watcher_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
+        : kinds_{kinds}, open_{std::move(open)}, registration_{std::in_place, callbacks}, inline_{callbacks.observe_inline} {}
+
+    auto adopt() noexcept -> void {
+        registration_->adopt();
+        active_.store(true, std::memory_order_release);
+    }
+
+    auto release() noexcept -> void {
+        active_.store(false, std::memory_order_release);
+        const auto registration = std::exchange(registration_, std::nullopt);
+    }
+
+    auto receives(rasm_rhino_event_kind kind) const noexcept -> bool { return active() && (kinds_ & bit_for(kind)) != 0U; }
+
+    auto inline_delivery() const noexcept -> bool { return inline_; }
+
+    auto ask(const rasm_rhino_event& event) const -> std::expected<void, Refusal>;
+
+    auto notify(const rasm_rhino_event& event) const -> void;
+
+private:
+    friend class State;
+    friend class Watcher;
+
+    auto active() const noexcept -> bool { return open_->load(std::memory_order_acquire) && active_.load(std::memory_order_acquire); }
+
+    std::uint64_t kinds_;
+    std::shared_ptr<const std::atomic<bool>> open_;
+    std::optional<Registration<rasm_rhino_event_watcher_callbacks>> registration_;
+    bool inline_;
+    std::atomic<bool> active_{false};
+};
+
+class Watcher {
+public:
     explicit Watcher(const Watch& watch)
         : watch_{watch} {}
 
-    Watcher(Watcher&&) = delete("Rhino calls each watcher at its registered address while attached");
-    auto operator=(Watcher&&) -> Watcher& = delete("Rhino calls each watcher at its registered address while attached");
+    Watcher(Watcher&&) = delete("Rhino calls its watcher at its registered address");
+    auto operator=(Watcher&&) -> Watcher& = delete("Rhino calls its watcher at its registered address");
 
     virtual ~Watcher();
 
-    // --- [SUBSCRIPTION]
+    auto configuration() const noexcept -> const Watch& { return watch_; }
 
-    auto idle_for(const Watch& watch) const -> bool { return !registration_ && watch_ == watch; }
-
-    auto attach(rasm_rhino_event_watcher_callbacks callbacks, const ON_UUID& subject) -> std::expected<void, Refusal> {
-        Registration<rasm_rhino_event_watcher_callbacks> staged{callbacks};
-        return enable(subject).transform([this, &staged] noexcept {
-            registration_.emplace(std::move(staged));
-            registration_->adopt();
-            epoch_.fetch_add(1U, std::memory_order_release);
-        });
-    }
-
-    auto detach() -> void {
-        epoch_.fetch_add(1U, std::memory_order_acq_rel);
-        disable();
-        registration_.reset();
-    }
-
-protected:
-    virtual auto enable(const ON_UUID& subject) -> std::expected<void, Refusal> = 0;
+    virtual auto enable() -> std::expected<void, Refusal> = 0;
 
     virtual auto disable() -> void = 0;
 
-private:
-    Watch watch_;
-    std::atomic<std::uint64_t> epoch_{0U};
-    std::optional<Registration<rasm_rhino_event_watcher_callbacks>> registration_;
+    auto subscribe(const std::shared_ptr<Subscription>& subscription) -> void;
 
-    // --- [DELIVERY]
+    auto has_subscriptions() const -> bool;
 
 protected:
-    auto kind() const noexcept -> rasm_rhino_event_kind { return watch_.kind; }
+    auto allows_headless_documents() const noexcept -> bool { return (watch_.headless & rasm_rhino_headless_flags_documents) != 0U; }
 
-    auto allows_headless_documents() const noexcept -> bool { return watch_.headless_documents; }
+    auto allows_headless_application() const noexcept -> bool { return (watch_.headless & rasm_rhino_headless_flags_application) != 0U; }
 
-    auto allows_headless_application() const noexcept -> bool { return watch_.headless_application; }
+    auto interested(rasm_rhino_event_kind kind) const -> bool;
 
-    auto ask(rasm_rhino_event_kind event_kind, std::span<std::int32_t> layers, Event event) const -> std::expected<void, Refusal> {
-        const std::optional<std::uint64_t> current = epoch_for(event_kind);
-        return require(current && ::RhinoIsMainThread(), Refusal::missing).and_then([&] { return registration_->ask(event.encode(layers)); }).and_then([&] {
-            return require(epoch_.load(std::memory_order_acquire) == *current, Refusal::missing);
+    template <std::invocable Make>
+    auto deliver(rasm_rhino_event_kind kind, Make make, Delivery mode = Delivery::posted) const -> void {
+        contain([&] {
+            const Protected_region region;
+            const auto listeners = interested_snapshot(kind);
+            auto payload = listeners ? std::optional<Event>{std::invoke(make)} : std::nullopt;
+            std::ranges::for_each(payload, [&](Event& event) { deliver_to(listeners, kind, std::move(event), mode); });
         });
     }
 
-    auto deliver(rasm_rhino_event_kind event_kind, Event event) -> void {
-        const std::optional<std::uint64_t> current = epoch_for(event_kind);
-        if (!current) {
-            return;
-        }
-        post([weak = weak_from_this(), posted = *current, held = std::move(event)] {
-            if (const std::shared_ptr<Watcher> self = weak.lock(); self != nullptr && self->epoch_.load(std::memory_order_acquire) == posted) {
-                self->registration_->notify(held.encode({}));
-            }
-        });
-    }
+    auto ask(rasm_rhino_event_kind kind, std::span<std::int32_t> layers, const Event& event) const -> bool;
 
 private:
-    auto epoch_for(rasm_rhino_event_kind event_kind) const noexcept -> std::optional<std::uint64_t> {
-        const std::uint64_t current = epoch_.load(std::memory_order_acquire);
-        return event_kind == watch_.kind && current % 2U == 1U ? std::optional{current} : std::nullopt;
-    }
+    friend class State;
+
+    struct Listeners {
+        std::uint64_t kinds;
+        std::vector<std::weak_ptr<Subscription>> rows;
+    };
+
+    enum class Audience : std::uint8_t {
+        all,
+        observers,
+        subscribers,
+    };
+
+    struct Notice;
+    class Posted_events;
+
+    auto snapshot_with(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners>;
+
+    auto publish(std::shared_ptr<const Listeners> listeners) -> void;
+
+    auto interested_snapshot(rasm_rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
+
+    static auto receives(const std::shared_ptr<Subscription>& subscription, rasm_rhino_event_kind kind, Audience audience) noexcept -> bool;
+
+    static auto recipients(const Listeners& listeners [[clang::lifetimebound]], rasm_rhino_event_kind kind, Audience audience);
+
+    static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void;
+
+    Watch watch_;
+    mutable std::mutex listeners_mutex_;
+    std::shared_ptr<const Listeners> listeners_{};
 };
 
 template <typename Sdk>
@@ -150,12 +220,9 @@ public:
     explicit Sdk_watcher(const Watch& watch, const Arguments&... arguments)
         : Sdk(arguments...), Watcher{watch} {}
 
-protected:
-    auto enable(const ON_UUID& subject) -> std::expected<void, Refusal> override {
-        return require(ON_UuidIsNil(subject), Refusal::invalid).and_then([this] {
-            this->Enable(true);
-            return require(this->IsEnabled(), Refusal::declined);
-        });
+    auto enable() -> std::expected<void, Refusal> override {
+        this->Enable(true);
+        return require(this->IsEnabled(), Refusal::declined);
     }
 
     auto disable() -> void override { this->Enable(false); }
@@ -163,12 +230,17 @@ protected:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-using Watcher_factory = auto (*)(const Watch& watch) -> std::expected<std::shared_ptr<Watcher>, Refusal>;
+struct Watcher_factory {
+    std::uint64_t kinds;
+    auto (*make)(const Watch& watch) -> std::shared_ptr<Watcher>;
+};
 
 auto classic_factory(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory>;
 
 auto notification_factory(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory>;
 
 auto rdk_factory(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory>;
+
+inline constexpr auto render_window_kinds = bits_between(rasm_rhino_event_kind_render_window_channel, rasm_rhino_event_kind_render_window_post_effect_on_off);
 
 }

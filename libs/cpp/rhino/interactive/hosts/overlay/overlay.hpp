@@ -2,17 +2,19 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "rhino/core/runtime.h"
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/gestures/drags.hpp"
+#include "rhino/interactive/hosts.h"
 #include "rhino/interactive/hosts/overlay/interactions.hpp"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/ui.h"
 
 namespace rasm::rhino::ui {
 
@@ -34,6 +36,8 @@ public:
     Focusable(Focusable&&) = delete("focusable object is a UI object Rhino holds at its address");
     auto operator=(Focusable&&) -> Focusable& = delete("focusable object is a UI object Rhino holds at its address");
     virtual ~Focusable();
+
+    virtual auto redefined() -> void {}
 
     virtual auto enter(CRhinoDoc& document, bool forward, scene::Clock::time_point now) -> bool = 0;
 
@@ -77,6 +81,8 @@ public:
 
     auto OnRunCommand(const CRhinoCommandContext& context, const CRhinoMouseEventArgs& mouse) -> CRhinoCommand::result override;
 
+    auto OnCharacter(unsigned int character, unsigned int flags) -> bool override;
+
     auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override;
 
     auto OnKeyboardFocusChanged(bool focused) -> void override;
@@ -91,7 +97,7 @@ public:
 
     auto release_keyboard_focus(CRhinoDoc& document) -> void override;
 
-    virtual auto targets() const -> std::vector<Target> = 0;
+    virtual auto targets() const -> std::span<const Target> = 0;
 
     virtual auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> = 0;
 
@@ -99,10 +105,24 @@ protected:
     auto overlay() const -> std::shared_ptr<Overlay>;
 
 private:
-    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, Scroll_phase phase, scene::Clock::time_point now) -> void;
+    struct Mouse_hit {
+        unsigned int viewport{};
+        unsigned int frame{};
+        std::uint64_t revision{};
+        ON_2fPoint at{0.0F, 0.0F};
+        std::optional<Part> part;
+    };
+
+    template <typename Work, typename BuiltIn>
+    auto on_pointer(const CRhinoMouseEventArgs& mouse, std::reference_wrapper<decltype(scene::Clock::now)> read_time, Work work, BuiltIn built_in) -> void;
+
+    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current, std::optional<ON_4iRect> port) -> std::optional<Part>;
+
+    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, NSEvent* _Nullable event, scene::Clock::time_point now) -> void;
 
     std::weak_ptr<Overlay> overlay_;
     std::optional<Part> hovered_;
+    std::optional<Mouse_hit> last_hit_;
 };
 
 extern template class Defined_user_interface_object<CRhinoUserInterfaceObject>;
@@ -129,12 +149,15 @@ public:
     std::weak_ptr<scene::State> display;
     Binding binding;
     std::vector<rasm_rhino_handle> lists;
+    std::vector<Target> targets;
+    std::uint64_t layout_revision{};
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
     std::shared_ptr<Panels> panels;
     std::shared_ptr<Typed_entry> typed;
     Gesture gesture;
     std::optional<Focus> focus;
     std::optional<Pointer_position> pointer;
+    unsigned int focus_document{};
     scene::Clock::time_point last_at{};
 };
 

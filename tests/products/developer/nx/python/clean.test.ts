@@ -36,7 +36,7 @@ describe('python clean', () => {
         const emptied = [...workspace.files()].filter(kept);
 
         expect([checked.success, tested.success]).toStrictEqual([true, true]);
-        expect(['tmp/environments/library/dev/pyvenv.cfg', 'tmp/environments/library/.mypy_cache/CACHEDIR.TAG', 'tmp/environments/library/.pytest_cache/CACHEDIR.TAG'].filter((file) => !written.includes(file))).toStrictEqual([]);
+        expect(written).toEqual(expect.arrayContaining([expect.stringMatching(/^tmp\/environments\/library\/[^/]+\/dev\/pyvenv\.cfg$/u), 'tmp/environments/library/.mypy_cache/CACHEDIR.TAG', 'tmp/environments/library/.pytest_cache/CACHEDIR.TAG']));
         expect(written.some((file) => file.startsWith('proj/library/'))).toBe(true);
         expect([plain.toSorted(), emptied]).toStrictEqual([written.toSorted(), []]);
     });

@@ -15,15 +15,15 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
     public Option<DisplayPipelineAttributes> Display { get; init; }
 
     public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) =>
-        (from read in Products.Of(() => Read(rhinoObject, ancestry))
-         let cancelled = read.Out.HasFlag(RenderMeshProvider.Flags.Canceled)
-         let incomplete = read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)
-         from released in when(cancelled || incomplete, IO.lift(read.Value.Dispose)).As()
-         from refused in when(cancelled, IO.fail<Unit>(Errors.Cancelled)).As()
-         from waited in when(incomplete, IO.lift(static () => RhinoApp.Wait())).As()
-         select (read.Value, Incomplete: incomplete))
-        .RepeatUntil(static read => !read.Incomplete)
-        .Map(static read => read.Value);
+        IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => read.Out switch {
+            var flags when flags.HasFlag(RenderMeshProvider.Flags.Canceled) =>
+                IO.lift(() => read.Value?.Dispose()) >> IO.fail<Option<RenderMeshes>>(Errors.Cancelled),
+            var flags when flags.HasFlag(RenderMeshProvider.Flags.Incomplete) =>
+                IO.lift(() => read.Value?.Dispose()) >> IO.lift(static () => { RhinoApp.Wait(); return Option<RenderMeshes>.None; }),
+            _ => IO.lift(Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
+        }).Uninterruptible().OnUiThread()
+        .RepeatUntil(static mesh => mesh.IsSome)
+        .Bind(mesh => IO.lift(mesh.ToFin(Fault.Of(RhinoReason.Missing, rhinoObject.Id))));
 
     private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
         RenderMeshProvider.Flags flags = Flags;

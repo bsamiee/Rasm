@@ -6,10 +6,12 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from rasm.imaging.geometry.frames import Homography, Quad
+from rasm.imaging.geometry.lenses import Radial
+from rasm.imaging.geometry.panoramas import Equirectangular, FisheyeEquisolid, Panini, Rectilinear
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
-from rasm_imaging import Equirectangular, FisheyeEquisolid, Homography, Panini, Quad, Radial, Rectilinear
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

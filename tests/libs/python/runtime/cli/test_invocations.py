@@ -1,4 +1,4 @@
-"""CLI settings, folder resolution, invocation execution, span status, and process telemetry wiring in `rasm_cli`."""
+"""CLI settings, folder resolution, invocation execution, span status, and process telemetry wiring in `rasm.cli`."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -15,10 +15,10 @@ from platformdirs import PlatformDirs, PlatformDirsABC
 import pytest
 import sysexits
 
+from rasm.cli import Folder, invoked, Settings
+from rasm.records import Fault, Outcome, Reason
+from rasm.telemetry import LogSettings
 from rasm.testing.telemetry import QUIET_OTEL_ENV
-from rasm_cli import Folder, invoked, Settings
-from rasm_records import Fault, Outcome, Reason
-from rasm_telemetry import LogSettings
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

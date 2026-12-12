@@ -1,5 +1,4 @@
-internal import Appearance
-internal import Errors
+internal import Algorithms
 internal import Foundation
 public import SwiftUI
 
@@ -13,7 +12,7 @@ struct PageWindow {
     init(page: Int, itemCount: Int, pageSize: Int) {
         let (count, size) = (max(0, itemCount), max(1, pageSize))
         pageCount = count / size + (count % size).signum()
-        self.page = page.clamped(to: 1...max(1, pageCount))
+        self.page = min(max(page, 1), max(1, pageCount))
         let start = (self.page - 1) * size
         itemIndices = start..<(start + min(size, count - start))
     }
@@ -37,6 +36,8 @@ public struct Pagination: View {
     private let itemCount: Int
     private let pageSizes: Set<Int>?
 
+    @Environment(\.theme) private var theme
+
     public init(page: Binding<Int>, pageCount: Int) {
         _page = page
         _pageSize = .constant(1)
@@ -56,19 +57,19 @@ public struct Pagination: View {
         let window = PageWindow(page: page, itemCount: itemCount, pageSize: capacity)
         let (current, last, range) = (window.page, window.pageCount, window.itemIndices)
 
-        FlowLayout(spacing: 8, lineSpacing: 6) {
+        FlowLayout(spacing: theme.spacing.sm, lineSpacing: theme.spacing.xs) {
             pageSizes.map { _ in range.isEmpty ? Text("0 of \(itemCount)", bundle: .module) : Text("\(range.lowerBound + 1)–\(range.upperBound) of \(itemCount)", bundle: .module) }
 
             switch last {
             case ...1: EmptyView()
             default:
-                let nearby = Set([1, current - 1, current, current + 1, last]).filter((1...last).contains)
-                let pages = nearby.union(nearby.map { $0 + 1 }.filter { nearby.contains($0 + 1) }).sorted()
+                let nearby = Set([1, max(1, current - 1), current, current < last ? current + 1 : current, last]).sorted()
+                let pages = nearby.adjacentPairs().flatMap { before, after in after - before == 2 ? [before + 1, after] : [after] }
 
-                FlowLayout(spacing: 4) {
+                FlowLayout(spacing: theme.spacing.xs) {
                     Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: "chevron.backward") { page = current - 1 }.disabled(current == 1)
-                    ForEach(pages, id: \.self) { number in
-                        number == 1 || pages.contains(number - 1) ? nil : Text(verbatim: "…").accessibilityHidden(true)
+                    ForEach([1] + pages, id: \.self) { number in
+                        number <= 2 || pages.contains(number - 1) ? nil : Text(verbatim: "…").accessibilityHidden(true)
                         Button {
                             page = number
                         } label: {
@@ -81,7 +82,14 @@ public struct Pagination: View {
 
             switch pageSizes {
             case let sizes? where !sizes.isEmpty:
-                Picker(selection: $pageSize) {
+                Picker(
+                    selection: Binding(
+                        get: { capacity },
+                        set: { updated in
+                            page = range.lowerBound / max(1, updated) + 1
+                            pageSize = updated
+                        })
+                ) {
                     ForEach(sizes.union([capacity]).sorted(), id: \.self) { size in Text(size, format: .number).tag(size) }
                 } label: {
                     Text("Per page", bundle: .module)
@@ -109,13 +117,13 @@ public struct PageIndicator: View {
         switch count {
         case ...1: EmptyView()
         default:
-            let current = page.clamped(to: 1...count)
+            let current = min(max(page, 1), count)
             let length = min(7, count)
-            let first = (current - length / 2).clamped(to: 1...(count - length + 1))
-            let last = first + length - 1
+            let first = min(max(current - length / 2, 1), (count - length + 1))
+            let last = first + (length - 1)
             let clipped = Set([first, last]).subtracting([1, count])
 
-            AnyLayout(along: axis, spacing: 2) {
+            AnyLayout(along: axis, spacing: theme.spacing.xxs) {
                 ForEach(first...last, id: \.self) { number in
                     let diameter: CGFloat =
                         switch number {

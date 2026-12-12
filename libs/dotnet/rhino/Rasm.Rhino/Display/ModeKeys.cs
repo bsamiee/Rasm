@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Rasm.Rhino.Persistence;
 using IniParser.Model;
 using IniParser.Model.Configuration;
 using IniParser.Parser;
@@ -164,6 +166,24 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
         return data.ToString();
     }
 
+    // --- [RECORDS]
+
+    internal ModeRow[] Ordered => [.. toSeq<(ModeKey Key, string Value)>(Rows)
+        .OrderBy(static row => row.Key.Section.ValueUnsafe(), StringComparer.Ordinal)
+        .ThenBy(static row => row.Key.Name, StringComparer.Ordinal)
+        .Select(static row => new ModeRow(row.Key.Section.ValueUnsafe(), row.Key.Name, row.Value))];
+
+    internal string Serialized => JsonSerializer.Serialize(Ordered, ArchivableDictionaries.Options);
+
+    internal static ModeTable Read(string stored) {
+        ReadOnlySpan<char> content = stored.AsSpan().TrimStart();
+        bool json = content.StartsWith("[{", StringComparison.Ordinal) || content.StartsWith("[]", StringComparison.Ordinal);
+        return json
+            ? new(toHashMap(Conversions.Rows(JsonSerializer.Deserialize<ModeRow[]>(stored, ArchivableDictionaries.Options))
+                .Map(static row => (new ModeKey(Optional(row.Section), row.Name), row.Value))))
+            : Parse(stored);
+    }
+
     // --- [MERGES]
 
     internal static ModeTable Empty { get; } = new(HashMap<ModeKey, string>());
@@ -189,3 +209,5 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
             Some: value => value.Holds(held, package),
             None: () => string.Equals(held, text, StringComparison.Ordinal))));
 }
+
+internal sealed record ModeRow(string? Section, string Name, string Value);

@@ -1,27 +1,22 @@
-public import Appearance
-public import CoreGraphics
-public import CoreText
+internal import CoreGraphics
+internal import CoreText
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private enum FirstTextMidlineAlignment: AlignmentID { static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] } }
 
-public enum VerticalTextMetrics: Sendable {
-    public static func capHeight(of ctFont: CTFont) -> CGFloat {
+enum VerticalTextMetrics: Sendable {
+    static func capHeight(of ctFont: CTFont) -> CGFloat {
         let height = CTFontGetCapHeight(ctFont)
         return height.isFinite && height > 0 ? height : 0
     }
 
-    public static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { capHeight(of: font.resolve(in: context).ctFont) }
+    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { capHeight(of: font.resolve(in: context).ctFont) }
 
-    public static func opticalMidlineOffset(of font: Font, in context: Font.Context) -> CGFloat { capHeight(of: font, in: context) * 0.5 }
-
-    public static func opticalMidlineOffset(for role: Typography.Role, in theme: Theme, context: Font.Context) -> CGFloat { theme.typography.opticalCapHeight(for: role, in: context) * 0.5 }
-
-    public static func snappedToPixel(_ value: CGFloat, pixelLength: CGFloat) -> CGFloat {
-        guard value.isFinite, pixelLength.isFinite, pixelLength > 0 else { return value }
-        return (value / pixelLength).rounded() * pixelLength
+    static func snappedToPixel(_ value: CGFloat, pixelLength: CGFloat) -> CGFloat {
+        let units = value / pixelLength
+        return units.isFinite && pixelLength > 0 && pixelLength.isFinite ? units.rounded() * pixelLength : value
     }
 }
 
@@ -43,7 +38,7 @@ extension View {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct FirstTextMidlineGuideModifier: ViewModifier {
+private struct FirstTextMidlineGuideModifier: ViewModifier {
     private enum Reference {
         case inherited
         case capHeight(CGFloat)
@@ -57,13 +52,13 @@ public struct FirstTextMidlineGuideModifier: ViewModifier {
     @Environment(\.fontResolutionContext) private var fontResolutionContext
     @Environment(\.pixelLength) private var pixelLength
 
-    public init(capHeight: CGFloat? = nil) { reference = capHeight.flatMap { value in value.isFinite && value > 0 ? .capHeight(value) : nil } ?? .inherited }
+    init(capHeight: CGFloat? = nil) { reference = capHeight.flatMap { value in value.isFinite && value > 0 ? .capHeight(value) : nil } ?? .inherited }
 
-    public init(font: Font) { reference = .font(font) }
+    init(font: Font) { reference = .font(font) }
 
-    public init(role: Typography.Role) { reference = .role(role) }
+    init(role: Typography.Role) { reference = .role(role) }
 
-    public func body(content: Content) -> some View {
+    func body(content: Content) -> some View {
         let capHeight =
             switch reference {
             case .inherited: font.map { VerticalTextMetrics.capHeight(of: $0, in: fontResolutionContext) } ?? theme.typography.opticalCapHeight(for: .body, in: fontResolutionContext)
@@ -80,7 +75,7 @@ public struct FirstTextMidlineGuideModifier: ViewModifier {
     }
 }
 
-public struct AlignmentGuideOffsetModifier: ViewModifier {
+private struct AlignmentGuideOffsetModifier: ViewModifier {
     private enum Guide {
         case horizontal(HorizontalAlignment)
         case vertical(VerticalAlignment)
@@ -89,17 +84,17 @@ public struct AlignmentGuideOffsetModifier: ViewModifier {
     private let guide: Guide
     private let offset: CGFloat
 
-    public init(_ alignment: HorizontalAlignment, offset: CGFloat) {
+    init(_ alignment: HorizontalAlignment, offset: CGFloat) {
         guide = .horizontal(alignment)
         self.offset = offset.isFinite ? offset : 0
     }
 
-    public init(_ alignment: VerticalAlignment, offset: CGFloat) {
+    init(_ alignment: VerticalAlignment, offset: CGFloat) {
         guide = .vertical(alignment)
         self.offset = offset.isFinite ? offset : 0
     }
 
-    public func body(content: Content) -> some View {
+    func body(content: Content) -> some View {
         switch guide {
         case .horizontal(let alignment): content.alignmentGuide(alignment) { dimensions in dimensions[alignment] + offset }
         case .vertical(let alignment): content.alignmentGuide(alignment) { dimensions in dimensions[alignment] + offset }

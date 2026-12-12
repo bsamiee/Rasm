@@ -111,7 +111,7 @@ public static class RhinoObjects {
             var geometry => geometry with {
                 Commit = (live, staged) =>
                     from valid in geometry.Commit(live, staged)
-                    from committed in commit(valid)
+                    from committed in commit(valid).OnUiThread()
                     select valid,
             },
         };
@@ -119,8 +119,11 @@ public static class RhinoObjects {
     public static IO<TResult> ReplaceGeometry<T, TResult>(RhinoDoc doc, Guid id, Func<T, IO<(T Geometry, TResult Result)>> edit) where T : GeometryBase =>
         (from live in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Bind(static found => Conversions.Cast<T>(found.Geometry)))
          let stage = Replacement<T>(valid => Products.Accepted(() => doc.Objects.Replace(id, valid, ignoreModes: false)))
-         from staged in stage.Copy(live)
-         from edited in edit(staged)
-         from committed in stage.Commit(live, edited.Geometry)
-         select edited.Result).Bracket();
+         from staged in Edits.Retained(live, stage.Copy(live))
+         from edited in IO.env.Bind(environment =>
+             (from revision in IO.pure(staged).Bind(edit).Scoped(environment)
+              from retained in Edits.Retained(live, IO.pure(revision.Geometry))
+              select revision).Uninterruptible())
+         from committed in stage.Commit(live, edited.Geometry).OnUiThread()
+         select edited.Result).Bracket().OnUiThread();
 }

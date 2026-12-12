@@ -1,5 +1,6 @@
 #pragma once
 
+#include <CoreFoundation/CFString.h>
 #import <Foundation/NSException.h>
 #include <os/log.h>
 
@@ -25,7 +26,8 @@ namespace rasm::rhino {
 }
 
 [[gnu::cold]] inline auto logged(const std::exception& caught, rasm_rhino_status status) noexcept -> rasm_rhino_status {
-    os_log_error(OS_LOG_DEFAULT, "%{public}s", caught.what());
+    NSString* const message = CFBridgingRelease(CFStringCreateWithCString(kCFAllocatorDefault, caught.what(), kCFStringEncodingUTF8));
+    os_log_error(OS_LOG_DEFAULT, "%{public}@", message == nil ? @"C++ exception" : message);
     return status;
 }
 
@@ -40,9 +42,11 @@ template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
 auto pooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
     @autoreleasepool {
         try {
-            return std::invoke(std::forward<Operation>(operation));
-        } catch (NSException* caught) {
-            return std::invoke(std::forward<Recover>(recover), logged(caught));
+            @try {
+                return std::invoke(std::forward<Operation>(operation));
+            } @catch (NSException* caught) {
+                return std::invoke(std::forward<Recover>(recover), logged(caught));
+            }
         } catch (const std::bad_alloc& caught) {
             return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_out_of_memory));
         } catch (const std::exception& caught) {
@@ -55,27 +59,19 @@ auto pooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::inv
 
 template <std::invocable Operation>
 auto contain(Operation&& operation) noexcept -> void {
-    pooled_catch([](rasm_rhino_status) static noexcept {},
-                 [&operation] {
-                     if constexpr (std::is_void_v<std::invoke_result_t<Operation&>>) {
-                         std::invoke(std::forward<Operation>(operation));
-                     } else {
-                         const auto _ = std::invoke(std::forward<Operation>(operation));
-                     }
-                 });
+    pooled_catch([](rasm_rhino_status) static noexcept {}, [&operation] { static_cast<void>(std::invoke(std::forward<Operation>(operation))); });
+}
+
+template <std::invocable Fallback, std::invocable Operation>
+    requires std::convertible_to<std::invoke_result_t<Fallback&>, std::invoke_result_t<Operation&>>
+auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
+    return pooled_catch([&fallback](rasm_rhino_status) -> std::invoke_result_t<Operation&> { return std::invoke(std::forward<Fallback>(fallback)); }, std::forward<Operation>(operation));
 }
 
 template <typename Fallback, std::invocable Operation>
+    requires(!std::invocable<Fallback&>) && std::convertible_to<Fallback, std::invoke_result_t<Operation&>>
 auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
-    return pooled_catch(
-        [&fallback](rasm_rhino_status) -> std::invoke_result_t<Operation&> {
-            if constexpr (std::invocable<Fallback&>) {
-                return std::invoke(std::forward<Fallback>(fallback));
-            } else {
-                return std::forward<Fallback>(fallback);
-            }
-        },
-        std::forward<Operation>(operation));
+    return pooled_catch([&fallback](rasm_rhino_status) -> std::invoke_result_t<Operation&> { return std::forward<Fallback>(fallback); }, std::forward<Operation>(operation));
 }
 
 template <typename... Lent, std::invocable<Lent&...> Work>

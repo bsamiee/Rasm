@@ -1,16 +1,16 @@
 internal import Concurrency
-@unsafe @preconcurrency public import CoreFoundation
-public import Foundation
+@unsafe @preconcurrency package import CoreFoundation
+package import Foundation
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@safe public struct RunLoopSource: ~Copyable, Sendable {
+@safe package struct RunLoopSource: ~Copyable, Sendable {
     private let source: CFRunLoopSource
     private let runLoop: CFRunLoop
     private let mode: CFRunLoopMode
     private let port: CFMachPort?
 
-    public init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes, port: CFMachPort? = nil) {
+    package init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes, port: CFMachPort? = nil) {
         (self.source, self.runLoop, self.mode, self.port) = (source, runLoop, mode, port)
         CFRunLoopAddSource(runLoop, source, mode)
         CFRunLoopWakeUp(runLoop)
@@ -23,12 +23,12 @@ public import Foundation
     }
 }
 
-public final class DedicatedRunLoopThread: Sendable {
+package final class DedicatedRunLoopThread: Sendable {
     // --- [LIFECYCLE]
 
-    public let runLoop: CFRunLoop
+    package let runLoop: CFRunLoop
 
-    public init(name: String, qualityOfService: QualityOfService = .userInitiated) {
+    package init(name: String, qualityOfService: QualityOfService = .userInitiated) {
         runLoop = BlockingSlot<CFRunLoop>.wait { deliver in
             let thread = Thread {
                 var context = unsafe CFRunLoopSourceContext()
@@ -43,7 +43,7 @@ public final class DedicatedRunLoopThread: Sendable {
 
     deinit { stop() }
 
-    public func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+    package func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

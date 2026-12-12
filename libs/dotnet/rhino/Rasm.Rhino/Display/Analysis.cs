@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Widgets;
@@ -6,6 +7,7 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 using Rhino.UI;
 using Wacton.Unicolour;
 
@@ -22,15 +24,13 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
     // --- [TABLES]
 
     public Option<Func<double, Color>> Tabulate() =>
-        Stops.OrderBy(static stop => stop.Position).ToArray() switch {
-            [] => None,
-            var ordered => ordered.Select(static stop => stop.Position).ToArray() switch {
-                var positions => Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, positions, texel / (double)byte.MaxValue)).ToArray() switch {
-                    var table => Some<Func<double, Color>>(value =>
-                        table[(int)Math.Round(double.Clamp(Range.NormalizedParameterAt(value), 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)]),
-                },
-            },
-        };
+        from ordered in Conversions.Present(!Stops.IsEmpty && Range.IsValid, Stops).Map(static stops => stops.OrderBy(static stop => stop.Position).ToArray())
+        let positions = ordered.Select(static stop => stop.Position).ToArray()
+        let table = Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, positions, texel / (double)byte.MaxValue)).ToArray()
+        select fun((double value) => {
+            double fraction = Range.NormalizedParameterAt(value);
+            return double.IsNaN(fraction) ? Color.Transparent : table[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)];
+        });
 
     // --- [LEGEND]
 
@@ -69,15 +69,14 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
         return swatch;
     }
 
-    private static Color Sampled(ColorStop[] ordered, double[] positions, double at) =>
-        System.Array.BinarySearch(positions, at) switch {
-            var found => (found >= 0 ? found : ~found) switch {
-                var high => (Low: ordered[int.Clamp(high - 1, 0, ordered.Length - 1)], High: ordered[int.Min(high, ordered.Length - 1)]) switch {
-                    var (low, upper) => RhinoTheme.ToColor(RhinoTheme.ToUnicolour(low.Color).Mix(RhinoTheme.ToUnicolour(upper.Color), ColourSpace.Oklab,
-                        upper.Position > low.Position ? double.Clamp((at - low.Position) / (upper.Position - low.Position), 0d, 1d) : 0d)),
-                },
-            },
-        };
+    private static Color Sampled(ColorStop[] ordered, double[] positions, double at) {
+        int found = System.Array.BinarySearch(positions, at);
+        int high = found >= 0 ? found : ~found;
+        ColorStop low = ordered[int.Clamp(high - 1, 0, ordered.Length - 1)];
+        ColorStop upper = ordered[int.Min(high, ordered.Length - 1)];
+        double fraction = upper.Position > low.Position ? double.Clamp((at - low.Position) / (upper.Position - low.Position), 0d, 1d) : 0d;
+        return RhinoTheme.ToColor(RhinoTheme.ToUnicolour(low.Color).Mix(RhinoTheme.ToUnicolour(upper.Color), ColourSpace.Oklab, fraction));
+    }
 }
 
 [RegularUnion]
@@ -137,6 +136,48 @@ public sealed partial class CurvatureFit {
 
 public static class AnalysisModes {
 
+    // --- [PREVIEWS]
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe Fin<Unit> Preview(DisplayPipeline pipeline, GeometryBase geometry, Color color, ZebraAnalysisSettingsState settings) =>
+        DrawPreview(pipeline, geometry, color, new rasm_rhino_zebra_preview {
+            thickness = settings.StripeThickness,
+            stripe = Argb(settings.StripeColor),
+            vertical = settings.VerticalStripes,
+            isocurves = settings.ShowIsoCurves,
+        }, &NativeMethods.rasm_rhino_zebra_preview_draw);
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe Fin<Unit> Preview(DisplayPipeline pipeline, GeometryBase geometry, Color color, CurvatureAnalysisSettingsState settings) =>
+        DrawPreview(pipeline, geometry, color, new rasm_rhino_curvature_preview {
+            style = (int)settings.Style,
+            gaussian = settings.GaussRange,
+            mean = settings.MeanRange,
+            minimum_radius = settings.MinRadiusRange,
+            maximum_radius = settings.MaxRadiusRange,
+            isocurves = settings.ShowIsoCurves,
+        }, &NativeMethods.rasm_rhino_curvature_preview_draw);
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe Fin<Unit> Preview(DisplayPipeline pipeline, GeometryBase geometry, Color color, DraftAngleAnalysisSettingsState settings) =>
+        DrawPreview(pipeline, geometry, color, new rasm_rhino_draft_angle_preview {
+            degrees = settings.AngleRange,
+            up = settings.UpDirection,
+            isocurves = settings.ShowIsoCurves,
+        }, &NativeMethods.rasm_rhino_draft_angle_preview_draw);
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe Fin<Unit> DrawPreview<T>(DisplayPipeline pipeline, GeometryBase geometry, Color color, T settings,
+                                                   delegate* managed<void*, void*, T, rasm_rhino_color, rasm_rhino_status> draw) where T : unmanaged =>
+        Native.Invoke<Unit>((geometry.GetType(), typeof(T)), (_, _) => {
+            rasm_rhino_status status = draw((void*)Interop.NativeNonConstPointer(pipeline), (void*)Interop.NativeGeometryConstPointer(geometry), settings, Argb(color));
+            GC.KeepAlive(geometry);
+            GC.KeepAlive(pipeline);
+            return status;
+        });
+
+    private static rasm_rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
+
     // --- [REGISTRATION]
 
     public static IO<Guid> Register<TMode>() where TMode : DefinedAnalysisMode<TMode>, IDefined<AnalysisDefinition>, new() =>
@@ -152,11 +193,11 @@ public static class AnalysisModes {
 
     public static IO<Seq<Guid>> Refresh(RhinoDoc doc, Guid mode, RedrawPolicy redraw) =>
         from found in Products.Of(() => VisualAnalysisMode.Find(mode))
-        from refreshed in Commits.WithinRedraw(doc, redraw, IO.lift(() =>
-            Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })).Filter(obj => obj.InVisualAnalysisMode(found)) switch {
-                var shown => Products.Each(shown, (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(found, enable: false) && obj.EnableVisualAnalysisMode(found, enable: true),
-                    RhinoReason.Declined, obj.Id, index)).Map(_ => shown.Map(static obj => obj.Id).Strict()),
-            }))
+        from refreshed in Commits.WithinRedraw(doc, redraw, IO.lift(() => {
+            Seq<RhinoObject> shown = Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })).Filter(obj => obj.InVisualAnalysisMode(found)).Strict();
+            return Products.Each(shown, (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(found, enable: false) && obj.EnableVisualAnalysisMode(found, enable: true),
+                RhinoReason.Declined, obj.Id, index)).Map(_ => shown.Map(static obj => obj.Id).Strict());
+        }))
         select refreshed;
 }
 
@@ -199,13 +240,13 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes) =>
         Optional(_definition as AnalysisDefinition.FalseColor).Bind(Colored).Iter(painted => Painted(painted.Color, painted.Measure, obj, meshes));
 
-    private Option<(VertexMeasure Measure, Func<double, Color> Color)> Colored(AnalysisDefinition.FalseColor falseColor) =>
-        falseColor.Scale() switch {
-            var scale => _table.Value.Filter(held => held.Scale == scale).Match(
-                    Some: static held => Some(held.Color),
-                    None: () => scale.Tabulate().Do(color => _table.Swap(_ => Some((scale, color)))))
-                .Map(color => (falseColor.Measure, color)),
-        };
+    private Option<(VertexMeasure Measure, Func<double, Color> Color)> Colored(AnalysisDefinition.FalseColor falseColor) {
+        FalseColorScale scale = falseColor.Scale();
+        return _table.Value.Filter(held => held.Scale == scale).Match(
+                Some: static held => Some(held.Color),
+                None: () => scale.Tabulate().Do(color => _table.Swap(_ => Some((scale, color)))))
+            .Map(color => (falseColor.Measure, color));
+    }
 
     private static void Painted(Func<double, Color> color, VertexMeasure measure, RhinoObject obj, Mesh[] meshes) =>
         toSeq(meshes).Iter((index, held) => Optional(held).Iter(mesh =>

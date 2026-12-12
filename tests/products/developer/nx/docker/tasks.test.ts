@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stderr } from 'node:process';
+import { pid, stderr } from 'node:process';
 import docker from '@rasm/nx-docker';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
@@ -26,7 +26,6 @@ const HOSTED = {
             ],
         },
     }),
-    '.config/mise.toml': '[tools]\n',
     '.gitignore': '.cache/\ntmp/\n',
     'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}',
 };
@@ -37,11 +36,28 @@ const SUITE = (folder: string, required: object, targets: readonly string[] = ['
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reaped = (home: string) => execFileSync('sh', ['-c', 'if command -v flock > /dev/null 2>&1; then flock "$0" true; else lockf -k -s "$0" true; fi', join(home, 'reaper.lock')]);
+const reaped = (home: string) => execFileSync('flock', ['--timeout', '5', join(home, '_nx/default/reaper.lock'), 'true']);
 
 const homed = (home: string | undefined, cache?: string) => {
     vi.stubEnv('COLIMA_HOME', home);
+    vi.stubEnv('COLIMA_PROFILE', undefined);
+    vi.stubEnv('COLIMA_CACHE_HOME', home === undefined ? undefined : join(home, 'downloads'));
     vi.stubEnv('CACHE_DIR', cache);
+};
+
+const serving = async (workspace: Workspace, graph: Awaited<ReturnType<Workspace['graph']>>, args: readonly string[] = []) => {
+    const task = await workspace.execute(runCommands, { graph, project: 'docker', target: 'serve' }, { args });
+    await Effect.runPromise(
+        Effect.callback<void, Error>((resume) => {
+            task.onOutput((output) => {
+                if (output.includes('Docker Engine ready')) {
+                    resume(Effect.void);
+                }
+            });
+            task.onExit((code, output) => resume(Effect.fail(new Error(`Colima exited before readiness (${code})\n${output}`))));
+        }),
+    );
+    return task;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -71,12 +87,16 @@ describe('engine project', () => {
     });
 
     it.for([
-        { status: 'running', code: 0, steps: ['status', 'update', 'stop'] },
-        { status: 'stopped', code: 1, steps: ['status', 'start', 'ssh', 'update', 'stop'] },
-    ])('starts and sets the discard default on Colima only when the VM is stopped, and stops it once the lease ends, with status $status', async ({ code, steps }, { workspace }) => {
+        { status: 'already running', code: 0, workload: '', steps: ['status', 'update'] },
+        { status: 'started by Nx', code: 1, workload: '', steps: ['status', 'start', 'update', 'stop'] },
+        { status: 'started by Nx with an unrelated container', code: 1, workload: 'true false', steps: ['status', 'start', 'update'] },
+    ])('preserves running workloads when updating a VM $status', async ({ code, workload, steps }, { workspace }) => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
-        Workspace.prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi`, docker: 'true' });
+        Workspace.prependPath(join(workspace.root, '.cache/bin'), {
+            colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi`,
+            docker: `if [ "$3" = container ]; then printf '%s\\n' ${workload}; fi`,
+        });
         const graph = await workspace.write(HOSTED).graph(docker);
 
         const { success } = await workspace.run({ graph, project: 'docker', target: 'upgrade--colima' });
@@ -85,35 +105,56 @@ describe('engine project', () => {
         expect({ success, steps: readFileSync(join(home, 'commands'), 'utf-8').trimEnd().split('\n') }).toStrictEqual({ success: true, steps });
     });
 
-    it('forwards run arguments to colima start only, on stopped VM', async ({ workspace }) => {
+    it('shares one VM across overlapping runs and holds the isolated socket until the last run exits', async ({ workspace }) => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
-        Workspace.prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$*" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit 1; fi`, docker: 'true' });
+        vi.stubEnv('DOCKER_CONTEXT', 'unrelated');
+        Workspace.prependPath(join(workspace.root, '.cache/bin'), {
+            colima: `printf '%s %s\\n' "$DOCKER_CONFIG" "$*" >> "$COLIMA_HOME/commands"
+case "$1" in
+  status) test -e "$COLIMA_HOME/socket-ready" ;;
+  start) touch "$COLIMA_HOME/socket-ready" ;;
+  stop) rm "$COLIMA_HOME/socket-ready" ;;
+esac`,
+            docker: '[ -z "${DOCKER_CONTEXT:-}" ] && [ "$2" = "unix://$COLIMA_HOME/default/docker.sock" ]',
+        });
         const graph = await workspace.write(HOSTED).graph(docker);
 
-        const task = await workspace.execute(runCommands, { graph, project: 'docker', target: 'serve' }, { args: ['--verbose'] });
-        await Effect.runPromise(
-            Effect.callback<void>((resume) =>
-                task.onOutput((output) => {
-                    if (output.includes('Docker Engine ready')) {
-                        resume(Effect.void);
-                    }
-                }),
-            ),
-        );
-        await task.kill();
+        await using tasks = new AsyncDisposableStack();
+        const first = await serving(workspace, graph, ['--verbose']);
+        tasks.defer(() => first.kill());
+        const owner = spawn('cat', [], { stdio: ['pipe', 'ignore', 'ignore'] });
+        tasks.defer(() => {
+            owner.kill();
+        });
+        expect(owner.pid).toBeTypeOf('number');
+        vi.stubEnv('NX_INVOCATION_ANCESTOR_PIDS', `${pid},${owner.pid}`);
+        const second = await serving(workspace, graph);
+        tasks.defer(() => second.kill());
+        const { success: upgraded } = await workspace.run({ graph, project: 'docker', target: 'upgrade--colima' });
+        await expect(workspace.execute(clean, { graph, project: 'docker', target: 'clean', configuration: 'cache' })).rejects.toThrow(/reset exited 75$/u);
+        await first.kill();
+        expect(readFileSync(join(home, 'commands'), 'utf-8')).not.toContain(' stop ');
+        owner.kill('SIGKILL');
+        await expect(second.getResults()).resolves.toMatchObject({ code: 0 });
+        await tasks.disposeAsync();
         reaped(home);
 
-        expect(readFileSync(join(home, 'commands'), 'utf-8').match(/^\S+(?=.* --verbose(?: |$))/gmu)).toStrictEqual(['start']);
+        const commands = readFileSync(join(home, 'commands'), 'utf-8').trimEnd().split('\n');
+        const ctx = join(home, '_nx', 'default', 'docker');
+        expect({ upgraded, commands }).toStrictEqual({
+            upgraded: false,
+            commands: [`${ctx} status --profile=default`, expect.stringContaining(' --verbose --activate=false '), `${ctx} status --profile=default`, `${ctx} stop --profile=default`],
+        });
     });
 
     it.for([
-        { case: 'default configuration', configuration: undefined, leased: true, steps: ['colima status', 'colima start', 'colima ssh', 'docker version', 'docker image', 'docker builder', 'docker ps', 'docker ps', 'docker network', 'colima stop'] },
+        { case: 'default configuration', configuration: undefined, leased: true, steps: ['colima status', 'colima start', 'docker version', 'docker image', 'docker builder', 'docker container', 'docker container', 'docker network', 'docker volume', 'colima stop'] },
         { case: 'configuration cache', configuration: 'cache', leased: false, steps: ['colima delete', 'colima prune'] },
     ])('runs $steps for clean under $case on a stopped VM', async ({ configuration, leased, steps }, { workspace }) => {
         const recorded = join(workspace.root, 'commands');
         homed(join(workspace.root, '.cache/colima'));
-        Workspace.prependPath(join(workspace.root, '.cache/bin'), { colima: `printf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$1" >> '${recorded}'` });
+        Workspace.prependPath(join(workspace.root, '.cache/bin'), { colima: `test -d "$COLIMA_HOME" || exit 1\nprintf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$3" >> '${recorded}'` });
         const graph = await workspace.write(HOSTED).graph(docker);
 
         await workspace.execute(clean, { graph, project: 'docker', target: 'clean', configuration });

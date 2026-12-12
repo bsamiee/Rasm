@@ -31,10 +31,10 @@ describe('checker targets', () => {
         const firstCheck = await check({ graph, project: 'library', target: 'check' });
         const firstTest = await workspace.run({ graph, project: 'library', target: 'test' });
         const second = repeats ? [await check({ graph, project: 'library', target: 'check' }), await workspace.run({ graph, project: 'library', target: 'test' }).then(({ success }) => success)] : [];
-        const kept = workspace.files('.venv');
+        const kept = [...workspace.files('.venv')].map((file) => file.replace(/^tmp\/environments\/library\/[^/]+\/(dev|test)\//u, 'tmp/environments/library/$1/'));
 
         expect([firstCheck, firstTest.success, ...second]).toStrictEqual(repeats ? [true, true, true, true] : [true, true]);
-        expect(['dev/pyvenv.cfg', 'test/pyvenv.cfg', '.mypy_cache/CACHEDIR.TAG', '.pytest_cache/CACHEDIR.TAG'].filter((file) => !kept.has(`tmp/environments/library/${file}`))).toStrictEqual([]);
+        expect(kept).toEqual(expect.arrayContaining(['dev/pyvenv.cfg', 'test/pyvenv.cfg', '.mypy_cache/CACHEDIR.TAG', '.pytest_cache/CACHEDIR.TAG'].map((file) => `tmp/environments/library/${file}`)));
     });
 
     test.for([
@@ -56,7 +56,7 @@ describe('checker targets', () => {
 
         const passed = await check({ graph, project: 'library', target: 'check' });
 
-        expect([passed, workspace.files('.venv').has('tmp/environments/library/dev/pyvenv.cfg')]).toStrictEqual([true, true]);
+        expect([passed, [...workspace.files('.venv')].some((file) => /^tmp\/environments\/library\/[^/]+\/dev\/pyvenv\.cfg$/u.test(file))]).toStrictEqual([true, true]);
     });
 
     test('runs check of member whose optional dependencies only hold mypy, as uv run --all-extras installs every extra of member', async ({ workspace, check }) => {
@@ -75,7 +75,7 @@ describe('checker targets', () => {
 
         const passed = await check({ graph, project: 'uv-tutorial', target: 'check--python' });
 
-        const installed = new Set([...workspace.files('.venv')].filter((file) => file.startsWith('tmp/environments/uv-tutorial/dev/') && file.endsWith('.dist-info/METADATA')).map((file) => posix.basename(posix.dirname(file)).replace(/-[^-]+\.dist-info$/u, '')));
+        const installed = new Set([...workspace.files('.venv')].filter((file) => /^tmp\/environments\/uv-tutorial\/[^/]+\/dev\/.*\.dist-info\/METADATA$/u.test(file)).map((file) => posix.basename(posix.dirname(file)).replace(/-[^-]+\.dist-info$/u, '')));
 
         expect([passed, installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, true, false]);
     });
@@ -89,13 +89,14 @@ describe('checker targets', () => {
         expect([passed, 'check--python' in (graph.nodes['uv-tutorial']?.data.targets ?? {}), 'check' in (graph.nodes['library']?.data.targets ?? {}), 'check' in (graph.nodes['application']?.data.targets ?? {})]).toStrictEqual([true, true, false, false]);
     });
 
-    test('runs refurb without a mypy cache, as the mypy build refurb runs reads and writes none', async ({ workspace, check }) => {
+    test('keeps the Refurb mypy build cache in its own directory', async ({ workspace, check }) => {
         uv.lock(workspace, uv.workspace(['refurb']));
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
         const passed = await check({ graph, project: 'library', target: 'check' });
 
         expect(passed).toBe(true);
+        expect(workspace.files('.venv').has('tmp/environments/library/.refurb_cache/CACHEDIR.TAG')).toBe(true);
         expect([...workspace.files('.venv')].filter((file) => file.includes('.mypy_cache/'))).toStrictEqual([]);
     });
 });

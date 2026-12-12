@@ -2,7 +2,6 @@ internal import AppKit
 internal import Color
 internal import CustomDump
 internal import Foundation
-internal import Interaction
 @testable internal import Interface
 internal import SnapshotTestSupport
 internal import SnapshotTesting
@@ -139,13 +138,15 @@ internal import Testing
         expectNoDifference(image.size, CGSize(width: 260, height: 200))
     }
 
-    @MainActor @Test func navigationCheckpointIsolatesTypesStacksHandlersAndRespectsLocks() {
-        let registry = NavigationCheckpointRegistry()
+    @MainActor @Test func navigationCheckpointIsolatesTypesStacksHandlersAndRespectsLocks() throws {
+        let routes = NavigationRoutes<String>()
+        let root = try #require(routes.context())
+        let registry = root.registry
         let intCheckpoint = NavigationCheckpoint<Int>("root")
         let stringCheckpoint = NavigationCheckpoint<String>("root")
         let voidCheckpoint = NavigationCheckpoint<Void>("done")
 
-        expectNoDifference(registry.returnTo(intCheckpoint, value: 1), .checkpointNotFound)
+        expectNoDifference(root.returnTo(intCheckpoint, value: 1), .checkpointNotFound)
 
         var receivedInts: [Int] = []
         var receivedStrings: [String] = []
@@ -155,38 +156,70 @@ internal import Testing
         let secondToken = UUID()
         let stringToken = UUID()
         let voidToken = UUID()
-        registry.register(intCheckpoint, token: firstToken) { value in receivedInts.append(value) }
-        registry.register(intCheckpoint, token: secondToken) { value in receivedInts.append(value * 10) }
-        registry.register(stringCheckpoint, token: stringToken) { value in receivedStrings.append(value) }
-        registry.register(voidCheckpoint, token: voidToken) { _ in voidCalls += 1 }
+        registry.register(intCheckpoint, token: firstToken, context: root) { value in receivedInts.append(value) }
+        registry.register(stringCheckpoint, token: stringToken, context: root) { value in receivedStrings.append(value) }
+        registry.register(voidCheckpoint, token: voidToken, context: root) { _ in voidCalls += 1 }
+        #expect(routes.push("details"))
+        let detailEntry = try #require(routes.entries.last)
+        let details = try #require(routes.context(for: detailEntry))
+        registry.register(intCheckpoint, token: secondToken, context: details) { value in receivedInts.append(value * 10) }
 
-        expectNoDifference(registry.returnTo(intCheckpoint, value: 3), .returned)
+        expectNoDifference(details.returnTo(intCheckpoint, value: 3), .returned)
         expectNoDifference(receivedInts, [30])
+        expectNoDifference(routes.plan.path, ["details"])
 
-        registry.register(intCheckpoint, token: secondToken) { value in receivedInts.append(value * 100) }
-        expectNoDifference(registry.returnTo(intCheckpoint, value: 4), .returned)
+        registry.register(intCheckpoint, token: secondToken, context: details) { value in receivedInts.append(value * 100) }
+        expectNoDifference(details.returnTo(intCheckpoint, value: 4), .returned)
         expectNoDifference(receivedInts, [30, 400])
 
-        expectNoDifference(registry.returnTo(stringCheckpoint, value: "ok"), .returned)
+        expectNoDifference(details.returnTo(stringCheckpoint, value: "ok"), .returned)
         expectNoDifference(receivedStrings, ["ok"])
+        #expect(routes.plan.path.isEmpty)
+        #expect(routes.step(.forward))
+        expectNoDifference(routes.plan.path, ["details"])
+        expectNoDifference(details.returnTo(intCheckpoint, value: 4), .checkpointNotFound)
 
         let lockID = UUID()
-        registry.lock(lockID)
-        #expect(registry.isLocked)
-        expectNoDifference(registry.returnTo(voidCheckpoint), .blockedByLock)
+        let renderedPath = routes.entries
+        #expect(routes.present("editor"))
+        routes.replacePath([], from: renderedPath, presenting: nil)
+        expectNoDifference(routes.plan, NavigationPlan(path: ["details"], presentation: "editor"))
+
+        let presented = try #require(routes.presented)
+        let editor = try #require(routes.context(for: presented, isPresentation: true))
+        let child = NavigationRoutes<Int>()
+        child.parent = editor
+        let childRoot = try #require(child.context())
+        let grandchild = NavigationRoutes<Int>()
+        grandchild.parent = childRoot
+        #expect(grandchild.push(42))
+        let lastVisit = try #require(grandchild.entries.last)
+        let childPage = try #require(grandchild.context(for: lastVisit))
+        registry.lock(lockID, at: childPage.address)
+        #expect(!routes.canStep(.back))
+        expectNoDifference(childPage.returnTo(voidCheckpoint), .blockedByLock)
         expectNoDifference(voidCalls, 0)
-        expectNoDifference(registry.returnTo(voidCheckpoint, ignoringLocks: true), .returned)
+        expectNoDifference(routes.plan, NavigationPlan(path: ["details"], presentation: "editor"))
+
+        let editorCheckpoint = NavigationCheckpoint<Void>("editor")
+        registry.register(editorCheckpoint, token: UUID(), context: editor) { _ in }
+        expectNoDifference(childPage.returnTo(editorCheckpoint), .blockedByLock)
+        expectNoDifference(childPage.returnTo(editorCheckpoint, ignoringLocks: true), .returned)
+        #expect(grandchild.plan.path.isEmpty)
+        expectNoDifference(routes.plan.presentation, "editor")
+        expectNoDifference(editor.returnTo(voidCheckpoint), .returned)
         expectNoDifference(voidCalls, 1)
+        expectNoDifference(routes.plan, NavigationPlan<String>())
 
         registry.release(lockID)
         registry.release(secondToken)
-        expectNoDifference(registry.returnTo(intCheckpoint, value: 5), .returned)
+        expectNoDifference(root.returnTo(intCheckpoint, value: 5), .returned)
         expectNoDifference(receivedInts, [30, 400, 5])
 
         registry.release(firstToken)
         registry.release(stringToken)
         registry.release(voidToken)
-        expectNoDifference(registry.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
+        expectNoDifference(root.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
     }
 
     @MainActor @Test func guidedFlowRendersSingleAndMultiStepConfigurationsHeadlessly() {

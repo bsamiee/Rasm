@@ -37,9 +37,14 @@
     "nx": {
         "metadata": {
             "pulumi": {
+                "cloud": {
+                    "backend": "https://api.pulumi.com",
+                    "organization": "bsamiee",
+                    "project": "rasm-infra",
+                    "stack": "rasm"
+                },
                 "hosts": {
-                    "config": "hosting.config.ts",
-                    "buildTargetName": "build"
+                    "config": "hosting.config.ts"
                 },
                 "packages": {
                     "minio": {
@@ -71,6 +76,8 @@
                         "repository"
                     ]
                 },
+                "{workspaceRoot}/flake.nix",
+                "{workspaceRoot}/flake.lock",
                 "{workspaceRoot}/.config/xcode/sparkle.xcconfig"
             ]
         },

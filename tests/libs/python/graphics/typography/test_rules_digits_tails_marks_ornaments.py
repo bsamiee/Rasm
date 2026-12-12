@@ -5,39 +5,24 @@ import functools
 import msgspec
 import pytest
 
+from rasm.records import Reason
 from rasm.testing import refused, settled
 from rasm.testing.fonts import draw_ttf
-from rasm_records import Reason
-from rasm_typography import (
-    Advance,
-    Anchor,
-    area,
-    Binary,
-    Contextual,
-    Corpus,
-    Digits,
-    Face,
-    imported,
-    Joining,
-    Joins,
-    Marks,
-    Ornament,
-    OrnamentFace,
-    Ornaments,
-    perimeter,
-    pieces,
-    planned,
-    Point,
-    QuranicMarks,
-    Rules,
-    Scale,
-    Single,
-    Source,
-    Tails,
-    TextNaskh,
-    Values,
-    WordSigns,
-)
+from rasm.typography.faces.declaration import Advance, Face, OrnamentFace, TextNaskh, Values
+from rasm.typography.faces.glyphs import Anchor, Joining, Ornament, Point, Source
+from rasm.typography.faces.importing import imported
+from rasm.typography.faces.layout import Contextual, Single
+from rasm.typography.outlines.measure import perimeter
+from rasm.typography.outlines.paths import area, pieces
+from rasm.typography.rules.digits import Digits
+from rasm.typography.rules.joins import Joins
+from rasm.typography.rules.marks import Marks, QuranicMarks, WordSigns
+from rasm.typography.rules.ornaments import Ornaments
+from rasm.typography.rules.plans import planned, Rules
+from rasm.typography.rules.scale import Scale
+from rasm.typography.rules.tails import Tails
+from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

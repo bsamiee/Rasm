@@ -1,11 +1,9 @@
 import CoreGraphics
 import CustomDump
-import Errors
+import Encoding
 import Foundation
 import Tagged
 import Testing
-import WindowLayout
-
 @testable import Desktop
 
 // --- [FIXTURES] ------------------------------------------------------------------------

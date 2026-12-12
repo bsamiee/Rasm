@@ -1,0 +1,1144 @@
+internal import Algorithms
+public import AppKit
+internal import ConcurrencyExtras
+internal import CoreTransferable
+internal import Desktop
+public import Foundation
+internal import OrderedCollections
+public import SwiftUI
+internal import UniformTypeIdentifiers
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum SplitDropZone: Hashable, Sendable {
+    case leading
+    case trailing
+    case top
+    case bottom
+    case center
+
+    private static let edgeFraction: CGFloat = 0.25
+
+    var placement: SplitPlacement? {
+        switch self {
+        case .leading: .leading
+        case .trailing: .trailing
+        case .top: .top
+        case .bottom: .bottom
+        case .center: nil
+        }
+    }
+
+    static func resolve(point: CGPoint, in bounds: CGRect, edgeFraction: CGFloat = Self.edgeFraction) -> Self {
+        let horizontal = (point.x - bounds.minX) / bounds.width
+        let vertical = (point.y - bounds.minY) / bounds.height
+        let band = min(max(edgeFraction, 0.05), 0.45)
+        return switch (bounds.contains(point), horizontal, vertical) {
+        case (true, ..<band, _): .leading
+        case (true, (1 - band)..., _): .trailing
+        case (true, _, ..<band): .top
+        case (true, _, (1 - band)...): .bottom
+        default: .center
+        }
+    }
+
+    @MainActor static func resolve(_ session: DropSession, layoutDirection: LayoutDirection) -> Self {
+        let point = session.location
+        let size = session.size
+        let x = layoutDirection == .rightToLeft ? size.width - point.x : point.x
+        return resolve(point: CGPoint(x: x, y: point.y), in: CGRect(origin: .zero, size: size))
+    }
+
+    @MainActor var preview: some View {
+        let band = Self.edgeFraction
+        let (width, height, alignment): (CGFloat, CGFloat, Alignment) =
+            switch self {
+            case .leading: (band, 1, .leading)
+            case .trailing: (band, 1, .trailing)
+            case .top: (1, band, .top)
+            case .bottom: (1, band, .bottom)
+            case .center: (1, 1, .center)
+            }
+        return GeometryReader { proxy in
+            Rectangle().fill(.tint.opacity(0.18)).frame(width: proxy.size.width * width, height: proxy.size.height * height).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+enum WorkbenchStrings {
+    static var loading: LocalizedStringResource { LocalizedStringResource("Loading", bundle: .module) }
+
+    static func closeNamed(_ name: String) -> LocalizedStringResource { LocalizedStringResource("Close \(name)", bundle: .module) }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct PanelSize: Equatable, Sendable {
+    fileprivate let minimum: CGFloat
+    fileprivate let maximum: CGFloat
+    fileprivate let isCollapsible: Bool
+    fileprivate let holdingPriority: Float?
+
+    public static func range(_ range: ClosedRange<CGFloat>, isCollapsible: Bool = false, keepsWidth: Bool = false, holdingPriority: Float? = nil) -> Self {
+        let priority = holdingPriority.flatMap { priority in priority.isFinite ? min(max(1, priority), 1000) : nil } ?? (keepsWidth ? 260 : nil)
+        return Self(
+            minimum: range.lowerBound.isFinite ? max(0, range.lowerBound) : NSSplitViewItem.unspecifiedDimension,
+            maximum: range.upperBound.isFinite ? max(0, range.upperBound) : NSSplitViewItem.unspecifiedDimension, isCollapsible: isCollapsible, holdingPriority: priority)
+    }
+}
+
+struct PanelDescriptor: Sendable {
+    var title: LocalizedStringResource
+    var systemImage: String?
+    var size: PanelSize?
+    var isDirty = false
+    var isPinned = false
+    var closePrompt: LocalizedStringResource?
+    var shouldClose: (@MainActor @Sendable () async -> Bool)?
+
+    @MainActor func permitsClose(confirm: (LocalizedStringResource) async -> Bool) async -> Bool {
+        let confirmed: Bool
+        switch (isPinned, closePrompt) {
+        case (true, _): confirmed = false
+        case (false, let prompt?): confirmed = await confirm(prompt)
+        case (false, nil): confirmed = true
+        }
+        return switch (confirmed, shouldClose) {
+        case (true, let shouldClose?): await shouldClose()
+        case (true, nil): true
+        case (false, _): false
+        }
+    }
+}
+
+struct SplitDropPayload: Codable, Identifiable, Sendable, Transferable {
+    let id: UUID
+
+    static var transferRepresentation: some TransferRepresentation { CodableRepresentation(contentType: .data) }
+}
+
+extension ContainerValues {
+    @Entry var workbenchPanel: PanelDescriptor?
+    @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable?
+}
+
+extension CommandID {
+    fileprivate static let closePane: Self = "interface.workbench.close"
+    fileprivate static let zoomPane: Self = "interface.workbench.zoom"
+    fileprivate static let equalizePanes: Self = "interface.workbench.equalize"
+    fileprivate static let undoLayout: Self = "interface.workbench.undo-layout"
+    fileprivate static let redoLayout: Self = "interface.workbench.redo-layout"
+    fileprivate static let resetLayout: Self = "interface.workbench.reset-layout"
+    fileprivate static let previousPane: Self = "interface.workbench.previous"
+    fileprivate static let nextPane: Self = "interface.workbench.next"
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor private final class WorkbenchDividerSplitView: NSSplitView {
+    var onDoubleClick: (@MainActor () -> Void)?
+    var onDragFinished: (@MainActor (DividerState) -> Void)?
+    var dividerState: (@MainActor () -> DividerState?)?
+    private var trackedState: DividerState?
+
+    struct DividerState: Equatable {
+        let extent: CGFloat
+        let collapsedIndex: Int?
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        switch event.clickCount {
+        case 2: onDoubleClick?()
+        default:
+            let before = dividerState?()
+            trackedState = before
+            super.mouseDown(with: event)
+            trackedState = nil
+            switch (before, dividerState?()) {
+            case (let before?, let after?) where before != after: onDragFinished?(after)
+            default: break
+            }
+        }
+    }
+
+    override func accessibilityPerformIncrement() -> Bool { adjustByAccessibility(1) }
+
+    override func accessibilityPerformDecrement() -> Bool { adjustByAccessibility(-1) }
+
+    func resizeDuringTracking() {
+        switch (trackedState, dividerState?()) {
+        case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
+            trackedState = after
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        default: break
+        }
+    }
+
+    private func adjustByAccessibility(_ direction: CGFloat) -> Bool {
+        switch dividerState?() {
+        case let state? where trackedState == nil:
+            let amount = max(1, (isVertical ? bounds.width : bounds.height) * 0.05)
+            setPosition(state.extent + amount * direction, ofDividerAt: 0)
+            switch dividerState?() {
+            case let after? where after != state:
+                onDragFinished?(after)
+                return true
+            default: return false
+            }
+        default: return false
+        }
+    }
+}
+
+@MainActor private final class WorkbenchNodeSplitController: NSSplitViewController {
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        (splitView as? WorkbenchDividerSplitView)?.resizeDuringTracking()
+    }
+
+    override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
+        let effective = super.splitView(splitView, effectiveRect: proposedEffectiveRect, forDrawnRect: drawnRect, ofDividerAt: dividerIndex)
+        let halo: CGFloat = 3
+        return effective.insetBy(dx: splitView.isVertical ? -halo : 0, dy: splitView.isVertical ? 0 : -halo)
+    }
+}
+
+@MainActor private final class WorkbenchContainerView: NSView {
+    var onAttach: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onAttach?(unsafe window)
+    }
+}
+
+@MainActor final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: View>: NSViewController {
+    // --- [STATE]
+
+    private(set) var tree: SplitTree<Pane>
+    private(set) var liveHosts: [Pane: NSHostingController<Content>] = [:]
+    var onTreeChanged: (@MainActor (SplitTree<Pane>) -> Void)?
+    var onFocusChanged: (@MainActor (Pane) -> Void)?
+
+    fileprivate var contentBuilder: @MainActor (Pane) -> Content
+    private var sizes: [Pane: PanelSize] = [:]
+    private var accessories: (top: [NSViewController], bottom: [NSViewController]) = ([], [])
+    private var stack: NSStackView?
+    private var rootController: NSViewController?
+    private var rootSplit: NSSplitViewController? { rootController as? NSSplitViewController }
+    private var animation: FramePacer?
+    private var motionPolicy: MotionPolicy = .system
+    private var needsInitialLayout = false
+    private var isPositioning = false
+    private weak var attachedWindow: NSWindow?
+    private var responderObservation: NSKeyValueObservation?
+    private var windowObservations: [NotificationCenter.ObservationToken] = []
+    private var focusTask: Task<Void, Never>?
+    private var pendingFocus: Pane?
+    private var requestedFocus: Pane?
+    private var reportedFocus: Pane?
+
+    private final class Responder {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
+    private var paneResponders: [Pane: Responder] = [:]
+
+    init(tree: SplitTree<Pane>, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
+        self.tree = tree
+        contentBuilder = content
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+
+    isolated deinit {
+        animation?.stop()
+        focusTask?.cancel()
+        windowObservations.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    // --- [HIERARCHY]
+
+    override func loadView() {
+        let root = WorkbenchContainerView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        root.onAttach = { [weak self] window in self?.attach(to: window) }
+        view = root
+        let container = NSStackView()
+        container.orientation = .vertical
+        container.distribution = .fill
+        container.spacing = 0
+        container.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(container)
+        NSLayoutConstraint.activate([
+            container.leadingAnchor.constraint(equalTo: view.leadingAnchor), container.trailingAnchor.constraint(equalTo: view.trailingAnchor), container.topAnchor.constraint(equalTo: view.topAnchor),
+            container.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        stack = container
+        rebuildHierarchy()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        switch (needsInitialLayout, isPositioning, animation, rootSplit?.splitView.bounds.isEmpty) {
+        case (true, false, nil, false?), (true, false, nil, nil):
+            needsInitialLayout = false
+            applySplitPositions()
+        default: break
+        }
+        scheduleFocus()
+    }
+
+    func hostController(for pane: Pane) -> NSHostingController<Content> {
+        switch liveHosts[pane] {
+        case let host?: host
+        case nil: createHost(for: pane)
+        }
+    }
+
+    private func createHost(for pane: Pane) -> NSHostingController<Content> {
+        let host = NSHostingController(rootView: contentBuilder(pane))
+        host.sizingOptions = []
+        liveHosts[pane] = host
+        return host
+    }
+
+    fileprivate func configure(sizes: [Pane: PanelSize], top: [NSViewController], bottom: [NSViewController]) {
+        let resized = self.sizes != sizes
+        let reordered = top != accessories.top || bottom != accessories.bottom
+        self.sizes = sizes
+        accessories = (top, bottom)
+        switch reordered ? stack : nil {
+        case .some: updateAccessories()
+        case nil: break
+        }
+        switch resized ? rootSplit : nil {
+        case let split?:
+            updateSizes(in: split, for: tree.root)
+            applySplitPositions()
+        case nil: break
+        }
+    }
+
+    private func rebuildHierarchy() {
+        stopAnimation()
+        rootController.map { root in
+            root.view.removeFromSuperview()
+            rootSplit.map(detachItems)
+            root.removeFromParent()
+        }
+        rootController = tree.zoomedPane.map(hostController) ?? buildNode(tree.root)
+        updateAccessories()
+        needsInitialLayout = true
+    }
+
+    private func updateAccessories() {
+        switch (stack, rootController) {
+        case (let stack?, let layout?):
+            let arranged = (accessories.top + [layout] + accessories.bottom).uniqued(on: ObjectIdentifier.init).filter { child in child.parent == nil || child.parent === self }
+            let retained = Set(arranged.map(ObjectIdentifier.init))
+            children.filter { child in !retained.contains(ObjectIdentifier(child)) }.forEach { child in
+                child.view.removeFromSuperview()
+                child.removeFromParent()
+            }
+            arranged.enumerated().forEach { index, child in
+                let view = child.view
+                let current = stack.arrangedSubviews
+                switch (child.parent, current.indices.contains(index) && current[index] === view) {
+                case (nil, _):
+                    addChild(child)
+                    view.translatesAutoresizingMaskIntoConstraints = false
+                    stack.insertArrangedSubview(view, at: index)
+                    view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                case (.some, false): stack.insertArrangedSubview(view, at: index)
+                case (.some, true): break
+                }
+            }
+        default: break
+        }
+    }
+
+    // --- [FOCUS]
+
+    fileprivate func requestFocus(_ pane: Pane?) {
+        switch pane {
+        case requestedFocus: break
+        default:
+            requestedFocus = pane
+            pendingFocus = pane
+            scheduleFocus()
+        }
+    }
+
+    private func attach(to window: NSWindow?) {
+        windowObservations.forEach(NotificationCenter.default.removeObserver)
+        attachedWindow = window
+        responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.scheduleFocus() } }
+        windowObservations =
+            window.map { window in
+                [
+                    NotificationCenter.default.addObserver(of: window, for: NSWindow.DidBecomeKeyMessage.self) { [weak self] _ in self?.scheduleFocus() },
+                    NotificationCenter.default.addObserver(of: window, for: NSWindow.DidEndSheetMessage.self) { [weak self] _ in self?.scheduleFocus() }
+                ]
+            } ?? []
+        scheduleFocus()
+    }
+
+    private func preserveFocus(in updated: SplitTree<Pane>) {
+        let responder = currentResponder()
+        let visible = updated.visiblePanes
+        pendingFocus = (pendingFocus ?? responder).flatMap { pane in visible.contains(pane) ? pane : nil }
+    }
+
+    private func currentResponder() -> Pane? {
+        FocusRestoreStack.unwrapResponder(attachedWindow?.firstResponder).flatMap { responder in
+            liveHosts.first { _, host in host.isViewLoaded && (responder === host.view || responder.isDescendant(of: host.view)) }.map { pane, _ in
+                switch paneResponders[pane]?.view {
+                case let remembered? where remembered === responder: break
+                default: paneResponders[pane] = Responder(responder)
+                }
+                return pane
+            }
+        }
+    }
+
+    private func scheduleFocus() {
+        switch (focusTask, attachedWindow) {
+        case (nil, .some): focusTask = Task { @MainActor [weak self] in self?.reconcileFocus() }
+        default: break
+        }
+    }
+
+    private func reconcileFocus() {
+        defer { focusTask = nil }
+        let responder = currentResponder()
+        switch (attachedWindow, pendingFocus, needsInitialLayout) {
+        case (let window?, let pane?, false) where window.isKeyWindow && window.attachedSheet == nil:
+            let root = liveHosts[pane].map(\.view)
+            switch root {
+            case let root? where (unsafe root.window === window) && !root.isHiddenOrHasHiddenAncestor && !root.bounds.isEmpty:
+                let remembered = paneResponders[pane]?.view
+                let restored =
+                    responder == pane
+                    || remembered.map { view in (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view) } == true
+                    || tabSlots(in: root).contains { slot in slot.focusContent(in: window) } || FocusTrap.focusInitialTarget(inside: root, in: window)
+                    || (root.acceptsFirstResponder && window.makeFirstResponder(root))
+                pendingFocus = restored ? nil : pane
+            default: break
+            }
+        default: break
+        }
+        let focused = currentResponder()
+        (focused ?? requestedFocus).flatMap { liveHosts[$0] }.map { host in tabSlots(in: host.view).forEach { slot in slot.scheduleFocus() } }
+        switch (attachedWindow?.isKeyWindow, attachedWindow?.attachedSheet, pendingFocus, focused) {
+        case (true?, nil, nil, let pane?) where pane != reportedFocus || pane != requestedFocus:
+            reportedFocus = pane
+            onFocusChanged?(pane)
+        default: break
+        }
+    }
+
+    private func tabSlots(in root: NSView) -> [WorkbenchTabSlotView] { (root as? WorkbenchTabSlotView).map { [$0] } ?? root.subviews.flatMap(tabSlots(in:)) }
+
+    fileprivate func neighbor(of pane: Pane, toward direction: MoveCommandDirection) -> Pane? {
+        let frames = OrderedDictionary(
+            uniqueKeysWithValues: tree.visiblePanes.compactMap { candidate -> (Pane, CGRect)? in
+                switch (liveHosts[candidate], attachedWindow) {
+                case (let host?, let window?) where host.isViewLoaded:
+                    let view = host.view
+                    let frame = view.convert(view.bounds, to: nil)
+                    return (unsafe view.window === window) && !view.isHiddenOrHasHiddenAncestor && !frame.isEmpty
+                        ? (candidate, CGRect(x: frame.minX, y: -frame.maxY, width: frame.width, height: frame.height)) : nil
+                default: return nil
+                }
+            })
+        return switch frames[pane] {
+        case .some: SplitTree.neighbor(of: pane, direction: direction, in: frames)
+        case nil: tree.neighbor(of: pane, direction: direction)
+        }
+    }
+
+    private func detachItems(from controller: NSSplitViewController) {
+        controller.splitViewItems.forEach { item in
+            (item.viewController as? NSSplitViewController).map(detachItems)
+            controller.removeSplitViewItem(item)
+        }
+    }
+
+    private func buildNode(_ node: SplitTree<Pane>.Node) -> NSViewController {
+        switch node {
+        case .empty: NSViewController()
+        case .leaf(let pane): hostController(for: pane)
+        case .split(let split): buildSplit(split)
+        }
+    }
+
+    private func buildSplit(_ split: SplitTree<Pane>.Split) -> NSSplitViewController {
+        let controller = WorkbenchNodeSplitController()
+        let divider = WorkbenchDividerSplitView()
+        divider.isVertical = split.axis == .horizontal
+        divider.dividerStyle = .thin
+        divider.setAccessibilityHelp(String(localized: "Windowing.SplitDivider.Hint", bundle: .module))
+        divider.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: String(localized: "Reset split", bundle: .module)) { [weak self] in
+                switch self {
+                case let host?:
+                    host.equalizeSplitSizes()
+                    return true
+                case nil: return false
+                }
+            }
+        ])
+        divider.onDoubleClick = { [weak self] in self?.equalizeSplitSizes() }
+        divider.dividerState = { [weak controller] in
+            controller.flatMap { controller in
+                controller.splitViewItems.first.map { first in
+                    WorkbenchDividerSplitView.DividerState(
+                        extent: first.viewController.view.frame.size[keyPath: split.axis.lanes.length], collapsedIndex: controller.splitViewItems.firstIndex(where: \.isCollapsed))
+                }
+            }
+        }
+        divider.onDragFinished = { [weak self, weak divider] state in divider.map { view in self?.commitDivider(splitID: split.id, axis: split.axis, state: state, in: view) } }
+        controller.splitView = divider
+        [split.first, split.second].forEach { child in
+            let item = NSSplitViewItem(viewController: buildNode(child))
+            update(item, for: child)
+            controller.addSplitViewItem(item)
+        }
+        return controller
+    }
+
+    // --- [LAYOUT]
+
+    func applyTree(_ updated: SplitTree<Pane>, motionPolicy: MotionPolicy = .system, animated: Bool = false) {
+        self.motionPolicy = motionPolicy
+        let previous = tree
+        switch (updated == previous, motionPolicy, animation) {
+        case (true, .disabled, .some):
+            stopAnimation()
+            applySplitPositions()
+        case (true, _, _): break
+        case (false, _, _):
+            stopAnimation()
+            preserveFocus(in: updated)
+            tree = updated
+            let retained = Set(updated.leaves)
+            liveHosts = liveHosts.filter { pane, _ in retained.contains(pane) }
+            paneResponders = paneResponders.filter { pane, _ in retained.contains(pane) }
+            switch (isViewLoaded, previous.hasSameTopology(as: updated)) {
+            case (true, true): resolvePositions(from: previous, animated: animated)
+            case (true, false): rebuildHierarchy()
+            default: break
+            }
+        }
+    }
+
+    func equalizeSplitSizes(animated: Bool = true) {
+        let next = tree.equalized()
+        switch (next != tree, onTreeChanged) {
+        case (true, let onTreeChanged):
+            applyTree(next, motionPolicy: motionPolicy, animated: animated)
+            onTreeChanged?(next)
+        default: break
+        }
+    }
+
+    private func resolvePositions(from previous: SplitTree<Pane>, animated: Bool) {
+        let screen = animated && motionPolicy != .disabled ? (unsafe view.window)?.screen : nil
+        switch screen {
+        case let screen?:
+            let duration = motionPolicy == .reduced ? 0.14 : 0.20
+            let pacer = FramePacer { [weak self] tick in
+                let progress = min(max(tick.elapsed / duration, 0), 1)
+                self?.applySplitPositions(from: previous, progress: UnitCurve.easeOut.value(at: progress))
+                switch progress {
+                case 1...: self?.stopAnimation()
+                default: break
+                }
+            }
+            animation = pacer
+            pacer.attach(to: screen)
+        case nil: applySplitPositions()
+        }
+    }
+
+    private func stopAnimation() {
+        animation?.stop()
+        animation = nil
+    }
+
+    private func update(_ item: NSSplitViewItem, for node: SplitTree<Pane>.Node) {
+        let size =
+            switch node {
+            case .leaf(let pane): sizes[pane]
+            case .split, .empty: nil as PanelSize?
+            }
+        item.minimumThickness = size?.minimum ?? NSSplitViewItem.unspecifiedDimension
+        item.maximumThickness = size?.maximum ?? NSSplitViewItem.unspecifiedDimension
+        item.holdingPriority = size?.holdingPriority.map(NSLayoutConstraint.Priority.init(rawValue:)) ?? .defaultLow
+        item.canCollapse = size?.isCollapsible ?? false
+    }
+
+    private func updateSizes(in controller: NSSplitViewController, for node: SplitTree<Pane>.Node) {
+        switch node {
+        case .split(let split):
+            zip(controller.splitViewItems, [split.first, split.second]).forEach { item, child in
+                update(item, for: child)
+                (item.viewController as? NSSplitViewController).map { updateSizes(in: $0, for: child) }
+            }
+        case .empty, .leaf: break
+        }
+    }
+
+    private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1) {
+        switch (rootSplit, isPositioning) {
+        case (let controller?, false):
+            isPositioning = true
+            position(tree.root, previous: previous?.root, in: controller, progress: progress)
+            isPositioning = false
+        default: break
+        }
+    }
+
+    private func position(_ node: SplitTree<Pane>.Node, previous: SplitTree<Pane>.Node?, in controller: NSViewController, progress: Double) {
+        switch (node, controller as? NSSplitViewController) {
+        case (.split(let split), let host?) where host.splitViewItems.count == 2:
+            let first = host.splitViewItems[0]
+            let second = host.splitViewItems[1]
+            switch split.collapsedBranch {
+            case .first:
+                second.isCollapsed = false
+                first.isCollapsed = first.canCollapse
+            case .second:
+                first.isCollapsed = false
+                second.isCollapsed = second.canCollapse
+            case nil:
+                first.isCollapsed = false
+                second.isCollapsed = false
+            }
+
+            let (start, priorFirst, priorSecond): (Double, SplitTree<Pane>.Node?, SplitTree<Pane>.Node?) =
+                switch previous {
+                case .split(let prior) where prior.id == split.id: (prior.ratio, prior.first, prior.second)
+                default: (split.ratio, nil, nil)
+                }
+            let divider = host.splitView
+            let available = max(0, divider.bounds.size[keyPath: split.axis.lanes.length] - divider.dividerThickness)
+            switch (available, first.isCollapsed, second.isCollapsed) {
+            case (0, _, _), (_, true, _), (_, _, true): break
+            default:
+                let proposed = available * (start + (split.ratio - start) * progress)
+                let nativeMinimum = divider.minPossiblePositionOfDivider(at: 0)
+                let nativeMaximum = divider.maxPossiblePositionOfDivider(at: 0)
+                let firstMinimum = first.minimumThickness == NSSplitViewItem.unspecifiedDimension ? 0 : first.minimumThickness
+                let secondMinimum = second.minimumThickness == NSSplitViewItem.unspecifiedDimension ? 0 : second.minimumThickness
+                let firstMaximum = first.maximumThickness == NSSplitViewItem.unspecifiedDimension ? .infinity : first.maximumThickness
+                let secondMaximum = second.maximumThickness == NSSplitViewItem.unspecifiedDimension ? .infinity : second.maximumThickness
+                let lower = max(nativeMinimum, firstMinimum, available - secondMaximum)
+                let upper = min(nativeMaximum, firstMaximum, available - secondMinimum)
+                let position = lower <= upper ? min(max(proposed, lower), upper) : min(max(proposed, nativeMinimum), nativeMaximum)
+                switch abs(position - first.viewController.view.frame.size[keyPath: split.axis.lanes.length]) {
+                case 0: break
+                default: divider.setPosition(position, ofDividerAt: 0)
+                }
+            }
+            position(split.first, previous: priorFirst, in: first.viewController, progress: progress)
+            position(split.second, previous: priorSecond, in: second.viewController, progress: progress)
+        default: break
+        }
+    }
+
+    private func commitDivider(splitID: UUID, axis: LayoutAxis, state: WorkbenchDividerSplitView.DividerState, in splitView: NSSplitView) {
+        let available = splitView.bounds.size[keyPath: axis.lanes.length] - splitView.dividerThickness
+        let collapsed: SplitTree<Pane>.Branch? =
+            switch state.collapsedIndex {
+            case 0: .first
+            case 1: .second
+            default: nil
+            }
+        switch (available, isPositioning, needsInitialLayout) {
+        case (0..., false, false) where available > 0:
+            let ratio = state.extent / available
+            let next = tree.resizing(splitID: splitID, ratio: ratio, collapsedBranch: collapsed)
+            switch next {
+            case tree: break
+            default:
+                stopAnimation()
+                tree = next
+                switch collapsed {
+                case nil where !SplitTree<Pane>.ratioLimits.contains(ratio): applySplitPositions()
+                default: break
+                }
+                onTreeChanged?(next)
+            }
+        default: break
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func panel(
+        _ title: LocalizedStringResource, systemImage: String? = nil, size: PanelSize? = nil, isDirty: Bool = false, isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil,
+        shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
+    ) -> some View {
+        containerValue(\.workbenchPanel, PanelDescriptor(title: title, systemImage: systemImage, size: size, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, shouldClose: shouldClose))
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
+    // --- [CONFIGURATION]
+
+    private struct Persistence {
+        let decode: (Data) -> WorkbenchWindowState<Pane>?
+        let encode: (WorkbenchWindowState<Pane>) -> Data?
+    }
+
+    private struct Entry: Identifiable {
+        let id: Pane
+        let content: Subview
+        let descriptor: PanelDescriptor?
+    }
+
+    private struct LayoutAdmission: Equatable {
+        let panes: Set<Pane>
+        let collapsible: Set<Pane>
+        let desired: WorkbenchWindowState<Pane>
+
+        func apply(_ tree: SplitTree<Pane>) -> SplitTree<Pane> { tree.retaining(panes.contains).admittingCollapse(where: collapsible.contains) }
+    }
+
+    private let layout: Binding<SplitTree<Pane>>?
+    private let windowState: Binding<WorkbenchWindowState<Pane>>?
+    private let standard: SplitTree<Pane>?
+    private let panes: [Pane]
+    private let persistence: Persistence?
+    private let visibilityID: ((Pane) -> CommandID?)?
+    private let content: @MainActor (Pane) -> Content
+    private var canSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
+    private var top: [NSViewController] = []
+    private var bottom: [NSViewController] = []
+
+    @Environment(OverlayController.self) private var overlays: OverlayController?
+    @Environment(\.motionPolicy) private var motionPolicy
+    @SceneStorage private var storedLayout: Data?
+
+    @State private var history: SplitTreeHistory<Pane>
+    @State private var hydrated = false
+    @State private var activePane: Pane?
+    @State private var animating: SplitTree<Pane>?
+    @State private var dragSource: (id: UUID, pane: Pane)?
+    @State private var closeRequest: Pane?
+    @State private var closing: Set<Pane> = []
+    @State private var pinned: Set<Pane> = []
+    @State private var window = WorkbenchWindow<Pane>()
+
+    public init(_ layout: Binding<SplitTree<Pane>>, panes: [Pane], historyDepth: Int = 64, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
+        self.layout = layout
+        windowState = nil
+        standard = nil
+        self.panes = Array(OrderedSet(panes))
+        persistence = nil
+        visibilityID = nil
+        self.content = content
+        _storedLayout = SceneStorage("interface.workbench")
+        _history = State(initialValue: SplitTreeHistory(initial: layout.wrappedValue, maxDepth: historyDepth))
+    }
+
+    public init(_ state: Binding<WorkbenchWindowState<Pane>>, panes: [Pane], historyDepth: Int = 64, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
+        layout = nil
+        windowState = state
+        standard = nil
+        self.panes = Array(OrderedSet(panes))
+        persistence = nil
+        visibilityID = nil
+        self.content = content
+        _storedLayout = SceneStorage("interface.workbench")
+        _history = State(initialValue: SplitTreeHistory(initial: state.wrappedValue.tree, maxDepth: historyDepth))
+        _activePane = State(initialValue: state.wrappedValue.activePane)
+    }
+
+    public init(
+        standard layout: SplitTree<Pane>, storage: String? = "interface.workbench.\(String(reflecting: Pane.self))", historyDepth: Int = 64,
+        @ContentBuilder content: @escaping @MainActor (Pane) -> Content
+    ) where Pane: Codable & CaseIterable {
+        self.layout = nil
+        windowState = nil
+        standard = layout
+        panes = Array(Pane.allCases)
+        persistence = storage.map { _ in Persistence(decode: { try? JSONDecoder().decode(WorkbenchWindowState<Pane>.self, from: $0) }, encode: { try? JSONEncoder().encode($0) }) }
+        visibilityID = { pane in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return (try? encoder.encode([pane])).map { identity in CommandID(rawValue: "interface.workbench.visibility.\(identity.base64EncodedString())") }
+        }
+        self.content = content
+        _storedLayout = SceneStorage(storage ?? "interface.workbench")
+        _history = State(initialValue: SplitTreeHistory(initial: layout, maxDepth: historyDepth))
+    }
+
+    public func allowsSplit(_ policy: @escaping @MainActor (Pane, SplitPlacement) -> Bool) -> Self {
+        var workbench = self
+        workbench.canSplit = policy
+        return workbench
+    }
+
+    public func accessories(top: [NSViewController] = [], bottom: [NSViewController] = []) -> Self {
+        var workbench = self
+        workbench.top = top
+        workbench.bottom = bottom
+        return workbench
+    }
+
+    // --- [PRESENTATION]
+
+    public var body: some View {
+        let available = Set(panes)
+        let declared = ForEach(panes, id: \.self) { pane in content(pane).containerValue(\.workbenchPaneID, ConcurrencyExtras.AnyHashableSendable(pane)) }
+        return Group(subviews: declared) { children in mounted(children, available: available) }.onAppear {
+            switch (hydrated, storedLayout.flatMap { persistence?.decode($0) }) {
+            case (false, let saved?):
+                history = SplitTreeHistory(initial: saved.tree.retaining(available.contains), maxDepth: history.maxDepth)
+                activePane = saved.activePane
+            default: break
+            }
+            hydrated = true
+        }.observeWindow { window.window = $0 }
+    }
+
+    private func mounted(_ children: SubviewsCollection, available: Set<Pane>) -> some View {
+        let identified = children.compactMap { child -> (Pane, Entry)? in
+            (child.containerValues.workbenchPaneID?.base as? Pane).map { id in (id, Entry(id: id, content: child, descriptor: child.containerValues.workbenchPanel)) }
+        }
+        let entries = OrderedDictionary(identified, uniquingKeysWith: { first, _ in first })
+        let sizes = Dictionary(uniqueKeysWithValues: entries.compactMap { id, entry in entry.descriptor?.size.map { (id, $0) } })
+        let current = WorkbenchWindowState(history.current, activePane: activePane)
+        let external = windowState?.wrappedValue ?? layout.map { binding in WorkbenchWindowState(binding.wrappedValue, activePane: activePane) }
+        let input = LayoutAdmission(panes: available, collapsible: Set(sizes.compactMap { id, size in size.isCollapsible ? id : nil }), desired: external ?? current)
+        let tree = input.apply(input.desired.tree)
+        let active = current.replacingTree(tree, activating: input.desired.activePane).activePane
+        let host = WorkbenchRepresentable(
+            tree: tree, activePane: active, motionPolicy: motionPolicy, animated: animating == tree, sizes: sizes, top: top, bottom: bottom, window: window, onTreeChanged: { commit($0) },
+            onFocusChanged: { pane in
+                let current = windowState?.wrappedValue.tree ?? layout?.wrappedValue ?? history.current
+                publish(history.committing(input.apply(current)), activating: pane)
+            }
+        ) { pane in paneView(pane, entry: entries[pane], entries: entries, tree: tree, isActive: active == pane) }
+        let pinned = Set(entries.values.compactMap { entry in entry.descriptor?.isPinned == true ? entry.id : nil })
+        return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: active.flatMap { entries[$0] }, entries: entries) }.onChange(of: input, initial: true) {
+            _, input in
+            let admitted = history.admitting(input.apply)
+            let next = admitted.committing(input.apply(input.desired.tree))
+            switch (next != history, active != activePane, external?.tree != tree && external != nil) {
+            case (false, false, false): break
+            default: publish(next, activating: input.desired.activePane)
+            }
+        }.onChange(of: pinned, initial: true) { _, current in self.pinned = current }.task(id: closeRequest) {
+            switch closeRequest {
+            case let pane?:
+                await close(pane, descriptor: entries[pane]?.descriptor)
+                closeRequest = closeRequest == pane ? nil : closeRequest
+            case nil: break
+            }
+        }
+    }
+
+    private func commands(tree: SplitTree<Pane>, active: Entry?, entries: OrderedDictionary<Pane, Entry>) -> [Command] {
+        let activePane = active?.id
+        let canClose = active.map { entry in entry.descriptor?.isPinned != true && !closing.contains(entry.id) } ?? false
+        let zoomed = tree.zoomedPane != nil
+        let frames = tree.settingZoom(nil).normalizedFrames()
+        let zoomTitle: LocalizedStringResource = zoomed ? LocalizedStringResource("Restore Panel Layout", bundle: .module) : LocalizedStringResource("Zoom Panel", bundle: .module)
+
+        return [
+            Command(.closePane, LocalizedStringResource("Close Panel", bundle: .module), systemImage: "xmark", isEnabled: canClose) {
+                switch active {
+                case let entry?: await close(entry.id, descriptor: entry.descriptor)
+                case nil: break
+                }
+            },
+            Command(.zoomPane, zoomTitle, systemImage: zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isEnabled: activePane != nil && tree.count > 1) {
+                commit(history.current.settingZoom(zoomed ? nil : activePane))
+            },
+            Command(.equalizePanes, LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
+                commit(history.current.equalized(), animated: true)
+            },
+            Command(.undoLayout, LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: history.canUndo) {
+                history.undoing().map { publish($0) }
+            },
+            Command(.redoLayout, LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: history.canRedo) {
+                history.redoing().map { publish($0) }
+            },
+            Command(.previousPane, LocalizedStringResource("Previous Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
+                publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .back))
+            },
+            Command(.nextPane, LocalizedStringResource("Next Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
+                publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .forward))
+            }
+        ]
+            + (standard.map { standard in
+                [Command(.resetLayout, LocalizedStringResource("Reset Panel Layout", bundle: .module), systemImage: "arrow.counterclockwise", isEnabled: tree != standard) { commit(standard) }]
+                    + entries.values.compactMap { entry in
+                        let title = String(localized: entry.descriptor?.title ?? "\(String(describing: entry.id))")
+                        let hides = tree.contains(entry.id) && frames[entry.id]?.isEmpty != true
+                        let label: LocalizedStringResource = hides ? LocalizedStringResource("Hide \(title)", bundle: .module) : LocalizedStringResource("Show \(title)", bundle: .module)
+                        return visibilityID?(entry.id).map { id in
+                            Command(id, label, systemImage: entry.descriptor?.systemImage, isEnabled: !hides || entry.descriptor?.isPinned != true) {
+                                switch history.current.settingZoom(nil).visiblePanes.first(where: { $0 == entry.id }) {
+                                case let pane?: await close(pane, descriptor: entry.descriptor)
+                                case nil: show(entry.id, beside: activePane)
+                                }
+                            }
+                        }
+                    }
+            } ?? [])
+    }
+
+    private func paneView(_ pane: Pane, entry: Entry?, entries: OrderedDictionary<Pane, Entry>, tree: SplitTree<Pane>, isActive: Bool) -> some View {
+        let descriptor = entry?.descriptor
+        return WorkbenchPaneView(
+            descriptor: descriptor, content: entry?.content, isActive: isActive, onActivate: { publish(history, activating: pane) }, onClose: { closeRequest = pane },
+            onMoveFocus: { direction in
+                switch window.neighbor?(pane, direction) {
+                case let target?: publish(history, activating: target)
+                case nil: break
+                }
+            },
+            drag: {
+                let id = UUID()
+                dragSource = (id, pane)
+                return SplitDropPayload(id: id)
+            }, acceptsDrop: { id, zone in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, zone: zone, in: history.current) } ?? false },
+            onDrop: { id, zone in
+                switch dragSource {
+                case let source? where source.id == id:
+                    dragSource = nil
+                    move(source.pane, onto: pane, zone: zone)
+                default: break
+                }
+            }, destinations: tree.leaves.filter { $0 != pane }.compactMap { id in entries[id].map { entry in (id: id, title: entry.descriptor?.title ?? "\(String(describing: id))") } },
+            canMove: { target, zone in canMove(pane, onto: target, zone: zone, in: history.current) }, move: { target, zone in move(pane, onto: target, zone: zone) })
+    }
+
+    // --- [LAYOUT]
+
+    private func commit(_ next: SplitTree<Pane>, activating pane: Pane? = nil, animated: Bool = false) {
+        let available = Set(panes)
+        let update = history.committing(next.retaining(available.contains))
+        animating = animated ? update.current : nil
+        publish(update, activating: pane)
+    }
+
+    private func publish(_ next: SplitTreeHistory<Pane>, activating pane: Pane? = nil) {
+        let state = WorkbenchWindowState(history.current, activePane: activePane).replacingTree(next.current, activating: pane)
+        history = next
+        activePane = state.activePane
+        layout.flatMap { binding in binding.wrappedValue == next.current ? nil : binding }.map { binding in binding.wrappedValue = next.current }
+        windowState.flatMap { binding in binding.wrappedValue == state ? nil : binding }.map { binding in binding.wrappedValue = state }
+        let store = hydrated ? persistence : nil
+        store?.encode(state).map { storedLayout = $0 }
+    }
+
+    private func show(_ pane: Pane, beside target: Pane?) {
+        let current = history.current
+        let anchor = target ?? current.leaves.first
+        let next: SplitTree<Pane> =
+            switch (current.contains(pane), anchor) {
+            case (true, _): current.revealing(pane)
+            case (false, let anchor?): current.inserting(pane, relativeTo: anchor, placement: .trailing, allows: canSplit)
+            case (false, nil): SplitTree(pane: pane)
+            }
+        commit(next, activating: pane)
+    }
+
+    private func canMove(_ pane: Pane, onto target: Pane, zone: SplitDropZone, in tree: SplitTree<Pane>) -> Bool {
+        pane != target && tree.contains(pane) && tree.contains(target) && (zone.placement.map { canSplit(target, $0) } ?? true)
+    }
+
+    private func move(_ pane: Pane, onto target: Pane, zone: SplitDropZone) {
+        let current = history.current
+        let next: SplitTree<Pane>? =
+            switch (canMove(pane, onto: target, zone: zone, in: current), zone.placement) {
+            case (true, let placement?): current.removing(pane).inserting(pane, relativeTo: target, placement: placement)
+            case (true, nil): current.swapping(pane, with: target)
+            case (false, _): nil
+            }
+        next.map { tree in commit(tree.revealing(pane), activating: pane) }
+    }
+
+    private func close(_ pane: Pane, descriptor: PanelDescriptor?) async {
+        switch (history.current.contains(pane), descriptor?.isPinned == true, closing.contains(pane)) {
+        case (true, false, false):
+            closing.insert(pane)
+            defer { closing.remove(pane) }
+            let permitted = await descriptor?.permitsClose { prompt in await window.confirmClose(prompt, overlays: overlays) } ?? true
+            switch (permitted, Task.isCancelled, pinned.contains(pane), history.current.contains(pane)) {
+            case (true, false, false, true): commit(history.current.removing(pane))
+            default: break
+            }
+        default: break
+        }
+    }
+}
+
+@MainActor final class WorkbenchWindow<Pane> {
+    weak var window: NSWindow?
+    var neighbor: ((Pane, MoveCommandDirection) -> Pane?)?
+
+    func confirmClose(_ prompt: LocalizedStringResource, overlays: OverlayController?) async -> Bool {
+        switch (overlays, window) {
+        case (let overlays?, _): return (try? await overlays.confirm(OverlayConfirmConfiguration(prompt))) == true
+        case (nil, let window?):
+            let alert = NSAlert()
+            alert.messageText = String(localized: prompt)
+            alert.addButton(withTitle: String(localized: "Close", bundle: .module))
+            alert.addButton(withTitle: String(localized: "Cancel", bundle: .module))
+            return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        case (nil, nil): return false
+        }
+    }
+}
+
+struct WorkbenchHostedContent<Content: View>: View {
+    let content: Content
+    let environment: EnvironmentValues
+
+    var body: some View { content.environment(\.self, environment) }
+}
+
+private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewControllerRepresentable {
+    let tree: SplitTree<Pane>
+    let activePane: Pane?
+    let motionPolicy: MotionPolicy
+    let animated: Bool
+    let sizes: [Pane: PanelSize]
+    let top: [NSViewController]
+    let bottom: [NSViewController]
+    let window: WorkbenchWindow<Pane>
+    let onTreeChanged: @MainActor (SplitTree<Pane>) -> Void
+    let onFocusChanged: @MainActor (Pane) -> Void
+    let content: @MainActor (Pane) -> Content
+
+    func makeNSViewController(context: Context) -> WorkbenchSplitViewController<Pane, WorkbenchHostedContent<Content>> {
+        let environment = context.environment
+        let controller = WorkbenchSplitViewController(tree: tree) { pane in WorkbenchHostedContent(content: content(pane), environment: environment) }
+        window.neighbor = { [weak controller] pane, direction in controller?.neighbor(of: pane, toward: direction) }
+        controller.onTreeChanged = onTreeChanged
+        controller.onFocusChanged = onFocusChanged
+        controller.configure(sizes: sizes, top: top, bottom: bottom)
+        controller.requestFocus(activePane)
+        return controller
+    }
+
+    func updateNSViewController(_ controller: WorkbenchSplitViewController<Pane, WorkbenchHostedContent<Content>>, context: Context) {
+        let environment = context.environment
+        controller.onTreeChanged = onTreeChanged
+        controller.onFocusChanged = onFocusChanged
+        controller.contentBuilder = { pane in WorkbenchHostedContent(content: content(pane), environment: environment) }
+        controller.applyTree(tree, motionPolicy: motionPolicy, animated: animated)
+        controller.configure(sizes: sizes, top: top, bottom: bottom)
+        controller.liveHosts.forEach { pane, host in host.rootView = controller.contentBuilder(pane) }
+        controller.requestFocus(activePane)
+    }
+}
+
+private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
+    let descriptor: PanelDescriptor?
+    let content: Subview?
+    let isActive: Bool
+    let onActivate: @MainActor () -> Void
+    let onClose: @MainActor () -> Void
+    let onMoveFocus: @MainActor (MoveCommandDirection) -> Void
+    let drag: @MainActor () -> SplitDropPayload
+    let acceptsDrop: @MainActor (UUID, SplitDropZone) -> Bool
+    let onDrop: @MainActor (UUID, SplitDropZone) -> Void
+    let destinations: [(id: Pane, title: LocalizedStringResource)]
+    let canMove: @MainActor (Pane, SplitDropZone) -> Bool
+    let move: @MainActor (Pane, SplitDropZone) -> Void
+
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        VStack(spacing: 0) {
+            descriptor.map(header)
+            Group {
+                switch content {
+                case let content?: content
+                case nil: ProgressView(WorkbenchStrings.loading)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.focusable(interactions: .activate).focusSection().onMoveCommand(perform: onMoveFocus).modifier(
+            WorkbenchZoneDrop(validate: { id, zone in id.map { acceptsDrop($0, zone) } == true }, perform: onDrop))
+    }
+
+    private func header(_ panel: PanelDescriptor) -> some View {
+        let title = String(localized: panel.title)
+        return HStack(spacing: 6) {
+            Button(action: onActivate) {
+                HStack(spacing: 4) {
+                    panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+                    Text(panel.title).lineLimit(1)
+                    panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: 6)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }.buttonStyle(.plain).draggable(SplitDropPayload.self) { drag() }
+
+            panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
+            panel.isPinned
+                ? nil
+                : Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(WorkbenchStrings.closeNamed(title))) }.buttonStyle(.borderless).help(
+                    Text(WorkbenchStrings.closeNamed(title)))
+        }.font(.caption).padding(.horizontal, 8).padding(.vertical, 5).background(.bar).foregroundStyle(isActive && appearsActive ? .primary : .secondary).contextMenu {
+            panel.isPinned ? nil : Button(WorkbenchStrings.closeNamed(title), action: onClose)
+            destinations.isEmpty
+                ? nil
+                : Menu(LocalizedStringResource("Move Panel", bundle: .module)) {
+                    ForEach(destinations, id: \.id) { target in
+                        Menu(target.title) {
+                            ForEach(
+                                [
+                                    (SplitDropZone.leading, LocalizedStringResource("Leading", bundle: .module)), (.trailing, LocalizedStringResource("Trailing", bundle: .module)),
+                                    (.top, LocalizedStringResource("Above", bundle: .module)), (.bottom, LocalizedStringResource("Below", bundle: .module)),
+                                    (.center, LocalizedStringResource("Swap", bundle: .module))
+                                ], id: \.0
+                            ) { zone, title in Button(title) { move(target.id, zone) }.disabled(!canMove(target.id, zone)) }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+struct WorkbenchZoneDrop: ViewModifier {
+    let validate: (UUID?, SplitDropZone) -> Bool
+    let perform: (UUID, SplitDropZone) -> Void
+
+    @Environment(\.layoutDirection) private var direction
+    @State private var preview: SplitDropZone?
+
+    func body(content: Content) -> some View {
+        content.contentShape(.rect).dropDestination(for: SplitDropPayload.self) { payloads, session in
+            let zone = SplitDropZone.resolve(session, layoutDirection: direction)
+            payloads.first.map(\.id).flatMap { id in validate(id, zone) ? id : nil }.map { perform($0, zone) }
+            preview = nil
+        }.onDropSessionUpdated { session in
+            let zone = SplitDropZone.resolve(session, layoutDirection: direction)
+            let token = session.localSession?.draggedItemIDs(for: UUID.self).first
+            preview =
+                switch session.phase {
+                case .entering, .active: validate(token, zone) ? zone : nil
+                case .exiting, .ended, .dataTransferCompleted: nil
+                @unknown default: nil
+                }
+        }.dropConfiguration { session in
+            let zone = SplitDropZone.resolve(session, layoutDirection: direction)
+            let token = session.localSession?.draggedItemIDs(for: UUID.self).first
+            return DropConfiguration(operation: validate(token, zone) ? .move : .cancel)
+        }.overlay { preview.map(\.preview) }
+    }
+}

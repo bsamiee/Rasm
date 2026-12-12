@@ -3,17 +3,16 @@ internal import Clocks
 internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CustomDump
-internal import Errors
+internal import Encoding
 internal import Foundation
-internal import Imaging
+internal import Rendering
 @unsafe @preconcurrency internal import IOSurface
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import SwiftUI
 internal import Synchronization
 internal import Testing
 internal import TestSupport
-internal import WindowLayout
-
+internal import Desktop
 @testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
@@ -95,13 +94,13 @@ private final class TestCaptureState: Sendable {
                     return current.backingStoreImages
                 }
             },
-            screenCaptureKit: { [self] _, _, _ async throws(DomainError<WindowServerReason>) -> CGImage in
+            screenCaptureKit: { [self] _, area, shot async throws(DomainError<WindowServerReason>) -> (image: CGImage, bounds: CGRect) in
                 let image = state.withLock { current -> CGImage? in
                     current.scCalls += 1
                     return current.scImage
                 }
                 return switch image {
-                case let image?: image
+                case let image?: (image, area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
                 case nil: throw DomainError<WindowServerReason>(subject: "mock SC", reason: .noBackingStore)
                 }
             }, markTransient: { [self] _ in state.withLock { current in current.markedTransientCount += 1 } })

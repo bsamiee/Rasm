@@ -1,9 +1,10 @@
 internal import Benchmark
 internal import BenchmarkSupport
 internal import CoreGraphics
+internal import Desktop
 internal import Foundation
+internal import Interface
 internal import Tagged
-internal import WindowLayout
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -192,13 +193,14 @@ private func measureStashLedger(_ fixture: StashFixture) -> Int {
         let step = state.ledger.stashing(item.id, edge: item.edge, restoredFrame: item.rect, on: fixture.display)
         return (step.ledger, state.evicted + step.evicted.count)
     }
+    let orderedIDs = populated.ledger.entries.keys.sorted()
     let revealed = fixture.cursors.reduce(populated.ledger) { ledger, cursor in
-        populated.ledger.entries.keys.prefix(4).reduce(ledger) { current, id in current.updatingReveal(for: id, cursor: cursor, in: fixture.display.usableBounds) }
+        orderedIDs.prefix(4).reduce(ledger) { current, id in current.updatingReveal(for: id, cursor: cursor, in: fixture.display.usableBounds) }
     }
     var digest = Hasher()
     digest.combine(populated.evicted)
     digest.combine(revealed.entries.count)
-    for id in revealed.entries.keys.sorted().prefix(8) { if let frame = revealed.stashedFrame(for: id, in: fixture.display.usableBounds) { digest.combine(frame) } }
+    for id in orderedIDs.prefix(8) { if let frame = revealed.stashedFrame(for: id, in: fixture.display.usableBounds) { digest.combine(frame) } }
     return digest.finalize()
 }
 

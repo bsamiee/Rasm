@@ -1,14 +1,13 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import Synchronization
 internal import System
+internal import Tagged
 internal import Testing
 internal import TestSupport
-internal import WindowLayout
-
 @testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
@@ -69,7 +68,8 @@ private final class TestSpaceState: Sendable {
         var createdSpaces: [UInt64] = []
         var destroyedSpaces: [UInt64] = []
         var movedCalls: [(windowID: CGWindowID, spaceID: UInt64)] = []
-        var restoredFrames: [CGWindowID: CGRect] = [:]
+        var frames: [CGWindowID: CGRect] = [:]
+        var memberships: [CGWindowID: [UInt64]] = [:]
         var switchedSpaces: [(displayUUID: UUID, spaceID: UInt64)] = []
         var visibilityUpdates: [(spaceIDs: [UInt64], visible: Bool)] = []
     }
@@ -78,25 +78,43 @@ private final class TestSpaceState: Sendable {
 
     func makeUnmanagedClient() -> UnmanagedSpaceClient {
         UnmanagedSpaceClient(
+            session: { 1 },
+            window: { [self] windowID in
+                state.withLock { current in current.frames[windowID].map { frame in .init(identity: .init(session: 1, pid: 23, processStart: 456, connection: 42), frame: frame) } }
+            }, membership: { [self] windowID in state.withLock { $0.memberships[windowID] } },
             create: { [self] _ throws(DomainError<WindowServerReason>) in
-                try state.withLock { current throws(DomainError<WindowServerReason>) in
+                let id = try state.withLock { current throws(DomainError<WindowServerReason>) in
                     try DomainError<WindowServerReason>.check(current.createStatus, subject: "SLSSpaceCreate")
                     let id = UInt64(900 + current.createdSpaces.count)
                     current.createdSpaces.append(id)
                     return id
                 }
-            }, destroy: { [self] spaceID in state.withLock { current in current.destroyedSpaces.append(spaceID) } },
+                return .init(id: id, destroy: { [self] in state.withLock { $0.destroyedSpaces.append(id) } })
+            },
             move: { [self] windowID, spaceID throws(DomainError<WindowServerReason>) in
                 try state.withLock { current throws(DomainError<WindowServerReason>) in
                     try DomainError<WindowServerReason>.check(current.moveStatus, subject: "SLSSpaceAddWindowsAndRemoveFromSpaces")
                     current.movedCalls.append((windowID, spaceID))
+                    current.memberships[windowID] = [spaceID]
                 }
-            }, restoreFrame: { [self] windowID, frame in state.withLock { current in current.restoredFrames[windowID] = frame } }, now: { .testEpoch })
+            }, remove: { [self] windowID, spaceID in state.withLock { $0.memberships[windowID]?.removeAll { $0 == spaceID } } },
+            frame: { [self] windowID, _ in state.withLock { $0.frames[windowID] } },
+            write: { [self] windowID, _, frame in
+                state.withLock { $0.frames[windowID] = frame }
+                return frame
+            }, now: { .testEpoch })
     }
 
     func makeSwitchTransport(displays: [ManagedDisplayRecord]) -> ServerTransport {
         ServerTransport(
-            managedDisplays: { _ in displays },
+            managedDisplays: { [self] _ in
+                state.withLock { current in
+                    displays.map { display in
+                        let switched = current.switchedSpaces.last { $0.displayUUID == display.displayUUID }?.spaceID
+                        return ManagedDisplayRecord(displayUUID: display.displayUUID, spaces: display.spaces, currentSpaceID: switched ?? display.currentSpaceID)
+                    }
+                }
+            },
             setCurrentSpace: { [self] _, displayUUID, spaceID in
                 state.withLock { current in
                     current.switchedSpaces.append((displayUUID, spaceID))
@@ -144,11 +162,11 @@ private final class TestSpaceState: Sendable {
     @Test func filtersCatalogWindowsAndDedupesDisplayTopologySnapshots() async throws {
         let displayUUID = UUID()
         let windows = [
-            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), level: 0, spaceIDs: [1]),
+            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), level: 0, attributes: 1 << 1, spaceIDs: [1]),
             WindowRecord(id: 2, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 12, height: 12), level: 0, spaceIDs: [1]),
             WindowRecord(id: 3, ownerPID: 10, bounds: CGRect(x: 50, y: 50, width: 400, height: 300), level: 0, tags: [.minimized], spaceIDs: [1])
         ]
-        let displays = [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 1, attributes: [.orderedIn]), SpaceRecord(id: 2)])]
+        let displays = [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 1), SpaceRecord(id: 2, attributes: [.orderedIn])], currentSpaceID: 1)]
         let connection = try ServerConnection(transport: TestServerTransport().makeTransport(windows: windows, displays: displays))
 
         expectNoDifference(connection.windows(matching: .standard, on: 1).map(\.id), [1])
@@ -180,7 +198,7 @@ private final class TestSpaceState: Sendable {
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)
     }
 
-    @Test(.temporaryDirectory) func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() throws {
+    @Test(.temporaryDirectory) func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() async throws {
         let dir = try #require(TemporaryDirectory.current)
         let spaceDouble = TestSpaceState()
         let journalURL = dir.appending(component: "spaces-journal.json")
@@ -189,40 +207,55 @@ private final class TestSpaceState: Sendable {
         let registry = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), policy: .automatic(level: 400), stateDirectory: stateDirectory)
         let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
         let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let parked = try registry.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
+        spaceDouble.state.withLock { current in
+            current.frames = [77: frame, 88: frame]
+            current.memberships = [77: [5], 88: [5]]
+        }
+        let parked = try registry.park(windowID: 77, displayBounds: display)
         expectNoDifference(parked.placement, .space(id: 900, restore: 5))
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
         spaceDouble.state.withLock { current in current.moveStatus = .cannotComplete }
-        let failingRelaunch = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
-        let failedRecovery = try failingRelaunch.recoverPendingJournal()
-        expectNoDifference(failedRecovery.isEmpty, true)
+        #expect(throws: DomainError<WindowServerReason>.self) { try registry.recoverPendingJournal() }
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
+        expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [])
 
         spaceDouble.state.withLock { current in current.moveStatus = .success }
-        let relaunched = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
-        let recovered = try relaunched.recoverPendingJournal()
+        let recovered = try registry.recoverPendingJournal()
         expectNoDifference(recovered.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
         expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.spaceID), [900, 5])
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
         spaceDouble.state.withLock { current in current.createStatus = .notImplemented }
-        let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
+        let fallback = try registry.park(windowID: 88, displayBounds: display)
         expectNoDifference(fallback.placement, .offscreen(frame: CGRect(x: 1919, y: 1079, width: 640, height: 480)))
-        try relaunched.shutdown()
-        expectNoDifference(spaceDouble.state.withLock(\.restoredFrames)[88], frame)
+        expectNoDifference(spaceDouble.state.withLock(\.frames)[88], CGRect(x: 1919, y: 1079, width: 640, height: 480))
+        try registry.shutdown()
+        expectNoDifference(spaceDouble.state.withLock(\.frames)[88], frame)
+
+        spaceDouble.state.withLock { $0.createStatus = .success }
+        _ = try registry.park(windowID: 77, displayBounds: display)
+        let relaunched = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
+        #expect(throws: DomainError<WindowServerReason>.self) { try relaunched.recoverPendingJournal() }
+        expectNoDifference(spaceDouble.state.withLock(\.memberships)[77], [5])
+        expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
         let displayUUID = UUID()
+        let other = UUID()
         let switcher = try ServerConnection(
-            transport: spaceDouble.makeSwitchTransport(displays: [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201, attributes: [.orderedIn]), SpaceRecord(id: 202)])]))
-        try switcher.switchSpace(to: .space(2))
+            transport: spaceDouble.makeSwitchTransport(displays: [
+                ManagedDisplayRecord(displayUUID: other, spaces: [SpaceRecord(id: 101), SpaceRecord(id: 102)], currentSpaceID: 101),
+                ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201), SpaceRecord(id: 202)], currentSpaceID: 201)
+            ]))
+        await #expect(throws: DomainError<WindowServerReason>.self) { try await switcher.switchSpace(to: .next, settlingWithin: .zero) }
+        try await switcher.switchSpace(to: .next, settlingWithin: .zero, on: displayUUID)
         let switched = spaceDouble.state.withLock(\.switchedSpaces)
         expectNoDifference(switched.count, 1)
         expectNoDifference(switched.first?.displayUUID, displayUUID)
         expectNoDifference(switched.first?.spaceID, 202)
 
-        try switcher.setSpacesVisible(true, spaceIDs: [201, 202])
+        try switcher.submitSpaceVisibility(true, spaceIDs: [201, 202])
         let visibility = spaceDouble.state.withLock(\.visibilityUpdates)
         expectNoDifference(visibility.count, 1)
         expectNoDifference(visibility.first?.spaceIDs, [201, 202])

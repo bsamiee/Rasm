@@ -13,9 +13,9 @@ inline void palette_dither(metal::texture2d<float, metal::access::write> output,
                            const uint2 within,
                            const Offset offset) {
     const uint2 position = grid_position(within, origin);
-    const float4 color = unpremultiply(input.read(position), Alpha_association::stored);
+    const float4 color = unpremultiply_translucent(input.read(position));
     const float3 lift = color.a > 0.0F ? palette_spread(entries) * parameters.strength * offset(position) : float3(0.0F);
-    output.write(premultiply(float4(nearest_entry(entries, color.rgb + lift), color.a), Alpha_association::stored), position);
+    output.write(premultiply_translucent(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

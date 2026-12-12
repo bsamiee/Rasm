@@ -23,6 +23,10 @@
             "minLength": 1,
             "description": "Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender"
         },
+        "testDependencies": {
+            "type": "boolean",
+            "description": "Expose harness dependencies before enabling a test probe extension"
+        },
         "suitePackage": {
             "type": "string",
             "minLength": 1,

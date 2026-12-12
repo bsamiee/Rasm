@@ -1,9 +1,9 @@
 internal import Benchmark
 internal import BenchmarkSupport
-internal import Errors
+internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
-internal import MetalPipeline
+internal import Rendering
 internal import ShaderLayout
 internal import TestSupport
 internal import simd
@@ -59,9 +59,9 @@ private func verifyShaderLayoutConformance(pipelineLibrary: PipelineLibrary) asy
         try MetalOracleHarness.verifyStructLayout(type, against: contract, expectedOffsets: expectedOffsets)
     }
 
-    try await verify(rasm_clear_glass_uniforms.self, for: "clear_glass_effect", expectedOffsets: ["bounds": 0, "feather": 64, "specular_strength": 92])
-    try await verify(rasm_liquid_lens_uniforms.self, for: "liquid_lens_effect", expectedOffsets: ["bounds": 0, "corner_radius": 64, "flags": 92])
-    try await verify(rasm_blur_uniforms.self, for: "blur_kawase_downsample", expectedOffsets: ["direction": 0, "radius": 8, "flags": 20])
+    try await verify(ClearGlassUniforms.self, for: "clear_glass_effect", expectedOffsets: ["bounds": 0, "feather": 64, "specular_strength": 92])
+    try await verify(LiquidLensUniforms.self, for: "liquid_lens_effect", expectedOffsets: ["bounds": 0, "corner_radius": 64, "flags": 92])
+    try await verify(BlurUniforms.self, for: "blur_kawase_downsample", expectedOffsets: ["direction": 0, "radius": 8, "flags": 20])
 }
 
 private func openMetalOracle() throws(DomainError<MetalOracleReason>) -> MetalOracleHarness? {
@@ -183,8 +183,7 @@ private func runTimedComputePass(
     let counterHeap = try scene.counterHeapPool.acquire()
     defer { scene.counterHeapPool.release(counterHeap) }
 
-    let slot = try await scene.frameRing.acquireSlot()
-    let submissionID = try scene.frameRing.submit(slot, label: label) { graph throws(DomainError<MetalPipelineReason>) in
+    let submission = try await scene.frameRing.submit(label: label) { graph throws(DomainError<MetalPipelineReason>) in
         let encodeWorkload = try bindWorkload(&graph)
         graph.residency.retain(computePipeline: scene.primer.pipeline)
         try graph.computePass(label: label) { pass in
@@ -195,7 +194,7 @@ private func runTimedComputePass(
             pass.writeTimestamp(counterHeap: counterHeap, index: 1)
         }
     }
-    let metrics = try await scene.frameRing.awaitCompletion(submissionID)
+    let metrics = try await submission.completion()
     precondition(metrics.error == nil, "\(label) GPU commit error-free")
     precondition(metrics.gpuEndTime >= metrics.gpuStartTime, "\(label) monotonic GPU commit timestamps")
 
@@ -217,9 +216,9 @@ private func measureClearGlassGPU(_ environment: GPUEnvironment, record: (Benchm
     let viewport = SIMD2<Float>(Float(scene.width), Float(scene.height))
     let extent = viewport * 0.42
     let origin = (viewport - extent) * 0.5
-    let uniforms = rasm_clear_glass_uniforms(
-        bounds: SIMD4<Float>(origin.x, origin.y, extent.x, extent.y), corner_radii: SIMD4<Float>(28, 28, 28, 28), tint_color: SIMD4<Float>(0.92, 0.95, 1.0, 0.18),
-        rim_color: SIMD4<Float>(1.0, 1.0, 1.0, 0.35), feather: 1.5, bend: 0.08, dispersion: 2.5, frost: 1.5, rim_width: 1.5, refractive_index: 1.48, flags: .continuous, specular_strength: 0.25)
+    let uniforms = ClearGlassUniforms(
+        bounds: SIMD4<Float>(origin.x, origin.y, extent.x, extent.y), cornerRadii: SIMD4<Float>(28, 28, 28, 28), tintColor: SIMD4<Float>(0.92, 0.95, 1.0, 0.18),
+        rimColor: SIMD4<Float>(1.0, 1.0, 1.0, 0.35), feather: 1.5, bend: 0.08, dispersion: 2.5, frost: 1.5, rimWidth: 1.5, refractiveIndex: 1.48, flags: .continuous, specularStrength: 0.25)
     try await runTimedComputePass(scene: scene, label: "Bench.ClearGlass.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
         let address = try graph.scratch.allocate(uniforms).gpuAddress
         let table = try graph.argumentTable(buffers: [.address(address)], textures: [scene.destinationHDR, scene.sourceHDR])
@@ -234,11 +233,11 @@ private func measureClearGlassGPU(_ environment: GPUEnvironment, record: (Benchm
 
 private func measureLiquidLensAndKawaseGPU(_ environment: GPUEnvironment, record: (BenchmarkMetric, Int) -> Void) async throws -> Int {
     guard case .metal4(let scene) = environment else { return 0 }
-    let lensUniforms = rasm_liquid_lens_uniforms(
-        bounds: SIMD4<Float>(0, 0, Float(scene.width), Float(scene.height)), tint_color: SIMD4<Float>(0.85, 0.93, 1.0, 0.14), rim_color: SIMD4<Float>(1.0, 1.0, 1.0, 0.42),
-        center: SIMD2<Float>(Float(scene.width) * 0.5, Float(scene.height) * 0.5), extent: SIMD2<Float>(Float(scene.width) * 0.36, Float(scene.height) * 0.36), corner_radius: 48, thickness: 0.85,
-        refractive_index: 1.52, dispersion: 0.04, fresnel_strength: 0.65, band_angle: 0.65, band_width: 0.25, flags: [])
-    let blurUniforms = rasm_blur_uniforms(direction: SIMD2<Float>(1, 0), radius: 2.0, sigma: 4.0, tap_count: 8, flags: [])
+    let lensUniforms = LiquidLensUniforms(
+        bounds: SIMD4<Float>(0, 0, Float(scene.width), Float(scene.height)), tintColor: SIMD4<Float>(0.85, 0.93, 1.0, 0.14), rimColor: SIMD4<Float>(1.0, 1.0, 1.0, 0.42),
+        center: SIMD2<Float>(Float(scene.width) * 0.5, Float(scene.height) * 0.5), extent: SIMD2<Float>(Float(scene.width) * 0.36, Float(scene.height) * 0.36), cornerRadius: 48, thickness: 0.85,
+        refractiveIndex: 1.52, dispersion: 0.04, fresnelStrength: 0.65, bandAngle: 0.65, bandWidth: 0.25, flags: [])
+    let blurUniforms = BlurUniforms(direction: SIMD2<Float>(1, 0), radius: 2.0, sigma: 4.0, tapCount: 8, flags: [])
     try await runTimedComputePass(scene: scene, label: "Bench.LensKawase.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
         let lensAddress = try graph.scratch.allocate(lensUniforms).gpuAddress
         let blurAddress = try graph.scratch.allocate(blurUniforms).gpuAddress
@@ -292,7 +291,7 @@ private func measureFrameSlotCPUEncoding(_ fixture: FrameSlotCPUFixture) throws 
     var residency = RecordingResidency()
     let addressXor: UInt64 = try fixture.uniforms.reduce(0) { acc, uniform in
         let slice = try arena.allocate(uniform)
-        _ = try pool.acquire(buffers: [.address(slice.gpuAddress), .address(0)], textures: [nil], residency: &residency)
+        _ = try pool.acquire(residency: &residency, buffers: [.address(slice.gpuAddress), .address(0)], textures: [nil])
         return acc ^ UInt64(slice.byteCount)
     }
     let activeCount = residency.retentions.argumentTables.count

@@ -1,4 +1,4 @@
-public import Errors
+public import Encoding
 public import Foundation
 public import Metal
 public import SwiftUI

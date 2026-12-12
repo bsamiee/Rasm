@@ -29,16 +29,14 @@
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
-#include "bench/pmu_counters.hpp"
 #include "bench/runner.hpp"
 
 namespace {
 
 using rasm::bench::Deterministic_lcg;
 using rasm::bench::digest_seed;
+using rasm::bench::measure;
 using rasm::bench::mix_f64;
-using rasm::bench::Pmu_scope;
-using rasm::bench::Scoped_measurement_pause;
 using rasm::bench::shuffled_indices;
 using rasm::bench::verify_oracle;
 
@@ -101,40 +99,36 @@ auto make_boxes(std::size_t count) -> std::vector<Box_record> {
             {15.0, 45.0, 10.0},
         },
     };
-    return std::views::indices(count)
-           | std::views::transform([&](std::size_t index) noexcept {
-                 const auto& anchor = centers[index % centers.size()];
-                 const double spread = Mode == Distribution::clustered ? 6.0 : 120.0;
-                 const double cx = (Mode == Distribution::clustered ? anchor[0] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double cy = (Mode == Distribution::clustered ? anchor[1] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double cz = (Mode == Distribution::clustered ? anchor[2] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double hx = 0.25 + (lcg.next_unit() * 2.5);
-                 const double hy = 0.25 + (lcg.next_unit() * 2.5);
-                 const double hz = 0.25 + (lcg.next_unit() * 2.5);
-                 return Box_record{
-                     .min_pt = {cx - hx, cy - hy, cz - hz},
-                     .max_pt = {cx + hx, cy + hy, cz + hz},
-                 };
-             })
-           | std::ranges::to<std::vector>();
+    return std::views::indices(count) | std::views::transform([&](std::size_t index) noexcept {
+        const auto& anchor = centers[index % centers.size()];
+        const double spread = Mode == Distribution::clustered ? 6.0 : 120.0;
+        const double cx = (Mode == Distribution::clustered ? anchor[0] : 0.0) + (lcg.next_signed_unit() * spread);
+        const double cy = (Mode == Distribution::clustered ? anchor[1] : 0.0) + (lcg.next_signed_unit() * spread);
+        const double cz = (Mode == Distribution::clustered ? anchor[2] : 0.0) + (lcg.next_signed_unit() * spread);
+        const double hx = 0.25 + (lcg.next_unit() * 2.5);
+        const double hy = 0.25 + (lcg.next_unit() * 2.5);
+        const double hz = 0.25 + (lcg.next_unit() * 2.5);
+        return Box_record{
+            .min_pt = {cx - hx, cy - hy, cz - hz},
+            .max_pt = {cx + hx, cy + hy, cz + hz},
+        };
+    }) | std::ranges::to<std::vector>();
 }
 
 template <Distribution Mode>
 auto make_rtree_queries(std::size_t count) -> std::vector<Box_record> {
     Deterministic_lcg lcg{opennurbs_seed ^ (Mode == Distribution::clustered ? 0x9988'7766U : 0x5544'3322U)};
-    return std::views::indices(count)
-           | std::views::transform([&](std::size_t) noexcept {
-                 const double spread = Mode == Distribution::clustered ? 65.0 : 115.0;
-                 const double cx = lcg.next_signed_unit() * spread;
-                 const double cy = lcg.next_signed_unit() * spread;
-                 const double cz = lcg.next_signed_unit() * (Mode == Distribution::clustered ? 45.0 : 115.0);
-                 const double radius = Mode == Distribution::clustered ? 8.0 : 12.0;
-                 return Box_record{
-                     .min_pt = {cx - radius, cy - radius, cz - radius},
-                     .max_pt = {cx + radius, cy + radius, cz + radius},
-                 };
-             })
-           | std::ranges::to<std::vector>();
+    return std::views::indices(count) | std::views::transform([&](std::size_t) noexcept {
+        const double spread = Mode == Distribution::clustered ? 65.0 : 115.0;
+        const double cx = lcg.next_signed_unit() * spread;
+        const double cy = lcg.next_signed_unit() * spread;
+        const double cz = lcg.next_signed_unit() * (Mode == Distribution::clustered ? 45.0 : 115.0);
+        const double radius = Mode == Distribution::clustered ? 8.0 : 12.0;
+        return Box_record{
+            .min_pt = {cx - radius, cy - radius, cz - radius},
+            .max_pt = {cx + radius, cy + radius, cz + radius},
+        };
+    }) | std::ranges::to<std::vector>();
 }
 
 extern "C" {
@@ -167,19 +161,7 @@ auto rtree_build(benchmark::State& state) -> void {
     const auto box_count = static_cast<std::size_t>(state.range(0));
     const auto boxes = make_boxes<Mode>(box_count);
     std::optional<ON_RTree> tree{std::in_place};
-    std::size_t inserted{};
-    {
-        Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            {
-                const Scoped_measurement_pause pause{state, pmu};
-                tree.emplace();
-            }
-            inserted = insert_boxes(*tree, boxes);
-            benchmark::DoNotOptimize(inserted);
-            benchmark::ClobberMemory();
-        }
-    }
+    const auto inserted = measure(state, [&] { return insert_boxes(*tree, boxes); }, [&](auto&) { tree.emplace(); });
     verify_oracle(state, inserted == box_count && tree->ElementCount() == static_cast<int>(box_count), "ON_RTree build element count mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(box_count));
     state.SetComplexityN(state.range(0));
@@ -193,18 +175,10 @@ auto rtree_query(benchmark::State& state) -> void {
     ON_RTree tree;
     verify_oracle(state, insert_boxes(tree, boxes) == box_count, "ON_RTree query fixture insert failed");
     const auto [expected, completed] = search_boxes(tree, queries);
-    Search_result last{};
-    {
-        const Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            last = search_boxes(tree, queries);
-            benchmark::DoNotOptimize(last);
-            benchmark::ClobberMemory();
-        }
-    }
+    const auto last = measure(state, [&] { return search_boxes(tree, queries); });
     verify_oracle(state,
-                  completed == rtree_query_count && last.completed == completed && expected.hits > 0U && last.found.hits == expected.hits && last.found.id_xor == expected.id_xor,
-                  "ON_RTree query oracle mismatch");
+        completed == rtree_query_count && last.completed == completed && expected.hits > 0U && last.found.hits == expected.hits && last.found.id_xor == expected.id_xor,
+        "ON_RTree query oracle mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(rtree_query_count));
     state.SetComplexityN(state.range(0));
 }
@@ -226,10 +200,9 @@ auto nurbs_curve_eval_sorted(benchmark::State& state) -> void {
     Deterministic_lcg lcg{opennurbs_seed ^ 0xC07E'0001U};
     const ON_NurbsCurve curve = make_nurbs_curve(curve_cv_count, lcg);
     const ON_Interval domain = curve.Domain();
-    const std::vector<double> params =
-        std::views::indices(curve_eval_count)
-        | std::views::transform([domain](std::size_t index) noexcept { return domain.ParameterAt(static_cast<double>(index) / static_cast<double>(curve_eval_count - 1U)); })
-        | std::ranges::to<std::vector>();
+    const std::vector<double> params = std::views::indices(curve_eval_count) | std::views::transform([domain](std::size_t index) noexcept {
+        return domain.ParameterAt(static_cast<double>(index) / static_cast<double>(curve_eval_count - 1U));
+    }) | std::ranges::to<std::vector>();
     const auto run_eval = [&] noexcept {
         return std::ranges::fold_left(params, digest_seed, [&curve](std::uint64_t acc, double param) noexcept {
             std::array<double, 6> der{};
@@ -238,16 +211,7 @@ auto nurbs_curve_eval_sorted(benchmark::State& state) -> void {
         });
     };
     const std::uint64_t expected_digest = run_eval();
-    std::uint64_t last_digest = 0U;
-    {
-        const Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            std::uint64_t digest = run_eval();
-            benchmark::DoNotOptimize(digest);
-            benchmark::ClobberMemory();
-            last_digest = digest;
-        }
-    }
+    const auto last_digest = measure(state, run_eval);
     verify_oracle(state, curve.IsValid() && last_digest == expected_digest && expected_digest != digest_seed, "ON_NurbsCurve sorted eval oracle mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(curve_eval_count));
 }
@@ -257,13 +221,11 @@ auto nurbs_curve_eval_shuffled_1k(benchmark::State& state) -> void {
     const std::vector<ON_NurbsCurve> curves =
         std::views::indices(shuffled_curve_pool) | std::views::transform([&lcg](std::size_t) { return make_nurbs_curve(curve_cv_count, lcg); }) | std::ranges::to<std::vector>();
     const std::vector<std::size_t> order = shuffled_indices(curve_eval_count, lcg);
-    const std::vector<Curve_lookup> lookups = order
-                                              | std::views::transform([&curves, &lcg](std::size_t slot) noexcept {
-                                                    const auto curve_index = static_cast<std::uint32_t>(slot % curves.size());
-                                                    const ON_Interval domain = curves[curve_index].Domain();
-                                                    return Curve_lookup{.curve_index = curve_index, .parameter = domain.ParameterAt(lcg.next_unit())};
-                                                })
-                                              | std::ranges::to<std::vector>();
+    const std::vector<Curve_lookup> lookups = order | std::views::transform([&curves, &lcg](std::size_t slot) noexcept {
+        const auto curve_index = static_cast<std::uint32_t>(slot % curves.size());
+        const ON_Interval domain = curves[curve_index].Domain();
+        return Curve_lookup{.curve_index = curve_index, .parameter = domain.ParameterAt(lcg.next_unit())};
+    }) | std::ranges::to<std::vector>();
     const auto run_eval = [&] noexcept {
         return std::ranges::fold_left(lookups, digest_seed, [&curves](std::uint64_t acc, Curve_lookup lookup) noexcept {
             std::array<double, 6> der{};
@@ -272,16 +234,7 @@ auto nurbs_curve_eval_shuffled_1k(benchmark::State& state) -> void {
         });
     };
     const std::uint64_t expected_digest = run_eval();
-    std::uint64_t last_digest = 0U;
-    {
-        const Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            std::uint64_t digest = run_eval();
-            benchmark::DoNotOptimize(digest);
-            benchmark::ClobberMemory();
-            last_digest = digest;
-        }
-    }
+    const auto last_digest = measure(state, run_eval);
     verify_oracle(state, last_digest == expected_digest && expected_digest != digest_seed, "ON_NurbsCurve shuffled 1k eval oracle mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(curve_eval_count));
 }
@@ -339,16 +292,7 @@ auto nurbs_cage_mdspan(benchmark::State& state) -> void {
     constexpr std::size_t eval_side = 16U;
     constexpr std::size_t eval_total = eval_side * eval_side * eval_side;
     const std::uint64_t expected_digest = build_and_eval_cage(readonly_grid, side, order);
-    std::uint64_t last_digest = 0U;
-    {
-        const Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            std::uint64_t digest = build_and_eval_cage(readonly_grid, side, order);
-            benchmark::DoNotOptimize(digest);
-            benchmark::ClobberMemory();
-            last_digest = digest;
-        }
-    }
+    const auto last_digest = measure(state, [&] { return build_and_eval_cage(readonly_grid, side, order); });
     verify_oracle(state, expected_digest != 0U && last_digest == expected_digest, "ON_NurbsCage mdspan oracle mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(eval_total));
     const auto complexity_side = static_cast<benchmark::ComplexityN>(side);
@@ -393,23 +337,19 @@ auto mesh_topology_build(benchmark::State& state) -> void {
     ON_Mesh mesh = make_grid_mesh<Grid::jittered>(side, lcg);
     const auto expected_verts = static_cast<int>(side * side);
     const auto expected_edges = static_cast<int>(2U * side * (side - 1U));
-    int last_verts = 0;
-    int last_edges = 0;
-    {
-        Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            {
-                const Scoped_measurement_pause pause{state, pmu};
-                mesh.DestroyTopology();
-            }
+
+    struct Counts {
+        int vertices;
+        int edges;
+    };
+
+    const auto [last_verts, last_edges] = measure(
+        state,
+        [&] {
             const ON_MeshTopology& topology = mesh.Topology();
-            last_verts = topology.TopVertexCount();
-            last_edges = topology.TopEdgeCount();
-            benchmark::DoNotOptimize(last_verts);
-            benchmark::DoNotOptimize(last_edges);
-            benchmark::ClobberMemory();
-        }
-    }
+            return Counts{.vertices = topology.TopVertexCount(), .edges = topology.TopEdgeCount()};
+        },
+        [&](auto&) { mesh.DestroyTopology(); });
     verify_oracle(state, last_verts == expected_verts && last_edges == expected_edges, "ON_MeshTopology vertex/edge Euler invariant mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(side * side));
     const auto complexity_side = static_cast<benchmark::ComplexityN>(side);
@@ -433,16 +373,7 @@ auto archive_3dm_write(benchmark::State& state) -> void {
         return ok ? archive.SizeOfArchive() : 0U;
     };
     const std::size_t expected_size = serialize_once();
-    std::size_t last_size = 0U;
-    {
-        const Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            std::size_t size = serialize_once();
-            benchmark::DoNotOptimize(size);
-            benchmark::ClobberMemory();
-            last_size = size;
-        }
-    }
+    const auto last_size = measure(state, serialize_once);
     verify_oracle(state, expected_size > 0U && last_size == expected_size, "ON_WriteBufferArchive .3dm size oracle mismatch");
     state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(expected_size));
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(mesh_count));

@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_imaging.Comparison.of`: multi-scale L2/L3/DRAM frames, strided ROI views, and HDR/subnormal stress."""
+"""Benchmarks for `rasm.imaging.Comparison.of`: multi-scale L2/L3/DRAM frames, strided ROI views, and HDR/subnormal stress."""
 
 from collections.abc import Callable
 from contextvars import Context
@@ -7,10 +7,11 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.analysis.comparison import Comparison, Metric
+from rasm.imaging.color.processors import REC709_SCENE
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, clear_type_lookup_cache, fixture_cache_filter, memory_footprint, memory_footprint_budget
-from rasm_imaging import Comparison, Metric, REC709_SCENE
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

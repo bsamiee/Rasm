@@ -41,7 +41,7 @@ auto add_candidates(const Reader& reader, CRhinoDisplayPipeline& pipeline, const
 
 auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void;
 
-auto declutter(const State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now) -> void;
+auto declutter(const State& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 

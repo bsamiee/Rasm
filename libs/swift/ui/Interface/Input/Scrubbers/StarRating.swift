@@ -1,8 +1,4 @@
-internal import Appearance
-internal import Errors
 public import Foundation
-internal import Interaction
-internal import Motion
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -19,21 +15,20 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
     }
 
     public var step: Double { allowsHalfSteps ? 0.5 : 1.0 }
+    public var minimum: Double { allowsClear ? 0 : step }
 
     public func clamped(_ value: Double) -> Double {
-        guard value.isFinite else { return allowsClear ? 0 : step }
-        let bounded = value.clamped(to: 0...Double(maximum))
+        let bounded = min(max(value.isNaN ? minimum : value, minimum), Double(maximum))
         let quantized = (bounded / step).rounded() * step
-        return allowsClear ? quantized : max(step, quantized)
+        return min(max(quantized, minimum), Double(maximum))
     }
 
     public func value(atNormalizedX x: Double, layoutDirection: LayoutDirection) -> Double {
-        let clampedX = x.clamped(to: 0...1)
+        let clampedX = min(max(x, 0), 1)
         let directed = layoutDirection == .rightToLeft ? 1 - clampedX : clampedX
-        if allowsClear, directed <= 0.04 { return 0 }
         let continuous = directed * Double(maximum)
         let stepped = (continuous / step).rounded(.up) * step
-        return clamped(stepped)
+        return x.isNaN || allowsClear && continuous <= step / 2 ? minimum : clamped(stepped)
     }
 }
 
@@ -42,113 +37,170 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
 public struct StarRating: View {
     // --- [STATE]
 
+    private enum Access { case editable, readOnly, disabled }
+
     private let title: LocalizedStringResource
     @Binding private var rating: Double
     private let scale: StarRatingScale
-    private let symbolSize: CGFloat
+    private let requestedSize: CGFloat?
+    private let symbols: (empty: String, filled: String)
+    private let tint: AdaptiveColor?
+    private let isReadOnly: Bool
+    private let valueLabel: ((Double) -> Text)?
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.pixelLength) private var pixelLength
     @FocusState private var isFocused: Bool
     @State private var stripWidth: CGFloat = 0
     @State private var hoveredRating: Double?
-    @State private var dragOriginRating: Double?
+    @State private var drag: (values: ScrubSession<Double>, moved: Bool)?
+    @State private var feedback = 0
 
-    public init(_ title: LocalizedStringResource, rating: Binding<Double>, scale: StarRatingScale = StarRatingScale(), symbolSize: CGFloat = 18) {
+    public init(
+        _ title: LocalizedStringResource, rating: Binding<Double>, scale: StarRatingScale = StarRatingScale(), symbolSize: CGFloat? = nil,
+        symbols: (empty: String, filled: String) = ("star", "star.fill"), tint: AdaptiveColor? = nil, isReadOnly: Bool = false, valueLabel: ((Double) -> Text)? = nil
+    ) {
         self.title = title
         _rating = rating
         self.scale = scale
-        self.symbolSize = symbolSize.isFinite ? max(12, symbolSize) : 18
+        requestedSize = symbolSize.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.symbols = symbols
+        self.tint = tint
+        self.isReadOnly = isReadOnly
+        self.valueLabel = valueLabel
     }
 
+    private var symbolSize: CGFloat { max(pixelLength, requestedSize ?? theme.spacing.lg) }
+    private var access: Access { isEnabled ? (isReadOnly ? .readOnly : .editable) : .disabled }
+    private var isInteractive: Bool { access == .editable }
     private var displayedRating: Double { hoveredRating ?? scale.clamped(rating) }
+
+    private func rating(at location: CGFloat) -> Double {
+        let spacing = theme.spacing.xxs
+        let stride = symbolSize + spacing
+        let x = layoutDirection == .rightToLeft ? stripWidth - location : location
+        let index = max(0, (x + spacing / 2) / stride)
+        let cell = index.rounded(.down)
+        let offset = min(max((x - cell * stride) / symbolSize, 0), 1)
+        return scale.value(atNormalizedX: Double(cell + offset) / Double(scale.maximum), layoutDirection: .leftToRight)
+    }
 
     // --- [BODY]
 
-    public var body: some View {
+    @ViewBuilder public var body: some View {
         let current = scale.clamped(rating)
 
-        HStack(spacing: theme.spacing.xs) {
-            HStack(spacing: 4) { ForEach(1...scale.maximum, id: \.self) { index in starGlyph(for: index, displayed: displayedRating) } }.onGeometryChange(for: CGFloat.self) { proxy in
+        let clearLabel = LocalizedStringResource("Clear rating", bundle: .module)
+        let canClear = isInteractive && scale.allowsClear && current > 0
+        let readout = valueLabel?(current)
+        let control = HStack(spacing: theme.spacing.xs) {
+            HStack(spacing: theme.spacing.xxs) { ForEach(1...scale.maximum, id: \.self) { index in starGlyph(for: index) } }.contentShape(.rect).onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { width in
                 stripWidth = width
-            }.onHoverIntent(onSample: { sample in
-                guard isEnabled, sample.isInside, dragOriginRating == nil, stripWidth > 0 else { return }
-                hoveredRating = scale.value(atNormalizedX: Double(sample.location.x / stripWidth), layoutDirection: layoutDirection)
-            }) { hovering in if !hovering { hoveredRating = nil } }.onChange(of: isEnabled) { _, enabled in if !enabled { hoveredRating = nil } }.pointerDrag(
-                Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true), isEnabled: isEnabled
-            ) { transition in handleDrag(transition) }.cursorStyle(.link).focusVisibleRing(isFocused: isFocused).focusable(isEnabled).focused($isFocused).focusEffectDisabled().onKeyPress(
-                keys: [.leftArrow, .rightArrow, .delete], phases: [.down, .repeat]
-            ) { press in handleKeyPress(press) }.motionSensoryFeedback(.selection, trigger: current)
-
-            if scale.allowsClear, current > 0, isEnabled { FieldClearButton(label: LocalizedStringResource("Clear rating", bundle: .module)) { rating = 0 } }
-        }.trackFocusModality().accessibilityElement(children: .combine).accessibilityLabel(Text(title)).accessibilityValue(
-            Text("\(Text(current, format: .number)) of \(Text(scale.maximum, format: .number))", bundle: .module)
-        ).accessibilityAdjustableAction { direction in
-            guard isEnabled else { return }
-            switch direction {
-            case .increment: rating = scale.clamped(current + scale.step)
-            case .decrement: rating = scale.clamped(current - scale.step)
-            @unknown default: break
+            }.onHoverIntent(onSample: { sample in hoveredRating = isInteractive && sample.isInside && drag == nil && stripWidth > 0 ? rating(at: sample.location.x) : nil }) { hovering in
+                hoveredRating = hovering ? hoveredRating : nil
+            }.pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal), isEnabled: isInteractive, onTransition: handleDrag).cursorStyle(isInteractive ? .link : nil).focusVisibleRing(
+                isFocused: isFocused
+            ).focusable(isInteractive).focused($isFocused).focusEffectDisabled().onKeyPress(
+                keys: [.leftArrow, .rightArrow, .downArrow, .delete, .home, .end], phases: [.down, .repeat], action: handleKeyPress)
+            readout?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+            (canClear ? clearLabel : nil).map { label in FieldClearButton(label: label) { write(0) } }
+        }.onChange(of: isInteractive) { _, interactive in (interactive ? nil : cancelDrag)?() }.onChange(of: scale) { _, _ in cancelDrag() }.onChange(of: layoutDirection) { _, _ in cancelDrag() }
+            .onDisappear(perform: cancelDrag).motionSensoryFeedback(.selection, trigger: feedback).accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(
+                readout ?? Text("\(Text(current, format: .number)) of \(Text(scale.maximum, format: .number))", bundle: .module)
+            ).accessibilityRespondsToUserInteraction(isInteractive).accessibilityActions { (canClear ? clearLabel : nil).map { label in Button(label) { write(0) } } }
+        switch access {
+        case .editable:
+            control.accessibilityAdjustableAction { direction in
+                let offset: Double? =
+                    switch (drag, direction) {
+                    case (nil, .increment): scale.step
+                    case (nil, .decrement): -scale.step
+                    default: nil
+                    }
+                offset.map { write(scale.clamped(current + $0)) }
             }
+        case .readOnly, .disabled: control
         }
     }
 
     // --- [RENDERING]
 
-    private func starGlyph(for index: Int, displayed: Double) -> some View {
-        let threshold = Double(index)
-        let glyph: (symbol: String, isLit: Bool) =
-            switch (displayed >= threshold, scale.allowsHalfSteps && displayed >= threshold - 0.5) {
-            case (true, _): ("star.fill", true)
-            case (false, true): ("star.leadinghalf.filled", true)
-            case (false, false): ("star", false)
-            }
-
-        return Image(systemName: glyph.symbol).font(.system(size: symbolSize, weight: .medium)).foregroundStyle(glyph.isLit ? theme.colors.warning : theme.colors.muted).accessibilityHidden(true)
-            .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: glyph.symbol)
+    private func starGlyph(for index: Int) -> some View {
+        let fill = min(max(displayedRating - Double(index - 1), 0), 1)
+        return Image(systemName: symbols.empty).resizable().scaledToFit().foregroundStyle(theme.colors[isEnabled ? .muted : .disabled]).accessibilityHidden(true).overlay {
+            Image(systemName: symbols.filled).resizable().scaledToFit().foregroundStyle(isEnabled ? tint ?? theme.colors.warning : theme.colors.disabled).mask(alignment: .leading) {
+                Rectangle().frame(width: symbolSize * fill)
+            }.accessibilityHidden(true)
+        }.frame(width: symbolSize, height: symbolSize).motionAnimation(.micro, value: fill)
     }
 
     // --- [EVENTS]
 
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
-        case (.active, let sample?) where stripWidth > 0:
-            if dragOriginRating == nil {
-                dragOriginRating = scale.clamped(rating)
+        case (.active, let sample?) where isInteractive && stripWidth > 0:
+            switch drag {
+            case nil:
+                drag = (ScrubSession(origin: rating), false)
                 isFocused = true
+            case .some: break
             }
-            let candidate = scale.value(atNormalizedX: Double(sample.location.x / stripWidth), layoutDirection: layoutDirection)
             hoveredRating = nil
-            rating = candidate
-        case (.ended, let sample?) where stripWidth > 0:
-            let candidate = scale.value(atNormalizedX: Double(sample.location.x / stripWidth), layoutDirection: layoutDirection)
-            let wasTapOnCurrent = sample.translation.width.magnitude < 2 && dragOriginRating == candidate && scale.allowsClear
-            rating = wasTapOnCurrent ? 0 : candidate
-            dragOriginRating = nil
+            switch drag {
+            case let state? where state.values.current.bitPattern == rating.bitPattern:
+                write(rating(at: sample.location.x))
+                let moved = state.moved || abs(sample.translation.width) >= Drag.Configuration().minimumDistance
+                drag = (state.values.updating(rating), moved)
+            default: break
+            }
+        case (.ended, let sample?) where isInteractive && stripWidth > 0:
+            drag.take().map { state in
+                let candidate = rating(at: sample.location.x)
+                let tapped = !state.moved && abs(sample.translation.width) < Drag.Configuration().minimumDistance
+                let next = tapped && scale.allowsClear && scale.clamped(state.values.origin) == candidate ? 0 : candidate
+                (state.values.current.bitPattern == rating.bitPattern ? next : nil).map(write)
+            }
             hoveredRating = nil
         case (.ended, _):
-            dragOriginRating = nil
+            drag = nil
             hoveredRating = nil
-        case (.cancelled, _):
-            if let origin = dragOriginRating.take() { rating = origin }
-            hoveredRating = nil
+        case (.cancelled, _): cancelDrag()
         case (.idle, _), (.pending, _), (.active, _): break
         }
     }
 
+    private func cancelDrag() {
+        drag.take().flatMap { $0.values.current.bitPattern == rating.bitPattern ? $0.values.origin : nil }.map { rating = $0 }
+        hoveredRating = nil
+    }
+
+    private func write(_ next: Double) {
+        let previous = rating.bitPattern
+        (next.bitPattern == previous ? nil : next).map { rating = $0 }
+        feedback &+= rating.bitPattern == previous ? 0 : 1
+    }
+
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
-        guard isEnabled else { return .ignored }
         let current = scale.clamped(rating)
-        if press.key == .delete, scale.allowsClear, press.modifiers.isDisjoint(with: [.command, .control]) {
-            rating = 0
+        let canAdjust = isInteractive && drag == nil && press.modifiers.isDisjoint(with: [.command, .control])
+        switch (canAdjust, press.key, scale.allowsClear) {
+        case (true, .delete, true), (true, .downArrow, true):
+            write(0)
             return .handled
+        case (true, .home, _), (true, .end, _):
+            write(press.key == .home ? scale.minimum : Double(scale.maximum))
+            return .handled
+        case (true, _, _):
+            return ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection).map { delta in
+                let ticks = delta.x.sign == .minus ? min(-1, delta.x) : max(1, delta.x)
+                write(scale.clamped(current + scale.step * ticks))
+                return .handled
+            } ?? .ignored
+        default: return .ignored
         }
-        guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
-        rating = scale.clamped(current + scale.step * delta.x)
-        return .handled
     }
 }

@@ -21,7 +21,11 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/.config/mise/locks/npm-modelcontextprotocol-conformance/**/*"
+                    {
+                        "externalDependencies": [
+                            "@modelcontextprotocol/conformance"
+                        ]
+                    }
                 ]
             }
         }

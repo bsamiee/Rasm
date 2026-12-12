@@ -13,12 +13,14 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm_extension.commands import Answer, Call, Done, Operator, Unchanged
-from rasm_extension.data import Identity, Key, rooted
-from rasm_extension.nodes import CurveAxes, CurvePoints, Expr, item_key, math, owned, Points, rgba, Scalar
-from rasm_extension.render import CompositorEffect, CompositorRecord, curved, GraphInputs, grouped, hsy, logarithmic, Mix, Named, READ
-from rasm_imaging import converted, ImageFile, lin_to_log, luma, Samples
-from rasm_records import accumulated, Fault, Outcome, paired, Reason
+from rasm.blender.commands import Answer, Call, Done, Operator, Unchanged
+from rasm.blender.data import Identity, Key, rooted
+from rasm.blender.nodes import CurveAxes, CurvePoints, Expr, item_key, math, owned, Points, rgba, Scalar
+from rasm.blender.render import CompositorEffect, CompositorRecord, curved, GraphInputs, grouped, hsy, logarithmic, Mix, Named, READ
+from rasm.imaging.analysis.metering import Samples
+from rasm.imaging.color.processors import converted, lin_to_log, luma
+from rasm.imaging.files.images import ImageFile
+from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 from .colorimetry import unread
 

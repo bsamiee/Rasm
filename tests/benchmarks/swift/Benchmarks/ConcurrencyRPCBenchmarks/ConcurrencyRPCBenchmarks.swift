@@ -2,7 +2,6 @@ internal import Benchmark
 internal import BenchmarkSupport
 internal import Concurrency
 internal import Encoding
-internal import Errors
 internal import Foundation
 internal import RPC
 
@@ -42,16 +41,17 @@ private func makeFramingFixture(for regime: Regime) throws -> FramingFixture {
         case .easy: (64, 1_024)
         case .hard: (1_024, 64)
         }
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     let streamBytes: Data = try (0..<frameCount).reduce(into: Data(capacity: frameCount * 128)) { buffer, index in
         let envelope: JSONValue =
             switch index % 3 {
             case 0:
-                .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(index)), "method": .string("window.focus"), "params": .object(["windowId": .integer(Int64(index * 17)), "raise": .bool(true)])]
-                )
+                .object([
+                    "jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "method": .string("window.focus"), "params": .object(["windowId": .integer(Int128(index * 17)), "raise": .bool(true)])
+                ])
             case 1:
-                .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(index)), "result": .object(["ok": .bool(true), "frame": .array([.integer(0), .integer(0), .integer(1_280), .integer(800)])])])
-            default: .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(index)), "error": .object(["code": .integer(-32_602), "message": .string("invalid params #\(index)")])])
+                .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "result": .object(["ok": .bool(true), "frame": .array([.integer(0), .integer(0), .integer(1_280), .integer(800)])])])
+            default: .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "error": .object(["code": .integer(-32_602), "message": .string("invalid params #\(index)")])])
             }
         buffer.append(try JSONLines.encode(envelope, using: encoder))
     }
@@ -72,7 +72,7 @@ private func makeRPCFaultFixture(for regime: Regime) -> RPCFaultFixture {
     let errors: [DomainError<RPCReason>] = (0..<count).map { index in
         let reason: RPCReason =
             switch index % 5 {
-            case 0: .refused(JSONRPCError(code: -32_000 - (index % 100), message: "refused-\(index)", data: .integer(Int64(index))))
+            case 0: .refused(JSONRPCError(code: -32_000 - (index % 100), message: "refused-\(index)", data: .integer(Int128(index))))
             case 1: .timedOut(.milliseconds(100 + index))
             case 2: .atCapacity
             case 3: .closed
@@ -114,7 +114,7 @@ private func measureJSONLinesFraming(_ fixture: FramingFixture) async throws -> 
     continuation.finish()
 
     let decoder = JSONDecoder()
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     var lineCount = 0
     var digest = Hasher()
 
@@ -131,10 +131,10 @@ private func measureJSONLinesFraming(_ fixture: FramingFixture) async throws -> 
 }
 
 private func measureRPCFaultClassification(_ fixture: RPCFaultFixture) throws -> Int {
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     var digest = Hasher()
     let counts: (refused: Int, timedOut: Int) = try fixture.errors.reduce(into: (refused: 0, timedOut: 0)) { tally, fault in
-        let line = try JSONLines.encode(EncodedError(error: fault, search: .nest), using: encoder)
+        let line = try JSONLines.encode(EncodedError(error: fault, causes: .nest), using: encoder)
         switch fault.reason {
         case .refused(let rpcError):
             tally.refused += 1

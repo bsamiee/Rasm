@@ -12,8 +12,8 @@ import msgspec
 import numpy as np
 import pytest
 
+from rasm.records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, Reason, RecordFile, removed
 from rasm.testing import refused, settled
-from rasm_records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, Reason, RecordFile, removed
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

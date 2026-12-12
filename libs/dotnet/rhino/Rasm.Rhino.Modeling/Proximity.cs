@@ -1,4 +1,6 @@
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Units;
+using Rhino.Runtime;
 
 namespace Rasm.Rhino.Modeling;
 
@@ -84,6 +86,19 @@ public static class Proximity {
 
     public static Fin<Option<(Point3d OnCurve, Point3d OnObject, T Geometry)>> Nearest<T>(Curve curve, Seq<T> candidates, Option<double> limit) where T : GeometryBase =>
         Found(curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int index, limit.IfNone(0d)), limit, () => (OnCurve: onCurve, OnObject: onObject, Geometry: candidates[index]));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<Option<(Closest A, Closest B)>> Between(Mesh a, Mesh b, Option<double> limit, bool threaded = true) =>
+        Native.WithGeometry([a, b], () => {
+            rasm_rhino_mesh_proximity result = default;
+            rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_meshes_closest_read((void*)Interop.NativeGeometryConstPointer(a),
+                (void*)Interop.NativeGeometryConstPointer(b), Conversions.Unset(limit), threaded, &result);
+            return status is rasm_rhino_status.declined ? Option<(Closest A, Closest B)>.None
+                : status.ToFin(limit, result).Map(static found => Some((A: Located(found.a), B: Located(found.b))));
+        });
+
+    private static Closest Located(rasm_rhino_mesh_location at) =>
+        new(at.point, Some(new ComponentIndex(ComponentIndexType.MeshFace, at.face)), toSeq(((ReadOnlySpan<double>)at.weights).ToArray()), None);
 
     private static Fin<Option<Closest>> Capped(Extrusion extrusion, Point3d query, Option<double> limit) {
         using Brep? brep = extrusion.ToBrep(splitKinkyFaces: false);

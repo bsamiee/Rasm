@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_imaging` exposure metering, histograms, waveforms, and studio `Lighting` estimation."""
+"""Benchmarks for `rasm.imaging` exposure metering, histograms, waveforms, and studio `Lighting` estimation."""
 
 from expression import Some
 import numpy as np
@@ -6,10 +6,11 @@ import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.analysis.lighting import Lighting
+from rasm.imaging.analysis.metering import Histogram, Meter, Samples
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
-from rasm_imaging import Histogram, Lighting, Meter, Samples
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

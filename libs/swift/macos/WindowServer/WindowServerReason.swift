@@ -1,10 +1,10 @@
+internal import AppKit
 public import ApplicationServices.HIServices
 public import CasePaths
 public import Desktop
-public import Errors
+public import Encoding
 public import Foundation
-public import Imaging
-public import Privacy
+public import Rendering
 internal import Processes
 public import System
 
@@ -42,7 +42,7 @@ public struct AccessibilityStatus: StatusCode {
     }
 }
 
-@CasePathable @ErrorReason public enum WindowServerReason {
+@CasePathable @ErrorReason public enum WindowServerReason: ClassifyingReason {
     case privacy(DomainError<PrivacyReason>)
     case accessibility(AccessibilityStatus)
     case windowServer(GraphicsStatus)
@@ -61,6 +61,18 @@ public struct AccessibilityStatus: StatusCode {
     case unresponsive
     case noBackingStore
     case cancelled
+
+    public init(classifying error: any Error) {
+        self = switch error {
+        case is CancellationError: .cancelled
+        case let value as DomainError<PrivacyReason>: .privacy(value)
+        case let value as AccessibilityStatus: .accessibility(value)
+        case let value as GraphicsStatus: .windowServer(value)
+        case let value as Errno: .system(value)
+        case let value as DomainError<ImagingReason>: .imaging(value)
+        default: .foundation(error as NSError)
+        }
+    }
 }
 
 extension DomainError where Reason == WindowServerReason {
@@ -70,7 +82,9 @@ extension DomainError where Reason == WindowServerReason {
         let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
         let reason: WindowServerReason =
             switch (error, call) {
-            case (.apiDisabled, _): Permission.accessibility.missing.map(WindowServerReason.privacy) ?? .accessibility(AccessibilityStatus(error))
+            case (.apiDisabled, _):
+                Permission.accessibility.missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }))
+                    .map(WindowServerReason.privacy) ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
             case (.cannotComplete, .action): .unansweredMayHaveRun
             case (.cannotComplete, .read): .unanswered

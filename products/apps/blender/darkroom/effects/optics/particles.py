@@ -13,11 +13,15 @@ import numpy.typing as npt
 import OpenImageIO
 from scipy.spatial import cKDTree
 
-from rasm_extension.data import Identity
-from rasm_extension.nodes import decoded, fielded, Interface, InterfacePanel, item_key, POSITION, sampled, textures, W
-from rasm_extension.render import chosen, Clock, CompositorEffect, CompositorRecord, lenses, Mix, origin, precise, Prepared, rate, Shutter, Stage, toggled
-from rasm_imaging import Aperture, Estimate, fringed, located, pixels, Population, Precision, Region, Seed, stream, transmitted, uniforms
-from rasm_records import accumulated, AtLeastOne, Fault, Finite, NonNegative, Outcome, paired, Positive, Reason, Unit
+from rasm.blender.data import Identity
+from rasm.blender.nodes import decoded, fielded, Interface, InterfacePanel, item_key, POSITION, sampled, textures, W
+from rasm.blender.render import chosen, Clock, CompositorEffect, CompositorRecord, lenses, Mix, origin, precise, Prepared, rate, Shutter, Stage, toggled
+from rasm.imaging.files.buffers import located, pixels
+from rasm.imaging.geometry.frames import Region
+from rasm.imaging.geometry.lenses import Aperture, fringed
+from rasm.imaging.sampling.integration import Estimate, Population, Precision, transmitted
+from rasm.imaging.sampling.tiles import Seed, stream, uniforms
+from rasm.records import accumulated, AtLeastOne, Fault, Finite, NonNegative, Outcome, paired, Positive, Reason, Unit
 
 from .bases import bases, Basis, drawn, Perlin, TEXTURE, Voronoi
 from .emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint

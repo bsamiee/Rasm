@@ -11,6 +11,9 @@ typedef struct rasm_metal_seed_parameters {
 } rasm_metal_seed_parameters;
 
 static_assert(sizeof(rasm_metal_seed_parameters) == 12U);
+static_assert(alignof(rasm_metal_seed_parameters) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_seed_parameters, period) == 4U);
+static_assert(__builtin_offsetof(rasm_metal_seed_parameters, stream) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,9 +60,14 @@ static inline auto horner(const float x, const float sum, const float next, cons
             : horner(metal::fast::sqrt(w) - 3.0F, -0.000200214257F, 0.000100950558F, 0.00134934322F, -0.00367342844F, 0.00573950773F, -0.0076224613F, 0.00943887047F, 1.00167406F, 2.83297682F));
 }
 
-[[gnu::always_inline]] static inline auto erfinv(const float x) -> float { return erfinv(x, -metal::fast::log(metal::fma(-x, x, 1.0F))); }
+[[gnu::always_inline]] static inline auto erfinv(const float x) -> float { return erfinv(x, -metal::precise::log(metal::fma(-x, x, 1.0F))); }
 
-[[gnu::always_inline]] static inline auto normal_quantile(const float p) -> float { return M_SQRT2_F * erfinv(2.0F * p - 1.0F, -metal::fast::log(4.0F * p * (1.0F - p))); }
+[[gnu::always_inline]] static inline auto normal_quantile_from_tail(const float tail) -> float {
+    const float twice = 2.0F * metal::abs(tail);
+    return M_SQRT2_F * metal::copysign(erfinv(1.0F - twice, -metal::precise::log(twice * (2.0F - twice))), tail);
+}
+
+[[gnu::always_inline]] static inline auto normal_quantile(const float p) -> float { return p >= 0.0F && p <= 1.0F ? normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p) : NAN; }
 
 [[gnu::always_inline]] static inline auto normal_quantile(const float4 p) -> float4 { return float4(normal_quantile(p.x), normal_quantile(p.y), normal_quantile(p.z), normal_quantile(p.w)); }
 

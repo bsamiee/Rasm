@@ -7,10 +7,10 @@ import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite struct SystemPressureTests {
-    @Test func mapsMemoryPressureEventsToOptionSetAndDeduplicatesConsecutiveLevels() async {
+    @Test func filtersEmptyMemoryPressureEventsAndDeduplicatesConsecutiveLevels() async {
         let rawEvents: [DispatchSource.MemoryPressureEvent] = [[], .normal, .normal, .warning, [.warning, .critical], [.warning, .critical], .critical]
         let (stream, continuation) = AsyncStream<SystemPressure.MemoryLevel>.makeStream()
-        for event in rawEvents { continuation.yield(SystemPressure.MemoryLevel(event: event)) }
+        for event in rawEvents { continuation.yield(.init(rawValue: event.rawValue)) }
         continuation.finish()
 
         let observed = await SystemPressure.levels(from: stream).reduce(into: []) { list, level in list.append(level) }

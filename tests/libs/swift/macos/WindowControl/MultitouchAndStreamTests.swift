@@ -1,12 +1,10 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Errors
+internal import Encoding
 internal import Foundation
-internal import KeyLayout
+internal import Desktop
 internal import Synchronization
 internal import Testing
-internal import WindowLayout
-
 @testable internal import WindowControl
 @testable internal import WindowServer
 
@@ -26,8 +24,9 @@ private final class TestMultitouchState: Sendable {
 
     func makeClient() -> MultitouchClient {
         MultitouchClient(
-            deviceIDs: { [self] in state.withLock { current in current.available ? current.devices : nil } },
-            startDevice: { [self] deviceID, _ throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void in
+            attachedDevices: { [self] _ in state.withLock { current in current.available ? current.devices.map { .init(id: $0) } : nil } },
+            startDevice: { [self] attachment, _ throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void in
+                let deviceID = attachment.id
                 try state.withLock { current throws(DomainError<DesktopInputReason>) in
                     switch current.failOnDeviceID {
                     case deviceID: throw DomainError<DesktopInputReason>(subject: "device \(deviceID)", reason: .windowServer(DomainError(subject: "MTDeviceStart(\(deviceID))", reason: .refused)))
@@ -89,10 +88,11 @@ private func makeTouches(positions: [(Double, Double)], state: TouchContactState
         #expect(throws: DomainError<DesktopInputReason>(subject: "MultitouchSupport", reason: .multitouchUnavailable)) { try recognizer.start() }
     }
 
-    @Test func multitouchEmitsEndedOnFingerCountTransitionRejectsPalmsEnforcesTitlebarAndFiltersDockEvents() {
+    @Test func multitouchEmitsEndedOnFingerCountTransitionRejectsPalmsEnforcesTitlebarAndFiltersDockEvents() throws {
         let double = TestMultitouchState()
         let policy = MultitouchPolicy(swipeThreshold: 0.05, maxContactMajorAxis: 18, edgeExclusionMargin: 0.04, activationRegion: .titlebar(height: 50))
         let recognizer = MultitouchRecognizer(client: double.makeClient(), policy: policy)
+        try recognizer.start()
 
         _ = recognizer.process(
             MultitouchFrame(

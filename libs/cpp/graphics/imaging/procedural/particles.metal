@@ -87,18 +87,18 @@ inline auto mote_placed(const rasm_metal_table_texture lattices, const uint inde
 
 inline auto mote_covered(const thread Particle_layer& particles, const float radius, const float4 box, const rasm_metal_table_texture quadrature) -> float3 {
     const float3 radii = iris_radii(radius, particles.fringe);
-    const auto mass = [&](const auto edge) { return iris_mass(particles.cells.disc, edge, particles.cells.softness * radius, box, quadrature); };
+    const auto mass = [&](const auto edge) __attribute__((always_inline)) { return iris_mass(particles.cells.disc, edge, particles.cells.softness * radius, box, quadrature); };
     return particles.fringe == 0.0F ? float3(mass(radii.x)) : mass(radii);
 }
 
-[[gnu::always_inline]] inline auto
-mote_folded(const thread Particle_layer& particles, const rasm_metal_table_texture table, const rasm_metal_table_texture quadrature, const float4 pixel, const float2 extent) {
+[[gnu::always_inline]] inline auto mote_folded(
+    const thread Particle_layer& particles, const rasm_metal_table_texture table, const rasm_metal_table_texture quadrature, const float4 pixel, const float2 extent) {
     const float2 unit = mote_reach(particles);
     const float3 plane = mote_covered(particles, 1.0F, float4(-unit, unit), quadrature);
     const uint field = seeded(particles.seed);
     const auto painted = [pixel, plane, &particles, table, quadrature, glint = branch(field, 4U)](const float4 folded, const Mote mote, const float delay, const float2 point)
                              __attribute__((always_inline)) -> float4 {
-        const auto ramp = [&](const uint first, const uint count) { return ramp_sample(table, first, count, 0.0F, mote.draw.x); };
+        const auto ramp = [&](const uint first, const uint count) __attribute__((always_inline)) { return ramp_sample(table, first, count, 0.0F, mote.draw.x); };
         const float4 spectrum = ramp(0U, particles.colors_count);
         const float4 coat = particles.covering != 0U ? ramp(particles.colors_count, particles.coating_count) : float4(0.0F);
         const float3 tint = metal::mix(float3(1.0F), ramp(particles.colors_count + particles.coating_count, particles.glow_count).rgb, particles.incandescence);
@@ -134,10 +134,10 @@ inline auto mote_near(const thread Particle_layer& particles, const Mote mote, c
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void dust_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                           metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
-                           constant Dust_field& parameters [[buffer(0)]],
-                           constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                           const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
+    constant Dust_field& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const Particle_layer particles = parameters.particles;
     const float2 extent = float2(parameters.width, parameters.height);
@@ -153,14 +153,14 @@ inline auto mote_near(const thread Particle_layer& particles, const Mote mote, c
 }
 
 [[kernel]] void particle_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                               metal::texture2d<float, metal::access::read> motes [[texture(1)]],
-                               metal::texture2d<float, metal::access::read> table [[texture(2)]],
-                               metal::texture2d<float, metal::access::read> lattices [[texture(3)]],
-                               metal::texture2d<float, metal::access::read> rule [[texture(4)]],
-                               metal::texture2d<float, metal::access::read> quadrature [[texture(5)]],
-                               constant Particle_layer& particles [[buffer(0)]],
-                               constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                               const uint2 within [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::read> motes [[texture(1)]],
+    metal::texture2d<float, metal::access::read> table [[texture(2)]],
+    metal::texture2d<float, metal::access::read> lattices [[texture(3)]],
+    metal::texture2d<float, metal::access::read> rule [[texture(4)]],
+    metal::texture2d<float, metal::access::read> quadrature [[texture(5)]],
+    constant Particle_layer& particles [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const Particle_layer local = particles;
     const float2 extent = float2(output.get_width(), output.get_height());

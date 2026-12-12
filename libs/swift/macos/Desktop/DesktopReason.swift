@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Errors
+public import Encoding
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

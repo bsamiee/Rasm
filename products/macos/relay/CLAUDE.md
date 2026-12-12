@@ -65,7 +65,7 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file` and `forced_chatgpt_workspace_id` unset
 - Switch refuses to run while the desktop app runs, otherwise stops each affected server and moves `auth.json`
 - Sign-in subscribes to `account/login/completed` before `account/login/start`, so the notification cannot arrive unheard
-- Usage reads map rate-limit windows of a week or longer, Relay models no shorter window
+- Usage reads prefer weekly limits. Plans with shorter windows show their reported durations. A response missing every window keeps the previous reading stale
 - A distinct second weekly-or-longer window appears as Secondary Weekly, while matching durations keep the more restrictive reading
 - Lines read with no length limit, since a `config/read` reply holds the whole effective configuration and outgrows the 128 KiB Subprocess default
 

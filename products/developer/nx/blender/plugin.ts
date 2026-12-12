@@ -60,6 +60,14 @@ const plugin = Plugin({
         const [fs, { run }, { default: which }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('which'))]);
         const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, targetGlob, resolveOutput, publish, install, options } = context;
         const testsRoot = NxWorkspace.normalizeRoot(options.testsRoot);
+        const vendorFiles = [Manifest.vendorScript, `${Manifest.vendorScript}.lock`];
+        const vendorInputs = NxWorkspace.isWorkspacePath(relativize(Manifest.vendorScript))
+            ? vendorFiles.map((file) => NxWorkspace.fileset(relativize(file)))
+            : [
+                  {
+                      runtime: ['node', '-e', "const {createHash}=require('node:crypto'); const {readFileSync}=require('node:fs'); for (const file of process.argv.slice(1)) console.log(createHash('sha256').update(readFileSync(file)).digest('hex'));", ...vendorFiles].map(quoteShellArg).join(' '),
+                  },
+              ];
         const suiteDirs = new Map(
             missed.map((file) => {
                 const root = NxWorkspace.normalizeRoot(posix.dirname(file));
@@ -77,7 +85,7 @@ const plugin = Plugin({
                 Effect.forEach(
                     roots,
                     (root) =>
-                        run(['uv', '--color', 'never', 'workspace', 'list', '--paths'], { cwd: join(workspaceRoot, root) }).pipe(
+                        run(['uv', '--color', 'never', 'workspace', 'list', '--project', '.', '--paths'], { cwd: join(workspaceRoot, root) }).pipe(
                             Effect.map(({ stdout }) =>
                                 Array.fromIterable(String.linesIterator(stdout))
                                     .filter(String.isNonEmpty)
@@ -117,7 +125,7 @@ const plugin = Plugin({
             const ownerRef = NxWorkspace.projectAt(root);
             const platforms = declared.nodePlatforms;
             const source = input(root);
-            const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: Manifest.runtime }];
+            const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, { runtime: Manifest.runtime }];
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const suites = ({ dir, workspace, dependsOn, suiteName }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly suiteName: string }) =>
                 Array.fromNullishOr(options.testSupport).flatMap((testSupport) =>
@@ -139,6 +147,7 @@ const plugin = Plugin({
                                         manifest: file,
                                         workspace,
                                         testSupport: NxWorkspace.normalizeRoot(testSupport),
+                                        ...(isProbe && { testDependencies: true }),
                                         ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }),
                                         ...(prefix === 'bench' && NxWorkspace.benchmarkPaths({ root: dir, name: suiteName }, context)),
                                         ...(suitePackage !== undefined && { suitePackage }),
@@ -172,7 +181,7 @@ const plugin = Plugin({
                                     executor: executor('pack'),
                                     cache: true,
                                     ...(names.has(root) && { dependsOn: [`^${targetGlob('build')}`] }),
-                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
+                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }, ...vendorInputs],
                                     outputs: [NxWorkspace.fileset(outputPath, '*.zip')],
                                     options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },

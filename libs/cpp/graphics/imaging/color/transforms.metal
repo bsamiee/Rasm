@@ -25,9 +25,9 @@ inline auto stepped(const float4 color, const device uchar* const step, float3 (
 
 // --- [ALPHA]
 
-[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply(color, Alpha_association::stored); }
+[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply_translucent(color); }
 
-[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return premultiply(color, Alpha_association::stored); }
+[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return premultiply_translucent(color); }
 
 // --- [LUTS]
 
@@ -79,6 +79,8 @@ STITCH_RGB(photoreceptor)
 STITCH_RGB(film)
 
 // --- [ACES]
+
+STITCH_RGB(aces_fitted)
 
 [[stitchable]] auto aces(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const auto [tables, rendering, inverted] = parameters_of<Aces_parameters>(step);

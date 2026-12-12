@@ -19,7 +19,7 @@ enum : int32_t {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-RASM_SPI(CF_RETURNS_RETAINED CFTypeRef _Nullable, _LSCopyMetaApplicationInformationItem, int32_t session, CFStringRef key);
+SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED CFTypeRef _Nullable, _LSCopyMetaApplicationInformationItem, int32_t session, CFStringRef key);
 
 #pragma clang assume_nonnull end
 

@@ -16,24 +16,33 @@ public sealed class WidgetState<T> {
 
     private readonly Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> _declare;
     private readonly Func<Func<T, EditArgument, IO<Func<T, Fin<T>>>>, StateEdit> _edit;
-    private readonly Func<bool> _held;
+    private T Initial { get; }
+    private bool Pressed { get; }
+    private Option<Error> Refusal { get; }
+    private readonly Func<Unit> _read;
 
     internal WidgetState(
         T value,
         UnitsAndTolerances tolerances,
-        Func<bool> held,
+        bool held,
         Option<Error> refused,
+        Func<Unit> read,
         Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
         Func<Func<T, EditArgument, IO<Func<T, Fin<T>>>>, StateEdit> edit) =>
-        (Value, Tolerances, _held, Refused, _declare, _edit) = (value, tolerances, held, refused, declare, edit);
+        (Initial, Tolerances, Pressed, Refusal, _read, _declare, _edit) = (value, tolerances, held, refused, read, declare, edit);
 
-    public T Value { get; }
+    public T Value => Observed(Initial);
 
     public UnitsAndTolerances Tolerances { get; }
 
-    public bool Held => _held();
+    public bool Held => Observed(Pressed);
 
-    public Option<Error> Refused { get; }
+    public Option<Error> Refused => Observed(Refusal);
+
+    private TValue Observed<TValue>(TValue value) {
+        _ = _read();
+        return value;
+    }
 
     // --- [DECLARATIONS]
 
@@ -66,7 +75,7 @@ public sealed class WidgetState<T> {
         get(Value).Map(item => Zoomed(item, state => get(state).IfNone(item), (state, changed) => set(state, Some(changed))));
 
     private WidgetState<TValue> Zoomed<TValue>(TValue value, Func<T, TValue> get, Func<T, TValue, Fin<T>> set) =>
-        new(value, Tolerances, _held, Refused,
+        new(value, Tolerances, Pressed, Refusal, _read,
             (caption, measure, read, change) => _declare(caption, measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
             run => _edit((state, given) => run(get(state), given).Map<Func<T, Fin<T>>>(change => whole => change(get(whole)).Bind(part => set(whole, part)))));
 }

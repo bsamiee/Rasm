@@ -6,19 +6,18 @@ internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
 internal import CoreGraphics
-internal import Diagnostics
+internal import Hosting
 internal import Dispatch
 internal import Encoding
-internal import Errors
 internal import Files
-internal import Foundation
+public import Foundation
 internal import Logging
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
 internal import Tagged
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,19 +47,25 @@ let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .win
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct SessionPolicy: Sendable {
-    package var handleLimit = 16_384
-    package var walkBudget = 4000
-    package var lineageLimit = 256
-    package var geometryDebounce: Duration = .milliseconds(50)
-    package var messagingTimeout: Duration = .seconds(1)
+public struct SessionPolicy: Sendable {
+    public enum AccessibilityScope: Sendable { case attachedApplications, allApplications }
 
-    package init() {}
+    public var accessibility: AccessibilityScope = .attachedApplications
+    public var handleLimit = 16_384
+    public var walkBudget = 4000
+    public var lineageLimit = 256
+    public var geometryDebounce: Duration = .milliseconds(50)
+    public var messagingTimeout: Duration = .seconds(1)
+    public var stateDirectory: URL?
+    public var grantDirectory: URL?
+    var cachedDefinition: @Sendable (Installation) -> URL? = { _ in nil }
+
+    public init() {}
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package actor ApplicationSession {
+public actor ApplicationSession {
     // --- [TYPES]
 
     enum ObservationMode: String, Decodable, Sendable {
@@ -103,7 +108,7 @@ package actor ApplicationSession {
         let observation: InterfaceSnapshot
     }
 
-    @TaggedEncodable package enum ActivationState: Equatable, Sendable {
+    @TaggedEncodable public enum ActivationState: Equatable, Sendable {
         case foreground
         case background
         case restored(back: Bool)
@@ -142,11 +147,15 @@ package actor ApplicationSession {
 
     nonisolated let instance: RunningApplication
     let connection: ServerConnection
+    let axWorkers: ProcessAXWorkerPool
+    let actionTurns = TurnQueue<Int>()
+    let referenceScope = UUID()
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
     nonisolated let dictionaries: ScriptingDictionaries
-    let build: String?
-    var language: Locale.Language
+    public nonisolated let build: String?
+    public nonisolated var identity: ApplicationIdentity { ApplicationIdentity(instance.process) }
+    public internal(set) var language: Locale.Language
     let applicationElement: AXUIElement
     let serial: ProcessSerial?
 
@@ -154,12 +163,13 @@ package actor ApplicationSession {
     var observer: Result<AXObserverSession, DomainError<AutomationReason>>?
     let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let pendingNotifications = Mutex<[AXUIElement: Set<NSAccessibility.Notification>]>([:])
+    let pendingNotifications = Mutex<[NoticeElement: Set<NSAccessibility.Notification>]>([:])
     let announced = Mutex<[(text: String, priority: InstanceEvent.Change.Priority?)]>([])
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()
     let processing = Broadcast<Processed>()
     let stepped = Broadcast<Void>()
+    let stopping = Broadcast<Void>()
     let processingFollowed = Mutex(false)
     var closed = false
     var revealing = false
@@ -171,6 +181,8 @@ package actor ApplicationSession {
     var assistance: Assistance = .undecided
     var observations: [NSKeyValueObservation] = []
     var answered: Set<NSAccessibility.Notification> = []
+    var rejected: [NSAccessibility.Notification: AXError] = [:]
+    var registrationReady = false
     var supported: Set<NSAccessibility.Notification>?
     var steps = 0
     var open: OrderedDictionary<Int, Container> = [:]
@@ -182,11 +194,10 @@ package actor ApplicationSession {
     var activation: (active: Bool, hidden: Bool)
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     var sequence = 0
-    var state: InstanceState
-    var living: Task<Void, Never>?
+    public internal(set) var state: InstanceState
     var openCommandDocuments: OrderedSet<URL> = []
 
-    package nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     // --- [INITIALIZATION]
 
@@ -198,6 +209,7 @@ package actor ApplicationSession {
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
+        axWorkers = ProcessAXWorkerPool(connectionID: connection.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: policy.messagingTimeout))
         activation = (instance.isActive, instance.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial.of(instance.process.pid)
@@ -217,7 +229,7 @@ package actor ApplicationSession {
         return live.stream(initial: replayed.compactMap(\.self) + prompting)
     }
 
-    func states() -> some AsyncSequence<InstanceState, Never> & Sendable { messages().compactMap(\.state) }
+    public func states() -> some AsyncSequence<InstanceState, Never> & Sendable { messages().compactMap(\.state) }
 
     nonisolated func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> { notified[name]?.stream() ?? .finished }
 
@@ -248,6 +260,7 @@ extension ApplicationSession {
         private(set) var handles: [AccessibilityElement.ID: AXUIElement] = [:]
         private var next = 0
         var located: [Int: AccessibilityElement.ID] = [:]
+        var liveReferences: OrderedDictionary<AccessibilityElement.ID, ProcessInstance> = [:]
         var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
         var owners: [AccessibilityElement.ID: Int] = [:]
         var controls: [Int: (control: Control, container: Int)] = [:]
@@ -296,7 +309,12 @@ extension ApplicationSession {
             )
         }
 
-        mutating func forget(_ element: AXUIElement) { table.removeValue(forKey: element).map { id in (handles[id], owners[id]) = (nil, nil) } }
+        mutating func forget(_ element: AXUIElement) {
+            _ = table.removeValue(forKey: element).map { id in
+                (handles[id], owners[id]) = (nil, nil)
+                liveReferences[id] = nil
+            }
+        }
 
         // --- [LOOKUP]
 

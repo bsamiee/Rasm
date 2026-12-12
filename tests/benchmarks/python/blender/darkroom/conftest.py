@@ -8,10 +8,10 @@ from types import ModuleType, SimpleNamespace
 import bpy
 import pytest
 
+from rasm.blender.data import Identity, Key, Value
+from rasm.blender.render import CompositorEffect
 from rasm.blender_host.plugin import preview_sampler, PreviewSampler
 from rasm.testing import settled
-from rasm_extension.data import Identity, Key, Value
-from rasm_extension.render import CompositorEffect
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ from rasm_extension.render import CompositorEffect
 def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
     """Uses the installed extension's registration and vendored module identities."""
     load = partial(import_module, package=addon.__name__)
-    render, catalog = load(".rasm_extension.render"), load(".catalog")
+    render, catalog = load(".rasm.blender.render"), load(".catalog")
 
     def place(scene: bpy.types.Scene, effect: CompositorEffect, /, *, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         entry = settled(catalog.chain.placed(identity, scene, effect, render.Entry(record=settled(effect.seeded(scene)))))
@@ -33,8 +33,8 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
         identity=identity,
         render=render,
         catalog=catalog,
-        records=load(".rasm_records"),
-        rendering=load(".rasm_rendering"),
+        records=load(".rasm.records"),
+        rendering=load(".rasm.rendering"),
         renders=load(".render.renders"),
         temporal=load(".render.temporal"),
         place=place,

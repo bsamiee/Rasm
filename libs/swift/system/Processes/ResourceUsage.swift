@@ -1,12 +1,12 @@
-package import Darwin
+public import Darwin
 internal import Foundation
-package import System
+public import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct ResourceUsage: Encodable, Equatable, Sendable {
-    package struct Interval: Encodable, Equatable, Sendable {
-        package enum Cause: String, Encodable, Sendable {
+public struct ResourceUsage: Encodable, Equatable, Sendable {
+    public struct Interval: Encodable, Equatable, Sendable {
+        public enum Cause: String, Encodable, Sendable {
             case running
             case runnable
             case paging
@@ -15,14 +15,14 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
             case idle
         }
 
-        package let start: ResourceUsage?
-        package let end: ResourceUsage
+        public let start: ResourceUsage?
+        public let end: ResourceUsage
 
-        package var duration: Duration { (start?.at ?? end.started).duration(to: end.at) }
-        package var cpu: Duration { measure(\.usage.ri_user_time) + measure(\.usage.ri_system_time) }
+        public var duration: Duration { (start?.at ?? end.started).duration(to: end.at) }
+        public var cpu: Duration { measure(\.usage.ri_user_time) + measure(\.usage.ri_system_time) }
         var runnable: Duration { max(measure(\.usage.ri_runnable_time) - cpu, .zero) }
 
-        package var cause: Cause {
+        public var cause: Cause {
             let spent: [(cause: Cause, time: Duration)] = [(.running, cpu), (.runnable, runnable), (.paging, measure(\.usage.ri_page_wait_time_mach))]
             return switch (spent.max { left, right in left.time < right.time }, count(\.usage.ri_diskio_bytesread), count(\.usage.ri_diskio_byteswritten)) {
             case (.some(let longest), _, _) where longest.time > .zero && longest.time * 2 >= duration: longest.cause
@@ -35,7 +35,7 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
 
         package func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { Duration(machTicks: count(counter)) }
 
-        package func encode(to encoder: any Encoder) throws {
+        public func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: CodingKeys.self)
             try fields.encode(cause, forKey: .cause)
             try fields.encode(duration / .milliseconds(1), forKey: .duration)
@@ -75,20 +75,20 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
         }
     }
 
-    package let instance: ProcessInstance
-    package let usage: rusage_info_current
-    package let task: proc_taskinfo
-    package let descriptors: Int
-    package let at: SuspendingClock.Instant
+    public let instance: ProcessInstance
+    public let usage: rusage_info_current
+    public let task: proc_taskinfo
+    public let descriptors: Int
+    public let at: SuspendingClock.Instant
 
     package init(instance: ProcessInstance, usage: rusage_info_current, task: proc_taskinfo, descriptors: Int, at: SuspendingClock.Instant) {
         (self.instance, self.usage, self.task, self.descriptors, self.at) = (instance, usage, task, descriptors, at)
     }
 
     var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: Duration(machTicks: usage.ri_proc_start_abstime)) }
-    package var lifetime: Interval { Interval(start: nil, end: self) }
+    public var lifetime: Interval { Interval(start: nil, end: self) }
 
-    package static func == (left: Self, right: Self) -> Bool {
+    public static func == (left: Self, right: Self) -> Bool {
         func same<Root, A: Equatable, B: Equatable, C: Equatable, D: Equatable, E: Equatable, F: Equatable>(_ record: (Self) -> Root, _ fields: (Root) -> (A, B, C, D, E, F)) -> Bool {
             fields(record(left)) == fields(record(right))
         }
@@ -120,7 +120,7 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
             && same(\.task) { task in (task.pti_syscalls_mach, task.pti_syscalls_unix, task.pti_csw, task.pti_threadnum, task.pti_numrunning, task.pti_priority) }
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         let sizes: KeyValuePairs<CodingKeys, KeyPath<Self, UInt64>> = [
             .footprint: \.usage.ri_phys_footprint, .peakFootprint: \.usage.ri_lifetime_max_phys_footprint, .intervalPeakFootprint: \.usage.ri_interval_max_phys_footprint,
@@ -128,7 +128,7 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
             .peakNeuralFootprint: \.usage.ri_lifetime_max_neural_footprint, .intervalPeakNeuralFootprint: \.usage.ri_interval_max_neural_footprint, .conclaveFootprint: \.usage.ri_conclave_footprint
         ]
         try Self.encode(counters: lifetime, into: &fields)
-        for (key, size) in sizes { try fields.encode(self[keyPath: size], forKey: key) }
+        try sizes.forEach { key, size in try fields.encode(self[keyPath: size], forKey: key) }
         try fields.encode(lifetime.duration / .milliseconds(1), forKey: .uptime)
         try fields.encode(UUID(uuid: usage.ri_uuid), forKey: .executableUUID)
         try fields.encode(usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0, forKey: .runsReslide)
@@ -157,29 +157,45 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
             .unixSystemCalls: \.task.pti_syscalls_unix, .messagesSent: \.task.pti_messages_sent, .messagesReceived: \.task.pti_messages_received
         ]
         try fields.encode(spent.runnable / .milliseconds(1), forKey: .runnable)
-        for (key, counter) in times { try fields.encode(spent.measure(counter) / .milliseconds(1), forKey: key) }
-        for (key, counter) in counts { try fields.encode(spent.count(counter), forKey: key) }
-        for (key, counter) in events { try fields.encode(spent.count(counter), forKey: key) }
+        try times.forEach { key, counter in try fields.encode(spent.measure(counter) / .milliseconds(1), forKey: key) }
+        try counts.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
+        try events.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
         var cpuByQoS = fields.nestedContainer(keyedBy: QoSClass.self, forKey: .cpuByQoS)
-        for qos in QoSClass.allCases { try cpuByQoS.encode(spent.measure(qos.counter) / .milliseconds(1), forKey: qos) }
+        try QoSClass.allCases.forEach { qos in try cpuByQoS.encode(spent.measure(qos.counter) / .milliseconds(1), forKey: qos) }
     }
 }
 
 extension ResourceUsage {
-    package init(of instance: ProcessInstance) throws(Errno) {
-        var usage = rusage_info_current()
-        let status = withUnsafeMutablePointer(to: &usage) { usage in
-            unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
+    public init(of instance: ProcessInstance) throws(Errno) {
+        self = try instance.read(exited: Errno.noSuchProcess) { () throws(Errno) -> Self in
+            let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
+            switch ProcessInstance(task.pbsd) {
+            case instance: break
+            default: throw .noSuchProcess
+            }
+            let descriptors = try fileDescriptors(of: instance.pid).count
+            var usage = rusage_info_current()
+            let status = withUnsafeMutablePointer(to: &usage) { usage in
+                unsafe usage.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { buffer in unsafe proc_pid_rusage(instance.pid, RUSAGE_INFO_CURRENT, buffer) }
+            }
+            return switch status {
+            case 0: Self(instance: instance, usage: usage, task: task.ptinfo, descriptors: descriptors, at: .now)
+            default: throw Errno(rawValue: errno)
+            }
         }
-        guard status == 0 else { throw Errno(rawValue: errno) }
-        let descriptors = try fileDescriptors(of: instance.pid).count
-        let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
-        guard ProcessInstance(task.pbsd) == instance else { throw .noSuchProcess }
-        self.init(instance: instance, usage: usage, task: task.ptinfo, descriptors: descriptors, at: .now)
     }
 }
 
-extension ResourceUsage.Interval { package init(since start: ResourceUsage) throws(Errno) { try self.init(start: start, end: ResourceUsage(of: start.instance)) } }
+extension ResourceUsage.Interval {
+    public init(since start: ResourceUsage) throws(Errno) { try self.init(from: start, to: ResourceUsage(of: start.instance)) }
+
+    public init(from start: ResourceUsage, to end: ResourceUsage) throws(Errno) {
+        switch (start.instance == end.instance, start.at <= end.at) {
+        case (true, true): self.init(start: start, end: end)
+        case (false, _), (_, false): throw .invalidArgument
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

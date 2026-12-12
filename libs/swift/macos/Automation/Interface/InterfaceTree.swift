@@ -11,10 +11,10 @@ internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct InterfaceTree: Encodable, Sendable {
+public struct InterfaceTree: Encodable, Sendable {
     // --- [TYPES]
 
-    @TaggedDecodable package enum ReadScope: Sendable {
+    @TaggedDecodable public enum ReadScope: Sendable {
         case application
         case container(ref: Int)
         case menu(ref: Int)
@@ -23,10 +23,12 @@ package struct InterfaceTree: Encodable, Sendable {
         case menus
     }
 
-    package struct CachedContainers: Decodable, Sendable {
+    public struct CachedContainers: Decodable, Sendable {
         let build: String?
         let containers: Set<Locator>
         let labels: Set<String>
+
+        public init(build: String? = nil, containers: Set<Locator> = [], labels: Set<String> = []) { (self.build, self.containers, self.labels) = (build, containers, labels) }
     }
 
     struct Pointer: Encodable, Sendable {
@@ -75,17 +77,17 @@ package struct InterfaceTree: Encodable, Sendable {
 
     // --- [PROPERTIES]
 
-    package let sequence: Int
-    package let containers: [Container]
+    public let sequence: Int
+    public let containers: [Container]
     let located: [Int: AccessibilityElement.ID]
     var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
     var pointer: Pointer?
 
-    package var controls: [Control] { containers.flatMap(\.controls) }
+    public var controls: [Control] { containers.flatMap(\.controls) }
 
     // --- [OPERATIONS]
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         let (roots, nested) = Node.nest(containers, ref: \.ref, parent: \.parent)
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(sequence, forKey: .sequence)

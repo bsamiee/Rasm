@@ -9,15 +9,15 @@ from coloraide.everything import ColorAll
 from expression import NOTHING, Ok, Some
 import msgspec
 
+from rasm.blender.commands import Answer, Button, Call, Chord, Done, Empty, Keymap, Operator, Placement
+from rasm.blender.commands.keymaps import nesting, resolved
+from rasm.blender.data import Identity
+from rasm.blender.files import bundled, Rebased, relinked, UserLibrary
+from rasm.blender.settings import Preset, Stored
+from rasm.blender.ui import Adjust, installed, Legible, Mix
 from rasm.blender_host.plugin import Registered
+from rasm.records import Outcome, Reason
 from rasm.testing import refused, settled
-from rasm_extension.commands import Answer, Button, Call, Chord, Done, Empty, Keymap, Operator, Placement
-from rasm_extension.commands.keymaps import nesting, resolved
-from rasm_extension.data import Identity
-from rasm_extension.files import bundled, Rebased, relinked, UserLibrary
-from rasm_extension.settings import Preset, Stored
-from rasm_extension.ui import Adjust, installed, Legible, Mix
-from rasm_records import Outcome, Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

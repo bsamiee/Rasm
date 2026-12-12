@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.Rhino.Annotation.Styles;
 using Rasm.Rhino.Document.Files;
@@ -8,12 +9,59 @@ using Rasm.Rhino.Persistence;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Annotation;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record MissingFontReading(uint Count, Seq<string> Names);
+
+public sealed record TextMesh(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Annotations {
+
+    // --- [FONTS]
+
+    public static IO<MissingFontReading> MissingFonts(RhinoDoc doc) =>
+        OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
+            ? NativeMissingFonts(doc)
+            : IO.lift(() => {
+                Seq<string> names = Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted)
+                    .Map(static style => style.Font)
+                    .Concat(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+                        ObjectTypeFilter = ObjectType.Annotation, HiddenObjects = true, LockedObjects = true, IdefObjects = true,
+                    })).Choose(static item => Optional(item.Geometry as AnnotationBase).Map(static annotation => annotation.FirstCharFont)))
+                    .Filter(static font => font is { IsInstalled: false }).Map(static font => font.PostScriptName).Distinct().Strict();
+                return new MissingFontReading((uint)names.Count, names);
+            }).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<MissingFontReading> NativeMissingFonts(RhinoDoc doc) =>
+        IO.lift(() => DocumentRows.Read<MissingFontReading>(doc.RuntimeSerialNumber, context =>
+            NativeMethods.rasm_rhino_document_fonts_missing_read(doc.RuntimeSerialNumber, (void*)context, &ReceiveFonts))).OnUiThread();
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* names, nuint count, uint missing) =>
+        DocumentRows.Receive(context, () => new MissingFontReading(missing,
+            toSeq(new ReadOnlySpan<rasm_rhino_document_text>(names, checked((int)count)).ToArray()).Map(DocumentRows.Text).Strict()));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<TextMesh> MeshText(Font font, string text, double height, double tolerance) =>
+        Products.Transfer(static () => new Mesh(), mesh =>
+            IO.lift(() => {
+                using StringWrapper source = new(text);
+                Fin<rasm_rhino_glyph_mesh_metrics> metrics = Native.Invoke<rasm_rhino_glyph_mesh_metrics>(text, (_, value) => NativeMethods.rasm_rhino_document_text_meshes_read(
+                    (void*)ConstPointer(font), (void*)source.ConstPointer, height, tolerance, (void*)Interop.NativeGeometryNonConstPointer(mesh), value));
+                GC.KeepAlive(font);
+                return metrics.Map(found => new TextMesh(mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings));
+            })).OnUiThread();
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern nint ConstPointer(Font font);
 
     // --- [CREATION]
 
@@ -57,7 +105,7 @@ public static class Annotations {
     public static IO<Unit> Edit<T>(RhinoDoc doc, Guid id, Seq<Step<T>> steps) where T : AnnotationBase =>
         (from resolved in ObjectTarget.Resolve<AnnotationObjectBase, T>(doc, id)
          from edited in Edits.Apply(Staged<T>(doc, id), resolved.Geometry, steps)
-         select unit).Bracket();
+         select unit).Bracket().OnUiThread();
 
     public static IO<Unit> SaveOverrides(RhinoDoc doc, Guid id) =>
         Edit(doc, id, [Rows.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy)).Write]);
@@ -65,15 +113,14 @@ public static class Annotations {
     private static Stage<T> Staged<T>(RhinoDoc doc, Guid id) where T : AnnotationBase =>
         new(
             Copy: live =>
-                from copy in use(Products.Copied(live))
                 from parent in DimensionStyles.Parent(doc, live)
-                from bound in IO.lift(() => { copy.ParentDimensionStyle = parent; })
+                from copy in Products.Copied(live, staged => staged.ParentDimensionStyle = parent)
                 select copy,
-            Unchanged: static (_, _) => false,
-            Commit: (_, staged) =>
-                from wrapped in IO.lift(() => { if (staged.TextIsWrapped) staged.WrapText(); })
+            Unchanged: ReferenceEquals,
+            Commit: (live, staged) =>
+                from wrapped in IO.lift(() => staged.TextIsWrapped).Bind(shouldWrap => when(shouldWrap, IO.lift(staged.WrapText)).As())
                 from replaced in Products.Accepted(() => doc.Objects.Replace(id, staged, ignoreModes: false))
-                select staged);
+                select live);
 
     // --- [TEXT]
 

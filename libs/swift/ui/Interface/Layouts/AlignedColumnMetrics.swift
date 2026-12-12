@@ -1,4 +1,3 @@
-internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -8,23 +7,15 @@ public enum AlignedColumnSizing: Hashable, Sendable {
     case flexible
 }
 
-private struct AlignedColumnWidthPreferenceKey: PreferenceKey {
+private struct AlignedColumnWidthsKey: PreferenceKey {
     static let defaultValue: [Int: CGFloat] = [:]
 
     static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) { value.merge(nextValue(), uniquingKeysWith: max) }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor @Observable public final class AlignedColumnMetrics {
-    public private(set) var widths: [Int: CGFloat] = [:]
-
-    public init() {}
-
-    func update(with measured: [Int: CGFloat]) { if measured != widths { widths = measured } }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry fileprivate var alignedColumnWidths: [Int: CGFloat]? }
 
 extension View {
     public func alignedColumn(_ column: Int, alignment: HorizontalAlignment = .leading, sizing: AlignedColumnSizing = .fit) -> some View {
@@ -37,12 +28,10 @@ extension View {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct AlignedColumnGroupModifier: ViewModifier {
-    @State private var metrics = AlignedColumnMetrics()
+    @State private var widths: [Int: CGFloat] = [:]
 
     func body(content: Content) -> some View {
-        content.environment(metrics).onPreferenceChange(AlignedColumnWidthPreferenceKey.self) { measured in metrics.update(with: measured) }.transformPreference(AlignedColumnWidthPreferenceKey.self) {
-            preference in preference = [:]
-        }
+        content.environment(\.alignedColumnWidths, widths).onPreferenceChange(AlignedColumnWidthsKey.self) { widths = $0 }.transformPreference(AlignedColumnWidthsKey.self) { $0 = [:] }
     }
 }
 
@@ -51,21 +40,21 @@ private struct AlignedColumnWidthReporter: ViewModifier {
     let alignment: HorizontalAlignment
     let sizing: AlignedColumnSizing
 
-    @Environment(AlignedColumnMetrics.self) private var metrics: AlignedColumnMetrics?
+    @Environment(\.alignedColumnWidths) private var widths
+
     func body(content: Content) -> some View {
-        let width = metrics?.widths[column]
+        let width = widths?[column]
         let frameAlignment = Alignment(horizontal: alignment, vertical: .center)
-        switch sizing {
-        case .fit:
+        switch (sizing, widths) {
+        case (.fit, nil), (.flexible, nil): content
+        case (.fit, _?):
             content.fixedSize(horizontal: true, vertical: false).background {
-                if metrics != nil {
-                    GeometryReader { geometry in
-                        let measured = geometry.size.width
-                        Color.clear.preference(key: AlignedColumnWidthPreferenceKey.self, value: measured.isFinite && measured >= 0 ? [column: measured] : [:])
-                    }
+                GeometryReader { geometry in
+                    let width = geometry.size.width
+                    Color.clear.preference(key: AlignedColumnWidthsKey.self, value: width.isFinite && width >= 0 ? [column: width] : [:])
                 }
             }.frame(minWidth: width, maxWidth: width, alignment: frameAlignment)
-        case .flexible: content.frame(minWidth: width, maxWidth: .infinity, alignment: frameAlignment)
+        case (.flexible, _?): content.frame(minWidth: width, maxWidth: .infinity, alignment: frameAlignment)
         }
     }
 }

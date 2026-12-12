@@ -1,7 +1,6 @@
-internal import Appearance
+public import Interface
 public import CoreGraphics
-internal import Foundation
-public import Interaction
+public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,15 +9,18 @@ public enum GraphPortDirection: Equatable, Hashable, CaseIterable, Sendable {
     case input
     case output
     case bidirectional
+
+    var label: LocalizedStringResource {
+        switch self {
+        case .input: .init("Input", bundle: .module)
+        case .output: .init("Output", bundle: .module)
+        case .bidirectional: .init("Bidirectional", bundle: .module)
+        }
+    }
 }
 
-public enum GraphPortEdge: Equatable, Hashable, CaseIterable, Sendable {
-    case leading
-    case trailing
-    case top
-    case bottom
-
-    public var outwardNormal: CGVector {
+extension Edge {
+    var outwardNormal: CGVector {
         switch self {
         case .leading: CGVector(dx: -1, dy: 0)
         case .trailing: CGVector(dx: 1, dy: 0)
@@ -27,31 +29,57 @@ public enum GraphPortEdge: Equatable, Hashable, CaseIterable, Sendable {
         }
     }
 
-    public var isHorizontal: Bool { self == .leading || self == .trailing }
+    func physical(in direction: LayoutDirection) -> Self {
+        switch (direction, self) {
+        case (.rightToLeft, .leading): .trailing
+        case (.rightToLeft, .trailing): .leading
+        default: self
+        }
+    }
+
+    var isHorizontal: Bool { self == .leading || self == .trailing }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct GraphPort<ID: Hashable & Sendable>: Equatable, Identifiable, Sendable {
     public let id: ID
-    public let edge: GraphPortEdge
+    public let edge: Edge
     public let direction: GraphPortDirection
-    public let title: String?
+    public let title: LocalizedStringResource?
     public let isConnected: Bool
 
-    public init(id: ID, edge: GraphPortEdge, direction: GraphPortDirection = .bidirectional, title: String? = nil, isConnected: Bool = false) {
+    public init(id: ID, edge: Edge, direction: GraphPortDirection = .bidirectional, title: LocalizedStringResource? = nil, isConnected: Bool = false) {
         self.id = id
         self.edge = edge
         self.direction = direction
         self.title = title
         self.isConnected = isConnected
     }
+
+    public func connection(to other: Self) -> (source: ID, destination: ID)? {
+        switch (id != other.id, direction, other.direction) {
+        case (true, .output, .input), (true, .output, .bidirectional), (true, .bidirectional, .input), (true, .bidirectional, .bidirectional): (id, other.id)
+        case (true, .input, .output), (true, .input, .bidirectional), (true, .bidirectional, .output): (other.id, id)
+        default: nil
+        }
+    }
 }
 
-public struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
-    public static var defaultValue: [ID: Anchor<CGPoint>] { [:] }
+public struct GraphPortPlacement: Equatable, Sendable {
+    public let center: CGPoint
+    public let edge: Edge
+}
 
-    public static func reduce(value: inout [ID: Anchor<CGPoint>], nextValue: () -> [ID: Anchor<CGPoint>]) { value.merge(nextValue(), uniquingKeysWith: { _, latest in latest }) }
+private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
+    enum Entry {
+        case location(Anchor<CGPoint>, Edge)
+        case duplicate
+    }
+
+    static var defaultValue: [ID: Entry] { [:] }
+
+    static func reduce(value: inout [ID: Entry], nextValue: () -> [ID: Entry]) { value.merge(nextValue(), uniquingKeysWith: { _, _ in .duplicate }) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -59,6 +87,7 @@ public struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
 public struct GraphPortView<ID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var isHovered = false
     @State private var isDragging = false
 
@@ -66,18 +95,27 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
     private let diameter: CGFloat
     private let isHighlighted: Bool
     private let onDrag: (@MainActor (Drag.Transition) -> Void)?
+    private let pendingConnection: Binding<GraphPort<ID>?>?
+    private let onConnect: (@MainActor (ID, ID) -> Void)?
     private let onAction: (() -> Void)?
 
-    public init(_ port: GraphPort<ID>, diameter: CGFloat = 10, isHighlighted: Bool = false, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, onAction: (() -> Void)? = nil) {
+    public init(
+        _ port: GraphPort<ID>, diameter: CGFloat = 10, isHighlighted: Bool = false, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, pendingConnection: Binding<GraphPort<ID>?>? = nil,
+        onConnect: (@MainActor (_ source: ID, _ destination: ID) -> Void)? = nil, onAction: (() -> Void)? = nil
+    ) {
         self.port = port
         self.diameter = max(6, diameter.isFinite ? diameter : 10)
         self.isHighlighted = isHighlighted
         self.onDrag = onDrag
+        self.pendingConnection = pendingConnection
+        self.onConnect = onConnect
         self.onAction = onAction
     }
 
     public var body: some View {
-        let active = port.isConnected || isHighlighted || isHovered || isDragging
+        let selected = pendingConnection?.wrappedValue?.id == port.id
+        let linkable = pendingConnection != nil && onConnect != nil
+        let active = selected || port.isConnected || isHighlighted || isHovered || isDragging
         let fillColor = active ? theme.colors.accent : theme.colors.surface
         let borderColor = active ? theme.colors.accent : theme.colors.border
         let glyph = Circle().fill(fillColor).frame(width: diameter, height: diameter).hairlineBorder(borderColor, in: Circle(), widthMultiplier: active ? 2 : 1).scaleEffect(
@@ -88,10 +126,44 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (onAction != nil ? .link : nil)).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in
-            [port.id: anchor]
-        }.accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init(verbatim:)) ?? Text("Port", bundle: .module)).accessibilityAddTraits(port.isConnected ? .isSelected : [])
+        ).cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (linkable || onAction != nil ? .link : nil)).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) {
+            anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))]
+        }.accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label)).accessibilityAddTraits(
+            port.isConnected || selected ? .isSelected : [])
 
-        if let onAction { Button(action: onAction) { glyph }.buttonStyle(.plain) } else { glyph }
+        switch (pendingConnection, onConnect, onAction) {
+        case let (pending?, connect?, _):
+            Button {
+                switch pending.wrappedValue {
+                case let first? where first.id == port.id: pending.wrappedValue = nil
+                case let first?:
+                    first.connection(to: port).map { endpoints in
+                        pending.wrappedValue = nil
+                        connect(endpoints.source, endpoints.destination)
+                    }
+                case nil: pending.wrappedValue = port
+                }
+            } label: {
+                glyph
+            }.buttonStyle(.plain)
+        case let (_, _, action?): Button(action: action) { glyph }.buttonStyle(.plain)
+        default: glyph
+        }
+    }
+}
+
+extension View {
+    public func graphConnections<ID: Hashable, Connections: View>(for _: ID.Type, @ContentBuilder connections: @escaping ([ID: GraphPortPlacement]) -> Connections) -> some View {
+        backgroundPreferenceValue(GraphPortAnchorKey<ID>.self) { ports in
+            GeometryReader { space in
+                connections(
+                    ports.compactMapValues { entry in
+                        switch entry {
+                        case let .location(anchor, edge): GraphPortPlacement(center: space[anchor], edge: edge)
+                        case .duplicate: nil
+                        }
+                    })
+            }
+        }
     }
 }

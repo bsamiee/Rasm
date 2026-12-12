@@ -1,3 +1,7 @@
+using System.Drawing;
+using System.Runtime.Versioning;
+using Rhino.Runtime.InteropWrappers;
+
 namespace Rasm.Rhino.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -71,4 +75,27 @@ public static class MeshEdits {
 
     public static Step<Mesh> DeleteFaces(Seq<int> faces, bool compactVertices) =>
         Step.At<Mesh>(ComponentIndexType.MeshFace, faces, (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe Step<Mesh> CollapseVertex(int topologyVertex, Option<int> into) =>
+        Step.Derived<Mesh>(mesh => Native.Made<Mesh>(mesh, (source, made) =>
+            NativeMethods.rasm_rhino_modeling_mesh_collapse_vertex(source, topologyVertex, into.IfNone(-1), made)));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe Step<Mesh> WeldEdges(Seq<int> topologyEdges) =>
+        Step.Derived<Mesh>(mesh => Native.Made<Mesh>(mesh, (source, made) => {
+            fixed (int* edges = topologyEdges.AsSpan())
+                return NativeMethods.rasm_rhino_modeling_mesh_weld_edges(source, edges, (nuint)topologyEdges.Count, made);
+        }));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<Mesh> JoinWithAttributes(Seq<Mesh> meshes, Option<Seq<Color>> missingVertexColors = default) =>
+        Native.Made<Mesh>(meshes.Count, meshes.Map<GeometryBase>(static mesh => mesh), (_, made) => {
+            using SimpleArrayMeshPointer inputs = new();
+            meshes.Iter(mesh => inputs.Add(mesh, asConst: true));
+            Seq<rasm_rhino_color> colors = missingVertexColors.IfNone(Seq<Color>())
+                .Map(static color => new rasm_rhino_color { argb = unchecked((uint)color.ToArgb()) }).Strict();
+            fixed (rasm_rhino_color* first = colors.AsSpan())
+                return NativeMethods.rasm_rhino_modeling_mesh_join((void*)inputs.ConstPointer(), first, (nuint)colors.Count, (void**)made);
+        });
 }

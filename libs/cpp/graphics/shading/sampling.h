@@ -25,6 +25,7 @@ typedef enum rasm_metal_sampling_code {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto folded(const rasm_metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {
+#pragma METAL fp math_mode(safe)
     const bool mirror = wrap == rasm_metal_wrap_mode_code_mirror;
     const float period = mirror ? 2.0F * size : size;
     const auto cycled = [&](const float turn) {
@@ -34,7 +35,7 @@ static inline auto folded(const rasm_metal_wrap_mode_code wrap, const float poin
     return wrap == rasm_metal_wrap_mode_code_periodic || mirror
                ? cycled(metal::fmod(metal::fmod(point, period) + metal::fmod(offset, period), period))
                : float2(metal::clamp(point + offset, 0.5F, size - 0.5F),
-                        wrap == rasm_metal_wrap_mode_code_black ? metal::saturate(point + offset + 0.5F) * metal::saturate(size + 0.5F - point - offset) : 1.0F);
+                     wrap == rasm_metal_wrap_mode_code_black ? metal::saturate(point + offset + 0.5F) * metal::saturate(size + 0.5F - point - offset) : 1.0F);
 }
 
 static inline auto bounded(const rasm_metal_wrap_mode_code wrap, const rasm_metal_sampling_code sampling, const float point, const float size) -> float2 {
@@ -73,8 +74,8 @@ static inline auto bilinear(const Texture texture, const float2 point, const ras
 }
 
 template <typename Texture>
-static inline auto
-sampled(const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
+static inline auto sampled(
+    const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
     const float2 size = float2(texture.get_width(), texture.get_height());
     const float support = float(reach);
     const auto confined = [pad = support + 1.0F](const rasm_metal_wrap_mode_code wrap, const float at, const float extent) {
@@ -87,14 +88,14 @@ sampled(const Texture texture, const float2 point, const rasm_metal_sampling_cod
     const auto weight = [&](const auto distance) {
         constexpr float cubic_a = -0.75F;
         const auto span = metal::abs(distance);
-        using Lanes = decltype(span);
+        const auto zero = decltype(span)(0.0F);
         return sampling == rasm_metal_sampling_code_lanczos
-                   ? metal::select(metal::select(Lanes(0.0F), support * metal::sinpi(span) * metal::sinpi(span / support) / (M_PI_F * M_PI_F * span * span), span < support), Lanes(1.0F), span == 0.0F)
-               : sampling == rasm_metal_sampling_code_cubic
-                   ? metal::select(metal::select(Lanes(0.0F), ((cubic_a * span - 5.0F * cubic_a) * span + 8.0F * cubic_a) * span - 4.0F * cubic_a, span < 2.0F),
-                                   ((cubic_a + 2.0F) * span - (cubic_a + 3.0F)) * span * span + 1.0F,
-                                   span < 1.0F)
-                   : metal::max(1.0F - span, Lanes(0.0F));
+                   ? metal::select(
+                         metal::select(zero, support * metal::sinpi(span) * metal::sinpi(span / support) / (M_PI_F * M_PI_F * span * span), span < support), decltype(span)(1.0F), span == 0.0F)
+               : sampling == rasm_metal_sampling_code_cubic ? metal::select(metal::select(zero, ((cubic_a * span - 5.0F * cubic_a) * span + 8.0F * cubic_a) * span - 4.0F * cubic_a, span < 2.0F),
+                                                                  ((cubic_a + 2.0F) * span - (cubic_a + 3.0F)) * span * span + 1.0F,
+                                                                  span < 1.0F)
+                                                            : metal::max(1.0F - span, zero);
     };
     const auto totals = [&](const auto& self, const float2 total, const int step) -> float2 { return step <= reach ? self(self, total + weight(share - float(step)), step + 1) : total; };
     const auto strip = [&](const float4 sum, const int first) __attribute__((always_inline)) {
@@ -119,9 +120,8 @@ sampled(const Texture texture, const float2 point, const rasm_metal_sampling_cod
 }
 
 template <typename Texture>
-static inline auto
-sampled_associated(const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down)
-    -> float4 {
+static inline auto sampled_associated(
+    const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
     const float4 stored = sampled(texture, point, sampling, reach, across, down);
     const bool ringing = sampling != rasm_metal_sampling_code_nearest && sampling != rasm_metal_sampling_code_linear;
     return ringing && stored.a > 1.0F ? float4(stored.rgb / stored.a, 1.0F) : metal::select(stored, float4(0.0F), ringing && stored.a < 0.0F);

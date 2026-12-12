@@ -2,18 +2,19 @@
 
 #include <metal_stdlib>
 
+#include "graphics/shading/primitives.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 pos) -> int {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-    const metal::float3x2 local = curve - metal::float3x2(pos, pos, pos);
-    const uint3 above = uint3(float3(local[0].y, local[1].y, local[2].y) > 0.0F) << uint3(1U, 2U, 3U);
+    const uint3 above = uint3(float3(curve[0].y, curve[1].y, curve[2].y) > pos.y) << uint3(1U, 2U, 3U);
     const uint code = (0x2E74U >> (above.x | above.y | above.z)) & 3U;
     const auto crossings = [=] {
-        const float2 a = local[0] - 2.0F * local[1] + local[2];
-        const float2 b = local[0] - local[1];
-        const float2 c = local[0];
+        const float2 b = curve[0] - curve[1];
+        const float2 a = curve[2] - curve[1] + b;
+        const float2 c = curve[0] - pos;
         const float disc = b.y * b.y - a.y * c.y;
         const float q = b.y + metal::copysign(metal::precise::sqrt(disc), b.y);
         const float q_over_a = q / a.y;
@@ -27,14 +28,9 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
 
 [[gnu::always_inline]] static inline auto sq_bezier_distance_sq(const metal::float3x2 curve, const float2 pos) -> float {
     const float2 a = curve[1] - curve[0];
-    const float2 b = curve[0] - 2.0F * curve[1] + curve[2];
+    const float2 b = (curve[2] - curve[1]) - a;
     const float2 d = curve[0] - pos;
     const float kk = metal::dot(b, b);
-    const auto segment = [=] {
-        const float2 span = curve[2] - curve[0];
-        const float denom = metal::dot(span, span);
-        return metal::length_squared(d + span * metal::select(0.0F, metal::saturate(-metal::dot(d, span) / denom), denom > 0.0F));
-    };
     const auto curved = [=]() __attribute__((always_inline)) {
         const float inv_kk = 1.0F / kk;
         const float kx = inv_kk * metal::dot(a, b);
@@ -61,5 +57,5 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         return h >= 0.0F ? single() : triple();
     };
     const float chord_sq = metal::length_squared(curve[2] - curve[0]);
-    return kk <= chord_sq * (4.0F / (32767.0F * 32767.0F)) ? segment() : curved();
+    return kk <= chord_sq * (4.0F / (32767.0F * 32767.0F)) ? metal::length_squared(segment_offset(pos, curve[0], curve[2])) : curved();
 }

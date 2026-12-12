@@ -173,6 +173,85 @@ public static class Appearance {
     private static IO<Unit> CommandMode(string option) =>
         Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
 
+    // --- [GENERAL]
+
+    public static ApplicationSetting<bool> MouseOverHighlight { get; } = new("General", nameof(MouseOverHighlight));
+    public static ApplicationSetting<bool> MouseOverHighlightSubObjects { get; } = new("General", nameof(MouseOverHighlightSubObjects));
+    public static ApplicationSetting<bool> SilhouetteHighlighting { get; } = new("General", nameof(SilhouetteHighlighting));
+    public static ApplicationSetting<bool> ViewportXEdgesShow { get; } = new("General", nameof(ViewportXEdgesShow));
+    public static ApplicationSetting<bool> SelectedObjectCornersShow { get; } = new("General", nameof(SelectedObjectCornersShow));
+    public static ApplicationSetting<bool> HiddenLineEnabled { get; } = new("General", nameof(HiddenLineEnabled));
+    public static ApplicationSetting<bool> HiddenLinesShow { get; } = new("General", nameof(HiddenLinesShow));
+    public static ApplicationSetting<bool> DemoteRealtimeViewsToRenderedOnLoad { get; } = new("General", nameof(DemoteRealtimeViewsToRenderedOnLoad));
+    public static ApplicationSetting<int> ViewportXEdgeThickness { get; } = new("General", nameof(ViewportXEdgeThickness));
+    public static ApplicationSetting<int> ViewportXEdgeStyle { get; } = new("General", nameof(ViewportXEdgeStyle));
+    public static ApplicationSetting<int> SilhouetteThickness { get; } = new("General", nameof(SilhouetteThickness));
+    public static ApplicationSetting<int> SilhouetteMethod { get; } = new("General", nameof(SilhouetteMethod));
+    public static ApplicationSetting<int> SilhouetteHighlightOuterScale { get; } = new("General", nameof(SilhouetteHighlightOuterScale));
+    public static ApplicationSetting<int> SelectedObjectCornerThickness { get; } = new("General", nameof(SelectedObjectCornerThickness));
+    public static ApplicationSetting<int> HiddenLineMode { get; } = new("General", nameof(HiddenLineMode));
+    public static ApplicationSetting<double> ViewportXEdgeLength { get; } = new("General", nameof(ViewportXEdgeLength));
+    public static ApplicationSetting<double> ViewportXEdgeSensitivity { get; } = new("General", nameof(ViewportXEdgeSensitivity));
+    public static ApplicationSetting<double> SilhouetteHighlightInnerFactor { get; } = new("General", nameof(SilhouetteHighlightInnerFactor));
+    public static ApplicationSetting<double> SilhouetteHighlightInnerColorScale { get; } = new("General", nameof(SilhouetteHighlightInnerColorScale));
+    public static ApplicationSetting<double> SelectedObjectCornerLength { get; } = new("General", nameof(SelectedObjectCornerLength));
+    public static ApplicationSetting<double> HiddenLineColorMixingFactor { get; } = new("General", nameof(HiddenLineColorMixingFactor));
+    public static ApplicationSetting<double> HiddenLineThicknessScale { get; } = new("General", nameof(HiddenLineThicknessScale));
+    public static ApplicationSetting<System.Drawing.Color> SelectedObjectCornerColor { get; } = new("General", nameof(SelectedObjectCornerColor));
+    public static ApplicationSetting<System.Drawing.Color> HiddenLineColor { get; } = new("General", nameof(HiddenLineColor));
+    public static ApplicationSetting<bool> IncludeDisplayModesInViewMenu { get; } = new("General", "ContextMenu." + nameof(IncludeDisplayModesInViewMenu));
+    public static ApplicationSetting<bool> IncludeDisplayModesInObjectMenu { get; } = new("General", "ContextMenu." + nameof(IncludeDisplayModesInObjectMenu));
+    public static ApplicationSetting<bool> IncludeDisplayModesInGripMenu { get; } = new("General", "ContextMenu." + nameof(IncludeDisplayModesInGripMenu));
+
+    // --- [MOUSE]
+
+    public static ApplicationSetting<bool> TransparentOccluders { get; } = new("Mouse", nameof(TransparentOccluders));
+    public static ApplicationSetting<bool> PickOccluded { get; } = new("Mouse", nameof(PickOccluded));
+    public static ApplicationSetting<bool> DragStartsWindowSelection { get; } = new("Mouse", nameof(DragStartsWindowSelection));
+    public static ApplicationSetting<bool> PickingIgnoresGrouping { get; } = new("Mouse", nameof(PickingIgnoresGrouping));
+
+    // --- [MODELING AIDS]
+
+    public static ApplicationSetting<bool> ShowOrthoHashMarks { get; } = new("ModelAid", nameof(ShowOrthoHashMarks));
+    public static ApplicationSetting<bool> DominantOrtho { get; } = new("ModelAid", nameof(DominantOrtho));
+    public static ApplicationSetting<bool> OrthoUseZ { get; } = new("ModelAid", nameof(OrthoUseZ));
+
+    // --- [SMART TRACK]
+
+    public static ApplicationSetting<bool> AutoHideGuides { get; } = new("SmartTrack", nameof(AutoHideGuides));
+
+    // --- [VIEWPORT APPEARANCE]
+
+    public static ApplicationSetting<int> DirectionArrowThickness { get; } = new("Appearance", nameof(DirectionArrowThickness));
+
+    public static ApplicationSetting<System.Drawing.Color> DirectionArrowColorU { get; } = new("Appearance", nameof(DirectionArrowColorU));
+    public static ApplicationSetting<System.Drawing.Color> DirectionArrowColorV { get; } = new("Appearance", nameof(DirectionArrowColorV));
+    public static ApplicationSetting<System.Drawing.Color> DirectionArrowColorW { get; } = new("Appearance", nameof(DirectionArrowColorW));
+
+    public static ApplicationSetting<bool> ShowViewportBorder { get; } = new("Appearance", nameof(ShowViewportBorder));
+    public static ApplicationSetting<bool> ShowLayoutDropShadow { get; } = new("Appearance", nameof(ShowLayoutDropShadow));
+
+    // --- [GRAPHICS]
+
+    public static ApplicationSetting<double> WireThicknessScale { get; } = new("OpenGL", nameof(WireThicknessScale));
+    public static ApplicationSetting<double> SkylightShadowResolutionScale { get; } = new("OpenGL", nameof(SkylightShadowResolutionScale));
+
+    public static ApplicationSetting<bool> AllowGpuProcedurals { get; } = new("OpenGL", nameof(AllowGpuProcedurals));
+    public static ApplicationSetting<bool> QuadBuffering { get; } = new("OpenGL", nameof(QuadBuffering));
+
+    // --- [THEMES]
+
+    public static ApplicationSetting<int> ApplicationVisualTheme { get; } = new("Themes", nameof(ApplicationVisualTheme));
+    public static ApplicationSetting<int> CommandOptionsPresentationStyle { get; } = new("Themes", nameof(CommandOptionsPresentationStyle));
+    public static ApplicationSetting<int> LeftSidebarWidth { get; } = new("Themes", nameof(LeftSidebarWidth));
+    public static ApplicationSetting<int> RightSidebarWidth { get; } = new("Themes", nameof(RightSidebarWidth));
+
+    public static ApplicationSetting<bool> UseVibrancy { get; } = new("Themes", nameof(UseVibrancy));
+    public static ApplicationSetting<bool> LeftSidebarIsOpen { get; } = new("Themes", nameof(LeftSidebarIsOpen));
+    public static ApplicationSetting<bool> RightSidebarIsOpen { get; } = new("Themes", nameof(RightSidebarIsOpen));
+
+    public static ApplicationSetting<string> InspectorSidebarSections { get; } = new("Themes", nameof(InspectorSidebarSections));
+
     // --- [EDIT_DELAYS]
 
     private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");

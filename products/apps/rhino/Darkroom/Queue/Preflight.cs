@@ -1,5 +1,6 @@
 using Darkroom.Chain;
 using Rasm.Rhino;
+using Rasm.Rhino.Annotation;
 using Rasm.Rhino.Blocks;
 using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Objects;
@@ -38,7 +39,8 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
         from host in Host.Read
         from disk in Measured(doc, plan, target)
         from textures in IO.lift(() => Textured(doc))
-        select Judged(target, plan, doc, named, statistics, links, prompts, channels, run, host, disk, textures);
+        from fonts in Annotations.MissingFonts(doc)
+        select Judged(target, plan, doc, named, statistics, links, prompts, channels, run, host, disk, textures, fonts);
 
     // --- [READS]
 
@@ -81,7 +83,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     private static Preflight Judged(
         QueueTarget target, QueuePlan plan, RhinoDoc doc, Seq<NamedEntry> named, DocumentStatistics statistics, LinkClosure links, bool prompts,
-        Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run, Host host, Disk disk, Textures textures) =>
+        Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run, Host host, Disk disk, Textures textures, MissingFontReading fonts) =>
         new(
             (plan.Entries.IsEmpty ? Seq<Error>(Fault.Of(DarkroomReason.Empty, doc.Name)) : [])
             + plan.Entries.Map((entry, index) => Entered(doc, named, entry, index)).Flatten()
@@ -100,6 +102,8 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             + links.Mismatched.Choose(static row => Stored(row.Link.Target).Map<Error>(file =>
                 Fault.Of(DarkroomReason.Units, (row.Link.Name, row.Link.Units, file, row.FileUnits))))
             + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))
+            + fonts.Names.Map<Error>(static name => Fault.Of(RhinoReason.Missing, ("Font", name)))
+            + (fonts.Count > (uint)fonts.Names.Count ? Seq<Error>(Fault.Of(RhinoReason.Missing, ("Unidentified fonts", fonts.Count - (uint)fonts.Names.Count))) : [])
             + (target.RendersHere
                 ? (host.SafeMode && host.Renderer == host.RhinoRender ? Seq<Error>(Fault.Of(DarkroomReason.Cpu, nameof(Cycles))) : [])
                 : (textures.Unpacked + toSeq(links.Graph.Edges).Choose(static link => Stored(link.Target))).Distinct().Map<Error>(static path => Fault.Of(DarkroomReason.Uncopied, path))),

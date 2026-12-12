@@ -2,7 +2,7 @@ internal import CoreGraphics
 internal import Foundation
 internal import Tagged
 @testable internal import WindowControl
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [FIXTURES] ------------------------------------------------------------------------

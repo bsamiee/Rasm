@@ -1,10 +1,9 @@
-public import Errors
+package import Encoding
 internal import AppKit
-public import CasePaths
-public import CoreGraphics
+package import CasePaths
+package import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
-public import Encoding
 internal import PrivateSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,45 +43,45 @@ private enum CursorImage {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct DesktopCursor: Hashable, Sendable {
+package struct DesktopCursor: Hashable, Sendable {
     // --- [SHAPE]
 
-    @CasePathable @TaggedCodable public enum Shape: Hashable, Sendable {
+    @CasePathable @TaggedCodable package enum Shape: Hashable, Sendable {
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
     }
 
     // --- [STATE]
 
-    public static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
+    package static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
 
-    public let location: CGPoint
-    public internal(set) var scale: Double = 1
-    public internal(set) var seed: Int32 = 0
-    public internal(set) var shape: Shape?
-    public internal(set) var draggingFrame: CGRect?
+    package let location: CGPoint
+    package internal(set) var scale: Double = 1
+    package internal(set) var seed: Int32 = 0
+    package internal(set) var shape: Shape?
+    package internal(set) var draggingFrame: CGRect?
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public struct CursorController: Sendable {
+package struct CursorController: Sendable {
     // --- [READS]
 
-    public let cursorLocation: @Sendable () -> CGPoint?
+    package let cursorLocation: @Sendable () -> CGPoint?
     let current: @Sendable (CGRect?) async -> DesktopCursor?
     let warp: @Sendable (CGPoint) throws(DomainError<WindowServerReason>) -> Void
 
-    public func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
+    package func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
         await current(windows.first { window in window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds)
     }
 
     // --- [WRITES]
 
-    public func warp(to location: CGPoint) throws(DomainError<WindowServerReason>) { try warp(location) }
+    package func warp(to location: CGPoint) throws(DomainError<WindowServerReason>) { try warp(location) }
 }
 
 extension CursorController {
-    public init(connection: ServerConnection) {
+    package init(connection: ServerConnection) {
         self.init(
             cursorLocation: { connection.withQueryConnection(readCursorLocation) },
             current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) },
@@ -113,10 +112,8 @@ private actor SystemCursors {
             readCursorLocation(connectionID: id).map { location in
                 var scale: Float = 1
                 let scaled = unsafe SLSGetCursorScale?(id, &scale)
-                let shape: DesktopCursor.Shape? = names.flatMap { names in
-                    CursorImage.global.read(connectionID: id).map { image in
-                        names[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: Hex.encode(image.digest), hotSpot: image.hotSpot, size: image.size)
-                    }
+                let shape: DesktopCursor.Shape? = CursorImage.global.read(connectionID: id).map { image in
+                    names?[image.digest].map(DesktopCursor.Shape.system(name:)) ?? .custom(digest: Hex.encode(image.digest), hotSpot: image.hotSpot, size: image.size)
                 }
                 return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: SLSCurrentCursorSeed?() ?? 0, shape: shape, draggingFrame: draggingFrame)
             }

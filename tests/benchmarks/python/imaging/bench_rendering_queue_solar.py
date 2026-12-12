@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_rendering` queue serialization/step planning and NREL SPA annual solar geometry."""
+"""Benchmarks for `rasm.rendering` queue serialization/step planning and NREL SPA annual solar geometry."""
 
 import datetime
 import hashlib
@@ -9,9 +9,10 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from rasm.rendering.batch.queue import FixedCamera, Frames, Job, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.rendering.lighting.solar import Site, SunPosition
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
-from rasm_rendering import FixedCamera, Frames, Job, RENDER_QUEUE_DECODER, RenderQueue, Site, SunPosition
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

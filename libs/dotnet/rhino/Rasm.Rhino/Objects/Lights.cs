@@ -169,8 +169,10 @@ public static class Lights {
     public static IO<Unit> Modify(RhinoDoc doc, Guid id, LightSpec spec) =>
         (from gamma in PreProcessGamma(doc)
          from live in Found(doc, id)
-         from modified in Edits.Apply(RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(id, valid))), live.LightGeometry, Seq(Written(spec, gamma)))
-         select unit).Bracket();
+         let original = live.LightGeometry
+         let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(id, valid)))
+         from modified in Edits.Retained(original, Edits.Apply(stage, original, Seq(Written(spec, gamma))))
+         select unit).Bracket().OnUiThread();
 
     public static IO<LightObject> Found(RhinoDoc doc, Guid id) =>
         Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);

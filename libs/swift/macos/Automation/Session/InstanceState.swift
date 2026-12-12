@@ -3,80 +3,77 @@ internal import AppKit
 internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
-internal import CasePaths
-internal import CasePathsCore
-package import CoreGraphics
-package import Diagnostics
-internal import Encoding
-package import Errors
-package import Foundation
+public import CasePaths
+public import CoreGraphics
+internal import Hosting
+public import Encoding
+public import Foundation
 internal import Host
-package import Processes
+public import Processes
 internal import Subprocess
-package import System
-internal import Trust
+public import System
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct Space: Encodable, Hashable, Sendable {
-    package let id: UInt64
-    package let type: UInt32
-    package let shown: Bool
-    package let display: UUID?
+public struct Space: Encodable, Hashable, Sendable {
+    public let id: UInt64
+    public let type: UInt32
+    public let shown: Bool
+    public let display: UUID?
 
     init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id, record.rawType, record.isOrderedIn, display) }
 }
 
-@CasePathable @dynamicMemberLookup @TaggedEncodable package enum InstanceState: Equatable, Sendable {
+@CasePathable @dynamicMemberLookup @TaggedEncodable public enum InstanceState: Equatable, Sendable {
     // --- [TYPES]
 
-    package struct Activity: Equatable, Sendable {
-        @CasePathable @TaggedEncodable package enum Status: Equatable, Sendable {
+    public struct Activity: Equatable, Sendable {
+        @CasePathable @TaggedEncodable public enum Status: Equatable, Sendable {
             case launching, responding
             case unresponsive(thread: MainThread.Status)
         }
 
-        package let status: Status
-        package let active: Bool
-        package internal(set) var windows: [Window]
-        package let usage: Result<ResourceUsage.Interval, Errno>?
-        package internal(set) var statusItems: Result<Int, DomainError<AutomationReason>>?
+        public let status: Status
+        public let active: Bool
+        public internal(set) var windows: [Window]
+        public let usage: Result<ResourceUsage.Interval, Errno>?
+        public internal(set) var statusItems: Result<Int, DomainError<AutomationReason>>?
 
-        package var prompting: Bool { windows.contains(where: \.prompting) }
+        public var prompting: Bool { windows.contains(where: \.prompting) }
     }
 
-    package struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
+    public struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
         private enum CodingKeys: CodingKey { case number, title, frame, onScreen, minimized, spaces, container, kind, document, prompting, presented }
 
-        package let owner: pid_t
-        package let number: CGWindowID
-        package let frame: CGRect
-        package let layer: CGWindowLevel
-        package let onScreen: Bool
-        package internal(set) var title: String?
-        package internal(set) var parent: CGWindowID?
-        package internal(set) var spaces: [Space] = []
-        package internal(set) var minimized = false
-        package internal(set) var shared = false
-        package internal(set) var desktop = false
-        package internal(set) var remote: CGWindowID?
-        package internal(set) var container: Int?
-        package internal(set) var kind: Container.Kind?
-        package internal(set) var document: URL?
-        package internal(set) var prompting = false
-        package internal(set) var presented: Bool
+        public let owner: pid_t
+        public let number: CGWindowID
+        public let frame: CGRect
+        public let layer: CGWindowLevel
+        public let onScreen: Bool
+        public internal(set) var title: String?
+        public internal(set) var parent: CGWindowID?
+        public internal(set) var spaces: [Space] = []
+        public internal(set) var minimized = false
+        public internal(set) var shared = false
+        public internal(set) var desktop = false
+        public internal(set) var remote: CGWindowID?
+        public internal(set) var container: Int?
+        public internal(set) var kind: Container.Kind?
+        public internal(set) var document: URL?
+        public internal(set) var prompting = false
+        public internal(set) var presented: Bool
 
-        package var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
+        public var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
 
-        package var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
+        public var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
     }
 
-    package struct Termination: Equatable, Sendable {
-        package let exit: ProcessExit
-        package let report: Result<CrashReport, DomainError<DiagnosticReason>>?
+    public struct Termination: Equatable, Sendable {
+        public let exit: ProcessExit
+        let report: Result<CrashReport, DomainError<DiagnosticReason>>?
 
-        package var reportPending: Bool { report == nil && exit.producesReport != false }
+        public var reportPending: Bool { report == nil && exit.producesReport != false }
     }
 
     // --- [CASES]
@@ -115,7 +112,7 @@ extension InstanceState.Termination: Encodable {
 
     private enum CodingKeys: CodingKey { case detail, report, reportPending }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         let (status, detail): (Status, [ProcessExit.Detail]) =
             switch exit {
             case .exited(.exited(let code), let detail): (.status(status: code), detail)
@@ -136,7 +133,7 @@ extension InstanceState.Termination: Encodable {
 extension InstanceState.Activity: Encodable {
     private enum CodingKeys: CodingKey { case status, active, windows, usage, statusItems }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(status, forKey: .status)
         try fields.encode(active, forKey: .active)
@@ -161,8 +158,8 @@ extension InstanceState.Window {
 
     static func listed(in connection: ServerConnection, responsibleFor owner: pid_t, where included: (Self) -> Bool = { _ in true }) throws(DomainError<AutomationReason>) -> [Self] {
         let (others, owned) = listed(in: connection, where: included).partitioned { row in row.owner == owner }
-        let frames = Set(owned.map(\.frame))
-        let candidates = others.filter { row in frames.contains(row.frame) }
+        let hosts = Dictionary(grouping: owned, by: \.frame)
+        let candidates = others.filter { row in hosts[row.frame] != nil }
         let servers: [pid_t] = try candidates.map(\.owner).uniqued().filter { server throws(DomainError<AutomationReason>) -> Bool in
             switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: server) }) {
             case .success(let responsible): responsible == owner
@@ -173,7 +170,9 @@ extension InstanceState.Window {
         let served = Dictionary(grouping: candidates.filter { row in servers.contains(row.owner) }, by: \.frame)
         return owned.map { row in
             var matched = row
-            matched.remote = served[row.frame]?.first { candidate in candidate.title == row.title }?.number
+            let compatible = served[row.frame]?.filter { candidate in row.title != nil && candidate.title == row.title } ?? []
+            let sameTitle = hosts[row.frame]?.count(where: { candidate in candidate.title == row.title })
+            matched.remote = compatible.count == 1 && sameTitle == 1 ? compatible.first?.number : nil
             return matched
         }
     }

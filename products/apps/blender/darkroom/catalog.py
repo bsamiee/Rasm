@@ -7,7 +7,7 @@ from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 from bl_ui.space_node import NODE_PT_backdrop
 from expression import Some
 
-from rasm_extension.render import (
+from rasm.blender.render import (
     Adjustment,
     EffectTiles,
     Enabled,
@@ -34,7 +34,7 @@ from rasm_extension.render import (
     Valued,
     WHOLE,
 )
-from rasm_extension.ui import Beside, Panel
+from rasm.blender.ui import Beside, Panel
 
 from .effects.finish.damage import damage
 from .effects.finish.dither import dither

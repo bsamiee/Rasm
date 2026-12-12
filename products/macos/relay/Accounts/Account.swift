@@ -1,6 +1,6 @@
 internal import CasePaths
 internal import CasePathsCore
-internal import Errors
+internal import Encoding
 internal import Files
 internal import Foundation
 internal import Logging
@@ -8,7 +8,7 @@ internal import Processes
 internal import RPC
 internal import Security
 internal import Subprocess
-internal import Telemetry
+internal import Hosting
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ nonisolated struct ProviderDriver: Sendable {
     }
 
     enum UsageRead: Sendable {
-        case credentialRefresh(AccountUsage)
+        case reading(AccountUsage)
         case request(@Sendable () async throws(DomainError<AccountReason>) -> AccountUsage)
     }
 
@@ -123,7 +123,7 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
 
     let id: UUID
     let provider: Provider
-    var identity: AccountIdentity
+    let identity: AccountIdentity
 
     init(id: UUID, provider: Provider, identity: AccountIdentity) { (self.id, self.provider, self.identity) = (id, provider, identity) }
 
@@ -167,9 +167,18 @@ struct AuthenticationPresentation: Sendable {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable @ErrorReason nonisolated enum AccountReason {
+@CasePathable @ErrorReason nonisolated enum AccountReason: ClassifyingReason {
     case missing
     case outOfRange
+
+    init(classifying error: any Error) {
+        self = switch error {
+        case is CancellationError: .cancelled
+        case let value as DomainError<ProcessReason>: .process(value)
+        case let value as DomainError<RPCReason>: .rpc(value)
+        default: .filesystem(error as NSError)
+        }
+    }
     indirect case invalid(AggregateError<DomainError<Self>>)
     case unreadable(NSError)
     case filesystem(NSError)

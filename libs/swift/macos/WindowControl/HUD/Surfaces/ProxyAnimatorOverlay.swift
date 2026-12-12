@@ -1,15 +1,15 @@
+internal import simd
 internal import AppKit
 internal import CoreGraphics
 internal import Effects
-internal import Errors
+internal import Encoding
 @unsafe @preconcurrency internal import Metal
-internal import Motion
+internal import Interface
 internal import OrderedCollections
 internal import ShaderLayout
 internal import SwiftUI
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
-internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,9 +44,9 @@ struct ProxyAnimationItem: Identifiable, Equatable {
     var transform: CGAffineTransform {
         let (source, target, travel) = (proxy.bounds, proxy.targetBounds, CGFloat(shaderProgress))
         let scale = (x: max(target.width, 1) / max(source.width, 1), y: max(target.height, 1) / max(source.height, 1))
-        return proxy.flags.contains(.reduce_motion)
+        return proxy.flags.contains(.reduceMotion)
             ? .identity
-            : CGAffineTransform(translationX: (target.midX - source.midX) * travel, y: (target.midY - source.midY) * travel).scaledBy(x: 1 + (scale.x - 1) * travel, y: 1 + (scale.y - 1) * travel)
+            : CGAffineTransform(translationX: (target.midX - source.midX) * travel, y: (source.midY - target.midY) * travel).scaledBy(x: 1 + (scale.x - 1) * travel, y: 1 + (scale.y - 1) * travel)
     }
 
     var operations: [WindowTransactionOperation] { [.transform(id, transform), .alpha(id, alpha)] }
@@ -73,7 +73,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live
     ) {
         let overlay: @MainActor () -> SurfacePanel<ProxyAnimatorOverlayView?> = {
-            SurfacePanel(archetype: .hud, profileOverride: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ProxyAnimatorOverlayView?.none }
+            SurfacePanel(profile: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ProxyAnimatorOverlayView?.none }
         }
         self.style = style
         self.layers =
@@ -90,8 +90,8 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         layers.overlay?.show(at: .frame(canvas))
     }
 
-    func restore(_ windows: some Sequence<CGWindowID>) throws(DomainError<WindowServerReason>) {
-        try layers.server?.performTransaction(windows.flatMap { window in [WindowTransactionOperation.transform(window, .identity), .alpha(window, 1)] })
+    func restore(_ items: [ProxyAnimationItem]) throws(DomainError<WindowServerReason>) {
+        try layers.server?.performTransaction(items.flatMap { item in [WindowTransactionOperation.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })
     }
 
     func dismiss() {
@@ -102,7 +102,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private extension Float { var saturated: Float { isFinite ? clamped(to: 0...1) : 1 } }
+private extension Float { var saturated: Float { isFinite ? simd_clamp(self, 0, 1) : 1 } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -120,11 +120,11 @@ private struct ProxyAnimatorOverlayView: View {
             (batch.mode, batch.instances) = (mode, members.map { item in item.instance(in: canvas) })
             return batch
         }
-        let (proxy, motion): ((any MTLTexture)?, rasm_window_proxy_flags) = (texture, motionPolicy.permitsSpatialMotion ? [] : .reduce_motion)
+        let (proxy, motion): ((any MTLTexture)?, WindowProxyFlags) = (texture, motionPolicy.permitsSpatialMotion ? [] : .reduceMotion)
         HUDMetalCanvas(renderActivity: batches.isEmpty ? .paused : .active) { _, context, _ in
             batches.map { batch -> HUDPass in
                 var flagged = batch
-                flagged.flags.formUnion([motion, context.reduceTransparency ? .reduce_transparency : []])
+                flagged.flags.formUnion([motion, context.reduceTransparency ? .reduceTransparency : []])
                 return .windowProxies(flagged, texture: proxy)
             }
         }.allowsHitTesting(false)

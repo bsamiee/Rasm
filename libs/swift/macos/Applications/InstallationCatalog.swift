@@ -2,11 +2,12 @@ internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
-package import Errors
+package import Encoding
 internal import Files
 package import Foundation
 internal import System
 internal import UniformTypeIdentifiers
+internal import Search
 
 // --- [MODELS] --------------------------------------------------------------------------
 

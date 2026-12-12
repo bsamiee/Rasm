@@ -5,7 +5,7 @@ from typing import override
 
 from mypy.nodes import NameExpr, OpExpr
 
-from rasm_refurb import Traverser
+from rasm.refurb import Traverser
 
 # --- [SERVICES] -------------------------------------------------------------------------
 

@@ -132,7 +132,7 @@ describe('@rasm/nx-blender project inference', () => {
             'tests/libs/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
         });
         const withoutSupport = await workspace.graph(blender);
-        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender-host', baselinesPath: 'tests/benchmarks/baselines' });
+        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender_host', baselinesPath: 'tests/benchmarks/baselines' });
 
         const probe = graph.nodes['rasm-extension-tests']?.data;
 
@@ -156,7 +156,7 @@ describe('@rasm/nx-blender project inference', () => {
             cache: false,
             parallelism: false,
             dependsOn: ['pack'],
-            options: { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender-host', mode: 'headless' },
+            options: { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host', mode: 'headless' },
             configurations: { ui: { mode: 'ui' } },
         });
         expect(probe?.targets?.['bench']).toMatchObject({
@@ -178,23 +178,23 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'libs/python/blender/uv.lock': 'version = 1\n',
-                'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender-host", "../../../custom-suite"]\n',
+                'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender_host", "../../../custom-suite"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/test_queue.py': 'def test_q(): pass\n',
                 'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-bench"\nversion = "0.1.0"\n',
                 'tests/benchmarks/python/blender/darkroom/bench_queue.py': 'def test_bench(benchmark): pass\n',
-                'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
-                'tests/support/python/blender-host/probe_extension/blender_manifest.toml': MANIFEST('probe_extension', '0.1.0'),
+                'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
+                'tests/support/python/blender_host/probe_extension/blender_manifest.toml': MANIFEST('probe_extension', '0.1.0'),
                 'tests/benchmarks/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-blender-bench"\nversion = "0.1.0"\n',
                 'tests/benchmarks/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
                 'custom-suite/pyproject.toml': '[project]\nname = "darkroom-tests"\nversion = "0.1.0"\n',
                 'custom-suite/test_overlay.py': 'def test_o(): pass\n',
             })
             .graph(blender, {
-                testSupport: 'tests/support/python/blender-host',
-                suites: { 'custom-suite': 'products/apps/blender/darkroom/blender_manifest.toml', 'tests/benchmarks/python/blender/darkroom': 'products/apps/blender/darkroom/blender_manifest.toml', 'tests/benchmarks/python/blender/extension': 'tests/support/python/blender-host/probe_extension/blender_manifest.toml' },
+                testSupport: 'tests/support/python/blender_host',
+                suites: { 'custom-suite': 'products/apps/blender/darkroom/blender_manifest.toml', 'tests/benchmarks/python/blender/darkroom': 'products/apps/blender/darkroom/blender_manifest.toml', 'tests/benchmarks/python/blender/extension': 'tests/support/python/blender_host/probe_extension/blender_manifest.toml' },
             });
 
         const mirrored = graph.nodes['rasm-darkroom-tests']?.data;
@@ -213,8 +213,8 @@ describe('@rasm/nx-blender project inference', () => {
             targets: ['test-host'],
             dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }],
         });
-        expect(mirrored?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender-host' });
-        expect(explicit?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender-host' });
+        expect(mirrored?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' });
+        expect(explicit?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' });
         expect({
             darkroom: graph.nodes['rasm-darkroom-bench']?.data.targets?.['bench'],
             extension: graph.nodes['rasm-blender-bench']?.data.targets?.['bench'],
@@ -225,7 +225,7 @@ describe('@rasm/nx-blender project inference', () => {
                 options: { mode: 'bench', suitePackage: 'rasm-darkroom-bench', workspace: 'libs/python/blender' },
             },
             extension: {
-                dependsOn: [{ projects: ['directory:tests/support/python/blender-host/probe_extension'], target: 'pack' }],
+                dependsOn: [{ projects: ['directory:tests/support/python/blender_host/probe_extension'], target: 'pack' }],
                 options: { mode: 'bench', suitePackage: 'rasm-blender-bench', workspace: 'libs/python/blender' },
             },
             probe: { options: { workspace: 'libs/python/blender' } },
@@ -280,7 +280,7 @@ describe('@rasm/nx-blender project inference', () => {
         const workflowVars = new Set(
             Record.values(jobs)
                 .flatMap(({ steps }) => steps)
-                .filter(({ run }) => run?.startsWith('nx run-many --targets=nx-release-publish'))
+                .filter(({ run }) => run !== undefined && /^\s*(?:pnpm exec )?nx run-many --targets=nx-release-publish\b/mu.test(run))
                 .flatMap(({ env = {} }) => Record.keys(env)),
         );
         const graph = await workspace

@@ -12,10 +12,6 @@
 #include <type_traits>
 #include <utility>
 
-#include "graphics/denoising/denoiser.h"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Handle>
@@ -28,12 +24,20 @@ struct Catch::StringMaker<Handle> {
     static auto convert(const Handle& handle) -> std::string { return std::format("handle {}:{}:{}", handle.index, handle.generation, handle.pool); }
 };
 
-template <typename Status>
-    requires(std::same_as<Status, rasm::rhino::Refusal> || std::same_as<Status, rasm_rhino_status> || std::same_as<Status, rasm_metal_status>)
-struct Catch::StringMaker<Status> {
-    static auto convert(Status status) -> std::string {
-        const auto name = magic_enum::enum_name(status);
-        return name.empty() ? std::format("unknown ({})", std::to_underlying(status)) : std::string{name};
+template <typename Enum>
+    requires std::is_enum_v<Enum>
+struct Catch::StringMaker<Enum> {
+    static auto convert(Enum value) -> std::string
+        requires(magic_enum::enum_count<Enum>() != 0U)
+    {
+        const auto name = magic_enum::enum_name(value);
+        return name.empty() ? std::format("{}", std::to_underlying(value)) : std::string{name};
+    }
+
+    static auto convert(Enum value) -> std::string
+        requires(magic_enum::enum_count<Enum>() == 0U)
+    {
+        return std::format("{}", std::to_underlying(value));
     }
 };
 

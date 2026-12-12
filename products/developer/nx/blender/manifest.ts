@@ -1,4 +1,5 @@
 import { arch, platform } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
@@ -22,6 +23,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     static readonly #builder = "shutil.which('blender_ext.py', os.F_OK)";
     static readonly builder = [...Manifest.#python, `import os, runpy, shutil, sys; sys.argv[0] = ${Manifest.#builder}; runpy.run_path(sys.argv[0], run_name='__main__')`];
     static readonly runtime = `uv ${Manifest.#python.join(' ')} ${quoteShellArg(`import hashlib, os, shutil; print(hashlib.file_digest(open(${Manifest.#builder}, 'rb'), 'sha256').hexdigest())`)}`;
+    static readonly vendorScript = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'));
 
     // --- [DECODING]
 

@@ -11,13 +11,13 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from rasm.blender import render
+from rasm.blender.data import Identity
+from rasm.blender.nodes import column, Expr, rgba, sampled, vector, xyz
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.imaging.geometry.frames import Homography, Quad
+from rasm.records import Outcome
 from rasm.testing import settled
-from rasm_extension import render
-from rasm_extension.data import Identity
-from rasm_extension.nodes import column, Expr, rgba, sampled, vector, xyz
-from rasm_imaging import Homography, Quad
-from rasm_records import Outcome
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -136,7 +136,7 @@ def test_folded_border_coordinates(identity: Identity, border: render.Border, ex
 
 
 def test_pinned_homography_matches_rasm_imaging_homography(identity: Identity) -> None:
-    """`pinned(..., forward=True)` matches `rasm_imaging.Homography.to_image` on convex quad projections."""
+    """`pinned(..., forward=True)` matches `rasm.imaging.Homography.to_image` on convex quad projections."""
     quad = Quad(corners=((0.1, 0.15), (0.85, 0.2), (0.9, 0.9), (0.15, 0.8)))
     hom_opt = settled(Homography.of(quad))
     assert hom_opt.is_some()

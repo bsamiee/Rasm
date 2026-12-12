@@ -7,6 +7,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <type_traits>
@@ -59,6 +60,12 @@ public:
     explicit constexpr Pool(std::uint32_t serial) noexcept
         : serial_{serial} {}
 
+    ~Pool() = default;
+    Pool(const Pool&) = delete("a pool owns one serial and its issued handles");
+    auto operator=(const Pool&) -> Pool& = delete("a pool owns one serial and its issued handles");
+    Pool(Pool&&) = delete("a pool owns one serial and its issued handles");
+    auto operator=(Pool&&) -> Pool& = delete("a pool owns one serial and its issued handles");
+
     constexpr auto serial() const noexcept -> std::uint32_t { return serial_; }
 
     // --- [HANDLES]
@@ -83,12 +90,10 @@ public:
     }
 
     auto find(this auto& self [[clang::lifetimebound]], HandleType handle) noexcept {
-        using Stored = std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(self)>>, const Value, Value>;
-        using Found = std::expected<std::reference_wrapper<Stored>, Error>;
-        return handle.pool != self.serial_ ? Found{std::unexpect, Error::mismatched}
-               : handle.index < self.slots_.size() && self.slots_[handle.index].generation == handle.generation
-                   ? self.slots_[handle.index].value.transform([](Stored& stored) noexcept -> Found { return std::ref(stored); }).value_or(Found{std::unexpect, Error::missing})
-                   : Found{std::unexpect, Error::missing};
+        const bool owned = handle.pool == self.serial_;
+        auto* const slot = owned && handle.index < self.slots_.size() ? &self.slots_[handle.index] : nullptr;
+        auto* const value = slot != nullptr && slot->generation == handle.generation && slot->value ? std::addressof(*slot->value) : nullptr;
+        return value != nullptr ? std::expected<decltype(std::ref(*value)), Error>{std::ref(*value)} : std::unexpected{owned ? Error::missing : Error::mismatched};
     }
 
     auto take(HandleType handle) noexcept -> std::expected<Value, Error> {
@@ -104,15 +109,13 @@ public:
     }
 
     auto entries(this const Pool& self [[clang::lifetimebound]]) noexcept {
-        return std::views::zip(std::views::iota(std::uint32_t{0U}), self.slots_)
-               | std::views::filter([](const auto& numbered) static noexcept {
-                     const auto& [_, slot] = numbered;
-                     return slot.value.has_value();
-                 })
-               | std::views::transform([&self](const auto& numbered) noexcept {
-                     const auto& [index, slot] = numbered;
-                     return Entry{.handle = HandleType{.index = index, .generation = slot.generation, .pool = self.serial_}, .value = *slot.value};
-                 });
+        return std::views::zip(std::views::iota(std::uint32_t{0U}), self.slots_) | std::views::filter([](const auto& numbered) static noexcept {
+            const auto& [_, slot] = numbered;
+            return slot.value.has_value();
+        }) | std::views::transform([&self](const auto& numbered) noexcept {
+            const auto& [index, slot] = numbered;
+            return Entry{.handle = HandleType{.index = index, .generation = slot.generation, .pool = self.serial_}, .value = *slot.value};
+        });
     }
 
 private:
@@ -144,9 +147,7 @@ private:
         Slot& slot = slots_[index];
         slot.generation += 1U;
         slot.value.reset();
-        if (slot.generation != no_slot) {
-            slot.next = std::exchange(free_, index);
-        }
+        slot.next = slot.generation == no_slot ? no_slot : std::exchange(free_, index);
     }
 
     std::vector<Slot> slots_{};

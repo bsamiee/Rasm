@@ -8,7 +8,7 @@ from expression import NOTHING, Some
 from expression.collections import Block
 from hypothesis import given, strategies
 
-from rasm_records import Deleted, diff, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
+from rasm.records import Deleted, diff, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

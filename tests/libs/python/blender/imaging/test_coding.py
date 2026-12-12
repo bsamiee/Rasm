@@ -10,9 +10,10 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.files import buffers
+from rasm.imaging.files.buffers import applied, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import applied, buffers, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -80,7 +80,7 @@ internal static class ArchHandles {
     // --- [PARTS]
 
     private static Widget Spanned(Option<Error> refused, Property<Point3d> at, Plane frame) =>
-        Handles.Ring(Grip(refused, new Drag(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ)) { Constraint = Some<DragConstraint>(new DragConstraint.OnPlane(frame)) }));
+        Handles.Ring(Grip(refused, new Drag(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ)) { Guide = new PointGuide { Constraint = new DragConstraint.OnPlane(frame) } }));
 
     private static Part Grip(Option<Error> refused, Drag drag) => Handles.Grip(drag) switch { var grip => grip with { Readout = refused.Map(Reason) | grip.Readout } };
 

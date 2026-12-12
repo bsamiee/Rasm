@@ -21,14 +21,20 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
     public init(source: String, spans: [CodeSyntaxSpan]) {
         let length = source.utf16.count
         let valid = spans.filter { span in
-            (0...length).contains(span.range.location) && (0...length - span.range.location).contains(span.range.length)
+            (0..<length).contains(span.range.location) && (1...length - span.range.location).contains(span.range.length)
                 && [span.range.lowerBound, span.range.upperBound].allSatisfy { offset in String.Index(utf16Offset: offset, in: source).samePosition(in: source.unicodeScalars) != nil }
         }
-        let roles = valid.sorted { lhs, rhs in lhs.range.location < rhs.range.location }.reduce(into: [SyntaxRole?](repeating: nil, count: length)) { roles, span in
-            roles.replaceSubrange(span.range.lowerBound..<span.range.upperBound, with: repeatElement(span.role, count: span.range.length))
+        let priority = valid.sorted { first, second in first.range.location < second.range.location }.reversed()
+        let resolved = priority.reduce(into: (covered: RangeSet<Int>(), spans: [CodeSyntaxSpan]())) { resolved, span in
+            let region = span.range.lowerBound..<span.range.upperBound
+            let uncovered = RangeSet(region).subtracting(resolved.covered)
+            resolved.spans.append(contentsOf: uncovered.ranges.map { CodeSyntaxSpan(range: NSRange($0), role: span.role) })
+            resolved.covered.insert(contentsOf: region)
         }
         self.source = source
-        renderingSpans = roles.indices.chunked(on: { offset in roles[offset] }).compactMap { role, range in role.map { role in CodeSyntaxSpan(range: NSRange(range), role: role) } }
+        renderingSpans = resolved.spans.sorted { first, second in first.range.location < second.range.location }.chunked { first, next in
+            first.role == next.role && first.range.upperBound == next.range.location
+        }.compactMap { run in run.first.flatMap { first in run.last.map { last in CodeSyntaxSpan(range: NSUnionRange(first.range, last.range), role: first.role) } } }
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.generation == rhs.generation }
@@ -59,15 +65,20 @@ struct CodeLineIndex: Equatable, Sendable {
 
     mutating func update(text: NSString, editedRange: NSRange) {
         let shift = text.length - utf16Length
-        let first = max(lineStarts.partitioningIndex { start in start >= editedRange.location }, 1)
-        let last = lineStarts.partitioningIndex { start in start > editedRange.upperBound - shift }
+        let first = lineIndex(atUTF16Offset: max(0, editedRange.location - 1)) + 1
+        let oldEnd = editedRange.upperBound - shift
+        let last = lineStarts.partitioningIndex { start in start - 1 > oldEnd }
+        let suffix = lineStarts[last...].map { $0 + shift }
         let inserted = sequence(first: lineStarts[first - 1]) { start in
-            var (next, contentsEnd) = (0, 0)
-            unsafe text.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-            return contentsEnd < next ? next : nil
-        }.dropFirst().prefix { start in start <= editedRange.upperBound }
-        (last..<lineStarts.count).forEach { line in lineStarts[line] += shift }
-        lineStarts.replaceSubrange(first..<last, with: inserted)
+            switch start {
+            case ..<text.length:
+                var (next, contentsEnd) = (0, 0)
+                unsafe text.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+                return contentsEnd < next ? next : nil
+            default: return nil
+            }
+        }.dropFirst().prefix { start in suffix.first.map { start < $0 } ?? true }
+        lineStarts.replaceSubrange(first..., with: Array(inserted) + suffix)
         utf16Length = text.length
     }
 
@@ -90,5 +101,71 @@ struct CodeLineIndex: Equatable, Sendable {
     func utf16Offset(at position: CodeLinePosition) -> Int {
         let range = lineRange(forLine: position.line)
         return range.location + min(position.column, range.length)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CodeLineIndex {
+    func covering(_ selections: [NSRange]) -> RangeSet<Int> {
+        RangeSet(
+            selections.map { range in
+                let first = lineIndex(atUTF16Offset: range.location)
+                let last = lineIndex(atUTF16Offset: max(range.location, range.upperBound - 1))
+                return first..<(last + 1)
+            })
+    }
+
+    func completeLineFolds(_ folds: Set<Range<Int>>) -> Set<Range<Int>> {
+        Set(
+            folds.compactMap { fold in
+                let first = lineRange(forLine: lineIndex(atUTF16Offset: fold.lowerBound)).location
+                let last = lineRange(forLine: lineIndex(atUTF16Offset: fold.upperBound - 1)).upperBound
+                return first > 0 && last > first ? first..<last : nil
+            })
+    }
+
+    func moving(_ selected: RangeSet<Int>, down: Bool, in text: String, selections: [NSRange], folds: Set<Range<Int>>) -> (text: String, selections: [NSRange], folds: Set<Range<Int>>) {
+        let source = text as NSString
+        let lastLine = lineCount - (lineStarts.last == utf16Length && lineCount > 1 ? 2 : 1)
+        let indices = 0...lastLine
+        let blocks = selected.ranges.filter { block in down ? block.upperBound <= lastLine : block.lowerBound > 0 && block.lowerBound <= lastLine }
+        let changes = Dictionary(
+            uniqueKeysWithValues: blocks.flatMap { block in
+                let neighbor = down ? block.upperBound : block.lowerBound - 1
+                let slots = min(neighbor, block.lowerBound)..<min(lastLine + 1, max(neighbor + 1, block.upperBound))
+                let lines = down ? [neighbor] + Array(block) : Array(block.lowerBound..<min(block.upperBound, lastLine + 1)) + [neighbor]
+                return Array(zip(slots, lines))
+            })
+        let order = indices.map { changes[$0] ?? $0 }
+        let parts = indices.map { line in
+            let range = lineRange(forLine: line)
+            var end = range.upperBound
+            unsafe source.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: range.location, length: 0))
+            return (body: source.substring(with: NSRange(range.location..<end)), ending: source.substring(with: NSRange(end..<range.upperBound)))
+        }
+        let next = zip(order, parts).map { line, slot in parts[line].body + slot.ending }.joined()
+        let index = Self(text: next)
+        let destinations = Dictionary(uniqueKeysWithValues: zip(order, indices))
+        let offset = { (position: Int, isEnd: Bool) in
+            let line = lineIndex(atUTF16Offset: max(0, position - (isEnd ? 1 : 0)))
+            let target = destinations[line] ?? line
+            return index.lineStarts[target] + min(position - lineStarts[line], index.lineRange(forLine: target).length)
+        }
+        let movedSelections = selections.map { range in
+            let start = offset(range.location, false)
+            let end = offset(range.upperBound, range.length > 0)
+            return NSRange(min(start, end)..<max(start, end))
+        }
+        let movedFolds = Set(
+            folds.compactMap { fold in
+                let first = lineIndex(atUTF16Offset: fold.lowerBound)
+                let last = lineIndex(atUTF16Offset: fold.upperBound - 1)
+                let mapped = (first...last).map { line in destinations[line] ?? line }
+                let start = offset(fold.lowerBound, false)
+                let end = offset(fold.upperBound, true)
+                return mapped.adjacentPairs().allSatisfy { first, next in next == first + 1 } && start < end ? start..<end : nil
+            })
+        return (next, movedSelections, movedFolds)
     }
 }

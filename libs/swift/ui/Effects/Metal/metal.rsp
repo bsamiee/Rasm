@@ -1,0 +1,2 @@
+-fmetal-math-mode=relaxed
+-fmetal-math-fp32-functions=fast

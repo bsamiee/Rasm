@@ -24,7 +24,6 @@
 #include <vector>
 
 #include "rhino/core/decoding.hpp"
-#include "rhino/core/handles.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -74,12 +73,12 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
     const ON_Color halo = with_opacity(look.halo, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
-    if (visible(halo) && halo_width > 0.0F) {
-        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, halo, width + (2.0F * halo_width));
-    }
-    if (stroked || visible(fill_color)) {
-        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, stroke, stroked ? width : 0.0F, visible(fill_color) ? fill_color : ON_Color::UnsetColor);
-    }
+    const auto painted = [&](ON_Color border, float breadth, ON_Color face) {
+        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, border, breadth, face);
+    };
+    std::ranges::for_each(visible(halo) && halo_width > 0.0F ? std::optional{halo} : std::nullopt, [&](ON_Color highlight) { painted(highlight, width + (2.0F * halo_width), ON_Color::UnsetColor); });
+    std::ranges::for_each(
+        stroked || visible(fill_color) ? std::optional{fill_color} : std::nullopt, [&](ON_Color fill) { painted(stroke, stroked ? width : 0.0F, visible(fill) ? fill : ON_Color::UnsetColor); });
 }
 
 }
@@ -90,11 +89,9 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
     const double tracking = row.tracking * dpi;
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
     const auto digits = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U);
-    const std::vector<int> numerals =
-        digits
-        | std::views::transform([&font](ON__UINT32 point) { return borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; }); })
-        | std::views::join
-        | std::ranges::to<std::vector>();
+    const std::vector<int> numerals = digits | std::views::transform([&font](ON__UINT32 point) {
+        return borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; });
+    }) | std::views::join | std::ranges::to<std::vector>();
     const std::optional<int> tabular = std::ranges::adjacent_find(numerals, std::ranges::not_equal_to{}) == numerals.end() ? std::nullopt : std::optional{std::ranges::max(numerals)};
     const auto numeral = [&digits](const ON_FontGlyph* glyph) { return std::ranges::contains(digits, glyph->CodePoint()); };
     const auto width = [&tabular, &numeral](const ON_FontGlyph* glyph) { return numeral(glyph) ? tabular.value_or(glyph->GlyphBox().m_advance.i) : glyph->GlyphBox().m_advance.i; };
@@ -118,19 +115,17 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
                   .line =
                       Line{
                           .text = std::move(held),
-                          .positions = std::views::zip(cells, starts)
-                                       | std::views::transform([&](const auto& cell) {
-                                             const auto& [glyph, start] = cell;
-                                             return ON_2dPoint{start + (0.5 * scale * (width(glyph) - glyph->GlyphBox().m_advance.i)), 0.0};
-                                         })
-                                       | std::ranges::to<std::vector>(),
+                          .positions = std::views::zip(cells, starts) | std::views::transform([&](const auto& cell) {
+                              const auto& [glyph, start] = cell;
+                              return ON_2dPoint{start + (0.5 * scale * (width(glyph) - glyph->GlyphBox().m_advance.i)), 0.0};
+                          }) | std::ranges::to<std::vector>(),
                           .origin = ON_2dVector{0.0, -baseline},
                       },
                   .min = ON_2dPoint{laid ? std::min(scale * box.m_bbmin.i, 0.0) : 0.0, (scale * font.FontMetrics().Descent()) - baseline},
                   .max = ON_2dPoint{!cells.empty() ? starts.back() + (scale * width(cells.back()))
                                     : laid         ? scale * box.m_bbmax.i
                                                    : 0.0,
-                                    (scale * font.FontMetrics().Ascent()) - baseline},
+                      (scale * font.FontMetrics().Ascent()) - baseline},
               };
           })
         | std::ranges::to<std::vector>();
@@ -160,8 +155,11 @@ auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const 
 auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const rasm_rhino_shadow& shadow = look.row.get().shadow;
     CRhinoDisplayEngine* const engine = pipeline.Engine();
-    const std::expected<std::reference_wrapper<viewport::Image>, Refusal> image = state.images.find(shadow.image);
-    if (engine == nullptr || !image || look.opacity <= 0.0) {
+    if (engine == nullptr || !std::isgreater(look.opacity, 0.0)) {
+        return;
+    }
+    const auto image = state.images.find(shadow.image);
+    if (!image) {
         return;
     }
     const double reach = shadow.blur * look.dpi;
@@ -188,27 +186,32 @@ auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const 
         [&](viewport::Bitmap& bitmap) {
             const std::array<Band, 3> rows = bands(bitmap.height, frame.top, frame.bottom);
             const std::array<Band, 3> columns = bands(bitmap.width, frame.left, frame.right);
-            for (const auto [cell, cache] : std::views::zip(std::views::indices(rows.size() * columns.size()), bitmap.slices | std::views::join)) {
-                const Band& down = rows[cell / columns.size()];
-                const Band& across = columns[cell % columns.size()];
-                if (down.source_size > 0 && across.source_size > 0 && down.destination_size > 0 && across.destination_size > 0) {
-                    const int first = bitmap.bottom_up ? bitmap.height - down.source - down.source_size : down.source;
-                    engine->DrawBitmap(std::span{bitmap.pixels}
-                                           .subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(bitmap.row_stride))
-                                                    + (static_cast<std::size_t>(across.source) * viewport::bytes_per_pixel(bitmap.format)))
-                                           .data(),
-                                       across.source_size,
-                                       down.source_size,
-                                       bitmap.format,
-                                       across.destination,
-                                       down.destination,
-                                       across.destination_size,
-                                       down.destination_size,
-                                       bitmap.row_stride,
-                                       bitmap.bottom_up,
-                                       &cache);
-                }
-            }
+            const auto row = [&](std::size_t index) -> const Band& { return rows[index / columns.size()]; };
+            const auto column = [&](std::size_t index) -> const Band& { return columns[index % columns.size()]; };
+            auto slices = std::views::zip(std::views::indices(rows.size() * columns.size()), bitmap.slices | std::views::join) | std::views::filter([&](const auto& entry) {
+                const auto [cell, cache] = entry;
+                return row(cell).source_size > 0 && column(cell).source_size > 0 && row(cell).destination_size > 0 && column(cell).destination_size > 0;
+            });
+            std::ranges::for_each(slices, [&](const auto& entry) {
+                auto [cell, cache] = entry;
+                const Band& down = row(cell);
+                const Band& across = column(cell);
+                const int first = bitmap.bottom_up ? bitmap.height - down.source - down.source_size : down.source;
+                engine->DrawBitmap(
+                    std::span{bitmap.pixels}
+                        .subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * viewport::bytes_per_pixel(bitmap.format)))
+                        .data(),
+                    across.source_size,
+                    down.source_size,
+                    bitmap.format,
+                    across.destination,
+                    down.destination,
+                    across.destination_size,
+                    down.destination_size,
+                    bitmap.row_stride,
+                    bitmap.bottom_up,
+                    &cache);
+            });
         },
         [](const viewport::Svg&) {},
     });
@@ -217,21 +220,22 @@ auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const 
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
     const ON_Color ink = with_opacity(look.ink, look.opacity);
     CRhinoDisplayEngine* const engine = pipeline.Engine();
-    if (engine == nullptr || !visible(ink)) {
-        return;
-    }
     const auto height = static_cast<float>(run.height);
     const ON_Xform xform = text_xform_of(at, angle);
-    for (const Line& line : run.lines) {
-        if (line.positions.empty()) {
-            engine->DrawString(
-                line.text.Array(), ink, xform * ON_2dPoint{line.origin}, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
-        }
-        for (const auto [character, position] : std::views::zip(std::wstring_view{line.text.Array(), line.text.UnsignedLength()}, line.positions)) {
-            const std::array<wchar_t, 2> glyph{character, L'\0'};
-            engine->DrawString(glyph.data(), ink, xform * (position + line.origin), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
-        }
-    }
+    std::ranges::for_each(visible(ink) ? borrowed(engine) : std::nullopt, [&](CRhinoDisplayEngine& held) {
+        std::ranges::for_each(run.lines, [&](const Line& line) {
+            const auto text = [&](const wchar_t* written, ON_2dPoint position, bool kerned) {
+                held.DrawString(written, ink, xform * position, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), kerned);
+            };
+            std::ranges::for_each(line.positions.empty() ? borrowed(line.text.Array()) : std::nullopt, [&](const wchar_t&) { text(line.text.Array(), ON_2dPoint{line.origin}, true); });
+            const auto glyphs = std::views::zip(std::wstring_view{line.text.Array(), line.text.UnsignedLength()}, line.positions);
+            std::ranges::for_each(glyphs, [&](const auto& glyph) {
+                const auto [character, position] = glyph;
+                const std::array<wchar_t, 2> written{character, L'\0'};
+                text(written.data(), position + line.origin, false);
+            });
+        });
+    });
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor {
@@ -244,9 +248,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_sty
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
     draw_rounded_rectangle(pipeline, box, 0.0, look, with_opacity(look.fill, look.opacity));
-    if (focused) {
-        outline(pipeline, box, look);
-    }
+    std::ranges::for_each(focused ? std::optional{box} : std::nullopt, [&](const ON_4fRect& plate) { outline(pipeline, plate, look); });
     write(pipeline, run, anchor.at, anchor.angle, look);
 }
 

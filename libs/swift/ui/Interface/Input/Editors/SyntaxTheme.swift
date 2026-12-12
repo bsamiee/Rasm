@@ -1,4 +1,3 @@
-public import Appearance
 internal import Color
 public import SwiftUI
 

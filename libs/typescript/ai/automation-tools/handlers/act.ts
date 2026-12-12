@@ -51,7 +51,7 @@ const isBatchable = Action.Step.match({
 });
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const place = (at: number | Sample, windows: readonly number[]) => ({ at, windows });
-const ends = (outcome: Delivered) => Result.isFailure(outcome) || outcome.success.proof === 'exit';
+const ends = (outcome: Delivered) => Result.isFailure(outcome) || outcome.success.proof === 'exit' || outcome.success.proof === 'unanswered' || outcome.success.proof === 'skipped';
 const read = Effect.fnUntraced(function* (target: Current) {
     const held = yield* InterfaceIndex.lastOf(target.live.instance);
     return yield* Option.match(held, { onNone: () => InterfaceIndex.read(target), onSome: (last) => Effect.succeed(last) });
@@ -128,7 +128,7 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Act = {
-    run: Effect.fnUntraced(function* ({ steps, record = false }: Tool.Parameters<typeof Tools.act>) {
+    run: Effect.fnUntraced(function* ({ steps, record = false, ...policy }: Tool.Parameters<typeof Tools.act>) {
         const target = yield* Target.current;
         const { live } = target;
         const [server, maps, { awaitRunning }, seen, side, linked] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ToolCall, Ref.make(Array.empty<typeof Event.InstanceEvent.Type>()), View.Side, InterfaceIndex.Source]);
@@ -175,7 +175,7 @@ const Act = {
                                 ).pipe(Effect.transposeOption);
                                 const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => recording);
                                 const delivered = yield* Effect.when(
-                                    server.act({ instance: live.instance, steps: Array.map(group, (each) => each.step), ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }),
+                                    server.act({ instance: live.instance, steps: Array.map(group, (each) => each.step), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }),
                                     drawn.pipe(Option.match({ onNone: Function.constTrue, onSome: (answer) => Result.isFailure(answer) && step._tag === 'pointer' }), Effect.succeed),
                                 );
                                 const outcomes: readonly Delivered[] = Option.match(delivered, {
@@ -201,7 +201,12 @@ const Act = {
             ),
         );
         const [runs, refused] = Array.partition(rounds, Function.identity);
-        const ran = runs.flatMap(({ entries, outcomes }) => Array.zipWith(entries, outcomes, (entry, outcome) => ({ ...entry, outcome })));
+        const ran = runs.flatMap(({ entries, outcomes }) =>
+            Array.zipWith(entries, outcomes, (entry, outcome) => ({
+                ...entry,
+                outcome: Result.map(outcome, (step) => UndefinedOr.match(step.blockedBy, { onUndefined: () => step, onDefined: (blockedBy) => ({ ...step, blockedBy: entries[blockedBy]?.index ?? blockedBy }) })),
+            })),
+        );
         const acted = Array.getSomes(runs.map((each) => each.acted));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: (held) => held.state });
         const answering = Instance.State.matchOrElse(state, { running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
@@ -232,8 +237,8 @@ const Act = {
                 { onNone: () => ({}), onSome: (diagnosis) => ({ diagnosis }) },
             ),
             ...Option.match(
-                Array.findLast(acted, ({ pasteboard }) => Option.fromUndefinedOr(pasteboard)),
-                { onNone: () => ({}), onSome: (pasteboard) => ({ pasteboard }) },
+                Array.findLast(acted, ({ pasteboard, pasteboardChange }) => pasteboard !== undefined || pasteboardChange !== undefined),
+                { onNone: () => ({}), onSome: Struct.pick(['pasteboard', 'pasteboardChange']) },
             ),
             ...(Array.isReadonlyArrayEmpty(written) ? {} : { written: Result.map(Result.all(written), Array.flatten) }),
             released: acted.flatMap(Struct.get('released')),

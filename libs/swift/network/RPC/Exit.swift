@@ -1,5 +1,4 @@
 internal import Encoding
-internal import Errors
 internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------

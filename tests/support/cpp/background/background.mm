@@ -24,11 +24,13 @@
 #include <boost/scope/scope_exit.hpp>
 #include <fcntl.h>
 #import <objc/runtime.h>
+#include <os/lock.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <concepts>
 #include <cstddef>
@@ -36,7 +38,6 @@
 #include <format>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -67,20 +68,9 @@ struct Interposition {
     Function* original;
 };
 
-struct Exchange {
-    Class owner;
-    SEL original;
-    SEL replacement;
-};
-
-struct Resolved_exchange {
-    Method original;
-    Method replacement;
-};
-
 struct Config {
-    CFStringRef domain;
-    CFStringRef application;
+    NSString* domain;
+    NSString* application;
     NSUserDefaults* suite;
     std::string alerts_path;
 };
@@ -99,7 +89,7 @@ public:
     static inline constinit thread_local bool license_progress{false};
 
 private:
-    static inline constinit std::once_flag installed{};
+    static inline constinit os_unfair_lock installation = OS_UNFAIR_LOCK_INIT;
     static inline constinit std::atomic<const Config* _Nullable> config{nullptr};
     static inline constinit std::atomic<CFStringRef _Nullable> rhino_bundle_id{nullptr};
 };
@@ -110,10 +100,22 @@ private:
 
 namespace {
 
+// --- [LOGGING]
+
+auto write_record(int file, std::string_view record) noexcept -> void {
+    while (!record.empty()) {
+        const auto written = ::write(file, record.data(), record.size());
+        if (written == 0 || (written < 0 && errno != EINTR)) {
+            return;
+        }
+        record.remove_prefix(written > 0 ? static_cast<std::size_t>(written) : 0U);
+    }
+}
+
 // --- [BOUNDARIES]
 
 template <typename Fallback, std::invocable Operation>
-auto contain_in_pool(Fallback fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
+auto contain(Fallback fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
     return std::invoke(std::forward<Operation>(operation));
 } catch (...) {
     return fallback;
@@ -125,7 +127,7 @@ auto contain(Operation&& operation) noexcept -> void {
         try {
             std::invoke(std::forward<Operation>(operation));
         } catch (...) {
-            return;
+            write_record(STDERR_FILENO, "[background] Unable to record the refused window\n");
         }
     }
 }
@@ -156,8 +158,8 @@ constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
             CFStringRef& app = std::get<Application>(values);
             if (const auto cfg = Background::configuration(); cfg && app != nullptr) {
                 const CFStringRef bundle = Background::rhino_bundle();
-                if (app == kCFPreferencesCurrentApplication || CFEqual(app, cfg->application) != 0U || (bundle != nullptr && CFEqual(app, bundle) != 0U)) {
-                    app = cfg->domain;
+                if (app == kCFPreferencesCurrentApplication || CFEqual(app, (__bridge CFStringRef)cfg->application) != 0U || (bundle != nullptr && CFEqual(app, bundle) != 0U)) {
+                    app = (__bridge CFStringRef)cfg->domain;
                 }
             }
             return std::apply(Function, values);
@@ -166,11 +168,6 @@ constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
 };
 
 // --- [REFUSALS]
-
-auto write_record(int file, std::string_view record) noexcept -> void {
-    while (::write(file, record.data(), record.size()) < 0 && errno == EINTR) {
-    }
-}
 
 auto write_stderr(std::string_view line) -> void { write_record(STDERR_FILENO, std::format("[background] {}\n", line)); }
 
@@ -213,110 +210,63 @@ auto refuse_window(NSString* const kind, NSWindow* const window) -> void {
     refuse([NSString stringWithFormat:@"%@ refused: %@ '%@' %@", kind, NSStringFromClass(window.class), window.title, texts_of(window.contentView)]);
 }
 
+// --- [HOOKS]
+
+template <typename Prepare>
+struct Hook {
+    Method _Nullable method;
+    Prepare prepare;
+};
+
+class Replacement {
+public:
+    Replacement(Class owner, SEL selector, Method method, IMP implementation) noexcept
+        : owner_(owner), selector_(selector), method_(method), implementation_(implementation) {}
+
+    Replacement(Replacement&&) = delete;
+    auto operator=(Replacement&&) -> Replacement& = delete;
+
+    ~Replacement() {
+        if (implementation_ != nullptr && !imp_removeBlock(implementation_)) {
+            write_record(STDERR_FILENO, "[background] Unable to discard an uninstalled method\n");
+        }
+    }
+
+    auto ready() const noexcept -> bool { return implementation_ != nullptr; }
+
+    auto install() -> void { class_replaceMethod(owner_, selector_, std::exchange(implementation_, nullptr), method_getTypeEncoding(method_)); }
+
+private:
+    Class owner_;
+    SEL selector_;
+    Method _Nonnull method_;
+    IMP implementation_;
+};
+
+template <typename Receiver, typename Result, typename... Arguments, typename Body>
+auto hook(Class owner, SEL selector, Body body) {
+    return Hook{
+        .method = class_getInstanceMethod(owner, selector),
+        .prepare =
+            [owner, selector, body](Method _Nonnull method) {
+                const auto original = std::bit_cast<Result (*)(Receiver, SEL, Arguments...)>(method_getImplementation(method));
+                const auto replacement = imp_implementationWithBlock(^Result(Receiver receiver, Arguments... arguments) {
+                    return std::invoke(body, receiver, [=](Arguments... passed) { return std::invoke(original, receiver, selector, passed...); }, arguments...);
+                });
+                return Replacement{owner, selector, method, replacement};
+            },
+    };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-@implementation NSUserDefaults (RASMBackground)
-
-+ (NSUserDefaults*)rasm_standardUserDefaults {
-    const auto cfg = Background::configuration();
-    return cfg ? cfg->suite : [self rasm_standardUserDefaults];
-}
-
-@end
-
-@implementation NSWindow (RASMBackground)
-
-- (void)rasm_orderHidden {
-    if ([self isKindOfClass:MRDocumentWindow.class]) {
-        self.alphaValue = 0;
-        self.ignoresMouseEvents = YES;
-        [self rasm_orderWindow:NSWindowBelow relativeTo:0];
+auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInteger> auto order) -> void {
+    if ([window isKindOfClass:MRDocumentWindow.class]) {
+        window.alphaValue = 0;
+        window.ignoresMouseEvents = YES;
+        std::invoke(order, NSWindowBelow, 0);
     }
 }
 
-- (void)rasm_orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relative_to {
-    if (place == NSWindowOut) {
-        [self rasm_orderWindow:place relativeTo:relative_to];
-    } else {
-        [self rasm_orderHidden];
-    }
-}
-
-- (void)rasm_orderFrontRegardless {
-    [self rasm_orderHidden];
-}
-
-- (void)rasm_makeKeyAndOrderFront:(id)sender {
-    [self rasm_orderHidden];
-}
-
-- (void)rasm_setIsVisible:(BOOL)visible {
-    if (visible) {
-        [self rasm_orderHidden];
-    } else {
-        [self rasm_setIsVisible:visible];
-    }
-}
-
-@end
-
-@implementation NSApplication (RASMBackground)
-
-- (BOOL)rasm_setActivationPolicy:(NSApplicationActivationPolicy)policy {
-    return [self rasm_setActivationPolicy:NSApplicationActivationPolicyProhibited];
-}
-
-- (void)rasm_activateIgnoringOtherApps:(BOOL)ignoring {
-}
-
-- (void)rasm_activate {
-}
-
-- (void)rasm_unhide:(id)sender {
-}
-
-- (void)rasm_unhideWithoutActivation {
-}
-
-- (NSModalResponse)rasm_runModalForWindow:(NSWindow*)window {
-    contain([window] { refuse_window(@"modal window", window); });
-    return NSModalResponseAbort;
-}
-
-- (void)rasm_orderFrontModalWindow:(NSWindow*)window relativeToWindow:(NSWindow*)relative {
-    if (!Background::license_progress) {
-        contain([window] { refuse_window(@"modal session", window); });
-    }
-}
-
-- (NSModalResponse)rasm_runModalSession:(NSModalSession)session {
-    return Background::license_progress ? [self rasm_runModalSession:session] : NSModalResponseAbort;
-}
-
-@end
-
-@implementation NSRunningApplication (RASMBackground)
-
-- (BOOL)rasm_activateWithOptions:(NSApplicationActivationOptions)options {
-    return NO;
-}
-
-@end
-
-@implementation NSAlert (RASMBackground)
-
-- (NSModalResponse)rasm_runModal {
-    contain([self] { refuse([NSString stringWithFormat:@"alert refused: %@ | %@", self.messageText, self.informativeText]); });
-    return NSModalResponseAbort;
-}
-
-@end
-
-@implementation NSDocumentController (RASMBackground)
-
-- (nullable Class)rasm_documentClassForType:(NSString*)type {
+auto document_class(NSString* type) -> Class {
     for (NSDictionary<NSString*, NSString*>* const row in rhino().infoDictionary[@"CFBundleDocumentTypes"]) {
         NSString* const declared = row[@"NSDocumentClass"];
         const Class named = declared != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(declared) : Nil;
@@ -324,67 +274,87 @@ auto refuse_window(NSString* const kind, NSWindow* const window) -> void {
             return named;
         }
     }
-    return [self rasm_documentClassForType:type];
+    return Nil;
 }
-
-@end
-
-namespace {
 
 auto Background::install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
-    if (preferences.empty() || alerts.empty()) {
+    NSString* const domain = preferences.empty() ? nil : [[NSString alloc] initWithBytes:preferences.data() length:preferences.size() encoding:NSUTF8StringEncoding];
+    NSString* const alert_path = alerts.empty() ? nil : [[NSString alloc] initWithBytes:alerts.data() length:alerts.size() encoding:NSUTF8StringEncoding];
+    NSUserDefaults* const suite = domain != nil ? [[NSUserDefaults alloc] initWithSuiteName:domain] : nil;
+    if (suite == nil || alert_path == nil || application == nil) {
         return false;
     }
-    NSString* const domain = [[NSString alloc] initWithBytes:preferences.data() length:preferences.size() encoding:NSUTF8StringEncoding];
-    NSString* const alert_path = [[NSString alloc] initWithBytes:alerts.data() length:alerts.size() encoding:NSUTF8StringEncoding];
-    if (domain == nil || alert_path == nil || application == nil) {
-        return false;
-    }
-    NSUserDefaults* const suite = [[NSUserDefaults alloc] initWithSuiteName:domain];
-    if (suite == nil) {
-        return false;
+    os_unfair_lock_lock(&installation);
+    const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&installation); }};
+    if (const auto active = configuration()) {
+        return [active->domain isEqualToString:domain] && active->alerts_path == alerts;
     }
 
-    const std::array exchanges{
-        Exchange{.owner = object_getClass(NSUserDefaults.class), .original = @selector(standardUserDefaults), .replacement = @selector(rasm_standardUserDefaults)},
-        Exchange{.owner = NSWindow.class, .original = @selector(orderWindow:relativeTo:), .replacement = @selector(rasm_orderWindow:relativeTo:)},
-        Exchange{.owner = NSWindow.class, .original = @selector(orderFrontRegardless), .replacement = @selector(rasm_orderFrontRegardless)},
-        Exchange{.owner = NSWindow.class, .original = @selector(makeKeyAndOrderFront:), .replacement = @selector(rasm_makeKeyAndOrderFront:)},
-        Exchange{.owner = NSWindow.class, .original = @selector(setIsVisible:), .replacement = @selector(rasm_setIsVisible:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(setActivationPolicy:), .replacement = @selector(rasm_setActivationPolicy:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(activateIgnoringOtherApps:), .replacement = @selector(rasm_activateIgnoringOtherApps:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(activate), .replacement = @selector(rasm_activate)},
-        Exchange{.owner = NSApplication.class, .original = @selector(unhide:), .replacement = @selector(rasm_unhide:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(unhideWithoutActivation), .replacement = @selector(rasm_unhideWithoutActivation)},
-        Exchange{.owner = NSApplication.class, .original = @selector(runModalForWindow:), .replacement = @selector(rasm_runModalForWindow:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(runModalSession:), .replacement = @selector(rasm_runModalSession:)},
-        Exchange{.owner = NSRunningApplication.class, .original = @selector(activateWithOptions:), .replacement = @selector(rasm_activateWithOptions:)},
-        Exchange{.owner = NSAlert.class, .original = @selector(runModal), .replacement = @selector(rasm_runModal)},
-        Exchange{.owner = NSDocumentController.class, .original = @selector(documentClassForType:), .replacement = @selector(rasm_documentClassForType:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(_orderFrontModalWindow:relativeToWindow:), .replacement = @selector(rasm_orderFrontModalWindow:relativeToWindow:)},
-    };
-    std::array<Resolved_exchange, exchanges.size()> resolved{};
-    for (auto [entry, result] : std::views::zip(exchanges, resolved)) {
-        result = Resolved_exchange{.original = class_getInstanceMethod(entry.owner, entry.original), .replacement = class_getInstanceMethod(entry.owner, entry.replacement)};
-    }
-    if (!std::ranges::all_of(resolved, [](const Resolved_exchange& entry) { return entry.original != nullptr && entry.replacement != nullptr; })) {
-        return false;
-    }
-
-    std::call_once(installed, [&] {
-        auto cfg = std::make_unique<Config>(Config{.domain = nullptr, .application = nullptr, .suite = suite, .alerts_path = std::string{alerts}});
-        cfg->domain = (__bridge_retained CFStringRef)domain;
-        cfg->application = (__bridge_retained CFStringRef)application;
-        config.store(cfg.release(), std::memory_order_release);
-        for (const Resolved_exchange& entry : resolved) {
-            method_exchangeImplementations(entry.original, entry.replacement);
-        }
-    });
-    const Config& cfg = *config.load(std::memory_order_acquire);
-    return CFEqual(cfg.domain, (__bridge CFStringRef)domain) != 0U && cfg.alerts_path == alerts;
+    const auto order_selector = @selector(orderWindow:relativeTo:);
+    const auto order_method = class_getInstanceMethod(NSWindow.class, order_selector);
+    const auto order =
+        order_method == nullptr ? nullptr : std::bit_cast<void (*)(NSWindow*, SEL, NSWindowOrderingMode, NSInteger)>(method_getImplementation(static_cast<Method _Nonnull>(order_method)));
+    const auto hide = [=](NSWindow* window) { hide_document(window, [=](NSWindowOrderingMode place, NSInteger relative) { order(window, order_selector, place, relative); }); };
+    const auto hooks = std::make_tuple(hook<id, NSUserDefaults*>(object_getClass(NSUserDefaults.class),
+                                           @selector(standardUserDefaults),
+                                           [](id, auto original) {
+                                               const auto cfg = Background::configuration();
+                                               return cfg ? cfg->suite : original();
+                                           }),
+        hook<NSWindow*, void, NSWindowOrderingMode, NSInteger>(NSWindow.class,
+            order_selector,
+            [hide](NSWindow* window, auto original, NSWindowOrderingMode place, NSInteger relative) { place == NSWindowOut ? original(place, relative) : hide(window); }),
+        hook<NSWindow*, void>(NSWindow.class, @selector(orderFrontRegardless), [hide](NSWindow* window, auto) { hide(window); }),
+        hook<NSWindow*, void, id>(NSWindow.class, @selector(makeKeyAndOrderFront:), [hide](NSWindow* window, auto, id) { hide(window); }),
+        hook<NSWindow*, void, BOOL>(NSWindow.class, @selector(setIsVisible:), [hide](NSWindow* window, auto original, BOOL visible) { visible ? hide(window) : original(visible); }),
+        hook<NSApplication*, BOOL, NSApplicationActivationPolicy>(
+            NSApplication.class, @selector(setActivationPolicy:), [](NSApplication*, auto original, NSApplicationActivationPolicy) { return original(NSApplicationActivationPolicyProhibited); }),
+        hook<NSApplication*, void, BOOL>(NSApplication.class, @selector(activateIgnoringOtherApps:), [](NSApplication*, auto, BOOL) {}),
+        hook<NSApplication*, void>(NSApplication.class, @selector(activate), [](NSApplication*, auto) {}),
+        hook<NSApplication*, void, id>(NSApplication.class, @selector(unhide:), [](NSApplication*, auto, id) {}),
+        hook<NSApplication*, void>(NSApplication.class, @selector(unhideWithoutActivation), [](NSApplication*, auto) {}),
+        hook<NSApplication*, NSModalResponse, NSWindow*>(NSApplication.class,
+            @selector(runModalForWindow:),
+            [](NSApplication*, auto, NSWindow* window) {
+                contain([window] { refuse_window(@"modal window", window); });
+                return NSModalResponseAbort;
+            }),
+        hook<NSApplication*, NSModalResponse, NSModalSession>(NSApplication.class,
+            @selector(runModalSession:),
+            [](NSApplication*, auto original, NSModalSession session) { return Background::license_progress ? original(session) : NSModalResponseAbort; }),
+        hook<NSRunningApplication*, BOOL, NSApplicationActivationOptions>(
+            NSRunningApplication.class, @selector(activateWithOptions:), [](NSRunningApplication*, auto, NSApplicationActivationOptions) { return NO; }),
+        hook<NSAlert*, NSModalResponse>(NSAlert.class,
+            @selector(runModal),
+            [](NSAlert* alert, auto) {
+                contain([alert] { refuse([NSString stringWithFormat:@"alert refused: %@ | %@", alert.messageText, alert.informativeText]); });
+                return NSModalResponseAbort;
+            }),
+        hook<NSDocumentController*, Class, NSString*>(NSDocumentController.class,
+            @selector(documentClassForType:),
+            [](NSDocumentController*, auto original, NSString* type) {
+                const Class named = document_class(type);
+                return named != Nil ? named : original(type);
+            }),
+        hook<NSApplication*, void, NSWindow*, NSWindow*>(NSApplication.class, @selector(_orderFrontModalWindow:relativeToWindow:), [](NSApplication*, auto, NSWindow* window, NSWindow*) {
+            if (!Background::license_progress) {
+                contain([window] { refuse_window(@"modal session", window); });
+            }
+        }));
+    return std::apply([](const auto&... held) { return ((held.method != nullptr) && ...); }, hooks) && [&] {
+        auto cfg = std::make_unique<Config>(Config{.domain = domain, .application = application, .suite = suite, .alerts_path = std::string{alerts}});
+        auto replacements = std::apply([](const auto&... held) { return std::array{held.prepare(static_cast<Method _Nonnull>(held.method))...}; }, hooks);
+        return std::ranges::all_of(replacements, &Replacement::ready) && [&] {
+            std::ranges::for_each(replacements, &Replacement::install);
+            config.store(cfg.release(), std::memory_order_release);
+            return true;
+        }();
+    }();
 }
 
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[gnu::used, gnu::section("__DATA,__interpose")]] constexpr struct {
     Interposition<decltype(CFPreferencesCopyAppValue)> copy_app_value{redirection<CFPreferencesCopyAppValue, 1>};
@@ -401,7 +371,7 @@ auto Background::install(std::string_view preferences, std::string_view alerts, 
             if (state == kProcessTransformToBackgroundApplication) {
                 return TransformProcessType(process, state);
             }
-            return contain_in_pool<OSStatus>(noErr, [state] {
+            return contain<OSStatus>(noErr, [state] {
                 write_stderr(std::format("refused TransformProcessType({})", static_cast<unsigned int>(state)));
                 return static_cast<OSStatus>(noErr);
             });
@@ -413,7 +383,7 @@ auto Background::install(std::string_view preferences, std::string_view alerts, 
 extern "C" bool rasm_background_install(const char* const preferences, const char* const alerts) noexcept {
     @autoreleasepool {
         NSString* const application = NSProcessInfo.processInfo.processName;
-        return contain_in_pool(false, [preferences, alerts, application] {
+        return contain(false, [preferences, alerts, application] {
             return preferences != nullptr && alerts != nullptr && Background::install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts), application);
         });
     }

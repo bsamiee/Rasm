@@ -1,26 +1,31 @@
 internal import Algorithms
 internal import AppKit
-internal import Appearance
 internal import Foundation
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct MarkdownNode: Identifiable {
-    let id: Int?
+private struct MarkdownNode: Identifiable, Sendable {
+    enum ID: Hashable, Sendable {
+        case intent(Int)
+        case text(Int)
+    }
+
+    let id: ID
     let kind: PresentationIntent.Kind?
     let isCompleted: Bool?
     let text: AttributedString
     let children: [Self]
 
-    static func parse(_ source: String) -> [Self] {
+    @concurrent static func parse(_ source: String) async -> [Self] {
         let text = (try? AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(source)
         return nodes(text.runs[\.presentationIntent].map { intent, range in (path: (intent?.components ?? [])[...], text: text[range]) })
     }
 
     private static func nodes(_ runs: [(path: ArraySlice<PresentationIntent.IntentType>, text: AttributedSubstring)]) -> [Self] {
-        runs.chunked(on: { run in run.path.last }).map { intent, runs in
-            var runs = runs.map { run in (path: run.path.dropLast(), text: run.text) }
+        runs.chunked(on: { run in run.path.last }).enumerated().map { offset, group in
+            let (intent, groupRuns) = group
+            var runs = groupRuns.map { run in (path: run.path.dropLast(), text: run.text) }
             let opening = runs[0].text
             let isCompleted: Bool? =
                 switch (intent?.kind, runs[0].path.last?.kind, String(opening.characters.prefix(4))) {
@@ -34,19 +39,9 @@ private struct MarkdownNode: Identifiable {
                 text.append(run.text)
                 text.presentationIntent = nil
             }
-            return Self(id: intent?.identity, kind: intent?.kind, isCompleted: isCompleted, text: text, children: nodes(nested))
+            let id = intent.map { ID.intent($0.identity) } ?? .text(offset)
+            return Self(id: id, kind: intent?.kind, isCompleted: isCompleted, text: text, children: nodes(nested))
         }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor private final class MarkdownCache {
-    private var parsed: (source: String, nodes: [MarkdownNode]) = ("", [])
-
-    func nodes(for source: String) -> [MarkdownNode] {
-        parsed = parsed.source == source ? parsed : (source, MarkdownNode.parse(source))
-        return parsed.nodes
     }
 }
 
@@ -60,7 +55,7 @@ public struct MarkdownView: View {
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var cache = MarkdownCache()
+    @State private var nodes: [MarkdownNode] = []
 
     public init(_ source: String, highlight: @escaping (String?, String) -> CodeSyntaxSnapshot? = { _, _ in nil }) {
         self.source = source
@@ -68,9 +63,12 @@ public struct MarkdownView: View {
     }
 
     public var body: some View {
-        MarkdownNodesView(
-            nodes: cache.nodes(for: source), spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight
-        ).font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled)
+        MarkdownNodesView(nodes: nodes, spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight).font(
+            theme.typography.body
+        ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: source) {
+            let parsed = await MarkdownNode.parse(source)
+            if !Task.isCancelled { nodes = parsed }
+        }
     }
 }
 
@@ -82,7 +80,7 @@ private struct MarkdownNodesView: View {
 
     @Environment(\.theme) private var theme
 
-    var body: some View { VStack(alignment: .leading, spacing: spacing) { ForEach(nodes) { node in content(node) } } }
+    var body: some View { LazyVStack(alignment: .leading, spacing: spacing) { ForEach(nodes) { node in content(node) } } }
 
     @ContentBuilder private func content(_ node: MarkdownNode) -> some View {
         switch node.kind {

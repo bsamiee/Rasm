@@ -3,6 +3,10 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
+#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
+#include <assert.h>
+#include <stdalign.h>
+#endif
 #include <stdint.h> // IWYU pragma: export
 #if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
 #include <simd/packed.h> // IWYU pragma: export
@@ -90,11 +94,6 @@ typedef enum Pixel_alpha_composition_mode_code : uint32_t {
 static_assert(sizeof(Blending_mode_code) == 4U);
 static_assert(sizeof(Pixel_alpha_composition_mode_code) == 4U);
 
-#ifdef __METAL_VERSION__
-using Read = metal::texture2d<float, metal::access::read>;
-using Write = metal::texture2d<float, metal::access::write>;
-#endif
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -181,11 +180,29 @@ static inline auto safe_normalize(const T vector) -> T {
     return metal::select(T(0), vector * metal::rsqrt(len_sq), T(len_sq) > FLT_MIN);
 }
 
-static inline auto bearing(const float angle) -> float2 { return float2(metal::cos(angle), metal::sin(angle)); }
+static inline auto bearing(const float angle) -> float2 {
+    float cosine;
+    const float sine = metal::sincos(angle, cosine);
+    return float2(cosine, sine);
+}
 
 static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
 
 static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
+
+static inline auto segment_offset(const float2 point, const float2 start, const float2 end) -> float2 {
+    const float2 edge = end - start;
+    const float2 reach = point - start;
+    const float squared = metal::length_squared(edge);
+    return reach - edge * (squared > 0.0F ? metal::saturate(metal::dot(reach, edge) / squared) : 0.0F);
+}
+
+template <typename T>
+static inline auto smootherstep(const T t) -> T {
+    return t * t * t * (t * (6.0F * t - 15.0F) + 10.0F);
+}
+
+static inline auto smootherstep(const float edge0, const float edge1, const float x) -> float { return smootherstep(metal::saturate((x - edge0) / (edge1 - edge0))); }
 
 template <typename Field>
 [[gnu::always_inline]] static inline auto central_difference(const Field field, const float2 at, const float reach) -> float2 {
@@ -224,7 +241,8 @@ template <typename Predicate>
 static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
     const auto search = [&](const auto& self, const uint low, const uint high) -> uint {
         const uint middle = low + (high - low) / 2U;
-        return low >= high ? low : before(middle) ? self(self, middle + 1U, high) : self(self, low, middle);
+        const bool advance = low < high && before(middle);
+        return low < high ? self(self, advance ? middle + 1U : low, advance ? high : middle) : low;
     };
     return search(search, first, last);
 }
@@ -236,7 +254,11 @@ static inline auto parameters_of(const device uchar* const record) -> Parameters
 
 template <typename T>
 static inline auto load_uniforms(const device void* const ptr, const int size) -> T {
-    return ptr != nullptr && size >= static_cast<int>(sizeof(T)) ? *reinterpret_cast<const device T*>(ptr) : T{};
+    T value{};
+    if (ptr != nullptr && size >= static_cast<int>(sizeof(T))) {
+        __builtin_memcpy(&value, ptr, sizeof(T));
+    }
+    return value;
 }
 
 static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device rasm_metal_step_header*>(record)->stride; }

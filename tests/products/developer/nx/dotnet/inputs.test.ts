@@ -108,7 +108,7 @@ describe('analyzer binary', () => {
         { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n' },
         { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' },
         { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n' },
-    ])('hashes $edited into the plugin suite test target without a duplicate build--mise target', async ({ edited, text }, { workspace, report }) => {
+    ])('hashes $edited into the plugin suite test target', async ({ edited, text }, { workspace, report }) => {
         const before = await workspace
             .write({
                 '.gitignore': 'dist/\n',
@@ -126,7 +126,6 @@ describe('analyzer binary', () => {
 
         const after = await workspace.write({ [edited]: text }).graph(plugin);
 
-        expect(after.nodes['@rasm/nx-dotnet']?.data.targets).not.toHaveProperty('build--mise');
         await expect(hashed(workspace, { graph: after, project: '@rasm/test-nx-dotnet', target: 'test' })).resolves.not.toBe(first);
     });
 });

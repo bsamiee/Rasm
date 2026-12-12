@@ -1,25 +1,70 @@
-internal import Appearance
+internal import simd
+internal import Algorithms
+internal import Interface
 public import CoreGraphics
-public import Errors
+public import Encoding
 @unsafe @preconcurrency public import Metal
-public import MetalPipeline
+public import Rendering
 internal import ShaderLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
+    public struct Dynamics: Equatable, Sendable {
+        public enum Emitter: UInt32, CaseIterable, Sendable { case box, ellipse, ring, point }
+
+        public struct Flocking: Equatable, Sendable {
+            public var radius: Float
+            public var separation: Float
+            public var alignment: Float
+            public var cohesion: Float
+
+            public init(radius: Float, separation: Float, alignment: Float, cohesion: Float) {
+                self.radius = radius
+                self.separation = separation
+                self.alignment = alignment
+                self.cohesion = cohesion
+            }
+        }
+
+        public var emitter: Emitter
+        public var children: UInt32
+        public var curlStrength: Float
+        public var curlScale: Float?
+        public var vortex: Float
+        public var flocking: Flocking?
+        public var velocityStretch: Float
+        public var tumble: Float
+
+        public init(
+            emitter: Emitter = .box, children: UInt32 = 0, curlStrength: Float = 0, curlScale: Float? = nil, vortex: Float = 0, flocking: Flocking? = nil, velocityStretch: Float = 0, tumble: Float = 0
+        ) {
+            self.emitter = emitter
+            self.children = children
+            self.curlStrength = curlStrength
+            self.curlScale = curlScale
+            self.vortex = vortex
+            self.flocking = flocking
+            self.velocityStretch = velocityStretch
+            self.tumble = tumble
+        }
+
+        fileprivate var simulationConstants: FunctionConstants {
+            var constants: FunctionConstants = [0: .uint32(emitter.rawValue), 1: .uint32(children), 2: .float(curlStrength), 4: .float(vortex)]
+            constants[3] = curlScale.map(FunctionConstantValue.float)
+            constants[5] = flocking.map { flock in .float(flock.radius) }
+            constants[6] = flocking.map { flock in .float(flock.separation) }
+            constants[7] = flocking.map { flock in .float(flock.alignment) }
+            constants[8] = flocking.map { flock in .float(flock.cohesion) }
+            return constants
+        }
+
+        fileprivate var renderingConstants: FunctionConstants { [9: .float(velocityStretch), 10: .float(tumble)] }
+    }
+
     public enum Preset: String, Hashable, CaseIterable, Sendable {
-        case ambient
-        case confetti
-        case fire
-        case fireworks
-        case magic
-        case rain
-        case smoke
-        case snow
-        case spark
-        case vortex
+        case ambient, confetti, fire, fireworks, magic, rain, smoke, snow, spark, vortex
 
         public var parameters: (gravity: SIMD2<Float>, damping: Float, count: UInt32) {
             switch self {
@@ -35,6 +80,36 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             case .vortex: (SIMD2(0, 0), 0.25, 640)
             }
         }
+
+        public var dynamics: Dynamics {
+            switch self {
+            case .ambient: Dynamics(emitter: .ellipse, curlStrength: 2)
+            case .confetti: Dynamics(emitter: .ellipse, curlStrength: 18, tumble: 9)
+            case .fire: Dynamics(emitter: .point, curlStrength: 28, velocityStretch: 0.003)
+            case .fireworks: Dynamics(emitter: .ring, children: 3, velocityStretch: 0.008)
+            case .magic: Dynamics(emitter: .ring, children: 1, curlStrength: 30, vortex: 0.9)
+            case .rain: Dynamics(velocityStretch: 0.013)
+            case .smoke: Dynamics(emitter: .ellipse, curlStrength: 14, curlScale: 48, tumble: 0.6)
+            case .snow: Dynamics(curlStrength: 4, curlScale: 72, tumble: 1.5)
+            case .spark: Dynamics(emitter: .point, children: 1, velocityStretch: 0.016)
+            case .vortex: Dynamics(emitter: .ring, curlStrength: 12, vortex: 3.2, velocityStretch: 0.002)
+            }
+        }
+
+        fileprivate var size: Float {
+            switch self {
+            case .ambient: 2
+            case .confetti: 3.5
+            case .fire: 2.75
+            case .fireworks: 2
+            case .magic: 2.4
+            case .rain: 1.5
+            case .smoke: 7
+            case .snow: 3
+            case .spark: 1.75
+            case .vortex: 2.5
+            }
+        }
     }
 
     public enum ColorMode: Equatable, Hashable, Sendable {
@@ -43,62 +118,66 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         case ramp([Color])
         case rampRandom([[Color]])
 
-        internal func resolveRGBA(index: Int, life: Float, context: EffectContext) -> SIMD4<Float> {
-            switch self {
-            case .single(let color): return context.resolveColor(color, fallback: \.primaryInk)
-            case .random(let palette):
-                guard !palette.isEmpty else { return context.theme.primaryInk }
-                return context.resolveRGBA(palette[index % palette.count])
-            case .ramp(let stops): return Self.sampleRamp(stops, at: life, context: context)
-            case .rampRandom(let ramps):
-                guard !ramps.isEmpty else { return context.theme.primaryInk }
-                return Self.sampleRamp(ramps[index % ramps.count], at: life, context: context)
-            }
-        }
-
-        private static func sampleRamp(_ stops: [Color], at life: Float, context: EffectContext) -> SIMD4<Float> {
-            guard !stops.isEmpty else { return context.theme.primaryInk }
-            guard stops.count > 1 else { return context.resolveRGBA(stops[0]) }
-            let clamped = min(max(1.0 - life, 0), 1)
-            let scaled = clamped * Float(stops.count - 1)
-            let low = min(Int(scaled), stops.count - 2)
-            let fraction = scaled - Float(low)
-            let start = context.resolveRGBA(stops[low])
-            let end = context.resolveRGBA(stops[low + 1])
-            return start + (end - start) * fraction
+        fileprivate func colors(in context: EffectContext) -> [[SIMD4<Float>]] {
+            let ramps: [[Color]] =
+                switch self {
+                case .single(let color): [color.map { [$0] } ?? []]
+                case .random(let colors): colors.map { [$0] }
+                case .ramp(let colors): [colors]
+                case .rampRandom(let palettes): palettes
+                }
+            return (ramps.isEmpty ? [[]] : ramps).map { colors in colors.isEmpty ? [context.theme.primaryInk] : colors.map(context.resolveRGBA) }
         }
     }
 
-    case simulation(preset: Preset = .ambient, particleCount: UInt32? = nil, gravity: SIMD2<Float>? = nil, damping: CGFloat? = nil, colorMode: ColorMode = .single(nil), seed: UInt32 = 1)
+    case simulation(
+        preset: Preset = .ambient, particleCount: UInt32? = nil, gravity: SIMD2<Float>? = nil, damping: CGFloat? = nil, colorMode: ColorMode = .single(nil), seed: UInt32 = 1, dynamics: Dynamics? = nil
+    )
     case fluidDust(scale: CGFloat = 5, speed: CGFloat = 0.45, intensity: CGFloat = 0.65, tint: Color? = nil, seed: UInt32 = 17)
     case bokehParticles(densityScale: CGFloat = 7, orbRadius: CGFloat = 0.24, speed: CGFloat = 0.35, primaryColor: Color? = nil, secondaryColor: Color? = nil, seed: UInt32 = 23)
 
+    // --- [SURFACE]
+
     public var drivers: EffectDriver {
         switch self {
-        case .simulation: .clock
+        case .simulation: []
         case .fluidDust(_, let speed, _, _, _), .bokehParticles(_, _, let speed, _, _, _): speed != 0 ? .clock : []
+        }
+    }
+
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
+        switch self {
+        case .simulation:
+            [
+                .surface(.overlay) { graph, drawable, _, _, liveContext, budget, session throws(DomainError<MetalPipelineReason>) in
+                    try encode(session: session, destination: drawable.texture, context: liveContext, budget: budget, into: &graph)
+                }
+            ]
+        case .fluidDust, .bokehParticles: [.inline { size in inlinePass(in: size, context: context, budget: budget) }]
         }
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         switch self {
-        case .simulation(let preset, let particleCount, _, _, let colorMode, let seed):
-            let count = particleCount ?? preset.parameters.count
-            let uniforms = rasm_effect_uniforms.make(
-                primary: colorMode.resolveRGBA(index: 0, life: 1, context: context), params0: SIMD4(Float(min(max(count / 32, 3), 18)), 0.16, 0.3, 0), seed: seed, time: Float(context.time))
-            return .color(EffectShaderID.bokehParticleField.shader(uniforms))
+        case .simulation(let preset, let particleCount, let gravity, _, let colorMode, let seed, let dynamics):
+            let variant = dynamics ?? preset.dynamics
+            let palette = colorMode.colors(in: context).flatMap(\.self)
+            let selectedGravity = gravity ?? preset.parameters.gravity
+            let count = Double(particleCount ?? preset.parameters.count)
+            let speed = Double(hypot(selectedGravity.x, selectedGravity.y)) / 250 + Double(variant.vortex) / 4
+            return EffectShaderID.bokehParticleField.pass(
+                SIMD4(simd_clamp(count / 32, 3, 18), Double(preset.size / 18), speed, 0), primary: palette.first ?? .zero, secondary: palette.last ?? .zero, seed: seed, time: context.time)
         case .fluidDust(let scale, let speed, let intensity, let tint, let seed):
-            let uniforms = rasm_effect_uniforms.make(
-                primary: context.resolveColor(tint, fallback: \.primaryInk), params0: SIMD4(Float(max(2, scale)), Float(speed), Float(min(max(intensity, 0), 1)), 0), seed: seed,
-                time: Float(context.time))
-            return .color(EffectShaderID.fluidDustVeil.shader(uniforms))
+            return EffectShaderID.fluidDustVeil.pass(
+                SIMD4(max(2, scale), speed, simd_clamp(intensity, 0, 1), 0), primary: context.resolveColor(tint, fallback: \.primaryInk), seed: seed, time: context.time)
         case .bokehParticles(let densityScale, let orbRadius, let speed, let primaryColor, let secondaryColor, let seed):
-            let uniforms = rasm_effect_uniforms.make(
-                primary: context.resolveColor(primaryColor, fallback: \.accent), secondary: context.resolveColor(secondaryColor, fallback: \.selection),
-                params0: SIMD4(Float(min(max(densityScale, 3), 18)), Float(min(max(orbRadius, 0.08), 0.45)), Float(speed), 0), seed: seed, time: Float(context.time))
-            return .color(EffectShaderID.bokehParticleField.shader(uniforms))
+            return EffectShaderID.bokehParticleField.pass(
+                SIMD4(simd_clamp(densityScale, 3, 18), simd_clamp(orbRadius, 0.08, 0.45), speed, 0), primary: context.resolveColor(primaryColor, fallback: \.accent),
+                secondary: context.resolveColor(secondaryColor, fallback: \.selection), seed: seed, time: context.time)
         }
     }
+
+    // --- [SIMULATION]
 
     public func encode(source _: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         try encode(session: nil, destination: destination, context: context, budget: budget, into: &graph)
@@ -106,115 +185,86 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
 
     public func encode(session: ComputeEffectSession?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>)
     {
-        guard case .simulation(let preset, let particleCount, let gravity, let damping, let colorMode, let seed) = self else {
-            throw .init(subject: "Effects.ParticleEffect", reason: .invalidPassUsage("Effect case has no compute path"))
-        }
-        let base = preset.parameters
-        let resolvedCount = max(1, Int(particleCount ?? base.count))
-        let resolvedGravity = gravity ?? base.gravity
-        let resolvedDamping = Float(damping ?? CGFloat(base.damping))
+        let label = "Effects.ParticleSimulation"
+        let (preset, count, gravity, damping, colorMode, seed, dynamics) =
+            switch self {
+            case .simulation(let preset, let count, let gravity, let damping, let colorMode, let seed, let dynamics): (preset, count, gravity, damping, colorMode, seed, dynamics)
+            case .fluidDust, .bokehParticles: throw DomainError<MetalPipelineReason>(subject: label, reason: .invalidPassUsage("This effect has no particle simulation"))
+            }
         let device = destination.device
-        let stepPipeline = try EffectLibrary.cachedComputePipeline(functionName: "particle_step", subject: "Effects.ParticleSimulation", device: device)
-        let renderPipeline = try EffectLibrary.cachedAdditiveRenderPipeline(
-            vertexFunction: "particle_vertex", fragmentFunction: "particle_fragment", pixelFormat: destination.pixelFormat, subject: "Effects.ParticleSimulation", device: device)
-        let width = Float(destination.width)
-        let height = Float(destination.height)
-        let makeInitialStates: () -> [rasm_particle_state] = {
-            (0..<resolvedCount).map { index in
-                let frac = Float(index) / Float(resolvedCount)
-                let life = 0.25 + 0.75 * frac
-                return rasm_particle_state(
-                    position_velocity: SIMD4(width * frac, height * (0.2 + 0.6 * frac), Float(index % 7) - 3.0, Float((index * 3) % 9) - 4.0),
-                    color: colorMode.resolveRGBA(index: index, life: life, context: context), life: life, size: 4.0, active: 1, seed: seed &+ UInt32(index))
+        let pool = session ?? ComputeEffectSession(device: device)
+        let presetParameters = preset.parameters
+        let countValue = max(1, Int(count ?? presetParameters.count))
+        let byteLength = countValue * MemoryLayout<ParticleState>.stride
+        let _: Void =
+            switch (byteLength <= device.maxBufferLength, destination.device === graph.commandQueue.device, pool.device === device) {
+            case (true, true, true): ()
+            case (false, _, _): throw .init(subject: label, reason: .resourceCreationFailed("Particle count exceeds device buffer capacity"))
+            default: throw .init(subject: label, reason: .invalidPassUsage("Particles require resources on one Metal device"))
             }
+        let behavior = dynamics ?? preset.dynamics
+        let stepPipeline = try EffectLibrary.computePipeline("particle_step", device: device, constants: behavior.simulationConstants)
+        let renderPipeline = try EffectLibrary.additivePipeline(
+            vertex: "particle_palette_vertex", fragment: "particle_fragment", pixelFormat: destination.pixelFormat, device: device, constants: behavior.renderingConstants)
+        let extent = SIMD2(Float(destination.width), Float(destination.height))
+        let palette = colorMode.colors(in: context)
+        let stops = palette.flatMap(\.self).map { EffectContext.convertLinearDisplayP3($0, to: context.destination) }
+        let offsets = palette.map(\.count).reductions(0, +)
+        let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
+        let state = try pool.resources(of: Self.self, for: (self, destination.width, destination.height), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+            let current = try pool.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleState")
+            let initial = (0..<countValue).map { index in ParticleState(positionVelocity: .zero, color: .zero, life: 0, size: preset.size, active: 0, seed: seed &+ UInt32(index)) }
+            initial.withUnsafeBytes { states in unsafe UnsafeMutableRawBufferPointer(start: current.contents(), count: byteLength).copyMemory(from: states) }
+            return (current, try pool.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticlePrevious"))
         }
-        let byteLength = resolvedCount * MemoryLayout<rasm_particle_state>.stride
-        guard byteLength <= device.maxBufferLength else { throw .init(subject: "Effects.ParticleSimulation", reason: .resourceCreationFailed("Particle count exceeds device buffer capacity")) }
-        let persistent = try session.map { activeSession throws(DomainError<MetalPipelineReason>) in
-            try activeSession.resources(
-                of: Self.self, for: (self, destination.width, destination.height, context.colorScheme, context.theme.primaryInk), by: ==, on: graph.commandQueue
-            ) { () throws(DomainError<MetalPipelineReason>) in
-                let current = try activeSession.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleSimulation.Current")
-                makeInitialStates().withUnsafeBytes { states in unsafe UnsafeMutableRawBufferPointer(start: current.contents(), count: byteLength).copyMemory(from: states) }
-                return (current: current, previous: try activeSession.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticleSimulation.Previous"))
-            }
-        }
-        let scratchPair: (previous: MTLGPUAddress, next: MTLGPUAddress)? =
-            try persistent == nil
-            ? { () throws(DomainError<MetalPipelineReason>) in
-                let initial = makeInitialStates()
-                let previous = try graph.scratch.allocate(initial.span)
-                let next = try graph.scratch.allocate(initial.span)
-                return (previous.gpuAddress, next.gpuAddress)
-            }() : nil
-        let uniforms = rasm_particle_uniforms(
-            bounds: SIMD4(width * 0.5, height * 0.5, width, height), gravity: SIMD4(resolvedGravity.x, resolvedGravity.y, 0, 0),
-            delta_time: budget.isPaused ? 0 : Float(budget.frameInterval ?? (1.0 / 120.0)), damping: resolvedDamping, particle_count: UInt32(resolvedCount), seed: seed)
-        let uniformsSlice = try graph.scratch.allocate(uniforms)
-        let aliveSlice = try graph.scratch.allocate([UInt32](repeating: 0, count: resolvedCount).span)
-        let indirectArgs = MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0)
-        let indirectSlice = try graph.scratch.allocate(indirectArgs)
-        let targetExtentSlice = try graph.scratch.allocate(SIMD2<Float>(width, height))
-
-        let states: (previous: BufferBinding, next: BufferBinding) =
-            switch (persistent, scratchPair) {
-            case (let persistent?, _): (.buffer(persistent.previous), .buffer(persistent.current))
-            case (nil, let scratchPair?): (.address(scratchPair.previous), .address(scratchPair.next))
-            case (nil, nil): (.address(0), .address(0))
-            }
+        let selected = gravity ?? presetParameters.gravity
+        let uniforms = ParticleUniforms(
+            bounds: SIMD4(lowHalf: extent * 0.5, highHalf: extent), gravity: SIMD4(lowHalf: SIMD2(selected.x, -selected.y), highHalf: .zero),
+            deltaTime: budget.isPaused ? 0 : Float(context.frameTiming?.elapsed ?? 1.0 / 60.0), damping: Float(damping ?? CGFloat(presetParameters.damping)), particleCount: UInt32(countValue),
+            seed: seed)
+        let parameters = try graph.scratch.allocate(uniforms)
+        let alive = try graph.scratch.allocate([UInt32](repeating: 0, count: countValue).span)
+        let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
+        let targetExtent = try graph.scratch.allocate(extent)
+        let paletteColors = try graph.scratch.allocate(stops.span)
+        let paletteRanges = try graph.scratch.allocate(ranges.span)
+        let paletteCount = try graph.scratch.allocate(UInt32(ranges.count))
         let stepTable = try graph.argumentTable(buffers: [
-            states.previous, .address(uniformsSlice.gpuAddress), .address(aliveSlice.gpuAddress), .address(indirectSlice.gpuAddress), states.next
+            .buffer(state.1), .buffer(parameters.buffer, offset: parameters.offset), .buffer(alive.buffer, offset: alive.offset), .buffer(indirect.buffer, offset: indirect.offset), .buffer(state.0)
         ])
-        let renderTable = try graph.argumentTable(buffers: [states.next, .address(targetExtentSlice.gpuAddress), .address(aliveSlice.gpuAddress)])
-
-        let particleResource = ResourceID(UInt32(truncatingIfNeeded: indirectSlice.gpuAddress))
-        let computeUsages: [PassResourceUsage] =
-            [PassResourceUsage(resource: particleResource, access: .write(stages: .dispatch))]
-            + (persistent.map { buffers in [PassResourceUsage(resource: ResourceID(buffers.current), access: .readWrite(stages: [.blit, .dispatch]))] } ?? [])
-        try graph.computePass(label: "Effects.ParticleStep", usages: computeUsages) { scope in
-            if let persistent {
-                scope.barrier(afterQueueStages: [.vertex, .dispatch, .blit], beforeStages: [.blit, .dispatch])
-                scope.copy(from: persistent.current, sourceOffset: 0, to: persistent.previous, destinationOffset: 0, size: byteLength)
-                scope.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
-            }
+        let renderTable = try graph.argumentTable(buffers: [
+            .buffer(state.0), .buffer(targetExtent.buffer, offset: targetExtent.offset), .buffer(alive.buffer, offset: alive.offset), .buffer(paletteColors.buffer, offset: paletteColors.offset),
+            .buffer(paletteRanges.buffer, offset: paletteRanges.offset), .buffer(paletteCount.buffer, offset: paletteCount.offset)
+        ])
+        let writers = [state.0, state.1, indirect.buffer, alive.buffer].map { PassResourceUsage(resource: $0, access: .readWrite(stages: [.blit, .dispatch])) }
+        try graph.computePass(label: "Effects.ParticleStep", usages: writers) { scope in
+            scope.copy(from: state.0, sourceOffset: 0, to: state.1, destinationOffset: 0, size: byteLength)
+            scope.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
             scope.setArgumentTable(stepTable)
             scope.setComputePipelineState(stepPipeline)
-            scope.dispatchThreads(MTLSize(width: resolvedCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+            scope.dispatchThreads(MTLSize(width: countValue, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: stepPipeline.threadExecutionWidth, height: 1, depth: 1))
         }
-
-        let renderTarget: any MTLTexture = try { () throws(DomainError<MetalPipelineReason>) in
-            guard !destination.usage.contains(.renderTarget) else { return destination }
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: destination.pixelFormat, width: destination.width, height: destination.height, mipmapped: false)
-            descriptor.storageMode = .private
-            descriptor.usage = .renderTarget
-            guard let texture = device.makeTexture(descriptor: descriptor) else { throw .init(subject: "Effects.ParticleRender", reason: .resourceCreationFailed("Particle render target")) }
-            return texture
-        }()
-        graph.residency.retain(renderTarget)
-        let renderDescriptor = MTL4RenderPassDescriptor()
-        renderDescriptor.colorAttachments[0].texture = renderTarget
-        renderDescriptor.colorAttachments[0].loadAction = .clear
-        renderDescriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        renderDescriptor.colorAttachments[0].storeAction = .store
-        let renderUsages: [PassResourceUsage] =
-            [PassResourceUsage(resource: particleResource, access: .read(stages: .vertex)), PassResourceUsage(resource: ResourceID(renderTarget), access: .write(stages: .fragment))]
-            + (persistent.map { state in [PassResourceUsage(resource: ResourceID(state.current), access: .read(stages: .vertex))] } ?? [])
-        try graph.renderPass(descriptor: renderDescriptor, label: "Effects.ParticleRender", usages: renderUsages) { scope in
-            scope.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(destination.width), height: Double(destination.height), znear: 0, zfar: 1))
-            scope.setScissorRect(MTLScissorRect(x: 0, y: 0, width: destination.width, height: destination.height))
+        let intermediate =
+            try destination.usage.contains(.renderTarget)
+            ? nil : pool.makeTexture(width: destination.width, height: destination.height, pixelFormat: destination.pixelFormat, label: "Effects.ParticleRender", usage: .renderTarget)
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.colorAttachments[0].texture = intermediate ?? destination
+        descriptor.colorAttachments[0].loadAction = .clear
+        descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        descriptor.colorAttachments[0].storeAction = .store
+        let readers = [indirect.buffer, alive.buffer, state.0].map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
+        try graph.renderPass(descriptor: descriptor, label: "Effects.ParticleRender", usages: readers) { scope in
             scope.setRenderPipelineState(renderPipeline)
             scope.setArgumentTable(renderTable, atStages: .vertex)
-            scope.drawPrimitives(primitiveType: .triangleStrip, indirectBuffer: indirectSlice.gpuAddress)
+            scope.drawPrimitives(primitiveType: .triangleStrip, indirectBuffer: indirect.gpuAddress)
         }
-        if renderTarget !== destination {
+        switch intermediate {
+        case nil: break
+        case let renderTarget?:
             try graph.computePass(
                 label: "Effects.ParticleResolve",
-                usages: [PassResourceUsage(resource: ResourceID(renderTarget), access: .read(stages: .blit)), PassResourceUsage(resource: ResourceID(destination), access: .write(stages: .blit))]
+                usages: [PassResourceUsage(resource: renderTarget, access: .read(stages: .blit)), PassResourceUsage(resource: destination, access: .write(stages: .blit))]
             ) { scope in scope.copy(from: renderTarget, to: destination) }
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == ParticleEffect { public static func particles(_ effect: ParticleEffect) -> ParticleEffect { effect } }

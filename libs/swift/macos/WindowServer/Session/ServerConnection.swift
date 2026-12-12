@@ -1,9 +1,10 @@
-public import Errors
 internal import AppKit
 internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
-public import CoreGraphics
+package import CoreGraphics
+internal import Desktop
+package import Encoding
 package import Foundation
 internal import PrivateSPI
 internal import Processes
@@ -11,13 +12,13 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum WindowOrderPlacement: Int32, Hashable, Sendable {
+package enum WindowOrderPlacement: Int32, Hashable, Sendable {
     case above = 1
     case below = -1
     case out = 0
 }
 
-public enum WindowTransactionOperation: Sendable {
+package enum WindowTransactionOperation: Sendable {
     case alpha(CGWindowID, Float)
     case transform(CGWindowID, CGAffineTransform, flags: Int32 = 0)
     case order(CGWindowID, relativeTo: CGWindowID = kCGNullWindowID, placement: WindowOrderPlacement)
@@ -26,7 +27,7 @@ public enum WindowTransactionOperation: Sendable {
     case level(CGWindowID, Int32)
 }
 
-public enum WindowServerNotification: UInt32, Hashable, CaseIterable, Sendable {
+package enum WindowServerNotification: UInt32, Hashable, CaseIterable, Sendable {
     case applicationUnresponsive = 750
     case applicationResponsive = 751
     case secureInputEnabled = 752
@@ -46,7 +47,7 @@ public enum WindowServerNotification: UInt32, Hashable, CaseIterable, Sendable {
     case frontmostApplicationChanged = 1508
 }
 
-public enum WindowServerEvent: Hashable, Sendable {
+package enum WindowServerEvent: Hashable, Sendable {
     case windowDestroyed(CGWindowID)
     case windowMoved(CGWindowID)
     case windowResized(CGWindowID)
@@ -63,6 +64,11 @@ public enum WindowServerEvent: Hashable, Sendable {
     case applicationUnresponsive(pid: pid_t, connection: Int32)
     case applicationResponsive(pid: pid_t, connection: Int32)
     case secureInputChanged(enabled: Bool)
+}
+
+enum SpaceLayout: Sendable {
+    case separate
+    case shared(primary: UUID?)
 }
 
 extension WindowServerEvent {
@@ -95,34 +101,34 @@ extension WindowServerEvent {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 extension CGEventField {
-    public static let windowNumber = Self(rawValue: 51)
-    public static let compoundSubtype = Self(rawValue: 83)
+    package static let windowNumber = Self(rawValue: 51)
+    package static let compoundSubtype = Self(rawValue: 83)
 }
 
 extension CGEventType {
-    public static let appKitDefined = Self(rawValue: 10)
-    public static let dockControl = Self(rawValue: 30)
+    package static let appKitDefined = Self(rawValue: 10)
+    package static let dockControl = Self(rawValue: 30)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct ProcessSerial: Hashable, Sendable {
+package struct ProcessSerial: Hashable, Sendable {
     // --- [IDENTITY]
 
-    public let number: UInt64
+    package let number: UInt64
 
-    public init(number: UInt64) { self.number = number }
+    package init(number: UInt64) { self.number = number }
 
     private init(_ psn: ProcessSerialNumber) { number = UInt64(psn.highLongOfPSN) << 32 | UInt64(psn.lowLongOfPSN) }
 
     private var psn: ProcessSerialNumber { ProcessSerialNumber(highLongOfPSN: UInt32(number >> 32), lowLongOfPSN: UInt32(truncatingIfNeeded: number)) }
 
-    public static func of(_ process: pid_t) -> Self? {
+    package static func of(_ process: pid_t) -> Self? {
         var psn = ProcessSerialNumber()
         return unsafe SLPSFindProcessByPID?(process, &psn) == true ? Self(psn) : nil
     }
 
-    public static func fromLaunchNotification(_ userInfo: [AnyHashable: Any]?) -> Self? {
+    package static func fromLaunchNotification(_ userInfo: [AnyHashable: Any]?) -> Self? {
         switch (userInfo?["NSApplicationProcessSerialNumberHigh"] as? UInt32, userInfo?["NSApplicationProcessSerialNumberLow"] as? UInt32) {
         case let (high?, low?): Self(ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low))
         case (nil, _), (_, nil): nil
@@ -131,26 +137,30 @@ public struct ProcessSerial: Hashable, Sendable {
 
     // --- [QUERIES]
 
-    public static func front() throws(DomainError<WindowServerReason>) -> Self? { try read("front process") { psn in unsafe SLPSGetFrontProcess?(&psn) } }
+    package static func front() throws(DomainError<WindowServerReason>) -> Self? { try read("front process") { psn in unsafe SLPSGetFrontProcess?(&psn) } }
 
-    public static func keyFocus() throws(DomainError<WindowServerReason>) -> Self? {
+    package static func keyFocus() throws(DomainError<WindowServerReason>) -> Self? {
         var flag: UInt8 = 0
         return try read("key-focus process") { psn in unsafe SLPSGetKeyFocusProcess?(&psn, &flag) }
     }
 
-    public static func frontProcess() throws(DomainError<WindowServerReason>) -> pid_t? { try front()?.owner()?.process }
+    package static func frontProcess() throws(DomainError<WindowServerReason>) -> pid_t? { try front()?.owner()?.process }
 
-    public static func keyFocusProcess() throws(DomainError<WindowServerReason>) -> pid_t? { try keyFocus()?.owner()?.process }
+    package static func keyFocusProcess() throws(DomainError<WindowServerReason>) -> pid_t? { try keyFocus()?.owner()?.process }
 
-    public static func permittedFrontCount() throws(DomainError<WindowServerReason>) -> Int {
-        switch unsafe _LSCopyMetaApplicationInformationItem?(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
-        case nil: 0
-        case let listed as [AnyObject]: listed.count
-        case let other?: throw DomainError<WindowServerReason>(subject: "permitted front list (\(CFCopyTypeIDDescription(CFGetTypeID(other)) as String))", reason: .refused)
+    package static func permittedFrontCount() throws(DomainError<WindowServerReason>) -> Int {
+        switch unsafe _LSCopyMetaApplicationInformationItem {
+        case nil: throw DomainError<WindowServerReason>(subject: "permitted front list", reason: .absent)
+        case let read?:
+            switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
+            case nil: throw DomainError<WindowServerReason>(subject: "permitted front list", reason: .unanswered)
+            case let listed as [AnyObject]: listed.count
+            case let other?: throw DomainError<WindowServerReason>(subject: "permitted front list (\(CFCopyTypeIDDescription(CFGetTypeID(other)) as String))", reason: .refused)
+            }
         }
     }
 
-    public func owner(connectionID: Int32? = nil) throws(DomainError<WindowServerReason>) -> (process: pid_t, version: UInt32)? {
+    package func owner(connectionID: Int32? = nil) throws(DomainError<WindowServerReason>) -> (process: pid_t, version: UInt32)? {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
         var connection: Int32 = 0
         let status = unsafe call { psn in unsafe SLSGetConnectionIDForPSN?(resolved, psn, &connection) }
@@ -161,7 +171,7 @@ public struct ProcessSerial: Hashable, Sendable {
         }
     }
 
-    public func pendingEventAge(connectionID: Int32? = nil) throws(DomainError<WindowServerReason>) -> Duration? {
+    package func pendingEventAge(connectionID: Int32? = nil) throws(DomainError<WindowServerReason>) -> Duration? {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
         var (seconds, flags): (Double, SLSApplicationResponsiveness) = (0, [])
         try DomainError<WindowServerReason>.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) }, subject: "unresponsive status of serial \(number)")
@@ -170,15 +180,15 @@ public struct ProcessSerial: Hashable, Sendable {
 
     // --- [MUTATIONS]
 
-    public func addToPermittedFront() throws(DomainError<WindowServerReason>) {
+    package func addToPermittedFront() throws(DomainError<WindowServerReason>) {
         try DomainError<WindowServerReason>.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) }, subject: "permitted front add of serial \(number)")
     }
 
-    public func removeFromPermittedFront() throws(DomainError<WindowServerReason>) {
+    package func removeFromPermittedFront() throws(DomainError<WindowServerReason>) {
         try DomainError<WindowServerReason>.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) }, subject: "permitted front remove of serial \(number)")
     }
 
-    public func setFront(windowID: CGWindowID = kCGNullWindowID, options: UInt32 = 0x2) throws(DomainError<WindowServerReason>) {
+    package func setFront(windowID: CGWindowID = kCGNullWindowID, options: UInt32 = 0x2) throws(DomainError<WindowServerReason>) {
         try DomainError<WindowServerReason>.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options) }, subject: "SLSSetFrontProcessWithOptions of serial \(number)")
     }
 
@@ -197,7 +207,7 @@ public struct ProcessSerial: Hashable, Sendable {
         try DomainError<WindowServerReason>.check(unsafe post(Self.eventRecord(kind: 0x02, fields)), subject: "key window \(windowID) release of serial \(number)")
     }
 
-    public func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(DomainError<WindowServerReason>) {
+    package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(DomainError<WindowServerReason>) {
         let record =
             switch (CGEventField.windowNumber, CGEventField.compoundSubtype, active ? CGEventType.appKitDefined : CGEventType.dockControl, CGEvent(source: nil)) {
             case let (window?, subtype?, type?, event?): (window: window, subtype: subtype, type: type, event: event)
@@ -206,9 +216,10 @@ public struct ProcessSerial: Hashable, Sendable {
         let values: [(field: CGEventField, value: Int64)] = [(record.subtype, active ? 1 : 0), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
         record.event.type = record.type
         values.forEach { entry in record.event.setIntegerValueField(entry.field, value: entry.value) }
-        let status = unsafe (SLEventRecordPointer?(record.event)).map { pointer in unsafe post(pointer) } ?? .notImplemented
-        try DomainError<WindowServerReason>.check(status, subject: "window focus \(number)")
+        try DomainError<WindowServerReason>.check(postEventRecord(record.event), subject: "window focus \(number)")
     }
+
+    package func postEventRecord(_ event: CGEvent) -> CGError { withExtendedLifetime(event) { unsafe (SLEventRecordPointer?(event)).map { record in unsafe post(record) } ?? .notImplemented } }
 
     private func post(_ record: UnsafeRawPointer) -> CGError { unsafe call { psn in unsafe SLPSPostEventRecordTo?(psn, record) } }
 
@@ -251,10 +262,12 @@ package struct ServerTransport: Sendable {
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
     package var authenticateEvent: @Sendable (CGEvent, pid_t, UInt32) -> Bool = { _, _, _ in false }
     package var setWindowCaptureIgnored: @Sendable (Bool, CGWindowID, Int32) -> CGError = { _, _, _ in .success }
-    package var windows: @Sendable (Int32, [CGWindowID], WindowRecord.Fields) -> [WindowRecord] = { _, _, _ in [] }
+    package var windows: @Sendable (Int32, [CGWindowID], WindowRecord.Fields) -> [WindowRecord]? = { _, _, _ in nil }
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] }
-    package var windowAt: @Sendable (CGPoint, Int32) -> CGWindowID? = { _, _ in nil }
-    package var windowSpaces: @Sendable (Int32, CGWindowID) -> [UInt64] = { _, _ in [] }
+    package var windowAt: @Sendable (CGPoint, Int32) -> WindowHit? = { _, _ in nil }
+    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [UInt64]? = { _, _, _ in nil }
+    var spaceLayout: @MainActor @Sendable () -> SpaceLayout = { .separate }
+    var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
     package var setCurrentSpace: @Sendable (Int32, UUID, UInt64) -> Bool = { _, _, _ in true }
     package var setSpacesVisible: @Sendable (Int32, [UInt64], Bool) -> Bool = { _, _, _ in true }
 }
@@ -315,7 +328,7 @@ enum SkyLightRegistry {
             switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
             case let (handler?, .missionControlStateChanged?): handler.missionControl
             case let (handler?, notification?):
-                unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : length))).map {
+                unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
                     (event: WindowServerEvent) -> @Sendable () -> Void in { handler.event(event) }
                 }
             case (nil, _), (_, nil): nil
@@ -326,13 +339,25 @@ enum SkyLightRegistry {
     static func subscribe(
         _ kinds: Set<WindowServerNotification>, on connection: Int32, _ handler: (missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)
     ) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
-        let registration = handlers.register(handler) { registration in kinds.forEach { kind in _ = unsafe SLSRemoveConnectionNotifyProc?(connection, notify, kind.rawValue, registration.context) } }
-        let register = { (kind: WindowServerNotification) -> CGError in unsafe SLSRegisterConnectionNotifyProc?(connection, notify, kind.rawValue, registration.context) ?? .notImplemented }
-        let refused: (kind: WindowServerNotification, status: CGError)? = kinds.lazy.map { kind in (kind, register(kind)) }.first { _, status in status != .success }
-        return switch refused {
-        case let (kind, status)?: throw DomainError<WindowServerReason>(status, subject: "SLSRegisterConnectionNotifyProc(\(kind.rawValue))")
-        case nil: registration.cancel
+        let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
+            switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
+            case let (register?, remove?): unsafe (register, remove)
+            case (nil, _), (_, nil): throw .init(subject: "SkyLight notification registration", reason: .absent)
+            }
+        let registration = handlers.register(handler)
+        let ordered = kinds.map(\.rawValue).sorted()
+        let refusal = ordered.enumerated().lazy.map { index, kind in (index, kind, unsafe operations.register(connection, notify, kind, registration.context)) }.first { _, _, status in
+            status != .success
         }
+        let installed = ordered.prefix(refusal?.0 ?? ordered.count)
+        let stop: @Sendable () -> Void = {
+            registration.cancel()
+            installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind, registration.context) }
+        }
+        return try refusal.map { _, kind, status throws(DomainError<WindowServerReason>) -> @Sendable () -> Void in
+            stop()
+            throw .init(status, subject: "SLSRegisterConnectionNotifyProc(\(kind))")
+        } ?? stop
     }
 
     // --- [MISSION_CONTROL]
@@ -340,17 +365,14 @@ enum SkyLightRegistry {
     static func exposeShieldVisible(on connection: Int32) -> Bool {
         let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
         let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
-        let displays = unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: 32) { buffer, written in
-            var count: UInt32 = 0
-            written = unsafe CGGetOnlineDisplayList(32, buffer.baseAddress, &count) == .success ? Int(count) : 0
-        }.map(CGDisplayBounds)
+        let displays = (try? Display.ids(.online).map(CGDisplayBounds)) ?? []
         return !(dock.isEmpty && windowManager.isEmpty)
-            && windows([], reading: [.title], on: connection).contains { record in
+            && windows([], reading: [.title], on: connection)?.contains { record in
                 (windowManager.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.utilityWindow) && !record.tags.contains(.hidden)
                     && displays.contains { display in record.bounds.contains(display) })
                     || (dock.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.dockWindow) && record.alpha > 0
                         && record.title.map(["ExposeShieldWindow", "Mission Control"].contains) == true)
-            }
+            } == true
     }
 }
 
@@ -359,7 +381,8 @@ extension ServerTransport {
         mainConnectionID: { () throws(DomainError<WindowServerReason>) -> Int32 in try SkyLightRegistry.connectionID() },
         openConnection: { () throws(DomainError<WindowServerReason>) -> Int32 in
             var created: Int32 = 0
-            return switch (unsafe SLSNewConnection?(0, &created) ?? .notImplemented, created) {
+            let status = SLSReleaseConnection == nil ? CGError.notImplemented : unsafe SLSNewConnection?(0, &created) ?? .notImplemented
+            return switch (status, created) {
             case (.success, 0): throw DomainError<WindowServerReason>(subject: "SLSNewConnection", reason: .notOpen)
             case (.success, _): created
             case (let failed, _): throw DomainError<WindowServerReason>(failed, subject: "SLSNewConnection")
@@ -371,11 +394,21 @@ extension ServerTransport {
                 unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented, subject: "SLSRequestNotificationsForWindows")
         },
         subscribeNotifications: { kinds, connection, missionControl, event throws(DomainError<WindowServerReason>) in try SkyLightRegistry.subscribe(kinds, on: connection, (missionControl, event)) },
-        isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:), authenticateEvent: rasm_sls_event_authenticate, setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:),
-        windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) }, managedDisplays: SkyLightRegistry.managedDisplays(on:),
-        windowAt: SkyLightRegistry.window(at:on:), windowSpaces: { connection, window in ((rasm_sls_window_spaces_copy(connection, [window].span, 0x7) as? [NSNumber]) ?? []).map(\.uint64Value) },
-        setCurrentSpace: { connection, display, space in rasm_sls_managed_display_space_set(connection, display.uuidString as CFString, space) },
-        setSpacesVisible: { connection, spaces, visible in rasm_sls_spaces_visibility_set(connection, spaces.span, visible) })
+        isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:),
+        setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:), windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) },
+        managedDisplays: SkyLightRegistry.managedDisplays(on:), windowAt: SkyLightRegistry.window(at:on:),
+        windowSpaces: { connection, window, options in
+            (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
+        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.main.uuid) },
+        spaceChanges: {
+            let workspace = NSWorkspace.shared
+            let center = workspace.notificationCenter
+            let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let token = center.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { _ in continuation.yield() }
+            continuation.onTermination = { _ in center.removeObserver(token) }
+            return stream
+        }, setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space) },
+        setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.span, visible: visible) })
 }
 
 private struct OwnedConnection: ~Copyable {
@@ -385,7 +418,7 @@ private struct OwnedConnection: ~Copyable {
     deinit { release(id) }
 }
 
-public final class ServerConnection: Sendable {
+package final class ServerConnection: Sendable {
     // --- [STATE]
 
     private struct State {
@@ -396,26 +429,27 @@ public final class ServerConnection: Sendable {
     }
 
     let transport: ServerTransport
-    private let eventThread = DedicatedRunLoopThread(name: "rasm.windowserver.notifications")
+    private let eventThread = DedicatedRunLoopThread(name: "WindowServer.notifications")
     private let state = Mutex(State())
     private let queryConnection: Mutex<OwnedConnection>
     private let eventConnection: OwnedConnection
 
-    public let sharedConnectionID: Int32
+    package let sharedConnectionID: Int32
 
-    public var queryConnectionID: Int32 { queryConnection.withLock { connection in connection.id } }
+    package var queryConnectionID: Int32 { queryConnection.withLock { connection in connection.id } }
 
-    public var eventConnectionID: Int32 { eventConnection.id }
+    package var eventConnectionID: Int32 { eventConnection.id }
 
     // --- [LIFECYCLE]
 
-    public convenience init() throws(DomainError<WindowServerReason>) { try self.init(transport: .live) }
+    package convenience init() throws(DomainError<WindowServerReason>) { try self.init(transport: .live) }
 
     package init(transport: ServerTransport) throws(DomainError<WindowServerReason>) {
         self.transport = transport
         sharedConnectionID = try transport.mainConnectionID()
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
-        eventConnection = OwnedConnection(id: try eventThread.runLoop.run(transport.openConnection), release: transport.releaseConnection)
+        eventConnection = OwnedConnection(
+            id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })
     }
 
     deinit {
@@ -430,33 +464,33 @@ public final class ServerConnection: Sendable {
 
     // --- [CONNECTIONS]
 
-    public func withQueryConnection<Value, Failure: Error>(_ body: (Int32) throws(Failure) -> Value) throws(Failure) -> Value {
+    package func withQueryConnection<Value, Failure: Error>(_ body: (Int32) throws(Failure) -> Value) throws(Failure) -> Value {
         try queryConnection.withLock { connection throws(Failure) in try body(connection.id) }
     }
 
     // --- [TRANSACTIONS]
 
-    public func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
+    package func performTransaction(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
         try transport.applyTransaction(operations, sharedConnectionID, synchronous)
     }
 
-    public func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(DomainError<WindowServerReason>) {
+    package func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(DomainError<WindowServerReason>) {
         try DomainError<WindowServerReason>.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID), subject: "SLSSetWindowCaptureIgnore(\(windowID))")
     }
 
     // --- [NOTIFICATIONS]
 
-    public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
+    package func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
 
-    public func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.union(windowIDs) } }
+    package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.union(windowIDs) } }
 
-    public func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
+    package func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
 
-    public func flushScheduledWindowNotifications() throws(DomainError<WindowServerReason>) {
+    package func flushScheduledWindowNotifications() throws(DomainError<WindowServerReason>) {
         _ = try eventThread.runLoop.run { [self] () throws(DomainError<WindowServerReason>) -> Set<CGWindowID> in try submit().get() }
     }
 
-    public func notifications(for kinds: Set<WindowServerNotification>) throws(DomainError<WindowServerReason>) -> AsyncThrowingStream<WindowServerEvent, any Error> {
+    package func notifications(for kinds: Set<WindowServerNotification>) throws(DomainError<WindowServerReason>) -> AsyncThrowingStream<WindowServerEvent, any Error> {
         try eventThread.runLoop.run { [self] () throws(DomainError<WindowServerReason>) -> AsyncThrowingStream<WindowServerEvent, any Error> in
             _ = try submit().get()
             let (stream, continuation) = AsyncThrowingStream<WindowServerEvent, any Error>.makeStream()
@@ -507,7 +541,7 @@ public final class ServerConnection: Sendable {
 
     // --- [MISSION_CONTROL]
 
-    public var isMissionControlActive: Bool { state.withLock(\.missionControl) ?? exposeShieldVisible }
+    package var isMissionControlActive: Bool { state.withLock(\.missionControl) ?? exposeShieldVisible }
 
     private var exposeShieldVisible: Bool { withQueryConnection(transport.isExposeShieldVisible) }
 
@@ -526,13 +560,13 @@ public final class ServerConnection: Sendable {
 
     // --- [EVENTS]
 
-    public static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
+    package static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
 
-    public func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
+    package func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
 
-    public func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
+    package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
-    public static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
+    package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

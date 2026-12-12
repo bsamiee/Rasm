@@ -1,14 +1,14 @@
 package import CasePaths
-package import Errors
+package import Encoding
 package import Files
 package import Foundation
 package import ServiceManagement
 package import System
-package import Trust
+package import Search
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable @ErrorReason package enum ApplicationReason {
+@CasePathable @ErrorReason package enum ApplicationReason: ClassifyingReason {
     case absent
     case alreadyRunning
     case notRunning
@@ -22,4 +22,14 @@ package import Trust
     case file(DomainError<FileReason>)
     case system(Errno)
     case foundation(NSError)
+
+    package init(classifying error: any Error) {
+        self = switch error {
+        case let value as SearchError: .unmatched(value)
+        case let value as DomainError<TrustReason>: .trust(value)
+        case let value as DomainError<FileReason>: .file(value)
+        case let value as Errno: .system(value)
+        default: .foundation(error as NSError)
+        }
+    }
 }

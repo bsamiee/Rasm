@@ -1,8 +1,5 @@
-internal import Appearance
 public import Foundation
 internal import IdentifiedCollections
-internal import Interaction
-internal import Motion
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -78,7 +75,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     }
                     stepContent(step).frame(maxWidth: .infinity, alignment: .leading)
                 }.id(step.id).transition(.opacity)
-            }.frame(maxWidth: .infinity, alignment: .leading).motionAnimation(theme.motion.animation(for: .snappy), value: active?.id)
+            }.frame(maxWidth: .infinity, alignment: .leading).motionAnimation(.snappy, value: active?.id)
         } header: {
             steps.count > 1
                 ? StepProgress(

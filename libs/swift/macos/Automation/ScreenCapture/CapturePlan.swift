@@ -1,24 +1,22 @@
 internal import Algorithms
 internal import Applications
-internal import CasePaths
 internal import CoreGraphics
-internal import Errors
+internal import Encoding
 internal import Foundation
-internal import Imaging
+internal import Rendering
 @unsafe @preconcurrency internal import Metal
-internal import Privacy
+internal import WindowServer
 internal import Processes
 @unsafe @preconcurrency internal import ScreenCaptureKit
-internal import WindowServer
+internal import Desktop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct CapturePlan: Sendable {
     // --- [TYPES]
 
-    @CasePathable enum Content: Sendable {
+    enum Content: Sendable {
         case backingStore(CGWindowID)
-        case filter(SCContentFilter, displays: [SCDisplay], density: Float)
         case regions([(filter: SCContentFilter, frame: CGRect)])
     }
 
@@ -31,6 +29,8 @@ struct CapturePlan: Sendable {
     let windows: [CGWindowID]
     let subject: String
     let connection: ServerConnection
+    let ownerPID: pid_t
+    let backingStoreWindow: CGWindowID?
 
     // --- [OPERATIONS]
 
@@ -38,18 +38,44 @@ struct CapturePlan: Sendable {
         try await DomainError<AutomationReason>.catching(
             subject: "ScreenCaptureKit",
             as: { (error: any Error) in (error is CancellationError ? nil : Permission.screenCapture.missing.map(AutomationReason.privacy)) ?? AutomationReason(classifying: error) }
-        ) { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
+        ) {
+            try Task.checkCancellation()
+            let content = await Result { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
+            try Task.checkCancellation()
+            return try content.get()
+        }
     }
 
-    func capture(longestSide: Capture.LongestSide?) async throws(DomainError<AutomationReason>) -> CGImage {
-        let service = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .backingStore, includeChildSheets: false)
+    func capture(longestSide: Capture.LongestSide?) async throws(DomainError<AutomationReason>) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
         let side = longestSide?.rawValue
+        let backingStore = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .backingStore, includeChildSheets: false)
+        let native = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .screenCaptureKit, includeChildSheets: false)
+        let subject = "capture \(subject)"
         return try await DomainError<AutomationReason>.catching {
             switch content {
-            case .backingStore(let number): try await service.captureWindow(number, region: frame, longestSide: side).image
-            case .filter(let filter, let displays, let density):
-                try await service.capture([(filter, frame)], in: frame, scale: CGFloat(density), longestSide: side, fallbackDisplays: displays, subject: "capture \(subject)")
-            case .regions(let parts): try await service.capture(parts, in: frame, longestSide: side, subject: "capture \(subject)")
+            case .backingStore(let number):
+                do throws(DomainError<WindowServerReason>) {
+                    let captured = try await backingStore.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
+                    return (captured.image, captured.bounds, true)
+                } catch  where error.reason == .noBackingStore && !Task.isCancelled {
+                    let captured = try await DomainError<WindowServerReason>.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) {
+                        () async throws(DomainError<WindowServerReason>) in try await native.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
+                    }
+                    return (captured.image, captured.bounds, false)
+                }
+            case .regions(let parts):
+                do throws(DomainError<WindowServerReason>) { return (try await native.capture(parts, in: frame, longestSide: side, subject: subject), frame, false) } catch
+                    where error.reason.canRetryBackingStore && backingStoreWindow != nil && !Task.isCancelled
+                {
+                    let captured = try await DomainError<WindowServerReason>.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) {
+                        () async throws(DomainError<WindowServerReason>) in
+                        switch backingStoreWindow {
+                        case let number?: try await backingStore.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
+                        case nil: throw error
+                        }
+                    }
+                    return (captured.image, captured.bounds, true)
+                }
             }
         }
     }
@@ -71,8 +97,14 @@ extension ApplicationSession {
                 }
             case .element(let ref):
                 [
-                    await Result { () async throws(DomainError<AutomationReason>) in try await frame(of: ref) }.map { placed in
-                        (row: placed.window.flatMap { number in rows[number] }, crop: placed.frame, subject: "element ref \(ref)")
+                    await Result { () async throws(DomainError<AutomationReason>) in
+                        let placed = try await frame(of: ref)
+                        let subject = "element ref \(ref)"
+                        let row = placed.window.flatMap { number in rows[number] }
+                        return switch (placed.window, row) {
+                        case (.some, nil): throw .init(subject: subject, reason: .absent)
+                        default: (row: row, crop: placed.frame, subject: subject)
+                        }
                     }
                 ]
             case .region(let frame): [.success((row: nil, crop: frame, subject: "\(AttributeValue.Scalar.rect(frame))"))]
@@ -86,38 +118,35 @@ extension ApplicationSession {
         return targets.map { entry in
             entry.flatMap { target in
                 Result { () throws(DomainError<AutomationReason>) -> CapturePlan in
-                    let bounds = (target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
                     let shareable: SCShareableContent? = try (target.row?.onScreen == false ? .success(nil) : content).get()
                     let listed: [SCWindow] = shareable?.windows ?? []
-                    let named: SCWindow? = target.row.flatMap { row in listed.first { window in window.windowID == row.number } }
+                    let named: SCWindow? = target.row.flatMap { row in listed.first { window in window.windowID == row.number && window.owningApplication?.processID == pid } }
+                    let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
                     let joined: [SCWindow] =
                         named.map { window in
                             listed.filter { other in
-                                other.windowID != window.windowID
+                                other.windowID != window.windowID && other.owningApplication?.processID == pid
                                     && (Swift.sequence(first: other.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains(window.windowID)
-                                        || menus && other.owningApplication?.processID == pid && other.windowLayer >= max(window.windowLayer, menuLevel))
+                                        || menus && other.windowLayer >= max(window.windowLayer, menuLevel))
                             }
                         } ?? []
                     let area = target.crop == nil ? joined.map(\.frame).reduce(bounds) { joint, next in joint.union(next) } : bounds
-                    let windows: [SCWindow] = named.map { window in [window] + joined } ?? listed.filter { window in window.owningApplication?.processID == pid && window.frame.intersects(area) }
+                    let windows: [SCWindow] =
+                        named.map { window in [window] + joined } ?? (target.row == nil ? listed.filter { window in window.owningApplication?.processID == pid && window.frame.intersects(area) } : [])
                     let displays: [SCDisplay] = (shareable?.displays ?? []).filter { display in display.frame.intersects(area) }
-                    let (chosen, frame, shown): (CapturePlan.Content, CGRect, [CGWindowID]) =
+                    let (chosen, frame, shown, retry): (CapturePlan.Content, CGRect, [CGWindowID], CGWindowID?) =
                         switch (bounds.isFiniteNonEmpty ? bounds : nil, target.row, named, joined.first, displays.first) {
                         case (nil, _, _, _, _), (.some, nil, _, _, nil): throw .init(subject: target.subject, reason: .absent)
-                        case (.some, .some, let window?, nil, .some):
-                            (
-                                .filter(
-                                    SCContentFilter(desktopIndependentWindow: window), displays: displays,
-                                    density: displays.map { display in SCContentFilter(display: display, excludingWindows: []).pointPixelScale }.max() ?? 1), area, [window.windowID]
-                            )
+                        case (.some, .some, let window?, nil, .some): (.regions([(SCContentFilter(desktopIndependentWindow: window), area)]), area, [window.windowID], window.windowID)
+                        case (.some, nil, _, _, .some) where windows.isEmpty: throw .init(subject: target.subject, reason: .absent)
                         case (.some, nil, _, _, .some), (.some, .some, .some, .some, .some):
                             (
                                 .regions(displays.map { display in (filter: SCContentFilter(display: display, including: windows), frame: area.intersection(display.frame)) }), area,
-                                windows.map(\.windowID)
+                                windows.map(\.windowID), nil
                             )
-                        case (let bounds?, let row?, nil, _, _), (let bounds?, let row?, .some, _, nil): (.backingStore(row.number), bounds, [row.number])
+                        case (let bounds?, let row?, nil, _, _), (let bounds?, let row?, .some, _, nil): (.backingStore(row.number), bounds, [row.number], row.number)
                         }
-                    return CapturePlan(content: chosen, frame: frame, windows: shown, subject: target.subject, connection: connection)
+                    return CapturePlan(content: chosen, frame: frame, windows: shown, subject: target.subject, connection: connection, ownerPID: pid, backingStoreWindow: retry)
                 }
             }
         }

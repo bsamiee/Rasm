@@ -1,7 +1,13 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Tables;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Objects;
 
@@ -49,6 +55,131 @@ public static class HistoryKey {
 
     public static HistoryKey<Seq<Guid>> Guids(int id) =>
         Plain((record, values) => record.SetGuids(id, values), data => (data.TryGetGuids(id, out Guid[] values), values)).Map(toSeq, static values => [.. values]);
+
+    // --- [NATIVE VALUES]
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe HistoryKey<Seq<Transform>> Transforms(int id) =>
+        new((_, record, values) => IO.lift(() => WriteTransforms(record, id, [.. values])).OnUiThread(),
+            data => Read<Transform>(data, id, rasm_rhino_history_value.transforms, &ReceiveTransforms));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe HistoryKey<Seq<bool>> Bools(int id) =>
+        new((_, record, values) => Products.Accepted(() => record.SetBools(id, values)),
+            data => Read<bool>(data, id, rasm_rhino_history_value.bools, &ReceiveBools));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe HistoryKey<Seq<Point3d>> Points(int id) =>
+        new((_, record, values) => Products.Accepted(() => record.SetPoint3ds(id, values)),
+            data => Read<Point3d>(data, id, rasm_rhino_history_value.points, &ReceivePoints));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe HistoryKey<Seq<Vector3d>> Vectors(int id) =>
+        new((_, record, values) => Products.Accepted(() => record.SetVector3ds(id, values)),
+            data => Read<Vector3d>(data, id, rasm_rhino_history_value.vectors, &ReceiveVectors));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe HistoryKey<Seq<Color>> Colors(int id) =>
+        new((_, record, values) => Products.Accepted(() => record.SetColors(id, values)),
+            data => Read<Color>(data, id, rasm_rhino_history_value.colors, &ReceiveColors));
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe HistoryKey<Seq<string>> Strings(int id) =>
+        new((_, record, values) => Products.Accepted(() => record.SetStrings(id, values)),
+            data => Read<string>(data, id, rasm_rhino_history_value.strings, &ReceiveStrings));
+
+    [SupportedOSPlatform("macos")]
+    public static HistoryKey<Seq<GeometryBase>> Geometries(int id) =>
+        new((_, record, values) => IO.lift(() => WriteGeometries(record, id, values)).OnUiThread(),
+            data => Products.Acquired(ReadGeometries(data, id)));
+
+    [SupportedOSPlatform("macos")]
+    public static HistoryKey<T> Geometry<T>(int id) where T : GeometryBase =>
+        new((_, record, value) => value switch {
+            Curve curve => Products.Accepted(() => record.SetCurve(id, curve)),
+            Surface surface => Products.Accepted(() => record.SetSurface(id, surface)),
+            Brep brep => Products.Accepted(() => record.SetBrep(id, brep)),
+            Mesh mesh => Products.Accepted(() => record.SetMesh(id, mesh)),
+            _ => IO.lift(() => WriteGeometries(record, id, [value])).OnUiThread(),
+        },
+            data => from rows in Products.Acquired(ReadGeometries(data, id))
+                    from one in IO.lift(Fault.Unless(rows.Count is 1, RhinoReason.Mismatched, id))
+                    from value in IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, id)).Bind(found => Conversions.Cast<T>(found, id)))
+                    select value);
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<Seq<GeometryBase>> ReadGeometries(ReplayHistoryData data, int id) =>
+        IO.lift(() => {
+            using SimpleArrayGeometryPointer output = new();
+            rasm_rhino_status status = NativeMethods.rasm_rhino_document_history_geometries_read((void*)HistoryData(data), id, (void*)output.NonConstPointer());
+            GC.KeepAlive(data);
+            return status.ToFin(id, unit).Map(_ => toSeq(output.ToNonConstArray()).Strict());
+        }).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe Fin<Unit> WriteGeometries(HistoryRecord record, int id, Seq<GeometryBase> values) {
+        nint[] pointers = [.. values.Map(Interop.NativeGeometryConstPointer)];
+        fixed (nint* held = pointers) {
+            Fin<Unit> result = Write(record, id, rasm_rhino_history_value.geometries, held, pointers.Length);
+            GC.KeepAlive(values);
+            return result;
+        }
+    }
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe Fin<Unit> WriteTransforms(HistoryRecord record, int id, Transform[] values) {
+        fixed (Transform* held = values)
+            return Write(record, id, rasm_rhino_history_value.transforms, held, values.Length);
+    }
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe Fin<Unit> Write(HistoryRecord record, int id, rasm_rhino_history_value kind, void* elements, int count) {
+        rasm_rhino_history_input input = new() { kind = kind, slot = id, elements = elements, count = (nuint)count };
+        Fin<Unit> result = NativeMethods.rasm_rhino_document_history_inputs_write((void*)record.Handle, &input).ToFin(id, unit);
+        GC.KeepAlive(record);
+        return result;
+    }
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<Seq<T>> Read<T>(ReplayHistoryData data, int id, rasm_rhino_history_value kind,
+        delegate* unmanaged[Cdecl]<void*, rasm_rhino_history_input*, void> receive) =>
+        IO.lift(() => DocumentRows.Read<Seq<T>>(id, context => {
+            rasm_rhino_status status = NativeMethods.rasm_rhino_document_history_inputs_read((void*)HistoryData(data), kind, id, (void*)context, receive);
+            GC.KeepAlive(data);
+            return status;
+        })).OnUiThread();
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveTransforms(void* context, rasm_rhino_history_input* input) =>
+        DocumentRows.Receive(context, () => Values<Transform>(input));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveBools(void* context, rasm_rhino_history_input* input) =>
+        DocumentRows.Receive(context, () => Values<byte>(input).Map(static value => value is not 0).Strict());
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceivePoints(void* context, rasm_rhino_history_input* input) =>
+        DocumentRows.Receive(context, () => Values<Point3d>(input));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveVectors(void* context, rasm_rhino_history_input* input) =>
+        DocumentRows.Receive(context, () => Values<Vector3d>(input));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveColors(void* context, rasm_rhino_history_input* input) =>
+        DocumentRows.Receive(context, () => Values<int>(input).Map(System.Drawing.Color.FromArgb).Strict());
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveStrings(void* context, rasm_rhino_history_input* input) =>
+        DocumentRows.Receive(context, () => Values<rasm_rhino_document_text>(input).Map(DocumentRows.Text).Strict());
+
+    private static unsafe Seq<T> Values<T>(rasm_rhino_history_input* input) where T : unmanaged =>
+        toSeq(new ReadOnlySpan<T>(input->elements, checked((int)input->count)).ToArray());
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pConstRhinoHistoryRecord")]
+    private static extern ref nint HistoryData(ReplayHistoryData data);
+
+    // --- [REFERENCES]
 
     public static HistoryKey<PickCapture> ObjRef(int id) =>
         new((doc, record, target) => Referenced(doc, target, reference => Products.Accepted(() => record.SetObjRef(id, reference))), data => Captured(data, id));

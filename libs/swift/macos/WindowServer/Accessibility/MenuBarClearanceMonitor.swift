@@ -1,41 +1,10 @@
-package import CoreGraphics
-package import Errors
+internal import CoreGraphics
+package import Encoding
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
-internal import Desktop
+package import Desktop
 internal import Synchronization
-internal import WindowLayout
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-package struct MenuBarClearance: Hashable, Sendable {
-    // --- [PROPERTIES]
-
-    package let displayID: CGDirectDisplayID
-    package let menuBarHeight: Double
-    package let leftOccupiedMaxX: Double
-    package let rightOccupiedMinX: Double
-    package let notch: Range<Double>?
-
-    // --- [PROJECTIONS]
-
-    package var clearSpans: [Range<Double>] { Array(RangeSet(leftOccupiedMaxX..<rightOccupiedMinX).subtracting(RangeSet(notch.map { notch in [notch] } ?? [])).ranges) }
-
-    package var clearSpan: Range<Double>? { clearSpans.max { first, second in first.upperBound - first.lowerBound < second.upperBound - second.lowerBound } }
-
-    package var unobstructedWidth: Double { clearSpan.map { span in span.upperBound - span.lowerBound } ?? 0 }
-
-    // --- [INITIALIZATION]
-
-    package init(displayID: CGDirectDisplayID, menuBarHeight: Double, leftOccupiedMaxX: Double, rightOccupiedMinX: Double, notch: Range<Double>? = nil) {
-        self.displayID = displayID
-        self.menuBarHeight = max(0, menuBarHeight)
-        self.leftOccupiedMaxX = leftOccupiedMaxX
-        self.rightOccupiedMinX = max(leftOccupiedMaxX, rightOccupiedMinX)
-        self.notch = notch
-    }
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -44,15 +13,17 @@ package final class MenuBarClearanceMonitor: Sendable {
 
     private let connection: ServerConnection
     private let messagingTimeout: Duration
+    private let settlingInterval: Duration
     private let maximumStatusWindowWidthFraction: Double
     private let latest = Mutex<[MenuBarClearance]>([])
 
     // --- [INITIALIZATION]
 
-    package init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), maximumStatusWindowWidthFraction: Double = 0.5) {
+    package init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), settlingInterval: Duration = .milliseconds(100), maximumStatusWindowWidthFraction: Double = 0.5) {
         self.connection = connection
-        self.messagingTimeout = messagingTimeout
-        self.maximumStatusWindowWidthFraction = maximumStatusWindowWidthFraction
+        self.messagingTimeout = max(.milliseconds(1), messagingTimeout)
+        self.settlingInterval = max(.zero, settlingInterval)
+        self.maximumStatusWindowWidthFraction = min(1, max(0, maximumStatusWindowWidthFraction))
     }
 
     // --- [SAMPLING]
@@ -83,9 +54,11 @@ package final class MenuBarClearanceMonitor: Sendable {
         return sampled
     }
 
-    package func updates() throws(DomainError<WindowServerReason>) -> some AsyncSequence<[MenuBarClearance], any Error> & Sendable {
+    package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(DomainError<WindowServerReason>) -> some AsyncSequence<[MenuBarClearance], any Error> & Sendable {
         let displays = try DomainError<WindowServerReason>.catching(subject: "display changes") { try Display.changes() }
-        let windows = try connection.notifications(for: [.windowCreated, .windowDestroyed, .activeSpaceChanged, .frontmostApplicationChanged]).map { _ in () }
-        return chain([()].async, merge(displays, windows)).buffer(policy: .bufferingLatest(1)).map { _ in await self.refresh() }.removeDuplicates()
+        let windows = try connection.notifications(for: [.windowCreated, .windowDestroyed, .windowMoved, .windowResized, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged]
+        ).map { _ in () }
+        let changes = merge(displays, windows).debounce(for: settlingInterval, clock: clock)
+        return chain([()].async, changes).buffer(policy: .bufferingLatest(1)).map { _ in await self.refresh() }.removeDuplicates()
     }
 }

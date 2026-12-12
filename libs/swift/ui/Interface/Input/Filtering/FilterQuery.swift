@@ -103,16 +103,20 @@ public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Senda
         }
     }
 
-    public func valueSummary(choiceTitles: [String: String] = [:]) -> String {
-        switch self {
+    func valueSummary(choiceTitles: [String: String], locale: Locale, calendar: Calendar) -> String {
+        let number = FloatingPointFormatStyle<Double>.number.locale(locale).precision(.fractionLength(0...2))
+        let dateStyle = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let list = ListFormatStyle<StringStyle, [String]>.list(type: .and).locale(locale)
+        return switch self {
         case .text(.isEmpty, _): ""
         case .text(_, let needle): needle
-        case .number(_, let value): value.formatted(.number.precision(.fractionLength(0...2)))
-        case .numberRange(let range): [range.lowerBound, range.upperBound].map { value in value.formatted(.number.precision(.fractionLength(0...2))) }.formatted(.list(type: .and))
-        case .date(_, let date): date.formatted(date: .abbreviated, time: .omitted)
-        case .dateRange(let range): Date.IntervalFormatStyle(date: .abbreviated, time: .omitted).format(range.lowerBound..<range.upperBound)
-        case .choice(_, let selected): selected.sorted().map { id in choiceTitles[id] ?? id }.formatted(.list(type: .and))
-        case .flag(let expected): String(localized: expected ? "True" : "False", bundle: .module)
+        case .number(_, let value): value.formatted(number)
+        case .numberRange(let range): [range.lowerBound, range.upperBound].map(number.format).formatted(list)
+        case .date(_, let date): date.formatted(dateStyle)
+        case .dateRange(let range):
+            Date.IntervalFormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone).format(range.lowerBound..<range.upperBound)
+        case .choice(_, let selected): selected.sorted().map { id in choiceTitles[id] ?? id }.formatted(list)
+        case .flag(let expected): String(localized: expected ? "True" : "False", bundle: .module, locale: locale)
         }
     }
 }
@@ -133,12 +137,12 @@ public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Senda
     case choice([OptionItem<String>])
     case flag
 
-    public func defaultCondition(referenceDate: Date = Date()) -> FilterCondition {
+    func defaultCondition(referenceDate: Date) -> FilterCondition {
         switch self {
         case .text: .text(.contains, "")
         case .number(let bounds): .number(.equal, bounds?.lowerBound ?? 0)
         case .date(let bounds): .date(.onDay, bounds?.lowerBound ?? referenceDate)
-        case .choice(let options): .choice(.isAnyOf, options.first.map { first in [first.id] } ?? [])
+        case .choice(let options): .choice(.isAnyOf, options.first { option in !option.isDisabled }.map { option in [option.id] } ?? [])
         case .flag: .flag(true)
         }
     }
@@ -148,20 +152,15 @@ public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Senda
 
 public struct FilterFieldDescriptor<FieldID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: FieldID
-    public let title: String
+    public let title: LocalizedStringResource
     public let systemImage: String?
     public let kind: FilterFieldKind
 
-    public init(id: FieldID, title: String, kind: FilterFieldKind, systemImage: String? = nil) {
+    public init(id: FieldID, title: LocalizedStringResource, kind: FilterFieldKind, systemImage: String? = nil) {
         self.id = id
         self.title = title
         self.kind = kind
         self.systemImage = systemImage
-    }
-
-    public var choiceTitles: [String: String] {
-        guard case .choice(let options) = kind else { return [:] }
-        return Dictionary(options.map { option in (option.id, option.title) }, uniquingKeysWith: { first, _ in first })
     }
 }
 
@@ -210,9 +209,9 @@ extension FilterQuery: Codable where FieldID: Codable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum FilterEvaluator: Sendable {
-    public static func matches(_ value: FilterValue, condition: FilterCondition, calendar: Calendar = .current, locale: Locale = .current) -> Bool {
-        switch (value, condition) {
+extension FilterCondition {
+    public func matches(_ value: FilterValue, calendar: Calendar = .current, locale: Locale = .current) -> Bool {
+        switch (value, self) {
         case (.text(let candidate), .text(let op, let needle)): return matchesText(candidate, operator: op, needle: needle, locale: locale)
 
         case (.number(let candidate), .number(let op, let target)):
@@ -260,25 +259,7 @@ public enum FilterEvaluator: Sendable {
         }
     }
 
-    public static func matches<FieldID: Hashable & Sendable, Record>(
-        _ record: Record, query: FilterQuery<FieldID>, valueForField: (Record, FieldID) -> FilterValue?, searchableText: (Record) -> String = { _ in "" }, calendar: Calendar = .current,
-        locale: Locale = .current
-    ) -> Bool {
-        let matcher = SearchMatcher(query.searchText, locale: locale)
-        guard matcher.isEmpty || matcher.score(title: searchableText(record)) != nil else { return false }
-        let active = query.activeCriteria
-        guard !active.isEmpty else { return true }
-        let evaluate: (FilterCriterion<FieldID>) -> Bool = { criterion in
-            guard let fieldValue = valueForField(record, criterion.fieldID) else { return false }
-            return matches(fieldValue, condition: criterion.condition, calendar: calendar, locale: locale)
-        }
-        return switch query.conjunction {
-        case .all: active.allSatisfy(evaluate)
-        case .any: active.contains(where: evaluate)
-        }
-    }
-
-    private static func matchesText(_ candidate: String, operator op: TextFilterOperator, needle: String, locale: Locale) -> Bool {
+    private func matchesText(_ candidate: String, operator op: TextFilterOperator, needle: String, locale: Locale) -> Bool {
         let foldOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         return switch op {
         case .isEmpty: candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -288,5 +269,17 @@ public enum FilterEvaluator: Sendable {
         case .startsWith: needle.isEmpty || candidate.range(of: needle, options: foldOptions.union(.anchored), locale: locale) != nil
         case .endsWith: needle.isEmpty || candidate.range(of: needle, options: foldOptions.union([.anchored, .backwards]), locale: locale) != nil
         }
+    }
+}
+
+extension FilterQuery {
+    public func matches<Record>(
+        _ record: Record, value: (Record, FieldID) -> FilterValue?, searchableText: (Record) -> String = { _ in "" }, calendar: Calendar = .current, locale: Locale = .current
+    ) -> Bool {
+        let matcher = SearchMatcher(searchText, locale: locale)
+        let active = criteria.lazy.filter(\.isEnabled)
+        func matchesCriterion(_ criterion: FilterCriterion<FieldID>) -> Bool { value(record, criterion.fieldID).map { criterion.condition.matches($0, calendar: calendar, locale: locale) } ?? false }
+        let matchesSearch = matcher.isEmpty || matcher.score(title: searchableText(record)) != nil
+        return matchesSearch && (conjunction == .all ? active.allSatisfy(matchesCriterion) : active.isEmpty || active.contains(where: matchesCriterion))
     }
 }

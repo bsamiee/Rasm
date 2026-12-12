@@ -11,6 +11,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
+        "colima.bash",
         "executors.json",
         "executors/*/schema.json"
     ],
@@ -18,6 +19,7 @@
     "sideEffects": false,
     "exports": {
         ".": "./plugin.ts",
+        "./colima.bash": "./colima.bash",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"
@@ -25,6 +27,7 @@
     "publishConfig": {
         "exports": {
             ".": "./dist/plugin.js",
+            "./colima.bash": "./colima.bash",
             "./executors.json": "./executors.json",
             "./executors/*/executor": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"

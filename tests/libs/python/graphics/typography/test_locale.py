@@ -3,7 +3,11 @@
 from collections.abc import Callable
 import functools
 
-from rasm_typography import Control, DotMatrix, Face, Joining, Ligatures, Locale, pieces, Single, Source, TextNaskh
+from rasm.typography.faces.declaration import DotMatrix, Face, TextNaskh
+from rasm.typography.faces.glyphs import Control, Joining, Source
+from rasm.typography.faces.layout import Ligatures, Single
+from rasm.typography.outlines.paths import pieces
+from rasm.typography.rules.locale import Locale
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -5,14 +5,13 @@ internal import Foundation
 internal import Tagged
 internal import Testing
 internal import WindowServer
-
 @testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite struct AttributeValueCodecTests {
     @Test func encodesTaggedVariantsMatchingProtocolContract() throws {
-        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let values: [AttributeValue] = [.bool(value: false), .range(location: 2, length: 5), .list(values: [.element(id: 9), .text(value: "Untitled")]), .refused(error: Lenient(rawValue: -25_204))]
         expectNoDifference(
             String(decoding: try encoder.encode(values), as: UTF8.self),

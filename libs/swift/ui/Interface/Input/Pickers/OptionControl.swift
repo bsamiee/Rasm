@@ -1,75 +1,106 @@
-internal import Appearance
-public import CasePaths
-internal import CasePathsCore
 public import Foundation
-internal import Interaction
-internal import Motion
+internal import OrderedCollections
 internal import Search
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable public enum OptionSelection<ID: Hashable & Sendable>: ~Sendable {
+public enum OptionSelection<ID: Hashable & Sendable>: ~Sendable {
     case single(Binding<ID>)
     case optional(Binding<ID?>)
     case multiple(Binding<Set<ID>>, limit: Int? = nil)
 
-    public var allowsMultiple: Bool { self.is(\.multiple) }
+    var allowsMultiple: Bool {
+        switch self {
+        case .multiple: true
+        case .single, .optional: false
+        }
+    }
 
-    public var allowsEmpty: Bool {
+    var allowsEmpty: Bool {
         switch self {
         case .single: false
         case .optional, .multiple: true
         }
     }
 
-    public var selectionLimit: Int? {
+    var selectionLimit: Int? {
         switch self {
         case .single, .optional: 1
-        case .multiple(_, let limit): limit
+        case .multiple(_, let limit): limit.map { max(0, $0) }
         }
     }
 
-    public var selectedIDs: Set<ID> {
+    var selectedIDs: Set<ID> {
         switch self {
         case .single(let binding): [binding.wrappedValue]
-        case .optional(let binding): binding.wrappedValue.map { id in [id] } ?? []
+        case .optional(let binding): binding.wrappedValue.map { [$0] } ?? []
         case .multiple(let binding, _): binding.wrappedValue
         }
     }
 
-    public func isSelected(_ id: ID) -> Bool { selectedIDs.contains(id) }
-
-    public func canSelect(_ id: ID) -> Bool {
-        if isSelected(id) { return true }
-        guard case .multiple(let binding, let limit?) = self else { return true }
-        return binding.wrappedValue.count < limit
-    }
-
-    public func toggle(_ id: ID) {
-        let selected = selectedIDs
-        guard canSelect(id) else { return }
-        let updated: Set<ID> =
-            switch (self, selected.contains(id)) {
-            case (.single, _), (.optional, false): [id]
-            case (.optional, true): []
-            case (.multiple, true): selected.subtracting([id])
-            case (.multiple, false): selected.union([id])
-            }
-        replaceAll(with: updated)
-    }
-
-    public func replaceAll(with ids: Set<ID>) {
+    func isSelected(_ id: ID) -> Bool {
         switch self {
-        case .single(let binding): if let first = ids.first { binding.wrappedValue = first }
-        case .optional(let binding): binding.wrappedValue = ids.first
-        case .multiple(let binding, let limit):
-            let bounded = limit.map { maxCount in Set(ids.prefix(max(0, maxCount))) } ?? ids
-            binding.wrappedValue = bounded
+        case .single(let binding): binding.wrappedValue == id
+        case .optional(let binding): binding.wrappedValue == id
+        case .multiple(let binding, _): binding.wrappedValue.contains(id)
         }
     }
 
-    public func clear() { replaceAll(with: []) }
+    func canSelect(_ id: ID) -> Bool {
+        switch self {
+        case .multiple(let binding, let limit?): binding.wrappedValue.contains(id) || binding.wrappedValue.count < max(0, limit)
+        case .multiple(_, nil), .single, .optional: true
+        }
+    }
+
+    func toggle(_ id: ID, transaction: Transaction = .init()) {
+        switch self {
+        case .single(let binding) where binding.wrappedValue != id: binding.transaction(transaction).wrappedValue = id
+        case .single: break
+        case .optional(let binding): binding.transaction(transaction).wrappedValue = binding.wrappedValue == id ? nil : id
+        case .multiple(let binding, let limit):
+            let current = binding.wrappedValue
+            switch (current.firstIndex(of: id), limit) {
+            case (.some, _): binding.transaction(transaction).wrappedValue = current.subtracting([id])
+            case (nil, nil): binding.transaction(transaction).wrappedValue = current.union([id])
+            case (nil, let limit?) where current.count < limit: binding.transaction(transaction).wrappedValue = current.union([id])
+            case (nil, .some): break
+            }
+        }
+    }
+
+    func clear() {
+        switch self {
+        case .single: break
+        case .optional(let binding): binding.wrappedValue = nil
+        case .multiple(let binding, _): binding.wrappedValue = []
+        }
+    }
+
+    fileprivate func bulkSelection(in ordered: [ID]) -> (title: LocalizedStringResource, update: Set<ID>?, clear: Bool)? {
+        switch self {
+        case .multiple(let binding, _) where !ordered.isEmpty:
+            let current = binding.wrappedValue
+            let unselected = ordered.lazy.filter { !current.contains($0) }
+            let selects = !unselected.isEmpty
+            let capacity = (selectionLimit ?? .max) - current.count
+            let next = selects ? current.union(unselected.prefix(max(0, capacity))) : current.subtracting(ordered)
+            let title = selects ? LocalizedStringResource("Select Results", bundle: .module) : LocalizedStringResource("Deselect Results", bundle: .module)
+            return (title, next == current ? nil : next, !selects)
+        case .single, .optional, .multiple: return nil
+        }
+    }
+
+    fileprivate func applyBulkSelection(in ordered: [ID], selectOnly: Bool = false) -> Bool {
+        let update = bulkSelection(in: ordered).flatMap { action in selectOnly && action.clear ? nil : action.update }
+        switch (self, update) {
+        case (.multiple(let binding, _), let update?):
+            binding.wrappedValue = update
+            return true
+        default: return false
+        }
+    }
 }
 
 public enum OptionPresentation: Hashable, Sendable {
@@ -85,75 +116,110 @@ public enum OptionPresentation: Hashable, Sendable {
 
 public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
-    public let title: String
-    public let subtitle: String?
+    public let title: LocalizedStringResource
+    public let subtitle: LocalizedStringResource?
     public let keywords: [String]
     public let systemImage: String?
     public let isDisabled: Bool
+    public let children: [Self]?
 
-    public init(id: ID, title: String, subtitle: String? = nil, keywords: [String] = [], systemImage: String? = nil, isDisabled: Bool = false) {
+    public init(
+        id: ID, title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, keywords: [String] = [], systemImage: String? = nil, isDisabled: Bool = false, children: [Self]? = nil
+    ) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.keywords = keywords
         self.systemImage = systemImage
         self.isDisabled = isDisabled
+        self.children = children
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LocalizedStringResource {
+    func resolved(in locale: Locale) -> String {
+        var resource = self
+        resource.locale = locale
+        return String(localized: resource)
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct OptionControl<ID: Hashable & Sendable>: View {
+public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     // --- [STATE]
+
+    private enum Dropdown: Equatable { case closed, open, returningFocus }
 
     private let title: LocalizedStringResource
     private let items: [OptionItem<ID>]
+    private let hierarchy: ListHierarchy<OptionItem<ID>>
     private let selection: OptionSelection<ID>
     private let presentation: OptionPresentation
     private let emptyPrompt: LocalizedStringResource
+    private let accessory: (OptionItem<ID>) -> Accessory
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.motionPolicy) private var motionPolicy
-    @State private var searchText = ""
-    @State private var isPopoverPresented = false
-    @State private var selectionModel: SelectionModel<ID>
+    @State private var draft: String?
+    @State private var dropdown = Dropdown.closed
+    @State private var expanded: Set<ID> = []
     @State private var highlightedID: ID?
+    @State private var comboFocused = false
+    @State private var segmentFrames: [ID: CGRect] = [:]
+    @State private var segmentPreview: ID?
+    @Namespace private var segmentTrack
     @FocusState private var focusedSegment: ID?
     @FocusState private var triggerFocused: Bool
 
-    public init(_ title: LocalizedStringResource, items: [OptionItem<ID>], selection: OptionSelection<ID>, presentation: OptionPresentation = .menu, emptyPrompt: LocalizedStringResource? = nil) {
+    private var dropdownPresentation: Binding<Bool> { Binding(get: { dropdown == .open }, set: { shown in dropdown = shown ? .open : dropdown == .open ? .closed : dropdown }) }
+
+    public init(
+        _ title: LocalizedStringResource, items: [OptionItem<ID>], selection: OptionSelection<ID>, presentation: OptionPresentation = .menu, emptyPrompt: LocalizedStringResource? = nil,
+        @ContentBuilder accessory: @escaping (OptionItem<ID>) -> Accessory
+    ) {
         self.title = title
         self.items = items
+        hierarchy = ListHierarchy(items, children: \.children)
         self.selection = selection
         self.presentation = presentation
         self.emptyPrompt = emptyPrompt ?? LocalizedStringResource("Select", bundle: .module)
-        _selectionModel = State(
-            initialValue: SelectionModel<ID>(
-                selectedIDs: selection.selectedIDs, selectionLimit: selection.allowsMultiple ? selection.selectionLimit : nil, allowsMultipleSelection: selection.allowsMultiple,
-                allowsEmptySelection: selection.allowsEmpty))
+        self.accessory = accessory
     }
 
-    private var searchQuery: String {
-        if case .comboBox = presentation, !selection.allowsMultiple, items.contains(where: { item in item.title == searchText && selection.isSelected(item.id) }) { return "" }
-        return searchText
+    private var leaves: [OptionItem<ID>] { hierarchy.rows.values.lazy.filter { !$0.isBranch }.map(\.item) }
+
+    private var selectedItems: [OptionItem<ID>] {
+        let selected = selection.selectedIDs
+        return leaves.filter { selected.contains($0.id) }
     }
 
-    private var filteredItems: [OptionItem<ID>] {
-        let matcher = SearchMatcher(searchQuery, locale: locale)
-        guard !matcher.isEmpty else { return items }
-        return matcher.ranked(items) { item in (title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
+    private func selectedSummary(_ selected: [OptionItem<ID>]) -> Text {
+        switch selected.first {
+        case nil: Text(emptyPrompt)
+        case let first? where selected.count == 1: Text(first.title)
+        case let first?: Text("\(Text(first.title)) +\(selected.count - 1, format: .number)", bundle: .module)
+        }
     }
 
-    private func eligibleIDs(in items: [OptionItem<ID>]) -> [ID] { items.compactMap { item in !item.isDisabled && selection.canSelect(item.id) ? item.id : nil } }
+    private func isEnabledInHierarchy(_ item: OptionItem<ID>) -> Bool { !item.isDisabled && !hierarchy.ancestors(of: item.id).contains { hierarchy.rows[$0]?.item.isDisabled == true } }
 
-    private var selectedSummary: Text {
-        let selected = items.filter { item in selection.isSelected(item.id) }
-        return switch selected.count {
-        case 0: Text(emptyPrompt)
-        case 1: Text(verbatim: selected[0].title)
-        default: Text(verbatim: "\(selected[0].title) +\(selected.count - 1)")
+    private func isAvailable(_ item: OptionItem<ID>) -> Bool { item.children == nil && isEnabledInHierarchy(item) }
+
+    private func canActivate(_ item: OptionItem<ID>) -> Bool { isEnabled && isAvailable(item) && selection.canSelect(item.id) }
+
+    private func activate(_ id: ID, dismiss: Bool = false, transaction: Transaction = .init()) {
+        switch hierarchy.rows[id] {
+        case let row? where canActivate(row.item):
+            selection.toggle(id, transaction: transaction)
+            switch (dropdown, selection) {
+            case (.open, .single) where dismiss, (.open, .optional) where dismiss: dropdown = .returningFocus
+            default: break
+            }
+        case .some, nil: break
         }
     }
 
@@ -162,196 +228,360 @@ public struct OptionControl<ID: Hashable & Sendable>: View {
     public var body: some View {
         Group {
             switch presentation {
-            case .menu: menuBody
-            case .segmented: segmentedBody
-            case .radioGroup: radioGroupBody
-            case .inlineList(let searchable, let maxHeight): listPanel(visible: filteredItems, searchable: searchable, maxHeight: maxHeight, dismissOnSingleSelect: false)
-            case .popover(let searchable, let maxHeight): popoverTrigger(visible: filteredItems, searchable: searchable, maxHeight: maxHeight)
-            case .comboBox(let maxHeight): comboBoxBody(visible: filteredItems, maxHeight: maxHeight)
+            case .menu: menu
+            case .segmented: segmented
+            case .radioGroup: radioGroup
+            case .inlineList(let searchable, let maxHeight): list(searchable: searchable, maxHeight: maxHeight, dismiss: false)
+            case .popover(let searchable, let maxHeight):
+                Button {
+                    dropdown = .open
+                } label: {
+                    dropdownLabel(symbol: "chevron.down")
+                }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().focusVisibleRing(isFocused: triggerFocused).surface(.control(), in: theme.radii.concentricShape(tier: .control))
+                    .accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems)).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
+                        list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: 220).padding(theme.spacing.xs)
+                    }
+            case .comboBox(let maxHeight): comboBox(maxHeight: maxHeight)
             }
-        }.trackFocusModality()
+        }.onChange(of: dropdown) { _, state in
+            switch state {
+            case .open: break
+            case .closed, .returningFocus:
+                draft = nil
+                highlightedID = nil
+                switch (state, presentation) {
+                case (.returningFocus, .comboBox) where isEnabled: comboFocused = true
+                case (.returningFocus, .popover) where isEnabled: triggerFocused = true
+                default: break
+                }
+            }
+        }.onChange(of: isEnabled) { _, enabled in dropdown = enabled ? dropdown : .closed }
     }
 
     // --- [PRESENTATIONS]
 
-    private var menuBody: some View {
+    private var menu: some View {
         Menu {
-            ForEach(items) { item in
-                Button {
-                    selection.toggle(item.id)
-                } label: {
-                    HStack {
-                        if selection.isSelected(item.id) { Image(systemName: "checkmark").accessibilityHidden(true) }
-                        if let icon = item.systemImage { Image(systemName: icon).accessibilityHidden(true) }
-                        Text(verbatim: item.title)
-                    }
-                }.disabled(item.isDisabled || !selection.canSelect(item.id))
-            }
-
-            if selection.allowsEmpty, !selection.selectedIDs.isEmpty {
-                Divider()
-                Button(LocalizedStringResource("Clear Selection", bundle: .module)) { selection.clear() }
+            OptionMenuRows(hierarchy: hierarchy, parent: nil, selection: selection, canActivate: canActivate) { activate($0) }
+            (selection.allowsEmpty && !selection.selectedIDs.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil).map { label in
+                Group {
+                    Divider()
+                    Button(label, action: selection.clear)
+                }
             }
         } label: {
             dropdownLabel(symbol: "chevron.up.chevron.down")
-        }.menuStyle(.borderlessButton).surface(.control(), in: theme.radii.concentricShape(tier: .control)).accessibilityLabel(Text(title))
-    }
-
-    private var segmentedBody: some View {
-        let shape = theme.radii.concentricShape(tier: .control)
-        return HStack(spacing: 2) {
-            ForEach(items) { item in
-                let isSelected = selection.isSelected(item.id)
-                Button {
-                    selection.toggle(item.id)
-                } label: {
-                    HStack(spacing: theme.spacing.xxs) {
-                        if let icon = item.systemImage { Image(systemName: icon).font(theme.typography.caption).accessibilityHidden(true) }
-                        Text(verbatim: item.title).font(theme.typography.callout).lineLimit(1)
-                    }.foregroundStyle(isSelected ? theme.colors.primary : theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
-                        isSelected ? .selection(strength: .selected) : .opaque(.canvas), in: shape
-                    ).focusVisibleRing(isFocused: focusedSegment == item.id)
-                }.buttonStyle(.plain).focused($focusedSegment, equals: item.id).focusEffectDisabled().disabled(item.isDisabled || !selection.canSelect(item.id)).accessibilityAddTraits(
-                    isSelected ? .isSelected : [])
-            }
-        }.padding(2).surface(.control(), in: shape).motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: selection.selectedIDs).accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(title))
-    }
-
-    private var radioGroupBody: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            ForEach(items) { item in
-                let binding = Binding<SelectionState>(
-                    get: { selection.isSelected(item.id) ? .selected : .unselected }, set: { state in if selection.isSelected(item.id) != (state == .selected) { selection.toggle(item.id) } })
-                TriStateToggle(state: binding, presentation: selection.allowsMultiple ? .checkbox : .radio) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: item.title).font(theme.typography.body)
-                        if let subtitle = item.subtitle { Text(verbatim: subtitle).font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
-                    }
-                }.disabled(item.isDisabled || !selection.canSelect(item.id))
-            }
-        }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
-    }
-
-    private func popoverTrigger(visible: [OptionItem<ID>], searchable: Bool, maxHeight: CGFloat) -> some View {
-        let shape = theme.radii.concentricShape(tier: .control)
-        return Button {
-            isPopoverPresented.toggle()
-        } label: {
-            dropdownLabel(symbol: "chevron.down").focusVisibleRing(isFocused: triggerFocused)
-        }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().surface(.control(), in: shape).popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
-            listPanel(visible: visible, searchable: searchable, maxHeight: maxHeight, dismissOnSingleSelect: !selection.allowsMultiple).frame(minWidth: 220).padding(theme.spacing.xs)
-        }.accessibilityLabel(Text(title))
+        }.menuStyle(.borderlessButton).surface(.control(), in: theme.radii.concentricShape(tier: .control)).accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems))
     }
 
     private func dropdownLabel(symbol: String) -> some View {
-        HStack(spacing: theme.spacing.xs) {
-            selectedSummary.font(theme.typography.body).foregroundStyle(selection.selectedIDs.isEmpty ? theme.colors.secondary : theme.colors.primary).lineLimit(1)
+        let selected = selectedItems
+        return HStack(spacing: theme.spacing.xs) {
+            selectedSummary(selected).font(theme.typography.body).foregroundStyle(selected.isEmpty ? theme.colors.secondary : theme.colors.primary).lineLimit(1)
             Spacer(minLength: theme.spacing.xs)
             Image(systemName: symbol).font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
         }.padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
     }
 
-    private func comboBoxBody(visible: [OptionItem<ID>], maxHeight: CGFloat) -> some View {
-        FieldControl(title, mode: .search($searchText, prompt: Text(emptyPrompt)) { activateHighlighted(in: visible, dismissOnSingleSelect: !selection.allowsMultiple) })
-        {
-            EmptyView()
-        } trailing: {
-            Button {
-                isPopoverPresented.toggle()
+    @ContentBuilder private var segmented: some View {
+        let shape = theme.radii.concentricShape(tier: .control)
+        switch selection {
+        case .single(let binding) where hierarchy.rows[binding.wrappedValue]?.isBranch == false:
+            Picker(selection: Binding(get: { binding.wrappedValue }, set: { id, transaction in activate(id, transaction: transaction) })) {
+                ForEach(leaves) { item in
+                    HStack {
+                        optionLabel(item)
+                        accessory(item)
+                    }.tag(item.id).disabled(!canActivate(item))
+                }
             } label: {
-                Image(systemName: "chevron.down").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary)
-            }.buttonStyle(.plain).accessibilityLabel(Text(title))
-        }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in moveHighlight(press, in: visible) }.onChange(of: searchText) { _, updated in
-            if !updated.isEmpty, !isPopoverPresented, !items.contains(where: { item in item.title == updated && selection.isSelected(item.id) }) { isPopoverPresented = true }
-        }.onChange(of: selection.selectedIDs, initial: true) { _, ids in if !selection.allowsMultiple { searchText = items.first(where: { item in ids.contains(item.id) })?.title ?? "" } }.popover(
-            isPresented: $isPopoverPresented, arrowEdge: .bottom
-        ) { listPanel(visible: visible, searchable: false, maxHeight: maxHeight, dismissOnSingleSelect: !selection.allowsMultiple).frame(minWidth: 220).padding(theme.spacing.xs) }
+                Text(title)
+            }.pickerStyle(.segmented).labelsHidden()
+        case .single, .optional, .multiple:
+            let track = segmentTrack
+            let items = leaves
+            let eligible = items.filter(canActivate).map(\.id)
+            HStack(spacing: theme.spacing.xxs) {
+                ForEach(items) { item in
+                    let selected = selection.isSelected(item.id)
+                    let previewed = segmentPreview == item.id
+                    Button {
+                        activate(item.id)
+                    } label: {
+                        HStack(spacing: theme.spacing.xxs) {
+                            optionLabel(item)
+                            accessory(item)
+                        }.font(theme.typography.callout).lineLimit(1).foregroundStyle(selected ? theme.colors.primary : theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(
+                            .vertical, theme.spacing.xs
+                        ).surface(selected ? .selection(strength: .selected) : previewed ? .selection(strength: .highlight) : .opaque(.canvas), in: shape).focusVisibleRing(
+                            isFocused: focusedSegment == item.id)
+                    }.buttonStyle(.plain).focused($focusedSegment, equals: item.id).focusEffectDisabled().disabled(!canActivate(item)).accessibilityAddTraits(selected ? .isSelected : [])
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .named(track))
+                        } action: { frame in
+                            segmentFrames[item.id] = frame
+                        }.onDisappear { segmentFrames[item.id] = nil }
+                }
+            }.padding(theme.spacing.xxs).coordinateSpace(.named(track)).surface(.control(), in: shape).pointerDrag(
+                Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !eligible.isEmpty
+            ) { transition in
+                let target = transition.sample.flatMap { sample in
+                    eligible.contains { segmentFrames[$0]?.contains(sample.startLocation) == true } ? eligible.first { segmentFrames[$0]?.contains(sample.location) == true } : nil
+                }
+                switch transition.phase {
+                case .active: segmentPreview = target
+                case .ended:
+                    segmentPreview = nil
+                    target.map { id in
+                        focusedSegment = id
+                        activate(id)
+                    }
+                case .cancelled: segmentPreview = nil
+                case .idle, .pending: break
+                }
+            }.onRovingMoveCommand(axes: .horizontal) { delta in
+                let next: ID? =
+                    switch delta {
+                    case .left: RovingFocus.step(in: eligible, current: focusedSegment, offset: -1)
+                    case .right: RovingFocus.step(in: eligible, current: focusedSegment, offset: 1)
+                    case .home: eligible.first
+                    case .end: eligible.last
+                    default: nil
+                    }
+                return next.map { id in
+                    focusedSegment = id
+                    return true
+                } ?? false
+            }.motionAnimation(.micro, value: selection.selectedIDs).accessibilityElement(children: .contain).accessibilityLabel(Text(title))
+        }
     }
 
-    private func moveHighlight(_ press: KeyPress, in visible: [OptionItem<ID>]) -> KeyPress.Result {
-        guard isEnabled, press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
-        let ids = eligibleIDs(in: visible)
-        guard let next = RovingFocus.step(in: ids, current: highlightedID, offset: press.key == .downArrow ? 1 : -1) else { return .ignored }
-        highlightedID = next
-        if case .comboBox = presentation { isPopoverPresented = true }
-        return .handled
+    private var radioGroup: some View {
+        VStack(alignment: .leading, spacing: theme.spacing.xs) {
+            ForEach(leaves) { item in
+                let checked = Binding<SelectionState>(get: { selection.isSelected(item.id) ? .selected : .unselected }, set: { _, transaction in activate(item.id, transaction: transaction) })
+                TriStateToggle(state: checked, presentation: selection.allowsMultiple ? .checkbox : .radio) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+                            optionLabel(item).font(theme.typography.body)
+                            item.subtitle.map { Text($0).font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
+                        }
+                        accessory(item)
+                    }
+                }.disabled(!canActivate(item))
+            }
+        }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
 
-    private func activateHighlighted(in visible: [OptionItem<ID>], dismissOnSingleSelect: Bool) {
-        let eligible = eligibleIDs(in: visible)
-        guard let target = highlightedID.flatMap({ eligible.contains($0) ? $0 : nil }) ?? eligible.first else { return }
-        selection.toggle(target)
-        if dismissOnSingleSelect { isPopoverPresented = false }
+    private func optionLabel(_ item: OptionItem<ID>) -> some View {
+        Label {
+            Text(item.title)
+        } icon: {
+            item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+        }
     }
 
-    // --- [LIST_PANEL]
+    // --- [SEARCH]
 
-    private func listPanel(visible: [OptionItem<ID>], searchable: Bool, maxHeight: CGFloat, dismissOnSingleSelect: Bool) -> some View {
-        let selectable = visible.filter { item in !item.isDisabled }
-        let allVisibleSelected = !selectable.isEmpty && selectable.allSatisfy { item in selection.isSelected(item.id) }
+    private func comboBox(maxHeight: CGFloat) -> some View {
+        let text = Binding(
+            get: { draft ?? (selection.allowsMultiple ? "" : selectedItems.first?.title.resolved(in: locale) ?? "") },
+            set: { typed in
+                draft = typed
+                highlightedID = nil
+                dropdown = isEnabled ? .open : .closed
+            })
+        return VStack(alignment: .leading, spacing: theme.spacing.xs) {
+            tokenStrip
+            FieldControl(title, mode: .plain(text, prompt: Text(emptyPrompt)), focus: $comboFocused) {
+                Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
+            } trailing: {
+                (draft?.isEmpty == false ? LocalizedStringResource("Clear search", bundle: .module) : nil).map { title in
+                    FieldClearButton(label: title) {
+                        text.wrappedValue = ""
+                        comboFocused = true
+                    }
+                }
+                Button {
+                    switch dropdown {
+                    case .open: dropdown = .returningFocus
+                    case .closed, .returningFocus:
+                        comboFocused = true
+                        dropdown = .open
+                    }
+                } label: {
+                    Image(systemName: "chevron.down").font(theme.typography.caption2).foregroundStyle(theme.colors.secondary)
+                }.buttonStyle(.plain).accessibilityLabel(Text(title))
+            }.onSubmit {
+                let canSubmit = isEnabled && !fieldHasMarkedText
+                switch dropdown {
+                case .open where canSubmit: activateHighlighted(query: draft ?? "", dismiss: true)
+                case .closed where canSubmit, .returningFocus where canSubmit: dropdown = .open
+                default: break
+                }
+            }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { moveHighlight($0, query: draft ?? "", opens: true) }.onKeyPress(.escape, action: dismissWithEscape).onKeyPress(
+                .delete
+            ) { text.wrappedValue.isEmpty && !fieldHasMarkedText && removeLastToken() ? .handled : .ignored }.popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
+                list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: 220).padding(theme.spacing.xs)
+            }
+        }
+    }
+
+    private func dismissWithEscape() -> KeyPress.Result {
+        switch dropdown {
+        case .open where !fieldHasMarkedText:
+            dropdown = .returningFocus
+            return .handled
+        case .open, .closed, .returningFocus: return .ignored
+        }
+    }
+
+    private func matching(_ query: String) -> [OptionItem<ID>]? {
+        let matcher = SearchMatcher(query, locale: locale)
+        return matcher.isEmpty
+            ? nil
+            : matcher.ranked(leaves) { item in
+                let ancestry = hierarchy.ancestors(of: item.id).compactMap { hierarchy.rows[$0]?.item.title.resolved(in: locale) }
+                return SearchableCandidate(title: item.title.resolved(in: locale), keywords: item.keywords + ancestry, subtitle: item.subtitle?.resolved(in: locale))
+            }
+    }
+
+    private func eligibleIDs(query: String) -> [ID] {
+        let candidates = matching(query) ?? hierarchy.visible(expanded: expanded).map(\.item)
+        return candidates.compactMap { canActivate($0) ? $0.id : nil }
+    }
+
+    private func moveHighlight(_ press: KeyPress, query: String, opens: Bool) -> KeyPress.Result {
+        let eligible = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) && !fieldHasMarkedText ? eligibleIDs(query: query) : []
+        let step = press.key == .downArrow ? 1 : -1
+        return RovingFocus.step(in: eligible, current: highlightedID, offset: step).map { next in
+            highlightedID = next
+            dropdown = opens ? .open : dropdown
+            return .handled
+        } ?? .ignored
+    }
+
+    private func activateHighlighted(query: String, dismiss: Bool) {
+        let eligible = eligibleIDs(query: query)
+        let target = highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? eligible.first
+        target.map { activate($0, dismiss: dismiss) }
+    }
+
+    private func removeLastToken() -> Bool {
+        let last = selection.allowsMultiple ? selectedItems.last(where: canActivate) : nil
+        return last.map { item in
+            activate(item.id)
+            return true
+        } ?? false
+    }
+
+    private var tokenStrip: some View {
+        let selected = selection.allowsMultiple ? selectedItems : []
+        return FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
+            ForEach(selected) { item in
+                let remove: @MainActor () -> Void = { activate(item.id) }
+                Badge(Text(item.title), tone: .accent, isSelected: true, onRemove: canActivate(item) ? remove : nil) { item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } }
+            }
+        }
+    }
+
+    // --- [LIST]
+
+    private func list(searchable: Bool, maxHeight: CGFloat, dismiss: Bool, showsTokens: Bool = true) -> some View {
+        let query = Binding(get: { draft ?? "" }, set: { draft = $0 })
+        let term = query.wrappedValue
+        let matches = matching(term)
+        let available = selection.allowsMultiple ? (matches ?? hierarchy.visible(expanded: expanded).map(\.item)).lazy.filter(isAvailable).map(\.id) : []
+        let bulk = selection.bulkSelection(in: available)
+        let showClear = selection.allowsEmpty && !selection.selectedIDs.isEmpty
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             if searchable {
-                FieldControl(
-                    .search, mode: .search($searchText) { activateHighlighted(in: visible, dismissOnSingleSelect: dismissOnSingleSelect) },
-                    chrome: .inset
-                ).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in moveHighlight(press, in: visible) }
+                FieldControl(.search, mode: .search(query, onSubmit: { activateHighlighted(query: query.wrappedValue, dismiss: dismiss) }), chrome: .inset, initiallyFocused: dismiss).onKeyPress(
+                    keys: [.upArrow, .downArrow], phases: [.down, .repeat]
+                ) { moveHighlight($0, query: query.wrappedValue, opens: false) }.onKeyPress(.delete) { query.wrappedValue.isEmpty && !fieldHasMarkedText && removeLastToken() ? .handled : .ignored }
             }
 
+            if showsTokens { tokenStrip }
+
             SelectableList(
-                items, selectionModel: selectionModel, visibleItems: visible, isSelectable: { item in !item.isDisabled && selection.canSelect(item.id) }, maxFittedHeight: maxHeight,
-                highlightedID: $highlightedID,
-                onActivate: { item in
-                    if selection.allowsMultiple {
-                        if !selection.isSelected(item.id) { selection.toggle(item.id) }
-                    } else {
-                        selection.replaceAll(with: [item.id])
-                        if dismissOnSingleSelect { isPopoverPresented = false }
-                    }
-                }, onSelectionChange: { selected in if selection.selectedIDs != selected { selection.replaceAll(with: selected) } }
-            ) { item, isSelected, isHighlighted in
-                CollectionRow(
-                    Text(verbatim: item.title), subtitle: item.subtitle.map { subtitle in Text(verbatim: subtitle) }, isSelected: isSelected, isHighlighted: isHighlighted,
-                    isEnabled: !item.isDisabled && selection.canSelect(item.id)
-                ) {
-                    HStack(spacing: theme.spacing.xs) {
-                        Image(systemName: isSelected ? "checkmark" : "circle").font(theme.typography.caption).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.muted).opacity(
-                            isSelected ? 1 : 0
-                        ).frame(width: 14).accessibilityHidden(true)
-
-                        if let icon = item.systemImage {
-                            Image(systemName: icon).font(theme.typography.callout).foregroundStyle(!item.isDisabled ? theme.colors.secondary : theme.colors.disabled).accessibilityHidden(true)
+                matches ?? items, selection: .activation(selected: selection.selectedIDs), children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
+                isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) }
+            ) { item, selected, highlighted in
+                HStack(spacing: 0) {
+                    CollectionRow(
+                        Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted,
+                        isEnabled: isEnabled && (canActivate(item) || item.children != nil && isEnabledInHierarchy(item))
+                    ) {
+                        HStack(spacing: theme.spacing.xs) {
+                            Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected ? 1 : 0).frame(width: 14).accessibilityHidden(true)
+                            item.systemImage.map { Image(systemName: $0).font(theme.typography.callout).accessibilityHidden(true) }
                         }
                     }
+                    accessory(item)
                 }
-            }.onChange(of: selection.selectedIDs, initial: true) { _, external in if selectionModel.selectedIDs != external { selectionModel.replaceSelection(with: external) } }
+            }.onKeyPress(characters: CharacterSet(charactersIn: "aA"), phases: .down) { press in
+                isEnabled && press.modifiers == .command && !fieldHasMarkedText && selection.applyBulkSelection(in: available, selectOnly: true) ? .handled : .ignored
+            }
 
-            if selection.allowsMultiple, !selectable.isEmpty {
+            if bulk != nil || showClear {
                 HStack(spacing: theme.spacing.xs) {
-                    Button {
-                        if allVisibleSelected {
-                            selection.replaceAll(with: selection.selectedIDs.subtracting(selectable.map(\.id)))
-                        } else {
-                            let remaining = selectable.filter { item in !selection.isSelected(item.id) }.map(\.id)
-                            let capacity = selection.selectionLimit.map { max(0, $0 - selection.selectedIDs.count) } ?? remaining.count
-                            selection.replaceAll(with: selection.selectedIDs.union(remaining.prefix(capacity)))
-                        }
-                    } label: {
-                        Text(allVisibleSelected ? "Deselect Results" : "Select Results", bundle: .module).font(theme.typography.caption)
-                    }.buttonStyle(.plain).foregroundStyle(theme.colors.accent)
-
+                    if let bulk { Button(bulk.title) { _ = selection.applyBulkSelection(in: available) }.disabled(bulk.update == nil) }
                     Spacer(minLength: 0)
-
-                    if !selection.selectedIDs.isEmpty {
+                    if showClear {
                         Button {
                             selection.clear()
                         } label: {
-                            Text("Clear Selection", bundle: .module).font(theme.typography.caption)
-                        }.buttonStyle(.plain).foregroundStyle(theme.colors.secondary)
+                            Text("Clear Selection", bundle: .module)
+                        }
                     }
-                }.padding(.horizontal, theme.spacing.xs).padding(.top, theme.spacing.xxs)
+                }.buttonStyle(.plain).font(theme.typography.caption).padding(.horizontal, theme.spacing.xs)
             }
+        }.onKeyPress(.escape) { dismiss ? dismissWithEscape() : .ignored }
+    }
+}
+
+extension OptionControl where Accessory == EmptyView {
+    public init(_ title: LocalizedStringResource, items: [OptionItem<ID>], selection: OptionSelection<ID>, presentation: OptionPresentation = .menu, emptyPrompt: LocalizedStringResource? = nil) {
+        self.init(title, items: items, selection: selection, presentation: presentation, emptyPrompt: emptyPrompt) { _ in EmptyView() }
+    }
+}
+
+private struct OptionMenuRows<ID: Hashable & Sendable>: View {
+    let hierarchy: ListHierarchy<OptionItem<ID>>
+    let parent: ID?
+    let selection: OptionSelection<ID>
+    let canActivate: (OptionItem<ID>) -> Bool
+    let activate: (ID) -> Void
+
+    var body: some View {
+        ForEach(hierarchy.children(of: parent).elements, id: \.self) { id in
+            hierarchy.rows[id].map { entry in
+                Group {
+                    switch entry.item.children {
+                    case .some:
+                        Menu {
+                            Self(hierarchy: hierarchy, parent: id, selection: selection, canActivate: canActivate, activate: activate)
+                        } label: {
+                            label(entry.item)
+                        }.disabled(entry.item.isDisabled || hierarchy.children(of: id).isEmpty)
+                    case nil:
+                        Button {
+                            activate(id)
+                        } label: {
+                            label(entry.item, selected: selection.isSelected(id))
+                        }.disabled(!canActivate(entry.item)).accessibilityAddTraits(selection.isSelected(id) ? .isSelected : [])
+                    }
+                }
+            }
+        }
+    }
+
+    private func label(_ item: OptionItem<ID>, selected: Bool = false) -> some View {
+        Label {
+            Text(item.title)
+        } icon: {
+            (selected ? "checkmark" : item.systemImage).map { Image(systemName: $0).accessibilityHidden(true) }
         }
     }
 }

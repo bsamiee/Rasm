@@ -3,6 +3,8 @@
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
 #include <IOKit/IOTypes.h>
+#include <assert.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -52,32 +54,38 @@ typedef struct MTTouch {
 } MTTouch;
 
 #define MT_TOUCH_LAYOUT(X) X(path_index, 16) X(state, 20) X(finger_id, 24) X(normalized, 32) X(z_total, 48) X(angle, 56) X(major_axis, 60) X(minor_axis, 64) X(z_density, 92)
-#define MT_TOUCH_OFFSET(member, offset) static_assert(offsetof(MTTouch, member) == (offset));
+#define MT_TOUCH_OFFSET(member, offset) static_assert(offsetof(MTTouch, member) == (offset), #member " offset");
 MT_TOUCH_LAYOUT(MT_TOUCH_OFFSET)
-static_assert(sizeof(MTTouch) == 96);
+#undef MT_TOUCH_OFFSET
+#undef MT_TOUCH_LAYOUT
+static_assert(sizeof(MTTouch) == 96, "MTTouch size");
 
-typedef void (*MTContactFrameCallback)(MTDeviceRef device, const MTTouch* _Nullable touches, int32_t count, double timestamp, int32_t frame, void* _Nullable refcon);
+// The macOS 27.2.1 arm64e dispatcher copies 96-byte records, counts with a
+// 32-bit accumulator and forwards the 64-bit frame sequence unchanged.
+typedef int32_t (*MTContactFrameCallback)(MTDeviceRef device, const MTTouch* _Nullable touches, int32_t count, double timestamp, uint64_t frame, void* _Nullable refcon);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DEVICES]
 
-RASM_SPI(CFArrayRef _Nullable, MTDeviceCreateList, void);
-RASM_SPI(MTDeviceRef _Nullable, MTDeviceCreateFromDeviceID, uint64_t device_id);
-RASM_SPI(int32_t, MTDeviceGetDeviceID, MTDeviceRef device, uint64_t* device_id);
-RASM_SPI(bool, MTDeviceIsBuiltIn, MTDeviceRef device);
-RASM_SPI(io_service_t, MTDeviceGetService, MTDeviceRef device);
-RASM_SPI(int32_t, MTDeviceStart, MTDeviceRef device, int32_t mode);
-RASM_SPI(int32_t, MTDeviceStop, MTDeviceRef device);
-RASM_SPI(bool, MTRegisterContactFrameCallbackWithRefcon, MTDeviceRef device, MTContactFrameCallback callback, void* _Nullable refcon);
-RASM_SPI(bool, MTUnregisterContactFrameCallback, MTDeviceRef device, MTContactFrameCallback callback);
+SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED CFArrayRef _Nullable, MTDeviceCreateList, void);
+SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED MTDeviceRef _Nullable, MTDeviceCreateFromDeviceID, uint64_t device_id);
+SPI_WEAK_FUNCTION(int32_t, MTDeviceGetDeviceID, MTDeviceRef device, uint64_t* device_id);
+SPI_WEAK_FUNCTION(bool, MTDeviceIsBuiltIn, MTDeviceRef device);
+SPI_WEAK_FUNCTION(io_service_t, MTDeviceGetService, MTDeviceRef device);
+SPI_WEAK_FUNCTION(int32_t, MTDeviceStart, MTDeviceRef device, int32_t mode);
+SPI_WEAK_FUNCTION(int32_t, MTDeviceStop, MTDeviceRef device);
+SPI_WEAK_FUNCTION(bool, MTDeviceIsRunning, MTDeviceRef device);
+// On macOS 27.2.1 arm64e these functions return 0 or 1 and share the refcon callback table.
+SPI_WEAK_FUNCTION(bool, MTRegisterContactFrameCallbackWithRefcon, MTDeviceRef device, MTContactFrameCallback callback, void* _Nullable refcon);
+SPI_WEAK_FUNCTION(bool, MTUnregisterContactFrameCallback, MTDeviceRef device, MTContactFrameCallback callback);
 
 // --- [ACTUATOR]
 
-RASM_SPI(MTActuatorRef _Nullable, MTActuatorCreateFromDeviceID, uint64_t device_id);
-RASM_SPI(int32_t, MTActuatorOpen, MTActuatorRef actuator);
-RASM_SPI(int32_t, MTActuatorActuate, MTActuatorRef actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration);
-RASM_SPI(int32_t, MTActuatorClose, MTActuatorRef actuator);
+SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED MTActuatorRef _Nullable, MTActuatorCreateFromDeviceID, uint64_t device_id);
+SPI_WEAK_FUNCTION(int32_t, MTActuatorOpen, MTActuatorRef actuator);
+SPI_WEAK_FUNCTION(int32_t, MTActuatorActuate, MTActuatorRef actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration);
+SPI_WEAK_FUNCTION(int32_t, MTActuatorClose, MTActuatorRef actuator);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 #pragma clang assume_nonnull end

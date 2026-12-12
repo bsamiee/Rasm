@@ -1,7 +1,6 @@
 package import AppKit
-internal import AppleEvents
 internal import CoreServices.AE
-package import Errors
+package import Encoding
 internal import Files
 package import Foundation
 internal import Processes
@@ -9,7 +8,7 @@ internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-extension Installation { package enum StateRestoration: Sendable { case discard, restore } }
+extension Installation { package enum StateRestoration: Sendable { case system, discard, restore } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,22 +20,21 @@ extension Installation {
             try DomainError<ApplicationReason>.catching(subject: document.path(percentEncoded: false)) { try document.checkResourceIsReachable() }
         }
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        configuration.addsToRecentItems = false
-        configuration.promptsUserIfNeeded = false
-        configuration.allowsRunningApplicationSubstitution = false
         configure(configuration)
-        let reused = try configuration.createsNewApplicationInstance ? nil : RunningApplication.all(matching: runs).first
-        let launch: NSAppleEventDescriptor? =
-            switch (reused, documents.first, stateRestoration) {
-            case (.some, _, _) where !configuration.arguments.isEmpty || !configuration.environment.isEmpty: throw .init(subject: name, reason: .alreadyRunning)
-            case (nil, nil, .discard):
-                .event(
-                    class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil,
-                    parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: OSType(kAENo)))])
-            case (.some, _, _), (nil, .some, _), (nil, nil, .restore): nil
+        configuration.allowsRunningApplicationSubstitution = false
+        let reusesInstance = !configuration.createsNewApplicationInstance && NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: runs)
+        let restoration: OSType? =
+            switch (reusesInstance, documents.isEmpty, stateRestoration, configuration.appleEvent) {
+            case (true, _, _, _) where !configuration.arguments.isEmpty || !configuration.environment.isEmpty: throw .init(subject: name, reason: .alreadyRunning)
+            case (false, true, .discard, nil): OSType(kAENo)
+            case (false, true, .restore, nil): OSType(kAEYes)
+            default: nil
             }
-        _ = launch.map { event in configuration.appleEvent = event }
+        configuration.appleEvent =
+            configuration.appleEvent
+            ?? restoration.map { option in
+                .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: option))])
+            }
         let opened = try await DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) {
             try await documents.isEmpty
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration) : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration)

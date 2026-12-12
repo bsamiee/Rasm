@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Rasm.Rhino.Display;
 using Rasm.Rhino.Document;
@@ -7,6 +8,7 @@ using Rasm.Rhino.Persistence;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime.InteropWrappers;
 using Rhino.UI;
 
 namespace Rasm.Rhino.Viewport;
@@ -176,6 +178,30 @@ public static class Viewports {
         from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(view.Document)))
         let frame = view.ScreenRectangle
         select new RectangleF(frame.X, frame.Y, frame.Width, frame.Height) / window.LogicalPixelSize;
+
+    // --- [VISIBILITY]
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default) =>
+        (from ids in use(static () => new SimpleArrayGuid())
+         from found in Native.Call<Unit>((view.RuntimeSerialNumber, region), (_, _) => {
+             System.Drawing.Rectangle area = region.IfNone(default(System.Drawing.Rectangle));
+             return NativeMethods.rasm_rhino_view_visible_read(view.RuntimeSerialNumber, region.IsSome ? &area : null, (void*)ids.NonConstPointer());
+         })
+         select toSeq(ids.ToArray()).Strict()).Bracket();
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points) =>
+        from coordinates in IO.lift(points.ToArray)
+        let hits = new rasm_rhino_screen_hit[coordinates.Length]
+        from found in Native.Call<Unit>(view.RuntimeSerialNumber, (_, _) => {
+            fixed (System.Drawing.Point* at = coordinates)
+            fixed (rasm_rhino_screen_hit* output = hits)
+                return NativeMethods.rasm_rhino_view_hits_read(view.RuntimeSerialNumber, at, output, (nuint)coordinates.Length);
+        })
+        select toSeq(hits).Map(static hit => Conversions.Present(hit.object_id).Map(id => (
+            Object: id,
+            Component: Conversions.Present(new ComponentIndex((ComponentIndexType)hit.component_type, hit.component_index))))).Strict();
 
     // --- [SPACES]
 

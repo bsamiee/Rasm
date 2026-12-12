@@ -15,6 +15,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
     make: Effect.gen(function* () {
         const { ffi, functions, symbols } = yield* Ffi;
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, kCFAbsoluteTimeIntervalSince1970 } = sdk.constants;
+        const { darwin_cf_integer_representation_signed, darwin_cf_integer_representation_unsigned } = sdk.enumerations.darwin_cf_integer_representation;
         const dictionaryType = functions.CFDictionaryGetTypeID();
         const adopt = (stack: DisposableStack, ref: bigint) => Option.map(Option.liftPredicate(ref, Predicate.isTruthy), (owned) => stack.adopt(owned, functions.CFRelease));
         const readCopied = <A>(copied: bigint, read: (owned: bigint) => Option.Option<A>): Option.Option<A> => {
@@ -44,24 +45,20 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             [
                 functions.CFNumberGetTypeID(),
                 (number) => {
-                    const real = new Float64Array(1);
-                    const integer = new BigInt64Array(1);
-                    functions.CFNumberGetValue(number, kCFNumberFloat64Type, real);
-                    functions.CFNumberGetValue(number, kCFNumberSInt64Type, integer);
-                    const [magnitude = 0] = real;
-                    const [low = 0n] = integer;
-                    return Option.some(
-                        Match.value(magnitude).pipe(
-                            Match.when(
-                                (held) => functions.CFNumberIsFloatType(number) !== 0 || Number.isSafeInteger(held),
-                                (held): number | bigint => held,
-                            ),
-                            Match.when(
-                                (held) => held > 0,
-                                () => BigInt.asUintN(64, low),
-                            ),
-                            Match.orElse(() => low),
-                        ),
+                    if (functions.CFNumberIsFloatType(number) !== 0) {
+                        const output = new Float64Array(1);
+                        return functions.CFNumberGetValue(number, kCFNumberFloat64Type, output) === 0 ? Option.none() : Option.fromNullishOr(output[0]);
+                    }
+                    const output = new BigUint64Array(1);
+                    const representation = functions.darwin_cf_number_read_integer(number, output);
+                    return Match.value(representation).pipe(
+                        Match.when(darwin_cf_integer_representation_signed, () => Option.map(Option.fromNullishOr(output[0]), (bits) => BigInt.asIntN(64, bits))),
+                        Match.when(darwin_cf_integer_representation_unsigned, () => Option.fromNullishOr(output[0])),
+                        Match.orElse(() => Option.none()),
+                        Option.map((integer) => {
+                            const converted = Number(integer);
+                            return Number.isSafeInteger(converted) ? converted : integer;
+                        }),
                     );
                 },
             ],
@@ -109,7 +106,11 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
                 ),
                 Match.when(
                     (held: unknown): held is bigint => Predicate.isBigInt(held) && BigInt.asUintN(64, held) === held,
-                    (held) => Result.succeed({ syscall: 'rasm_cf_number_create_uint64', ref: functions.rasm_cf_number_create_uint64(held) }),
+                    (held) => {
+                        const output = new BigUint64Array(1);
+                        functions.darwin_cf_number_create_uint64(held, output);
+                        return Result.succeed({ syscall: functions.darwin_cf_number_create_uint64.name, ref: output[0] ?? 0n });
+                    },
                 ),
                 Match.when(Match.bigint, (held) => Result.fail<PlatformError.PlatformError>(PlatformError.badArgument({ module: CoreFoundation.key, method: 'createValue', description: `${held} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
                 Match.when(

@@ -11,13 +11,14 @@ from expression import NOTHING, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm_extension.data import Callbacks, choices, Handle, IconedItem, id_data, Identity, Struct, written
-from rasm_extension.nodes import item_key
-from rasm_extension.render import ConfigInstall, ConfigView, Entry, NO_LOOK, Valued, viewed
-from rasm_extension.settings import Attachment
-from rasm_extension.ui import aligned, Child, Gallery, Layout, Member, OperatorButton, Panel, Section
-from rasm_imaging import DisplayView, Film
-from rasm_records import Outcome
+from rasm.blender.data import Callbacks, choices, Handle, IconedItem, id_data, Identity, Struct, written
+from rasm.blender.nodes import item_key
+from rasm.blender.render import ConfigInstall, ConfigView, Entry, NO_LOOK, Valued, viewed
+from rasm.blender.settings import Attachment
+from rasm.blender.ui import aligned, Child, Gallery, Layout, Member, OperatorButton, Panel, Section
+from rasm.imaging.color.film import Film
+from rasm.imaging.color.processors import DisplayView
+from rasm.records import Outcome
 
 from ..catalog import stacks, tiles
 from ..effects.formation.display import displays, Formation, reformed

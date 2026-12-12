@@ -11,11 +11,27 @@ constexpr constant uint jpeg_block_samples = jpeg_side * jpeg_side;
 constexpr constant uint jpeg_samples = 4U * 2U * jpeg_block_samples;
 constexpr constant uint jpeg_coded_samples = jpeg_samples + 2U * jpeg_block_samples;
 
-constant uchar jpeg_quantization[2][jpeg_block_samples] = {
-    {16, 11, 10, 16, 24, 40,  51,  61, 12, 12, 14, 19, 26, 58,  60,  55, 14, 13, 16, 24, 40,  57,  69,  56,  14, 17, 22, 29, 51,  87,  80,  62,
-     18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99},
-    {17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
-     99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99},
+constant uchar jpeg_quantization[2][jpeg_side][jpeg_side] = {
+    {
+        {16, 11, 10, 16, 24, 40, 51, 61},
+        {12, 12, 14, 19, 26, 58, 60, 55},
+        {14, 13, 16, 24, 40, 57, 69, 56},
+        {14, 17, 22, 29, 51, 87, 80, 62},
+        {18, 22, 37, 56, 68, 109, 103, 77},
+        {24, 35, 55, 64, 81, 104, 113, 92},
+        {49, 64, 78, 87, 103, 121, 120, 101},
+        {72, 92, 95, 98, 112, 100, 103, 99},
+    },
+    {
+        {17, 18, 24, 47, 99, 99, 99, 99},
+        {18, 21, 26, 66, 99, 99, 99, 99},
+        {24, 26, 56, 99, 99, 99, 99, 99},
+        {47, 66, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+    },
 };
 
 constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {
@@ -113,12 +129,12 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void jpeg(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                     constant Jpeg_parameters& parameters [[buffer(0)]],
-                     constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                     const uint2 within [[thread_position_in_grid]],
-                     const uint2 local [[thread_position_in_threadgroup]],
-                     const uint2 size [[threads_per_threadgroup]]) {
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant Jpeg_parameters& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float basis[jpeg_block_samples];
     threadgroup float4 pixels[jpeg_samples];
     threadgroup float planes[jpeg_coded_samples];
@@ -143,16 +159,14 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     const int2 low = resize_taps(resize_center(group, widen), support).xy;
     const int2 high = resize_taps(resize_center(group + size - 1U, widen), support).zw;
     const int4 blocks = metal::clamp(int4(low, high), 0, int2(coded).xyxy - 1) >> int4(order.xyxy);
+    const uint lanes = size.x * size.y;
+    const uint lane = local.y * size.x + local.x;
     const auto component_at = [&](const uint item) { return metal::max(item / jpeg_block_samples + 1U, luma_blocks) - luma_blocks; };
     const auto pixel_at = [&](const uint at) { return uint2(metal::extract_bits(at, 0U, order.x), at >> order.x); };
-    const auto repeated = [](const auto& self, const uint3 span, const auto& effect) -> void {
-        if (span.x < span.y) {
-            effect(span.x);
-            self(self, uint3(span.x + span.z, span.yz), effect);
-        }
-    };
     const auto pass = [&](const uint count, const auto& effect) {
-        repeated(repeated, uint3(local.y * size.x + local.x, count, size.x * size.y), effect);
+        for (uint item = lane; item < count; item += lanes) {
+            effect(item);
+        }
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     };
     const auto generation = [&](const uint2 inside, const uint index) {
@@ -171,7 +185,8 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
         pass(items, [&](const uint item) { spectra[item] = jpeg_transform<1U, jpeg_side>(planes, basis, item); });
         pass(items, [&](const uint item) {
             const uint table = layout.w & uint(layout.z == 3U && component_at(item) > 0U);
-            const float step = float(metal::clamp((int(jpeg_quantization[table][item % jpeg_block_samples]) * scale + 50) / 100, 1, 255));
+            const int coefficient = jpeg_quantization[table][item / jpeg_side % jpeg_side][item % jpeg_side];
+            const float step = float(metal::clamp((coefficient * scale + 50) / 100, 1, 255));
             planes[item] = metal::rint(jpeg_transform<jpeg_side, jpeg_side>(spectra, basis, item) / step) * step;
         });
         pass(items, [&](const uint item) { spectra[item] = jpeg_transform<jpeg_side, 1U>(planes, basis, item); });
@@ -199,7 +214,9 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             pixels[at] = float4(first.xyz, texel.a);
             spectra[at] = first.w;
         });
-        repeated(repeated, uint3(0U, generations, 1U), [&](const uint index) { generation(inside, index); });
+        for (uint index = 0; index < generations; ++index) {
+            generation(inside, index);
+        }
         const int2 first_tap = metal::select(metal::max(taps.xy, int2(corner)), taps.xy, corner == 0U);
         const int2 last_tap = metal::select(metal::min(taps.zw, int2(end) - 1), taps.zw, end == coded);
         const float4 next = window_fold(gathered, int4(first_tap, last_tap), [&](const float4 total, const int2 tap) {
@@ -214,5 +231,5 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     });
     const float4 source = input.read(position);
     const float3 color = metal::select(float3(0.0F), sum.rgb / sum.a, bool3(sum.a != 0.0F));
-    output.write(metal::select(premultiply(float4(color, source.a), Alpha_association::stored), source, bool4(unchanged || source.a == 0.0F)), position);
+    output.write(metal::select(premultiply_translucent(float4(color, source.a)), source, bool4(unchanged || source.a == 0.0F)), position);
 }

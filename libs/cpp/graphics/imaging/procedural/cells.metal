@@ -48,7 +48,7 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
                              metal::texture2d<float, metal::access::read> means [[texture(2)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const uint2 cell = position * uint2(means.get_width(), means.get_height()) / uint2(output.get_width(), output.get_height());
-    output.write(premultiply(float4(cell_color(means.read(cell)), input.read(position).a), Alpha_association::stored), position);
+    output.write(premultiply_translucent(float4(cell_color(means.read(cell)), input.read(position).a)), position);
 }
 
 [[kernel]] void mosaic_sites(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -58,7 +58,7 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
     const float2 pixels = float2(output.get_width(), output.get_height());
     const float4 site = basis_sample(parameters.cells, float4(pixel_offset(position, pixels) / parameters.pitch, 0.0F, 0.0F), seeded(parameters.seed)).site;
     const int2 source = metal::clamp(int2(metal::floor(site.xy * parameters.pitch + pixels / 2.0F)), int2(0), int2(pixels) - 1);
-    output.write(premultiply(float4(unpremultiply(input.read(uint2(source)), Alpha_association::stored).rgb, input.read(position).a), Alpha_association::stored), position);
+    output.write(premultiply_translucent(float4(unpremultiply_translucent(input.read(uint2(source))).rgb, input.read(position).a)), position);
 }
 
 [[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -66,7 +66,7 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
                                 metal::texture2d<float, metal::access::read> inks [[texture(2)]],
                                 constant Halftone_plates& parameters [[buffer(0)]],
                                 const uint2 position [[thread_position_in_grid]]) {
-    const float4 color = unpremultiply(input.read(position), Alpha_association::stored);
+    const float4 color = unpremultiply_translucent(input.read(position));
     const float2 point = pixel_offset(position, float2(output.get_width(), output.get_height()));
     const float3 saturated = metal::saturate(color.rgb);
     const float most = metal::max3(saturated.r, saturated.g, saturated.b);
@@ -77,7 +77,7 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
                                    halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.z, parameters.yellow),
                                    halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.w, parameters.key));
     const float3 transmitted = (1.0F - coverage.xyz) * (1.0F - coverage.w * (1.0F - inks.read(uint2(0U, 0U)).rgb));
-    output.write(premultiply(float4((inks.get_width() > 1U ? inks.read(uint2(1U, 0U)).rgb : color.rgb) * transmitted, color.a), Alpha_association::stored), position);
+    output.write(premultiply_translucent(float4((inks.get_width() > 1U ? inks.read(uint2(1U, 0U)).rgb : color.rgb) * transmitted, color.a)), position);
 }
 
 [[kernel]] void
@@ -113,5 +113,5 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const float3 text = parameters.coloring == glyph_coloring_code_text       ? colors.read(uint2(0U, 0U)).rgb
                         : parameters.coloring == glyph_coloring_code_per_cell ? metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, parameters.saturation)
                                                                               : mean;
-    output.write(premultiply(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text, atlas.read(glyph * parameters.side + within).a), input.read(position).a), Alpha_association::stored), position);
+    output.write(premultiply_translucent(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text, atlas.read(glyph * parameters.side + within).a), input.read(position).a)), position);
 }

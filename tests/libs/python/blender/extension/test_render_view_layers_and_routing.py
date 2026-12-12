@@ -7,12 +7,12 @@ import bpy
 from expression import Some
 import pytest
 
+from rasm.blender import render
+from rasm.blender.data import written
+from rasm.blender.settings import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_extension import render
-from rasm_extension.data import written
-from rasm_extension.settings import Attachment
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

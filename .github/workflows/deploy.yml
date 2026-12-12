@@ -1,30 +1,28 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Applies Pulumi cloud infrastructure stack on pushes matching deploy paths, Doppler secret changes, and dispatches
 name: Deploy
 
-run-name: ${{ case(github.event_name == 'repository_dispatch', 'Apply Doppler secret change', '') }}
-
 on:
-    push:
-        branches: [main]
+    workflow_call: {}
     repository_dispatch:
         types: [deploy]
-    workflow_dispatch: {}
+    workflow_dispatch:
+        inputs:
+            preview:
+                description: Preview cloud changes for the selected main revision
+                type: boolean
+                default: true
 
 concurrency:
-    group: ${{ github.workflow }}
+    group: cloud-deploy
     queue: max
+
+cache-mode: none
 
 permissions: {}
 
 env:
-    GIT_CONFIG_COUNT: '2'
-    GIT_CONFIG_KEY_0: advice.defaultBranchName
-    GIT_CONFIG_VALUE_0: 'false'
-    GIT_CONFIG_KEY_1: diff.renames
-    GIT_CONFIG_VALUE_1: 'false'
-    NET_TIMEOUT_MINUTES: '5'
+    DEPLOYMENT_TASK: rasm-pulumi
 
 defaults:
     run:
@@ -35,98 +33,140 @@ defaults:
 jobs:
     # --- [PLAN]
 
-    # Checks whether a push changes deploy paths since the last green Deploy push, other events run deploy
     plan:
-        name: Plan deploy
-        if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
+        name: Verify deployment revision
+        if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions:
             contents: read
-            actions: read # lists green Deploy push runs for git-base
+            actions: read # verifies the CI job on dispatch
+            checks: read # reads the gate verdict for the selected revision
+            deployments: read # finds the last converged deployment
         outputs:
-            affected: ${{ steps.affected.outputs.affected }}
-            project: ${{ steps.affected.outputs.project }}
+            affected: ${{ steps.current.outputs.verified == 'true' && steps.affected.outputs.affected != 'false' }}
+        env:
+            GH_TOKEN: ${{ github.token }}
         steps:
-            - name: Check out history
+            - id: current
+              name: Resolve verified current main
+              run: |-
+                  current="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+                  if [[ "${current}" != "${GITHUB_SHA}" ]]; then
+                      printf 'Superseded revision %s. Main is at %s.\n' "${GITHUB_SHA}" "${current}" >> "${GITHUB_STEP_SUMMARY}"
+                      exit 0
+                  fi
+                  printf 'verified=true\n' >> "${GITHUB_OUTPUT}"
+            - id: history
+              name: Read the selected CI gate verdict
+              if: ${{ steps.current.outputs.verified == 'true' && github.event_name != 'push' && !inputs.preview }}
+              uses: $/.github/actions/ci-history
+              with:
+                  revision: ${{ github.sha }}
+            - name: Require a successful CI gate
+              if: ${{ steps.history.outcome == 'success' && !contains(fromJSON(steps.history.outputs.revisions), github.sha) }}
+              run: |
+                  echo '::error::The selected main revision has no passing CI gate'
+                  exit 1
+            - name: Check out verified comparison history
+              if: ${{ steps.current.outputs.verified == 'true' && github.event_name == 'push' }}
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ github.sha }}
                   fetch-depth: 0
                   filter: tree:0
                   persist-credentials: false
-            - id: base
-              name: Resolve last green deploy commit
-              uses: $/.github/actions/git-base
             - id: affected
-              name: Check whether deploy paths changed
+              name: Compare against the last successful cloud apply
+              if: ${{ steps.current.outputs.verified == 'true' && github.event_name == 'push' }}
               env:
-                  BASE: ${{ steps.base.outputs.base }}
+                  DEPLOYMENTS_QUERY: >-
+                      query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+                      deployments(first: 20, environments: ["deploy"], orderBy: {field: CREATED_AT, direction: DESC}) {
+                      nodes { task commit { oid } latestStatus { state } } } } }
               run: |-
-                  project="$(jq -r '.name | ltrimstr("@") | gsub("/"; "-")' infra/package.json)"
-                  files=null
-                  [[ -z "${BASE}" ]] || files="$(git diff -z --name-only "${BASE}" HEAD | jq -Rsc 'split("\u0000") | map(select(length > 0))')"
-                  printf 'project=%s\n' "${project}" >> "${GITHUB_OUTPUT}"
-                  jq -L .github -r 'include "deploy"; verdict' <<< "${files}" >> "${GITHUB_OUTPUT}"
-                  jq -L .github -r --arg base "${BASE}" --arg head "${GITHUB_SHA}" --arg repository "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" 'include "deploy"; plan($base; $head; $repository)' <<< "${files}" | tee -a "${GITHUB_STEP_SUMMARY}"
-                  jq -L .github -r 'include "deploy"; reason_lines' <<< "${files}"
+                  receipts="$(gh api graphql -F 'owner={owner}' -F 'name={repo}' -f "query=${DEPLOYMENTS_QUERY}" --jq '.data.repository.deployments.nodes')"
+                  base="$(git rev-list HEAD | jq -Rrs --argjson receipts "${receipts}" --arg task "${DEPLOYMENT_TASK}" '
+                      INDEX(split("\n")[]; .) as $ancestors
+                      | first($receipts[] | select(.task == $task and .latestStatus.state == "SUCCESS").commit.oid | select(. != null and $ancestors[.] != null)) // empty')"
+                  affected=true
+                  if [[ -n "${base}" ]]; then
+                      affected="$(git -c diff.renames=false diff -z --name-only "${base}" HEAD | jq -Rsr -L .github 'include "deploy"; affected')"
+                  fi
+                  printf 'Deploy %s → %s. Cloud inputs changed: %s.\n' "${base:-no converged deployment}" "${GITHUB_SHA}" "${affected}" >> "${GITHUB_STEP_SUMMARY}"
+                  printf 'affected=%s\n' "${affected}" >> "${GITHUB_OUTPUT}"
 
     # --- [DEPLOY]
 
-    # Applies the Pulumi cloud stack and verifies convergence
     deploy:
-        name: Deploy
+        name: ${{ case(inputs.preview, 'Preview cloud stack', 'Apply cloud stack') }}
         needs: plan
-        if: ${{ !cancelled() && !failure() && needs.plan.outputs.affected != 'false' }}
+        if: ${{ needs.plan.outputs.affected == 'true' }}
         runs-on: ubuntu-26.04
         timeout-minutes: 45
         environment:
             name: deploy
-            url: https://app.pulumi.com/${{ github.repository_owner }}/${{ needs.plan.outputs.project || 'rasm-infra' }}
+            deployment: false
         permissions:
             contents: read
-            id-token: write # exchanges for Google Cloud and niks3 OIDC tokens
+            deployments: write # records the verified converged revision
+            id-token: write # authenticates with Google Cloud and the Nix cache
         steps:
-            - name: Check out target commit
+            - name: Check out verified revision
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  ref: ${{ case(github.event_name == 'push' && github.run_attempt == '1', github.sha, github.ref) }}
+                  ref: ${{ github.sha }}
                   persist-credentials: false
-            - name: Setup Nix environment ci-deploy
+            - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
-                  dev-shell: .#ci-deploy
+                  dev-shell: ci-deploy
             - name: Install JavaScript packages
               run: nix run .#ci-deploy-setup -- pnpm
             - name: Authenticate to Google Cloud
               uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
             - id: apply
-              name: Apply Pulumi infrastructure stacks
+              name: Recheck main and operate on the cloud stack
               env:
+                  GH_TOKEN: ${{ github.token }}
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-              run: nx deploy @rasm/infra
-            - name: Verify stack convergence
-              if: ${{ !cancelled() && steps.apply.outcome == 'success' }}
-              env:
-                  DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-              run: nx dry-run @rasm/infra --configuration=converged
-            - name: Summarize Pulumi updates
-              if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
-              env:
-                  DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+                  PULUMI_RESULT_FILE: &receipts ${{ runner.temp }}/pulumi-results.jsonl
+                  PREVIEW: ${{ inputs.preview == true }}
               run: |-
-                  PULUMI_ACCESS_TOKEN="$(doppler secrets get PULUMI_ACCESS_TOKEN --config deploy --plain)"
-                  printf '::add-mask::%s\n' "${PULUMI_ACCESS_TOKEN}"
-                  export PULUMI_ACCESS_TOKEN
-                  project="$(jq -r '.name | ltrimstr("@") | gsub("/"; "-")' infra/package.json)"
-                  updates="$(pulumi stack ls --organization "${GITHUB_REPOSITORY_OWNER}" --project "${project}" --output json | jq --raw-output '.[] | "\(.name) \(.url)"' | while read -r stack url; do
-                      pulumi stack history --stack "${stack}" --output json --page-size 1 | jq --compact-output --arg stack "${stack}" --arg url "${url}" '.[] + $ARGS.named'
-                  done)"
-                  jq -L .github -rs --arg run "${GITHUB_RUN_ID}" 'include "deploy"; updates($run)' <<< "${updates}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  checkout="$(git rev-parse HEAD)"
+                  [[ "${checkout}" == "${GITHUB_SHA}" ]]
+                  current="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+                  if [[ "${current}" != "${GITHUB_SHA}" ]]; then
+                      printf 'Main advanced to %s before the cloud operation.\n' "${current}" >> "${GITHUB_STEP_SUMMARY}"
+                  elif [[ "${PREVIEW}" == 'true' ]]; then
+                      pnpm exec nx dry-run @rasm/infra --skip-nx-cache
+                  else
+                      pnpm exec nx deploy @rasm/infra --skip-nx-cache
+                      pnpm exec nx dry-run @rasm/infra --configuration=converged --skip-nx-cache
+                      jq -es --arg sha "${GITHUB_SHA}" 'all(.[]; .revision == $sha and .result == "succeeded") and map(.operation) == ["up", "preview"] and (map(.stack) | unique | length == 1)' "${PULUMI_RESULT_FILE}" >/dev/null
+                      printf 'applied=true\n' >> "${GITHUB_OUTPUT}"
+                  fi
+            - name: Record converged deployment
+              if: ${{ steps.apply.outputs.applied == 'true' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |-
+                  root="repos/${GITHUB_REPOSITORY}/deployments"
+                  id="$(jq -cn --arg ref "${GITHUB_SHA}" \
+                      '{$ref, task: env.DEPLOYMENT_TASK, environment: "deploy", auto_merge: false, required_contexts: [], production_environment: true}' |
+                      gh api "${root}" --input - --jq .id)"
+                  gh api "${root}/${id}/statuses" -f state=success -F auto_inactive=false \
+                      -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" > /dev/null
+            - name: Summarize Pulumi receipts
+              if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+              env:
+                  PULUMI_RESULT_FILE: *receipts
+              run: |-
+                  if [[ -s "${PULUMI_RESULT_FILE}" ]]; then
+                      jq -rs -L .github 'include "deploy"; updates' "${PULUMI_RESULT_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+                  fi

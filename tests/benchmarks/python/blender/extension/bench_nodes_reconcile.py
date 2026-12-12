@@ -4,13 +4,13 @@ import bpy
 from expression import Some
 import pytest
 
+from rasm.blender.data import Identity
+from rasm.blender.nodes import End, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, Node, NodeGroup, OwnedNodes, Socket
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import datablock_counts
+from rasm.records import content_hash
 from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture
-from rasm_extension.data import Identity
-from rasm_extension.nodes import End, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, Node, NodeGroup, OwnedNodes, Socket
-from rasm_records import content_hash
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

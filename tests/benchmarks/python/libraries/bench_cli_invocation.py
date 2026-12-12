@@ -16,11 +16,11 @@ import msgspec
 from opentelemetry.trace import NoOpTracerProvider
 import pytest
 
+from rasm.cli import EXITS, Invocation, Settings
+from rasm.records import Fault, Outcome, Reason
+from rasm.telemetry import logger
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.telemetry import QUIET_OTEL_ENV
-from rasm_cli import EXITS, Invocation, Settings
-from rasm_records import Fault, Outcome, Reason
-from rasm_telemetry import logger
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -110,8 +110,8 @@ from cyclopts import App, Parameter
 from expression import Ok
 import msgspec
 
-from rasm_cli import invoked, Settings
-from rasm_records import Outcome
+from rasm.cli import invoked, Settings
+from rasm.records import Outcome
 
 
 class Payload(msgspec.Struct, frozen=True, kw_only=True):

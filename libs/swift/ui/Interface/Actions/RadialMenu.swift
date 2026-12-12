@@ -1,9 +1,5 @@
-internal import Appearance
 public import Foundation
-internal import Interaction
-internal import Motion
 public import SwiftUI
-public import WindowLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,141 +24,194 @@ public struct RadialMenuItem<ID: Hashable & Sendable>: Identifiable, Equatable, 
 public struct RadialMenu<ID: Hashable & Sendable>: View {
     // --- [STATE]
 
-    private let items: [RadialMenuItem<ID>]
+    private enum Selection {
+        case resting(RadialState)
+        case dragging(RadialState)
+
+        var state: RadialState {
+            switch self {
+            case .resting(let state), .dragging(let state): state
+            }
+        }
+    }
+
+    private let items: [RadialMenuItem<ID>?]
+    private let centerItem: RadialMenuItem<ID>?
     private let metrics: RadialMetrics
+    private let outline: AnyShape
     private let onSelect: @MainActor (RadialMenuItem<ID>, Int) -> Void
     private let onCancel: @MainActor () -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var layoutDirection
 
-    @State private var radialState: RadialState
-    @State private var isDragging = false
+    @State private var selection: Selection
     @FocusState private var isFocused: Bool
 
-    public init(items: [RadialMenuItem<ID>], metrics: RadialMetrics = .standard, onSelect: @escaping @MainActor (RadialMenuItem<ID>, Int) -> Void, onCancel: @escaping @MainActor () -> Void = {}) {
+    public init(
+        items: [RadialMenuItem<ID>?], center: RadialMenuItem<ID>? = nil, metrics: RadialMetrics = .standard, outline: some Shape = Circle(),
+        onSelect: @escaping @MainActor (RadialMenuItem<ID>, Int) -> Void, onCancel: @escaping @MainActor () -> Void = {}
+    ) {
         self.items = items
+        centerItem = center
         self.metrics = metrics
+        self.outline = AnyShape(outline)
         self.onSelect = onSelect
         self.onCancel = onCancel
-        let center = CGPoint(x: metrics.outerRadius, y: metrics.outerRadius)
-        _radialState = State(initialValue: RadialState(origin: center, slotCount: max(1, items.count)))
+        _selection = State(initialValue: .resting(RadialState(origin: CGPoint(x: metrics.outerRadius, y: metrics.outerRadius), slotCount: items.count)))
     }
 
-    // --- [BODY]
+    // --- [PRESENTATION]
+
+    private var origin: CGPoint { CGPoint(x: metrics.outerRadius, y: metrics.outerRadius) }
+
+    private var idle: RadialState { RadialState(origin: origin, slotCount: items.count) }
+
+    private var availableSlots: [Int] { items.indices.filter { items[$0]?.isEnabled == true } }
 
     public var body: some View {
         let diameter = metrics.outerRadius * 2
-        let center = CGPoint(x: metrics.outerRadius, y: metrics.outerRadius)
-        let activeIndex = radialState.currentSlot.flatMap { slot in isEnabled && items.indices.contains(slot) && items[slot].isEnabled ? slot : nil }
+        let activeSlot = selection.state.currentSlot.flatMap { availableSlots.contains($0) ? $0 : nil }
+        let active = activeSlot.flatMap { items[$0] }
+        let handlesInteraction = isEnabled && (!availableSlots.isEmpty || centerItem?.isEnabled == true)
 
         ZStack {
-            Circle().fill(.clear).frame(width: diameter, height: diameter).surface(.panel, in: Circle())
+            outline.fill(.clear).surface(.panel, in: outline).contentShape(outline).pointerDrag(
+                Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: handlesInteraction,
+                shouldBegin: { point in outline.path(in: CGRect(origin: .zero, size: CGSize(width: diameter, height: diameter))).contains(point) }, onTransition: handleDrag)
 
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in radialSlotView(item, index: index, isSelected: activeIndex == index) }
+            ForEach(items.enumerated(), id: \.offset) { index, item in item.map { button($0, slot: index, highlighted: activeSlot == index).offset(offset(for: index)) } }
 
-            centerHub(activeItem: activeIndex.map { index in items[index] })
-        }.frame(width: diameter, height: diameter).contentShape(Circle()).pointerDrag(
-            Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: isEnabled && !items.isEmpty
-        ) { transition in handleDrag(transition, center: center) }.focusable(isEnabled && !items.isEmpty).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: Circle())
-            .onMoveCommand { direction in stepSelection(direction: direction, center: center) }.onKeyPress(.return) { !isDragging && commitCurrentSelection() ? .handled : .ignored }.onKeyPress(
-                .escape
-            ) {
-                guard !isDragging else { return .ignored }
-                cancelSelection(center: center)
+            centerHub(highlighted: active)
+        }.frame(width: diameter, height: diameter).contentShape(outline).focusable(handlesInteraction).focused($isFocused).focusSection().onMoveCommand(perform: step).onKeyPress(.return) {
+            switch selection {
+            case .resting(let state): commit(state.currentSlot, ring: state.ringIndex) ? .handled : .ignored
+            case .dragging: .ignored
+            }
+        }.onKeyPress(.escape) {
+            switch selection {
+            case .resting:
+                cancel();
                 return .handled
-            }.onChange(of: items.map(\.id)) { radialState = RadialState(origin: center, slotCount: max(1, items.count)) }.onChange(of: metrics) {
-                radialState = RadialState(origin: center, slotCount: max(1, items.count))
-            }.accessibilityElement(children: .contain).trackFocusModality()
-    }
-
-    private func radialSlotView(_ item: RadialMenuItem<ID>, index: Int, isSelected: Bool) -> some View {
-        let count = max(1, items.count)
-        let angleDegrees = (360.0 / Double(count)) * Double(index)
-        let radians = angleDegrees * (.pi / 180.0)
-        let orbitRadius = (metrics.innerRadius + metrics.outerRadius) * 0.52
-        let slotOffset = CGSize(width: sin(radians) * orbitRadius, height: -cos(radians) * orbitRadius)
-        let isDestructive = item.role == .destructive
-        let activeFill = isDestructive ? theme.colors.destructive : theme.colors.accent
-        let foreground: SwiftUI.Color =
-            if isSelected { SwiftUI.Color(theme.colors.foreground(theme.colors.primary, on: activeFill)) } else {
-                (isEnabled && item.isEnabled ? theme.colors.primary : theme.colors.disabled).swiftUIColor
+            case .dragging: return .ignored
             }
-        return VStack(spacing: theme.spacing.xxs) {
-            if let systemImage = item.systemImage { Image(systemName: systemImage).font(theme.typography.headline).accessibilityHidden(true) }
-            Text(item.title).font(theme.typography.caption).lineLimit(1)
-        }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background { Capsule().fill(isSelected ? activeFill.swiftUIColor : .clear) }
-            .accessibilityRepresentation {
-                Button(role: item.role) {
-                    _ = selectSlot(index, ring: 0)
-                } label: {
-                    Text(item.title)
-                }.disabled(!isEnabled || !item.isEnabled).accessibilityAddTraits(isSelected ? .isSelected : [])
-            }.offset(slotOffset).scaleEffect(isSelected && motionPolicy.permitsSpatialMotion ? 1.08 : 1.0).motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: isSelected)
+        }.onChange(of: items) { selection = .resting(idle) }.onChange(of: centerItem) { selection = .resting(idle) }.onChange(of: metrics) { selection = .resting(idle) }.accessibilityElement(
+            children: .contain)
     }
 
-    private func centerHub(activeItem: RadialMenuItem<ID>?) -> some View {
-        let hubDiameter = max(24, metrics.innerRadius * 1.45)
+    private func button(_ item: RadialMenuItem<ID>, slot: Int?, highlighted: Bool) -> some View {
+        let activeFill = item.role == .destructive ? theme.colors.destructive : theme.colors.accent
+        let ink = isEnabled && item.isEnabled ? theme.colors.primary : theme.colors.disabled
+        let foreground = highlighted ? SwiftUI.Color(theme.colors.foreground(ink, on: activeFill)) : ink.swiftUIColor
+
+        return Button(role: item.role) {
+            _ = commit(slot, ring: 0)
+        } label: {
+            VStack(spacing: theme.spacing.xxs) {
+                item.systemImage.map { SystemSymbol($0).resolved.image.font(theme.typography.headline).accessibilityHidden(true) }
+                Text(item.title).font(theme.typography.caption).lineLimit(1)
+            }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(Capsule().fill(highlighted ? activeFill.swiftUIColor : .clear))
+                .contentShape(.interaction, Capsule())
+        }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? 1.08 : 1).motionAnimation(
+            .micro, value: highlighted)
+    }
+
+    private func centerHub(highlighted: RadialMenuItem<ID>?) -> some View {
+        let hub = max(24, metrics.innerRadius * 1.45)
         return ZStack {
-            Circle().fill(theme.colors.surface).hairlineBorder(theme.colors.border, in: Circle())
-            if let activeItem {
-                Text(activeItem.title).font(theme.typography.caption2).foregroundStyle(theme.colors.primary).lineLimit(1).padding(.horizontal, theme.spacing.xxs)
-            } else {
-                Image(systemName: "circle.circle").font(theme.typography.caption).foregroundStyle(theme.colors.muted).accessibilityHidden(true)
+            Circle().fill(theme.colors.surface).hairlineBorder(theme.colors.border, in: Circle()).allowsHitTesting(false)
+
+            switch (centerItem, highlighted) {
+            case (let center?, _): button(center, slot: nil, highlighted: false)
+            case (nil, let item?):
+                Text(item.title).font(theme.typography.caption2).foregroundStyle(theme.colors.primary).lineLimit(1).padding(.horizontal, theme.spacing.xxs).allowsHitTesting(false).accessibilityHidden(
+                    true)
+            case (nil, nil): Image(systemName: "circle.circle").font(theme.typography.caption).foregroundStyle(theme.colors.muted).allowsHitTesting(false).accessibilityHidden(true)
             }
-        }.frame(width: hubDiameter, height: hubDiameter).allowsHitTesting(false).accessibilityHidden(true)
+        }.frame(width: hub, height: hub)
     }
 
-    // --- [INTERACTION]
+    // --- [SELECTION]
 
-    private func handleDrag(_ transition: Drag.Transition, center: CGPoint) {
+    private func offset(for index: Int) -> CGSize {
+        let angle = angle(for: index) * (.pi / 180)
+        let radius = (metrics.innerRadius + metrics.outerRadius) * 0.52
+        let x = sin(angle) * radius
+        return CGSize(width: layoutDirection == .rightToLeft ? -x : x, height: -cos(angle) * radius)
+    }
+
+    private func angle(for index: Int) -> Double { metrics.sector(at: index, count: items.count).angle }
+
+    private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
         case (.active, let sample?), (.ended, let sample?):
-            let initial = isDragging ? radialState : RadialState(origin: center, slotCount: max(1, items.count))
-            let stepped = initial.moving(to: sample.location, metrics: metrics)
-            radialState = stepped.state
-            isDragging = transition.phase == .active
-            guard !isDragging else { return }
-            let committed =
-                switch stepped.outcome {
-                case .slot(let index, let ring): selectSlot(index, ring: ring)
-                case .resumeCurrent: commitCurrentSelection()
-                case .center, .cancelled: false
+            let location = sample.location
+            let point = layoutDirection == .rightToLeft ? CGPoint(x: origin.x * 2 - location.x, y: location.y) : location
+            let initial: RadialState =
+                switch selection {
+                case .resting: idle
+                case .dragging(let state): state
                 }
-            if !committed { onCancel() }
-            radialState = RadialState(origin: center, slotCount: max(1, items.count))
-        case (.cancelled, _): cancelSelection(center: center)
+            let step = initial.moving(to: point, metrics: metrics)
+
+            switch transition.phase {
+            case .active: selection = .dragging(step.state)
+            case .ended:
+                selection = .resting(idle)
+                let didCommit =
+                    switch step.outcome {
+                    case .slot(let index, let ring): commit(index, ring: ring)
+                    case .resumeCurrent: commit(step.state.currentSlot, ring: step.state.ringIndex)
+                    case .center: commit(nil, ring: 0)
+                    case .cancelled: false
+                    }
+                switch (didCommit, isEnabled) {
+                case (false, true): onCancel()
+                default: break
+                }
+            case .idle, .pending, .cancelled: break
+            }
+        case (.cancelled, _): cancel()
         case (.idle, _), (.pending, _), (.active, nil), (.ended, nil): break
         }
     }
 
-    private func stepSelection(direction: MoveCommandDirection, center: CGPoint) {
-        guard isEnabled, !isDragging else { return }
-        let enabledIndices = items.indices.filter { index in items[index].isEnabled }
-        guard !enabledIndices.isEmpty else { return }
-        let offset: Int =
+    private func step(_ direction: MoveCommandDirection) {
+        let offset: Int? =
             switch direction {
-            case .right, .down: 1
-            case .left, .up: -1
-            @unknown default: 0
+            case .right: layoutDirection == .rightToLeft ? -1 : 1
+            case .left: layoutDirection == .rightToLeft ? 1 : -1
+            case .up: -1
+            case .down: 1
+            @unknown default: nil
             }
-        guard offset != 0, let nextSlot = RovingFocus.step(in: enabledIndices, current: radialState.currentSlot, offset: offset, boundary: .wrap) else { return }
-        let angle = (360.0 / Double(max(1, items.count))) * Double(nextSlot)
-        radialState = RadialState(origin: center, slotCount: max(1, items.count), lastAngleDegrees: angle, unwrappedAngleDegrees: angle, currentSlot: nextSlot)
+        switch (isEnabled, selection, offset) {
+        case (true, .resting(let state), let offset?):
+            RovingFocus.step(in: availableSlots, current: state.currentSlot, offset: offset, boundary: .wrap).map { next in
+                let angle = angle(for: next)
+                selection = .resting(RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: angle, unwrappedAngleDegrees: angle, currentSlot: next))
+            }
+        default: break
+        }
     }
 
-    @discardableResult private func commitCurrentSelection() -> Bool { radialState.currentSlot.map { selectSlot($0, ring: radialState.ringIndex) } ?? false }
-
-    private func selectSlot(_ slot: Int, ring: Int) -> Bool {
-        guard isEnabled, items.indices.contains(slot), items[slot].isEnabled else { return false }
-        onSelect(items[slot], ring)
-        return true
+    private func commit(_ slot: Int?, ring: Int) -> Bool {
+        let candidate =
+            switch slot {
+            case let slot? where items.indices.contains(slot): items[slot]
+            case .some: nil as RadialMenuItem<ID>?
+            case nil: centerItem
+            }
+        return candidate.flatMap { item in isEnabled && item.isEnabled ? item : nil }.map { item in
+            onSelect(item, ring)
+            return true
+        } ?? false
     }
 
-    private func cancelSelection(center: CGPoint) {
-        isDragging = false
-        radialState = RadialState(origin: center, slotCount: max(1, items.count))
+    private func cancel() {
+        selection = .resting(idle)
         onCancel()
     }
 }

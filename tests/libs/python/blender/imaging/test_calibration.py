@@ -7,25 +7,12 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.color.calibration import Calibration, ChartPlacement, Clipped, converted_colors, PublishedChart, Reversed, Skewed, Wide
+from rasm.imaging.color.processors import converted, REC709_SCENE
+from rasm.imaging.geometry.frames import Homography, Quad
+from rasm.imaging.geometry.panoramas import Equirectangular, PanoramaView, Rectilinear
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import (
-    Calibration,
-    ChartPlacement,
-    Clipped,
-    converted,
-    converted_colors,
-    Equirectangular,
-    Homography,
-    PanoramaView,
-    PublishedChart,
-    Quad,
-    REC709_SCENE,
-    Rectilinear,
-    Reversed,
-    Skewed,
-    Wide,
-)
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ internal import Concurrency
 internal import Darwin
 internal import Dispatch
 internal import Files
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
@@ -186,7 +186,7 @@ actor ForegroundGrant {
                         (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication).flatMap { application in
                             ProcessSerial.fromLaunchNotification(notification.userInfo).map { serial in (application, serial) }
                         }
-                    }.reduce(into: ()) { @Sendable _, launch in await self.join(launch) }
+                    }.forEach { launch in self.join(launch) }
                 })
         case let refusal?: throw DomainError<AutomationReason>.joined([refusal, journal.close().error], subject: "permitted front list") ?? refusal
         }

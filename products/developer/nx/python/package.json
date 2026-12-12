@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-python",
     "version": "0.1.0",
-    "description": "Nx plugin inferring Python uv workspaces, checkers, tests, benchmarks, builds, releases, and Pixi integration",
+    "description": "Nx plugin inferring Python uv workspaces, checkers, tests, benchmarks, builds, and releases",
     "license": "MIT",
     "repository": {
         "type": "git",

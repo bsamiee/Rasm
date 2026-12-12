@@ -1,8 +1,5 @@
 internal import Accessibility
-internal import Appearance
-internal import Errors
 public import Foundation
-public import Overlays
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -34,13 +31,26 @@ public struct Notice: Sendable {
         case after(Duration)
     }
 
+    public enum Progress: Equatable, Sendable {
+        case indeterminate
+        case fraction(Double)
+
+        fileprivate var value: Double? {
+            switch self {
+            case .fraction(let value) where value.isFinite: min(1, max(0, value))
+            case .fraction, .indeterminate: nil
+            }
+        }
+    }
+
     // --- [CONTENT]
 
     fileprivate let title: LocalizedStringResource
     fileprivate let message: LocalizedStringResource?
     fileprivate let severity: Severity
+    fileprivate let image: Image?
     fileprivate let details: LocalizedStringResource?
-    let progress: Double?
+    let progress: Progress?
     fileprivate let action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)?
 
     fileprivate var announcement: AttributedString {
@@ -53,9 +63,9 @@ public struct Notice: Sendable {
 
 extension Notice {
     public init(
-        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: Severity = .information, details: LocalizedStringResource? = nil, progress: Double? = nil,
-        action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)? = nil
-    ) { self.init(title: title, message: message, severity: severity, details: details, progress: progress.flatMap { value in value.isFinite ? value.clamped(to: 0...1) : nil }, action: action) }
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: Severity = .information, image: Image? = nil, details: LocalizedStringResource? = nil,
+        progress: Progress? = nil, action: (title: LocalizedStringResource, perform: @MainActor @Sendable () -> Void)? = nil
+    ) { self.init(title: title, message: message, severity: severity, image: image, details: details, progress: progress.map { $0.value.map(Progress.fraction) ?? .indeterminate }, action: action) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -99,7 +109,6 @@ public struct NoticeBanner: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.overlayContext) private var overlayContext
 
     @State private var isExpanded = false
@@ -116,29 +125,12 @@ public struct NoticeBanner: View {
             case .overlay: (.panel, overlayContext.map { context in { @MainActor in context.dismiss() } }, overlayContext.map { context in { @MainActor in context.dismissUnlessBeingReplaced() } })
             }
 
-        let icon = traits.role.status.symbol.map { symbol in Image(systemName: symbol).foregroundStyle(colors[traits.role]).accessibilityHidden(true) }
+        let icon = notice.image?.accessibilityHidden(true) ?? traits.role.status.symbol.map { Image(systemName: $0).accessibilityHidden(true) }
         let title = reading(.heading) {
             Text(notice.title).font(fonts.heading).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
                 .isHeader)
         }
         let close = dismiss.map { dismiss in reading(.dismiss) { Button(.dismiss, systemImage: "xmark", action: dismiss).labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(.dismiss)) } }
-        let row = HStack(alignment: .top, spacing: spacing) {
-            icon
-            title.fixedSize().frame(maxWidth: .infinity, alignment: .leading)
-            close
-        }
-
-        let header = ViewThatFits(in: .horizontal) {
-            dynamicTypeSize.isAccessibilitySize ? nil : row
-            VStack(alignment: .leading, spacing: spacing) {
-                HStack(spacing: spacing) {
-                    icon
-                    Spacer(minLength: 0)
-                    close
-                }
-                title.frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
         let details = notice.details.map { details in
             reading(.disclosure) {
                 DisclosureGroup(.details, isExpanded: $isExpanded) { reading(.details) { Text(details).font(fonts.footnote).foregroundStyle(colors.secondary).textSelection(.enabled) } }
@@ -155,9 +147,15 @@ public struct NoticeBanner: View {
         }
 
         VStack(alignment: .leading, spacing: spacing) {
-            header
+            HStack(alignment: .top, spacing: spacing) {
+                icon?.font(fonts.heading).foregroundStyle(colors[traits.role])
+                title.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                close
+            }
             notice.message.map { message in reading(.message) { Text(message).font(fonts.callout).foregroundStyle(colors.secondary) } }
-            notice.progress.map { progress in reading(.progress) { ProgressView(value: progress).progressViewStyle(.meter(tone: traits.role)) } }
+            notice.progress.map { progress in
+                reading(.progress) { ProgressView(value: progress.value).progressViewStyle(.meter(tone: traits.role)).accessibilityLabel(Text("Loading", bundle: .module)) }
+            }
             details
             action
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.radii.concentricShape(tier: .card))

@@ -10,7 +10,7 @@ from refurb.error import Error, ErrorCode
 from refurb.main import run_refurb
 from refurb.settings import load_settings
 
-from rasm_refurb.readers import ErrorNameReadersError
+from rasm.refurb.readers import ErrorNameReadersError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

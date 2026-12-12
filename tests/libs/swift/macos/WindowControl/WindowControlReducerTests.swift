@@ -3,11 +3,11 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
-internal import KeyLayout
+internal import Desktop
+internal import Keyboard
 internal import Tagged
 internal import Testing
 @testable internal import WindowControl
-internal import WindowLayout
 internal import WindowServer
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -135,7 +135,8 @@ internal import WindowServer
             reverseOnShift: true)
         var slotCommands = DesktopPolicy.standard.radialSlotCommands
         slotCommands[2] = cycleCommand
-        let policy = DesktopPolicy(radialSlotCommands: slotCommands)
+        var policy = DesktopPolicy.standard
+        policy.radialSlotCommands = slotCommands
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)], policy: policy)
         let origin = CGPoint(x: 600, y: 500)
 
@@ -162,7 +163,10 @@ internal import WindowServer
         let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
         let threeCols = ZoneLayout(name: "Three Columns", kind: .columns(count: 3), spacing: 0)
         let span = ZonePreview(layoutID: threeCols.id, zoneIndices: [0, 1], frame: CGRect(x: 0, y: 40, width: 1_280, height: 1_040))
-        let policy = DesktopPolicy(dragOpacity: 0.6, makeDraggedWindowTransparent: true, restoreWindowFrameOnDrag: true)
+        var policy = DesktopPolicy.standard
+        policy.dragOpacity = 0.6
+        policy.makeDraggedWindowTransparent = true
+        policy.restoreWindowFrameOnDrag = true
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040), opacity: 0.85)], policy: policy)
         state.ledger = state.ledger.recording(
             CGRect(x: 0, y: 40, width: 960, height: 1_040), previousFrame: CGRect(x: 100, y: 120, width: 600, height: 500), for: 15, in: DesktopFixtures.primaryDisplay)
@@ -188,17 +192,18 @@ internal import WindowServer
         let second = DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.Beta", appName: "Beta", title: "Terminal", mruRank: 2)
         var state = DesktopFixtures.makeState(windows: [first, second], focusedWindowID: 1)
 
-        _ = state.reduce(.switcherOpen(slot: 1))
+        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
         #expect(state.interactionMode.is(\.switcher))
 
-        let switchProfileEffects = state.reduce(.switcherOpen(slot: 2))
+        let switchProfileEffects = state.reduce(.execute(command: .switcherOpen(slot: 2)))
         #expect(!switchProfileEffects.contains(.hideSwitcher))
         #expect(switchProfileEffects.contains { effect in effect.is(\.presentSwitcher) })
 
-        _ = state.reduce(.switcherOpen(slot: 1))
-        _ = state.reduce(.switcherQueryChanged("Term"))
+        _ = state.reduce(.execute(command: .switcherOpen(slot: 1)))
+        let session = try #require(state.interactionMode[case: \.switcher]?.id)
+        _ = state.reduce(.switcherInteraction(session: session, action: .query("Term")))
         let current = try #require(state.interactionMode[case: \.switcher])
-        expectNoDifference(current.items.map(\.id), [2])
+        expectNoDifference(current.items.map(\.id), [.window(2)])
 
         let inlineEffects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
         expectNoDifference(inlineEffects, [.performSystemCommand(windowID: 2, pid: 102, command: .minimize)])
@@ -208,7 +213,7 @@ internal import WindowServer
         expectNoDifference(refreshed.selectedCandidate?.isMinimized, true)
         #expect(observedEffects.contains(.presentSwitcher(refreshed)))
 
-        let commitEffects = state.reduce(.switcherCommit)
+        let commitEffects = state.reduce(.switcherInteraction(session: session, action: .commit))
         expectNoDifference(state.interactionMode, .idle)
         expectNoDifference(state.focusedWindowID, 2)
         #expect(commitEffects.contains(.hideSwitcher))
@@ -223,10 +228,10 @@ internal import WindowServer
             DesktopFixtures.makeWindow(id: 4, bundleID: "b", appName: "B", title: "Other App Tab", mruRank: 4).with { window in window.tabGroupID = "3" }
         ]
         let profile = SwitcherProfile(slot: 1, title: "Tabs", filter: SwitcherFilter(grouping: .tab))
-        let state = SwitcherState(profile, query: "", selecting: 1, in: DesktopFixtures.makeState(windows: windows))
-        expectNoDifference(state.items.map(\.id), [2, 3, 4])
-        expectNoDifference(state.groupCounts, [2: 2, 3: 1, 4: 1])
-        expectNoDifference(state.selectedCandidate?.id, 2)
+        let state = SwitcherState(profile, query: "", input: .init(session: 1, focus: .search), displayID: nil, in: DesktopFixtures.makeState(windows: windows, focusedWindowID: 1))
+        expectNoDifference(state.items.map(\.id), [.window(2), .window(3), .window(4)])
+        expectNoDifference(state.groupCounts, [.window(2): 2, .window(3): 1, .window(4): 1])
+        expectNoDifference(state.selectedCandidate?.id, .window(2))
     }
 
     @Test func groupedSwitcherSearchFindsMatchingNonrepresentativeWindowAfterFiltering() {
@@ -236,10 +241,10 @@ internal import WindowServer
             DesktopFixtures.makeWindow(id: 4, bundleID: "b", appName: "B", title: "Budget", mruRank: 0)
         ]
         let profile = SwitcherProfile(slot: 2, title: "Apps", filter: SwitcherFilter(conditions: [.activeApp, .notHidden], grouping: .app))
-        let state = SwitcherState(profile, query: "Budget", selecting: nil, in: DesktopFixtures.makeState(windows: windows, focusedWindowID: 1))
-        expectNoDifference(state.items.map(\.id), [2])
-        expectNoDifference(state.groupCounts, [2: 2])
-        expectNoDifference(state.navigating(.next, columns: 1).groupCounts, [2: 2])
+        let state = SwitcherState(profile, query: "Budget", input: .init(session: 1, focus: .search), displayID: nil, in: DesktopFixtures.makeState(windows: windows, focusedWindowID: 1))
+        expectNoDifference(state.items.map(\.id), [.window(2)])
+        expectNoDifference(state.groupCounts, [.window(2): 2])
+        expectNoDifference(state.navigating(.next).groupCounts, [.window(2): 2])
     }
 
     @Test func interactionModesEnforceMutualExclusionAcrossAllFiveModes() {
@@ -249,11 +254,11 @@ internal import WindowServer
         _ = state.reduce(.input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: CGPoint(x: 500, y: 500)))))
         #expect(state.interactionMode.is(\.radial))
 
-        let toSwitcher = state.reduce(.switcherOpen(slot: 1))
+        let toSwitcher = state.reduce(.execute(command: .switcherOpen(slot: 1)))
         #expect(state.interactionMode.is(\.switcher))
         #expect(toSwitcher.contains(.hideRadialMenu))
 
-        let toEditor = state.reduce(.zoneEditBegin(surface: surface))
+        let toEditor = state.reduce(.execute(command: .zones(action: .edit(surface: surface))))
         #expect(state.interactionMode.is(\.zoneEditing))
         #expect(toEditor.contains(.hideSwitcher))
 

@@ -5,10 +5,12 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.color.calibration import Calibration, ChartPlacement, PublishedChart
+from rasm.imaging.color.processors import REC709_SCENE
+from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
-from rasm_imaging import Calibration, ChartPlacement, Homography, PublishedChart, Quad, REC709_SCENE
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

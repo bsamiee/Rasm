@@ -3,7 +3,8 @@ internal import CoreGraphics
 internal import Encoding
 public import Foundation
 internal import Synchronization
-public import WindowLayout
+public import Tagged
+public import Desktop
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,6 +58,32 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     }
 }
 
+@TaggedCodable public enum ZoneCommand: Hashable, Sendable {
+    case edit(surface: ZoneSurfaceKey)
+    case assign(layout: ZoneLayout, surface: ZoneSurfaceKey)
+    case quickSwitch(hotkey: Int, displayID: DisplayFrame.ID?)
+    case cycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, reverse: Bool)
+}
+
+@TaggedCodable public enum WorkspaceCommand: Hashable, Sendable {
+    case capture(name: String, id: WorkspaceLayoutSnapshot.ID)
+    case editCapture(name: String, id: WorkspaceLayoutSnapshot.ID)
+    case apply(id: WorkspaceLayoutSnapshot.ID)
+    case applyNamed(name: String)
+    case save(layout: WorkspaceLayoutSnapshot)
+    case delete(id: WorkspaceLayoutSnapshot.ID)
+    case undoLayout
+    case redoLayout
+    case switchTo(slot: Tagged<VirtualWorkspace, Int>)
+    case toggleScratchpad(name: String)
+    case setLayoutMode(spaceID: Tagged<Space, UInt64>?, mode: LayoutMode)
+
+    public static func capture(named name: String, reviewing: Bool = false) -> Self {
+        let id = WorkspaceLayoutSnapshot.ID(UUID())
+        return reviewing ? .editCapture(name: name, id: id) : .capture(name: name, id: id)
+    }
+}
+
 extension CustomAnchor {
     fileprivate var opposite: Self? {
         let reflected = CGPoint(x: 1 - traits.unit.x, y: 1 - traits.unit.y)
@@ -93,6 +120,10 @@ extension CustomAnchor {
     case stripExpel
     case switcherMove(direction: SwitcherNavigation)
     case switcherAction(action: SystemWindowCommand)
+    case switcherOpen(slot: Int)
+    case editZones
+    case zones(action: ZoneCommand)
+    case workspace(action: WorkspaceCommand)
     case display(selector: DisplaySelector)
     case space(selector: SpaceSelector)
     case system(command: SystemWindowCommand)
@@ -107,8 +138,8 @@ extension CustomAnchor {
     public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
         switch self {
         case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
-        case .space, .unstash, .switcherMove, .switcherAction, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize, .stripCenter, .stripToggleTabbed,
-            .stripConsume, .stripExpel:
+        case .space, .unstash, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize,
+            .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel:
             false
         case .place, .custom, .cycle, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .display, .system, .stash, .undo, .initial: true
         }
@@ -135,7 +166,7 @@ extension CustomAnchor {
         case .unstash(let edge): .stash(edge: edge)
         case .tileToggleFloat, .stripToggleTabbed: self
         case .cycle, .zone, .zoneSpan, .tilePromote, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize, .stripCenter, .stripExpel, .switcherAction,
-            .display(.index), .space(.index), .system, .undo, .initial:
+            .switcherOpen, .editZones, .zones, .workspace, .display(.index), .space(.index), .system, .undo, .initial:
             nil
         }
     }

@@ -1,20 +1,22 @@
 internal import Concurrency
 internal import CoreGraphics
 public import Darwin
-public import Errors
+public import Encoding
 public import Foundation
+internal import Files
 internal import RPC
 public import System
 internal import Tagged
-public import WindowLayout
+internal import Desktop
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private enum Verb: String { case query, execute, command }
 
 private enum Parameter: String {
-    case action, anchor, axis, column, columnSpan = "columnspan", columns, command, delta, direction, dx, dy, edge, end, factor, height, index, minHeight = "minheight", minWidth = "minwidth", mode
-    case offset, pin, points, ratio, row, rowSpan = "rowspan", rows, selector, start, style, target, width
+    case action, anchor, axis, column, columnSpan = "columnspan", columns, command, delta, direction, display, dx, dy, edge, end, factor, height, id, index, minHeight = "minheight", minWidth =
+        "minwidth", mode
+    case name, offset, pin, points, ratio, row, rowSpan = "rowspan", rows, selector, slot, start, style, target, width
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,36 +26,29 @@ public enum WindowControlRequest: Codable, Hashable, Sendable {
     case query
 }
 
+public enum WindowControlReply: Sendable {
+    case executed(CommandExecutionSummary)
+    case desktop(DesktopSnapshot)
+}
+
 extension KeyedDecodingContainer { fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused } }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 extension WindowController {
-    @discardableResult public func open(_ url: URL, scheme: String) async throws(DomainError<ControlReason>) -> CommandExecutionSummary? {
-        switch try WindowControlRequest(url, scheme: scheme) {
-        case .execute(let command, let target): try await execute(command, target: target)
-        case .query: nil
-        }
-    }
-
     public nonisolated func serve(
         at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUID: uid_t = geteuid(),
         onDrop: @escaping @Sendable (DomainError<ControlReason>) -> Void = { _ in }
     ) async throws(DomainError<ControlReason>) {
-        let turns = TurnQueue<FilePath>()
         let answer: @Sendable (WindowControlRequest) async throws(DomainError<ControlReason>) -> RPCServer.Response = { request async throws(DomainError<ControlReason>) in
             switch request {
-            case .execute(let command, let target):
-                .value(
-                    try await turns.perform(for: socketPath, cancelled: DomainError<ControlReason>(subject: "control request", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
-                        try await self.execute(command, target: target)
-                    })
+            case .execute(let command, let target): .value(try await self.execute(command, target: target))
             case .query: .value(await self.snapshot)
             }
         }
         try await DomainError<ControlReason>.catching(as: ControlReason.rpc) { () async throws(DomainError<RPCReason>) in
-            try await UnixSocketServer.serve(
-                at: socketPath, allowedUID: allowedUID, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: maxLineBytes,
+            try await RPCServer(
+                on: .socket(socketPath.url), allowedUID: allowedUID, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: maxLineBytes,
                 onDrop: { error in onDrop(DomainError<ControlReason>(subject: error.subject, reason: .rpc(error))) }
             ) { (request: WindowControlRequest) async throws(DomainError<ControlReason>) -> RPCServer.Response in
                 switch requestTimeout {
@@ -63,7 +58,7 @@ extension WindowController {
                     }
                 case nil: try await answer(request)
                 }
-            }
+            }.run()
         }
     }
 }
@@ -84,7 +79,11 @@ extension WindowControlRequest {
             switch (url.scheme?.lowercased(), verb, path.first) {
             case (scheme, .query, _): .query
             case (scheme, _, let name?): try .execute(command: parameters.command(named: name), target: (parameters[.target] ?? path.dropFirst().first).map(WindowTarget.init(text:)) ?? .focused)
-            case (scheme, _, nil): throw DomainError<ControlReason>(subject: text, reason: .invalidURL(text))
+            case (scheme, .execute, nil), (scheme, .command, nil):
+                try .execute(
+                    command: parameters.value(.command) { text in try? JSONDecoder().decode(WindowCommand.self, from: Data(text.utf8)) },
+                    target: parameters[.target].map(WindowTarget.init(text:)) ?? .focused)
+            case (scheme, nil, nil): throw DomainError<ControlReason>(subject: text, reason: .invalidURL(text))
             case (_, _, _): throw DomainError<ControlReason>(subject: text, reason: .unsupportedScheme(expected: scheme, actual: url.scheme))
             }
     }
@@ -114,6 +113,16 @@ extension [Parameter: String] {
             }
         case "switcher-move": try .switcherMove(direction: value(.direction))
         case "switcher-action": try .switcherAction(action: value(.action))
+        case "switcher-open": try .switcherOpen(slot: value(.slot, default: 1))
+        case "edit-zones": .editZones
+        case "zone-quick-switch":
+            try .zones(action: .quickSwitch(hotkey: value(.index), displayID: self[.display].map { _ throws(DomainError<ControlReason>) in try value(.display, decode: DisplayFrame.ID.init) }))
+        case "workspace-capture": try .workspace(action: .capture(named: value(.name) { text in text }, reviewing: true))
+        case "workspace-apply": try .workspace(action: .applyNamed(name: value(.name) { text in text }))
+        case "workspace-delete": try .workspace(action: .delete(id: value(.id) { text in UUID(uuidString: text).map(WorkspaceLayoutSnapshot.ID.init(rawValue:)) }))
+        case "workspace-switch": try .workspace(action: .switchTo(slot: .init(value(.slot) as Int)))
+        case "scratchpad-toggle": try .workspace(action: .toggleScratchpad(name: value(.name) { text in text }))
+        case "workspace-layout-mode": try .workspace(action: .setLayoutMode(spaceID: nil, mode: value(.mode)))
         case "display":
             try .display(
                 selector: value(.selector) { text in
@@ -162,7 +171,7 @@ extension [Parameter: String] {
 
     // --- [VALUES]
 
-    private func value<Decoded>(_ parameter: Parameter, default fallback: Decoded? = nil, decode: (String) -> Decoded?) throws(DomainError<ControlReason>) -> Decoded {
+    fileprivate func value<Decoded>(_ parameter: Parameter, default fallback: Decoded? = nil, decode: (String) -> Decoded?) throws(DomainError<ControlReason>) -> Decoded {
         let text = self[parameter]
         return switch (text, text.flatMap(decode), fallback) {
         case (_, let value?, _), (nil, nil, let value?): value

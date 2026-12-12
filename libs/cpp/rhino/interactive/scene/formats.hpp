@@ -1,12 +1,20 @@
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <optional>
 
-#include "rhino/core/status.hpp"
 #include "rhino/interactive/scene/model.hpp"
 
 namespace rasm::rhino::scene {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Parse_error : std::uint8_t {
+    invalid,
+    divide_by_zero,
+    overflow,
+};
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -16,7 +24,7 @@ auto scale_of(const rasm_rhino_format& format) -> double;
 
 auto format(const Rows& rows, const rasm_rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto parse(const Rows& rows, const rasm_rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Refusal>;
+auto parse(const Rows& rows, const rasm_rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error>;
 
 auto graduation_digits(const rasm_rhino_format& stated, const rasm_rhino_graduation& graduation, ON::OBSOLETE_DistanceDisplayMode mode) -> int;
 

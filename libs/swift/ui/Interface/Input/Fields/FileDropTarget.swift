@@ -1,7 +1,4 @@
-public import Appearance
 public import Foundation
-public import Interaction
-internal import Motion
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,10 +20,15 @@ extension View {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FileDropZone<Content: View>: View {
+    private enum Prompt {
+        case custom((Bool) -> Content)
+        case standard(LocalizedStringResource, LocalizedStringResource?)
+    }
+
     private let policy: FileDropPolicy
     private let interactivity: SurfaceInteractivity
     private let onDrop: @MainActor ([URL]) -> Bool
-    private let content: (Bool) -> Content
+    private let prompt: Prompt
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -41,50 +43,61 @@ public struct FileDropZone<Content: View>: View {
         self.policy = policy
         self.interactivity = interactivity
         self.onDrop = onDrop
-        self.content = content
+        prompt = .custom(content)
+    }
+
+    private init(policy: FileDropPolicy, interactivity: SurfaceInteractivity, onDrop: @escaping @MainActor ([URL]) -> Bool, prompt: Prompt) {
+        self.policy = policy
+        self.interactivity = interactivity
+        self.onDrop = onDrop
+        self.prompt = prompt
     }
 
     public var body: some View {
-        let prompt = content(isTargeted).frame(maxWidth: .infinity).padding(theme.spacing.md)
-
-        Group {
+        let content = Group {
+            switch prompt {
+            case .custom(let content): content(isTargeted)
+            case .standard(let title, let subtitle): DefaultFileDropPrompt(title: title, subtitle: subtitle, isTargeted: isTargeted)
+            }
+        }.frame(maxWidth: .infinity).padding(theme.spacing.md)
+        return Group {
             switch interactivity {
             case .automatic, .interactive:
                 Button {
                     isImporterPresented = true
                 } label: {
-                    prompt.contentShape(Rectangle())
+                    content.contentShape(Rectangle())
                 }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().onKeyPress(.return) {
-                    isImporterPresented = true
-                    return .handled
+                    isImporterPresented = isEnabled
+                    return isEnabled ? .handled : .ignored
                 }
-            case .passive: prompt
+            case .passive: content
             }
         }.surface(isTargeted ? .selection(strength: .highlight) : .control(interactivity: interactivity), in: theme.radii.concentricShape(tier: .card)).fileDropBorder(
             isTargeted: isTargeted, theme: theme, idle: StrokeStyle(lineWidth: 1, dash: [5, 4])
         ).fileDropTarget(policy: policy, isTargeted: $isTargeted, onDrop: onDrop).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
             isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple
-        ) { result in _ = result.map { urls in policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) } } }.motionAnimation(
-            theme.motion.animation(for: .micro), value: isTargeted
-        ).trackFocusModality()
+        ) { result in _ = result.map { urls in policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) } } }.onChange(of: isEnabled) {
+            _, enabled in isImporterPresented = enabled && isImporterPresented
+        }.motionAnimation(.micro, value: isTargeted)
     }
 }
 
-extension FileDropZone where Content == DefaultFileDropPrompt {
+extension FileDropZone where Content == Never {
     public init(
         _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, policy: FileDropPolicy = FileDropPolicy(), interactivity: SurfaceInteractivity = .interactive,
         onDrop: @escaping @MainActor ([URL]) -> Bool
-    ) { self.init(policy: policy, interactivity: interactivity, onDrop: onDrop) { isTargeted in DefaultFileDropPrompt(title: title, subtitle: subtitle, isTargeted: isTargeted) } }
+    ) { self.init(policy: policy, interactivity: interactivity, onDrop: onDrop, prompt: .standard(title, subtitle)) }
 }
 
-public struct DefaultFileDropPrompt: View {
+private struct DefaultFileDropPrompt: View {
     let title: LocalizedStringResource
     let subtitle: LocalizedStringResource?
     let isTargeted: Bool
 
     @Environment(\.theme) private var theme
 
-    public var body: some View {
+    var body: some View {
         VStack(spacing: theme.spacing.xs) {
             Image(systemName: "tray.and.arrow.down").symbolVariant(isTargeted ? .fill : .none).font(theme.typography.title2).foregroundStyle(isTargeted ? theme.colors.accent : theme.colors.secondary)
                 .accessibilityHidden(true)

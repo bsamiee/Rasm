@@ -1,17 +1,16 @@
-package import AppleEvents
+public import Applications
 internal import ApplicationServices.HIServices
-internal import Applications
-package import CasePaths
+public import CasePaths
 internal import CoreGraphics
-package import Desktop
-package import Errors
-package import Foundation
-internal import Imaging
-internal import KeyLayout
-package import Privacy
-package import Processes
-package import System
-package import WindowServer
+public import Desktop
+public import Keyboard
+public import Encoding
+public import Foundation
+internal import Rendering
+public import WindowServer
+public import Processes
+public import System
+public import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +18,7 @@ protocol AutomationLiftable: ErrorReason, Sendable { func lifted(_ error: NSErro
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable @ErrorReason package enum AutomationReason {
+@CasePathable @ErrorReason public enum AutomationReason: ClassifyingReason {
     case privacy(DomainError<PrivacyReason>)
     case alreadyRunning
     case outsideClaim
@@ -60,11 +59,26 @@ protocol AutomationLiftable: ErrorReason, Sendable { func lifted(_ error: NSErro
     case cancelled
     case unmatched(SearchError)
 
-    package static func lifting(_ error: any Error, subject _: String) -> DomainError<Self>? {
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case is CancellationError: .cancelled
+            case let value as DomainError<PrivacyReason>: .privacy(value)
+            case let value as AccessibilityStatus: .accessibility(value)
+            case let value as GraphicsStatus: .windowServer(value)
+            case let value as DomainError<AppleEventReason>: .event(value)
+            case let value as DomainError<ProcessReason>: .process(value)
+            case let value as Errno: .system(value)
+            case let value as SearchError: .unmatched(value)
+            default: .foundation(error as NSError)
+            }
+    }
+
+    public static func lifting(_ error: any Error, subject _: String) -> DomainError<Self>? {
         (error as? any ModuleError).flatMap { failure in (failure.reason as? any AutomationLiftable).map { reason in DomainError(subject: failure.subject, reason: reason.lifted(error as NSError)) } }
     }
 
-    package func recoverySuggestion(for _: String) -> String? {
+    public func recoverySuggestion(for _: String) -> String? {
         switch self {
         case .privacy(let error): error.recoverySuggestion
         case .event(let error): error.recoverySuggestion
@@ -141,12 +155,12 @@ extension ImagingReason: AutomationLiftable {
     }
 }
 
-extension KeyLayoutReason: AutomationLiftable {
+extension KeyboardReason: AutomationLiftable {
     func lifted(_ error: NSError) -> AutomationReason {
         switch self {
         case .absent: .absent
         case .corrupt(let cause): .foundation(cause)
-        case .carbon: .foundation(error)
+        case .mismatchedLayout, .carbon, .ioKit: .foundation(error)
         }
     }
 }

@@ -3,7 +3,7 @@ internal import AppKit
 internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import Processes
 internal import WindowServer
@@ -27,7 +27,7 @@ extension ActionStep {
     // --- [HIT_TESTING]
 
     static func window(
-        holding sample: Input.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
+        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
     ) throws(DomainError<AutomationReason>) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let first = try hit(at: sample, in: process)
@@ -53,7 +53,7 @@ extension ActionStep {
         }
     }
 
-    private static func hit(at sample: Input.Sample, in process: pid_t?) throws(DomainError<AutomationReason>) -> AXUIElement? {
+    private static func hit(at sample: ActionStep.Sample, in process: pid_t?) throws(DomainError<AutomationReason>) -> AXUIElement? {
         try process.map(AXUIElementCreateApplication).flatMap { root throws(DomainError<AutomationReason>) -> AXUIElement? in
             var found: AXUIElement?
             return switch unsafe AXUIElementCopyElementAtPosition(root, Float(sample.at.x), Float(sample.at.y), &found) {
@@ -64,7 +64,7 @@ extension ActionStep {
         }
     }
 
-    private static func descend(from host: AXUIElement, at sample: Input.Sample, depth: Int, seen: Set<AXUIElement>) throws(DomainError<AutomationReason>) -> AXUIElement {
+    private static func descend(from host: AXUIElement, at sample: ActionStep.Sample, depth: Int, seen: Set<AXUIElement>) throws(DomainError<AutomationReason>) -> AXUIElement {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let served = try (depth > 0 ? host.elements(.children) : []).first { child in child.actualProcess != host.actualProcess && child.frame?.contains(point) == true }
         let deeper = try served.flatMap { child throws(DomainError<AutomationReason>) in try hit(at: sample, in: child.actualProcess) }
@@ -109,7 +109,7 @@ extension ActionStep {
                         }
                     }.compactMap(\.self)
                     let pending = (scrollers.count == moving.count ? area.span : nil).map { span in
-                        scrollers.map { scroller in (bar: scroller.bar, before: scroller.before, goal: (scroller.before - distance[scroller.axis] / span[scroller.axis]).clamped(to: 0...1)) }.filter {
+                        scrollers.map { scroller in (bar: scroller.bar, before: scroller.before, goal: min(max(scroller.before - distance[scroller.axis] / span[scroller.axis], 0), 1)) }.filter {
                             scroller in scroller.goal != scroller.before
                         }
                     }
@@ -147,7 +147,7 @@ extension ActionStep {
 
     static func reach(
         _ element: AXUIElement?, at ref: Int, by contact: Input.Contact
-    ) throws(DomainError<AutomationReason>) -> (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
+    ) throws(DomainError<AutomationReason>) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         let element =
             switch element {
             case let element?: element
@@ -166,15 +166,17 @@ extension ActionStep {
                 let offset = SIMD2<Double>(aimed.midX - area.frame.midX, aimed.midY - area.frame.midY)
                 let tried: [StepOutcome.Attempt] =
                     switch shown {
-                    case .success, .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported: []
-                    case let answer: [refusal(answer, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element)]
+                    case .success: []
+                    case .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported, .notImplemented:
+                        [refusal(shown, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element)]
+                    case let answer: throw refusal(answer, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element).failure
                     }
                 let moved = try bars.indices.map { axis throws(DomainError<AutomationReason>) in
                     try area.element.elements(bars[axis]).first.flatMap { bar throws(DomainError<AutomationReason>) in
                         try bar.value(.value)?.number.flatMap { value throws(DomainError<AutomationReason>) -> Double? in
                             switch shown {
                             case .success: value
-                            case _: try area.span[axis] > 0 ? bar.scroll(to: (value + offset[axis] / area.span[axis]).clamped(to: 0...1)) : nil
+                            case _: try area.span[axis] > 0 ? bar.scroll(to: min(max(value + offset[axis] / area.span[axis], 0), 1)) : nil
                             }
                         }
                     }
@@ -198,7 +200,7 @@ extension ActionStep {
             case .button, .wheel, .key, .text, .modifiers: nil
             }
         let refused = alternate.flatMap { answer in answer == .success ? nil : refusal(answer, "\(NSAccessibility.Action.showAlternateUI.rawValue) on \(element.diagnosticName)", element) }
-        return (Input.Sample(at: SIMD2(point.x, point.y)), element.drawingWindowID, (revealed?.tried ?? []) + [refused].compactMap(\.self), revealed?.scrolled)
+        return (Self.Sample(at: SIMD2(point.x, point.y)), element.drawingWindowID, (revealed?.tried ?? []) + [refused].compactMap(\.self), revealed?.scrolled)
     }
 
     private static func geometry(of element: AXUIElement) throws(DomainError<AutomationReason>) -> (frame: CGRect?, span: SIMD2<Double>?)? {

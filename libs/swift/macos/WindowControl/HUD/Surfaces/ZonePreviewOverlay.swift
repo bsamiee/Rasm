@@ -1,49 +1,68 @@
 public import AppKit
-internal import Appearance
+public import Interface
 internal import Effects
-internal import Errors
 public import Foundation
-public import Interaction
-public import Motion
 internal import ShaderLayout
 public import SwiftUI
-public import Tagged
-public import WindowLayout
-public import WindowServer
-public import Windowing
+public import Desktop
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ZonePreviewOrigin: Equatable, Sendable {
+public enum ZonePreviewOrigin: Codable, Equatable, Sendable {
     case cursor(CGPoint? = nil)
     case windowFrame(CGRect)
+    case targetWindow
     case targetCenter
 
-    func frame(for target: CGRect, cursor: CGPoint?) -> CGRect {
+    func frame(for target: CGRect, cursor: CGPoint?, windowFrame: CGRect? = nil) -> CGRect {
         let center = CGPoint(x: target.midX, y: target.midY)
         return switch self {
         case .cursor(let point): CGRect(origin: point ?? cursor ?? center, size: .zero).insetBy(dx: -1, dy: -1)
         case .windowFrame(let frame): frame
+        case .targetWindow: windowFrame ?? CGRect(origin: center, size: .zero).insetBy(dx: -2, dy: -2)
         case .targetCenter: CGRect(origin: center, size: .zero).insetBy(dx: -2, dy: -2)
         }
     }
 }
 
-public enum ZonePreviewCurve: Equatable, Sendable {
+public enum ZonePreviewCurve: Codable, Equatable, Sendable {
     case spring(MotionScale.Token)
-    case timing(UnitCurve, duration: TimeInterval = 0.22)
+    case timing(Timing, duration: TimeInterval = 0.22)
+
+    public enum Timing: Codable, Equatable, Sendable {
+        case linear, easeIn, easeOut, easeInOut, circularEaseIn, circularEaseOut, circularEaseInOut
+        case bezier(start: CGPoint, end: CGPoint)
+
+        fileprivate var curve: UnitCurve {
+            switch self {
+            case .linear: .linear
+            case .easeIn: .easeIn
+            case .easeOut: .easeOut
+            case .easeInOut: .easeInOut
+            case .circularEaseIn: .circularEaseIn
+            case .circularEaseOut: .circularEaseOut
+            case .circularEaseInOut: .circularEaseInOut
+            case .bezier(let start, let end): .bezier(startControlPoint: UnitPoint(x: start.x, y: start.y), endControlPoint: UnitPoint(x: end.x, y: end.y))
+            }
+        }
+    }
 
     func animation(in scale: MotionScale) -> Animation? {
         switch self {
         case .spring(let token): scale.animation(for: token)
-        case .timing(let curve, let duration): scale.animation(curve, duration: duration)
+        case .timing(let timing, let duration): scale.animation(timing.curve, duration: duration)
         }
     }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct ZonePreviewConfiguration: Equatable, Sendable {
+public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
+    // --- [STYLE]
+
+    public enum Visibility: String, Codable, Equatable, Sendable { case always, snappingOnly, hidden }
+
     public var appearance = ZoneAppearance.glass
     public var origin = ZonePreviewOrigin.targetCenter
     public var curve = ZonePreviewCurve.spring(.snappy)
@@ -56,17 +75,40 @@ public struct ZonePreviewConfiguration: Equatable, Sendable {
     public var continuousCorners = true
     public var cornerRadii = BezelRadii.uniform(16)
     public var padding: CGFloat = 24
+    public var visibility: Visibility?
+    public var matchesWindowCornerRadii: Bool?
 
     public init() {}
+
+    mutating func clamp() {
+        borderWidth = borderWidth.isFinite ? max(0, borderWidth) : 0
+        glowRadius = glowRadius.isFinite ? max(0, glowRadius) : 0
+        morphK = morphK.isFinite ? max(0, morphK) : 0
+        shadowFeather = shadowFeather.isFinite ? max(0, shadowFeather) : 0
+        hdrBoost = hdrBoost.isFinite ? max(0, hdrBoost) : 0
+        glassRimIntensity = glassRimIntensity.isFinite ? max(0, glassRimIntensity) : 0
+        padding = padding.isFinite ? max(0, padding) : 0
+    }
 }
 
 public struct ZonePreviewSnapshot: Equatable, Sendable {
+    // --- [GEOMETRY]
+
+    struct DropTarget: Equatable, Sendable {
+        let bounds: CGRect
+        let zone: DropZone
+    }
+
     public let displayID: DisplayFrame.ID
     public let canvasBounds: CGRect
     public let zoneRects: [CGRect]
     public let activeIndices: Set<Int>
     public var spannedIndices: Set<Int> = []
-    var guide: TilingGuideInstanceInput?
+    var guide: DropTarget?
+    var windowFrame: CGRect?
+    var windowCornerRadii: BezelRadii?
+    var displays: [DisplayFrame] = []
+    var isSnapping = false
 
     var target: CGRect {
         let union = (spannedIndices.isEmpty ? activeIndices : spannedIndices).filter(zoneRects.indices.contains).reduce(CGRect.null) { union, index in union.union(zoneRects[index]) }
@@ -77,28 +119,43 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor public final class ZonePreviewOverlayController {
-    private let configuration: ZonePreviewConfiguration
-    private let panel: SurfacePanel<ZonePreviewOverlayView?>
-    private var entrance: (id: UUID, displayID: DisplayFrame.ID, frame: CGRect)?
+    // --- [PRESENTATION]
 
-    public var isVisible: Bool { panel.isPresented }
+    public var configuration: ZonePreviewConfiguration { didSet { refresh() } }
+    private let makePanel: @MainActor () -> SurfacePanelWindow
+    private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
+    private let presenter: SurfacePanelPresenter
+    private var panels: [DisplayFrame.ID: SurfacePanel<ZonePreviewOverlayView?>] = [:]
+    private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
+    private var entrance: (id: UUID, frame: CGRect)?
+
+    public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
 
     public init(
         configuration: ZonePreviewConfiguration = ZonePreviewConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live
     ) {
         self.configuration = configuration
-        self.panel = SurfacePanel(archetype: .hud, profileOverride: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ZonePreviewOverlayView?.none }
+        self.makePanel = makePanel
+        self.spaceBinder = spaceBinder
+        self.presenter = presenter
     }
 
-    public func makeSnapPresenter(cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) -> @MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle? {
-        let inset = -max(0, configuration.padding)
+    public func makeSnapPresenter(
+        cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }, window: @escaping @MainActor () -> NSWindow? = { nil }
+    ) -> @MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle? {
         let handle = ZonePreviewHandle(
             update: { [self] frame, snap in
                 let zone = frame.applying(.quartzToAppKit)
+                let displays = Desktop.Display.workAreas().map(\.displayFrame)
+                let window = window()
+                let corners = window?.contentView?.effectiveCornerRadii.map { radii in
+                    BezelRadii(topLeading: radii.topLeft, topTrailing: radii.topRight, bottomLeading: radii.bottomLeft, bottomTrailing: radii.bottomRight)
+                }
                 present(
-                    ZonePreviewSnapshot(displayID: snap.displayID, canvasBounds: zone.insetBy(dx: inset, dy: inset), zoneRects: [zone], activeIndices: [0]),
-                    cursor: cursorLocation().applying(.quartzToAppKit))
+                    ZonePreviewSnapshot(
+                        displayID: snap.displayID, canvasBounds: zone, zoneRects: [zone], activeIndices: [0], windowFrame: window?.frame.applying(.quartzToAppKit), windowCornerRadii: corners,
+                        displays: displays, isSnapping: true), cursor: cursorLocation().applying(.quartzToAppKit))
             }, dismiss: { [self] in dismiss() })
         return { frame, snap in
             handle.update(frame, snap)
@@ -106,21 +163,66 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
         }
     }
 
-    func present(_ snapshot: ZonePreviewSnapshot, cursor: CGPoint?) {
-        let current =
-            switch entrance {
-            case let shown? where shown.displayID == snapshot.displayID: shown
-            case .some: (id: UUID(), displayID: snapshot.displayID, frame: snapshot.target)
-            case nil: (id: UUID(), displayID: snapshot.displayID, frame: configuration.origin.frame(for: snapshot.target, cursor: cursor))
-            }
-        entrance = current
-        panel.updateContent(ZonePreviewOverlayView(snapshot: snapshot, configuration: configuration, entrance: current))
-        panel.show(at: .frame(snapshot.canvasBounds.applying(.quartzToAppKit)))
+    func present(_ snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor? = nil) {
+        preview = (snapshot, cursor, accent)
+        refresh()
     }
 
     public func dismiss(animated: Bool = false) {
+        preview = nil
         entrance = nil
-        panel.dismiss(animated: animated)
+        panels.values.forEach { $0.dismiss(animated: animated) }
+        switch animated {
+        case true: break
+        case false: panels.values.forEach { $0.updateContent(nil) }
+        }
+    }
+
+    private func refresh() {
+        var style = configuration
+        style.clamp()
+        let admitted = preview.flatMap { candidate in
+            switch (style.visibility ?? .always, candidate.snapshot.isSnapping) {
+            case (.always, _), (.snappingOnly, true): candidate
+            case (.snappingOnly, false), (.hidden, _): nil
+            }
+        }
+        switch admitted {
+        case let (snapshot, cursor, accent)?:
+            let current = entrance ?? (UUID(), style.origin.frame(for: snapshot.target, cursor: cursor, windowFrame: snapshot.windowFrame))
+            entrance = current
+            let coverage = snapshot.zoneRects.reduce(current.frame) { $0.union($1) }.union(snapshot.target).union(snapshot.guide?.bounds ?? .null)
+            let footprint = coverage.insetBy(dx: -style.padding, dy: -style.padding)
+            let surfaces =
+                snapshot.displays.isEmpty
+                ? [(snapshot.displayID, footprint)]
+                : snapshot.displays.compactMap { display -> (DisplayFrame.ID, CGRect)? in
+                    let bounds = footprint.intersection(display.bounds)
+                    return bounds.isFiniteNonEmpty ? (display.id, bounds) : nil
+                }
+            let visible = Set(surfaces.map { $0.0 })
+            panels.filter { !visible.contains($0.key) }.values.forEach { panel in
+                panel.dismiss(animated: false)
+                panel.updateContent(nil)
+            }
+            surfaces.forEach { id, canvas in
+                let panel =
+                    panels[id]
+                    ?? SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ZonePreviewOverlayView?.none }
+                panels[id] = panel
+                let screen = NSScreen.screens.first { $0.cgDirectDisplayID == id.rawValue }
+                let scale = screen?.backingScaleFactor ?? 1
+                let bounds = canvas.pixelAligned(scale: scale)
+                panel.updateContent(ZonePreviewOverlayView(snapshot: snapshot, canvas: bounds, configuration: style, entrance: current, cursor: cursor, accent: accent))
+                panel.show(at: .frame(bounds.applying(.quartzToAppKit)), referenceScreen: screen)
+            }
+        case nil:
+            entrance = nil
+            panels.values.forEach { panel in
+                panel.dismiss(animated: false)
+                panel.updateContent(nil)
+            }
+        }
     }
 }
 
@@ -131,37 +233,77 @@ struct ZonePreviewOverlayView: View {
     @State private var entered: UUID?
 
     let snapshot: ZonePreviewSnapshot
+    let canvas: CGRect
     let configuration: ZonePreviewConfiguration
-    let entrance: (id: UUID, displayID: DisplayFrame.ID, frame: CGRect)
+    let entrance: (id: UUID, frame: CGRect)
+    let cursor: CGPoint?
+    let accent: AdaptiveColor?
 
     var body: some View {
         let hasEntered = entered == entrance.id
         let zone = hasEntered ? snapshot.target : entrance.frame
-        ZonePreviewCanvas(zone: zone, snapshot: snapshot, configuration: configuration).motionAnimation(hasEntered ? configuration.curve.animation(in: theme.motion) : nil, value: zone, fallback: .cut)
-            .onChange(of: entrance.id, initial: true) { entered = entrance.id }
+        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent).motionAnimation(
+            hasEntered ? configuration.curve.animation(in: theme.motion) : nil, value: zone, fallback: .cut
+        ).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
     }
 }
 
 @Animatable private struct ZonePreviewCanvas: View {
     var zone: CGRect
     let snapshot: ZonePreviewSnapshot
+    let canvas: CGRect
     let configuration: ZonePreviewConfiguration
+    let cursor: CGPoint?
+    let accent: AdaptiveColor?
 
     var body: some View {
-        HUDMetalCanvas { _, context, _ in
-            let (theme, canvas) = (context.theme, snapshot.canvasBounds)
-            let flags: rasm_zone_flags = [configuration.continuousCorners ? .continuous_corners : [], context.reduceTransparency ? .reduce_transparency : []]
-            let instances: [ZoneInstanceInput] = (snapshot.zoneRects.count == 1 ? [zone] : snapshot.zoneRects).enumerated().map { index, rect in
-                let state: rasm_zone_flags = [snapshot.activeIndices.contains(index) ? .active : [], snapshot.spannedIndices.contains(index) ? .spanned : []]
-                let (fill, border, glow): (SIMD4<Float>, SIMD4<Float>, Float) = state.isEmpty ? (theme.panel, theme.border, 0) : (theme.selection, theme.accent, max(0, configuration.glowRadius))
-                return ZoneInstanceInput(
-                    bounds: rect.flippedTopLeft(in: canvas), fillColor: fill, accentColor: theme.accent, borderColor: border, cornerRadii: configuration.cornerRadii,
-                    borderWidth: max(0, configuration.borderWidth), glowRadius: glow, flags: flags.union(state))
+        HUDMetalCanvas(accent: accent) { _, context, _ in
+            let theme = context.theme
+            let flags: ZoneFlags = [configuration.continuousCorners ? .continuousCorners : [], context.reduceTransparency ? .reduceTransparency : []]
+            let target = snapshot.target
+            let width = target.width > 0 ? zone.width / target.width : 1
+            let height = target.height > 0 ? zone.height / target.height : 1
+            let transform = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width - canvas.minX, ty: zone.minY - target.minY * height - canvas.minY)
+            let radii = configuration.matchesWindowCornerRadii == true ? snapshot.windowCornerRadii ?? configuration.cornerRadii : configuration.cornerRadii
+            let visible = CGRect(origin: .zero, size: canvas.size).insetBy(dx: -configuration.padding, dy: -configuration.padding)
+            let morphing = snapshot.spannedIndices.count > 1
+            let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstanceInput? in
+                let spanned = snapshot.spannedIndices.contains(index)
+                let active = spanned || snapshot.activeIndices.contains(index)
+                let state: ZoneFlags = [active ? .active : [], spanned ? .spanned : []]
+                let bounds = (morphing ? spanned : active) ? rect.applying(transform) : rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
+                let (fill, border, glow) = active ? (theme.selection, theme.accent, configuration.glowRadius) : (theme.panel, theme.border, 0)
+                return bounds.isFiniteNonEmpty && bounds.intersects(visible)
+                    ? ZoneInstanceInput(
+                        bounds: bounds, fillColor: fill, accentColor: theme.accent, borderColor: border, cornerRadii: radii, borderWidth: configuration.borderWidth, glowRadius: glow,
+                        flags: flags.union(state)) : nil
             }
-            let input = ZonePassInput(
-                glowColor: theme.accent, shadowColor: theme.shadow, instances: instances, morphK: max(0, configuration.morphK), shadowFeather: max(0, configuration.shadowFeather),
-                hdrBoost: max(0, configuration.hdrBoost), glassRimIntensity: max(0, configuration.glassRimIntensity), appearance: configuration.appearance, flags: flags)
-            return [snapshot.spannedIndices.count > 1 ? .zoneField(input) : .zoneQuads(input), .tilingGuides(snapshot.guide.map { guide in [guide] } ?? [])]
+            let input = { (zones: [ZoneInstanceInput]) in
+                ZonePassInput(
+                    glowColor: theme.accent, shadowColor: context.reduceTransparency ? .zero : theme.shadow, instances: zones, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather,
+                    hdrBoost: configuration.hdrBoost, glassRimIntensity: configuration.glassRimIntensity, appearance: configuration.appearance, flags: flags)
+            }
+            let guides =
+                snapshot.guide.map { guide in
+                    let bounds = guide.bounds.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
+                    let point = cursor.map { CGPoint(x: $0.x - canvas.minX, y: $0.y - canvas.minY) } ?? CGPoint(x: bounds.midX, y: bounds.midY)
+                    let sector: UInt32 =
+                        switch guide.zone {
+                        case .centerSwap, .centerStack: 0
+                        case .split(.up): 1
+                        case .split(.right): 2
+                        case .split(.down): 3
+                        case .split(.left): 4
+                        }
+                    return [
+                        TilingGuideInstanceInput(
+                            bounds: bounds, primaryColor: theme.accent, secondaryColor: theme.border, pointer: SIMD2(Float(point.x), Float(point.y)), kind: .dropZone,
+                            lineWidth: configuration.borderWidth, centerRatio: Float(DropZone.centerHalfFraction), cornerRadius: Float(radii.topLeading), activeSector: sector)
+                    ]
+                } ?? []
+            let zones: [HUDPass] =
+                morphing ? [.zoneQuads(input(instances.filter { !$0.flags.contains(.spanned) })), .zoneField(input(instances.filter { $0.flags.contains(.spanned) }))] : [.zoneQuads(input(instances))]
+            return zones + [.tilingGuides(guides)]
         }
     }
 }

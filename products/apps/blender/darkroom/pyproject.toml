@@ -31,15 +31,10 @@ dependencies = [
     "openimageio",    # Image IO and buffer operations for finish and particle stages
 ]
 
-# --- [UV] -------------------------------------------------------------------------------
-
-[tool.uv]
-package = false # Blender installs the extension archive, uv builds and installs no distribution
-
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
 extend = "../../../../pyproject.toml"
 
 [tool.ruff.lint]
-ignore = ["relative-imports"] # Blender loads an extension as `bl_ext.<repository>.<id>`, its own modules import each other relatively
+ignore = ["relative-imports"] # Blender loads internal modules below bl_ext.<repository>.<id>

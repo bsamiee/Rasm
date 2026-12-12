@@ -6,10 +6,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Some
 import pytest
 
+from rasm.blender.data import Identity, Ownership, Refusal, Saved
 from rasm.blender_host.plugin import Registered
+from rasm.records import Fault, Outcome, Reason
 from rasm.testing import refused, settled
-from rasm_extension.data import Identity, Ownership, Refusal, Saved
-from rasm_records import Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

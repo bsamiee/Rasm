@@ -1,8 +1,0 @@
-{
-    "library": "InterfaceEffects",
-    "config": ".config/xcode/metal.cfg",
-    "flags": ["-fmetal-math-mode=relaxed", "-fmetal-math-fp32-functions=fast"],
-    "includes": ["libs/cpp"],
-    "headers": ["libs/cpp/graphics/shading", "libs/cpp/graphics/imaging/color"],
-    "sources": []
-}

@@ -3,8 +3,7 @@
 [project]
 name            = "rasm-blender-workspace"
 version         = "0.1.0"
-requires-python = "==3.13.*"     # Python minor Blender bundles, the one interpreter every member runs on
-dependencies    = []
+requires-python = "==3.13.*"               # Python minor Blender bundles, the one interpreter every member runs on
 
 # --- [DEPENDENCY_GROUPS] ----------------------------------------------------------------
 
@@ -31,21 +30,21 @@ blender = [
     "typing_extensions==4.14.1",
     "urllib3==2.4.0",
     "zstandard==0.25.0",
-]                                                                                                        # Versions Blender bundles, the lock holds each at it
+]                                                                                                           # Versions Blender bundles, the lock holds each at it
 dev     = [
     # --- [CHECKERS]
 
-    "mypy",                                                                                              # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",                                                                                          # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",                                                                                       # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
-    "refurb",                                                                                            # FURB checks Ruff lacks, over a mypy build
-    "ty",                                                                                                # Type checker of every member
-    "vulture",                                                                                           # Private functions, classes, methods, and attributes nothing reads
+    "mypy",                                                                                                 # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "pydantic",                                                                                             # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
+    "rasm-refurb",                                                                                          # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
+    "refurb",                                                                                               # FURB checks Ruff lacks, over a mypy build
+    "ty>=1.4.0",                                                                                            # Type checker of every member
+    "vulture",                                                                                              # Private functions, classes, methods, and attributes nothing reads
 
     # --- [STUBS]
 
-    "fake-bpy-module-latest",                                                                            # Stubs for bpy, bmesh, mathutils, and gpu
-    "pyopencolorio-stubs",                                                                               # Stubs for PyOpenColorIO generated from the OpenColorIO Blender bundles
+    "fake-bpy-module-latest",                                                                               # Stubs for bpy, bmesh, mathutils, and gpu
+    "pyopencolorio-stubs[generator]", # Include the generator's own types when checking the build hook
     "scipy-stubs",
     "types-networkx",
     "types-psutil",
@@ -58,7 +57,8 @@ bench   = [{ include-group = "test" }, "pytest-benchmark==5.3.1", "pytest-memray
 [tool.uv]
 # --- [BEHAVIOR]
 
-preview-features = ["detect-module-conflicts", "lockfile-format-check", "minimum-libc-version", "venv-safe-clear", "workspace-metadata"]
+default-groups   = ["dev", "test"]
+preview-features = ["content-addressed-cache", "detect-module-conflicts", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "minimum-libc-version", "venv-safe-clear", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -75,20 +75,15 @@ required-environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]                                                               # Each needs a wheel or source distribution of every package, else `uv lock` fails
 
-# --- [BUILDS]
-
-build-constraint-dependencies = ["numpy==2.3.4", "opencolorio==2.5.0", "pybind11-stubgen==3.0.0"] # Builds generating the PyOpenColorIO stubs import the NumPy and OpenColorIO releases Blender bundles, through the pybind11-stubgen parser the build hook composes
-
 [tool.uv.workspace]
 members = [
     "*",
     "../../../products/apps/blender/*",
-    "../../../tests/benchmarks/python/blender/darkroom",
-    "../../../tests/benchmarks/python/blender/extension",
+    "../../../tests/benchmarks/python/blender/*",
     "../../../tests/benchmarks/python/imaging",
     "../../../tests/libs/python/blender/*",
     "../../../tests/products/apps/blender/*",
-    "../../../tests/support/python/blender-host",
+    "../../../tests/support/python/blender_host",
 ]
 
 [tool.uv.sources]
@@ -110,10 +105,10 @@ extend = "../../../pyproject.toml"
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["cycles.**"] }                                                                      # Blender bundles the Cycles add-on with no stub
-environment     = { python-platform = "all", extra-paths = ["../../../products/apps/blender", "../../../tests/libs/python/blender"] } # Blender loads Darkroom and the test consumer as packages rather than installing them into the checker environment
-project-manager = { project = "uv" }                                                                                                  # uv names the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`
-rules           = { all = "error", unsound-assignment = "ignore", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }  # mypy infers the lambdas ty reads as `Unknown` in an annotated assignment or return, `no-any-return` owns `Any` returned, `unused-ignore` unused `type: ignore` comments
+analysis        = { allowed-unresolved-imports = ["cycles.**"] }                                                                                                                    # Blender bundles the Cycles add-on with no stub
+environment     = { python-platform = "all", extra-paths = ["../../../products/apps/blender", "../../../tests/libs/python/blender", "../../../tests/support/python/blender_host"] } # Blender loads Darkroom, its test consumer, and the probe as source packages
+project-manager = { project = "uv" }                                                                                                                                                # uv names the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`
+rules           = { all = "error", unsound-assignment = "ignore", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                # mypy infers the lambdas ty reads as `Unknown` in an annotated assignment or return, `no-any-return` owns `Any` returned, `unused-ignore` unused `type: ignore` comments
 
 [[tool.ty.overrides]]
 include = ["opencolorio-stubs/hatch_build.py"]

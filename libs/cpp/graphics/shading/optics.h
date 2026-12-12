@@ -52,10 +52,30 @@ constexpr constant float3 optical_cie_d65_weights[5] = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto relative_illumination(const float axial_squared, const float transverse_squared) -> float {
+    const float cosine_squared = axial_squared / (axial_squared + transverse_squared);
+    return cosine_squared * cosine_squared;
+}
+
 static inline auto fresnel_schlick(const float cos_theta, const float f0) -> float {
     const float one_minus = metal::saturate(1.0F - cos_theta);
     const float sq = one_minus * one_minus;
     return metal::mix(f0, 1.0F, sq * sq * one_minus);
+}
+
+static inline auto dielectric_fresnel(const float cos_theta, const float refractive_index) -> float {
+    const float index = metal::max(refractive_index, 1.0F);
+    const float mismatch = (index - 1.0F) / (index + 1.0F);
+    return metal::select(0.0F, fresnel_schlick(cos_theta, mismatch * mismatch), index > 1.0F);
+}
+
+template <typename Field>
+static inline auto convex_lens_normal(const float2 point, const float2 bezel_thickness, const float pitch, const Field distance) -> float3 {
+    const auto height = [&](const float2 at) {
+        const float edge = metal::smoothstep(-bezel_thickness.x, 0.0F, distance(at));
+        return metal::sqrt((1.0F - edge) * (1.0F + edge));
+    };
+    return safe_normalize(float3(-bezel_thickness.y * central_difference(height, point, pitch), 2.0F * pitch));
 }
 
 static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, const float lambda_um) -> float {
@@ -63,7 +83,10 @@ static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, cons
     return metal::sqrt(1.0F + metal::dot(coefficients.strengths, squared / (squared - coefficients.squared_resonances_um)));
 }
 
-static inline auto sellmeier_ior(const Optical_material material, const float lambda_um) -> float { return sellmeier_ior(optical_sellmeier[static_cast<uint>(material)], lambda_um); }
+static inline auto sellmeier_ior(const Optical_material material, const float lambda_um) -> float {
+    const uint index = static_cast<uint>(material);
+    return sellmeier_ior(optical_sellmeier[index < sizeof(optical_sellmeier) / sizeof(optical_sellmeier[0]) ? index : uint(Optical_material::bk7)], lambda_um);
+}
 
 static inline auto optical_refraction_position(const float2 position, const Optical_refraction optics, const float ior) -> float2 {
     const float eta = 1.0F / metal::max(ior, 1.0F);
@@ -72,15 +95,14 @@ static inline auto optical_refraction_position(const float2 position, const Opti
 
 template <typename Sampler>
 static inline auto spectral_refraction(const Sampler sample, const float2 position, const Optical_refraction optics) -> float4 {
-    const float reference = sellmeier_ior(optics.material, optical_cie_d65_lambdas[2]);
-    const auto tap = [&](const uint index) {
-        const float3 weight = optical_cie_d65_weights[index];
-        const float index_at_wavelength = sellmeier_ior(optics.material, optical_cie_d65_lambdas[index]);
-        const float ior = metal::fma(optics.dispersion, index_at_wavelength - reference, optics.base_ior);
-        const float4 color = float4(sample(optical_refraction_position(position, optics, ior)));
-        return metal::float2x4(color * float4(weight, 0.2F), float4(color.a * weight, 0.0F));
-    };
     const auto dispersed = [&](const auto... index) {
+        const float reference = sellmeier_ior(optics.material, optical_cie_d65_lambdas[2]);
+        const auto tap = [&](const uint band) {
+            const float3 weight = optical_cie_d65_weights[band];
+            const float ior = metal::fma(optics.dispersion, sellmeier_ior(optics.material, optical_cie_d65_lambdas[band]) - reference, optics.base_ior);
+            const float4 color = float4(sample(optical_refraction_position(position, optics, ior)));
+            return metal::float2x4(color * float4(weight, 0.2F), float4(color.a * weight, 0.0F));
+        };
         const metal::float2x4 integrated = (... + tap(index));
         const float4 weighted = integrated[0];
         const float3 coverage = integrated[1].rgb;

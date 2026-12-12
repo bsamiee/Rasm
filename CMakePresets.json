@@ -99,7 +99,7 @@
             "inherits": "tree",
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_BUILD_TYPE": "Release",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;oidn;unordered-dense",
                 "VCPKG_TARGET_TRIPLET": "xcode",
@@ -111,6 +111,7 @@
             "name": "xcode-asan",
             "inherits": "xcode",
             "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "RASM_SANITIZERS": "address;undefined;nullability;local-bounds",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-asan/vcpkg_installed",
                 "VCPKG_TARGET_TRIPLET": "xcode-asan"
@@ -120,13 +121,13 @@
             "name": "xcode-tsan",
             "inherits": "xcode",
             "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "RASM_SANITIZERS": "thread",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-tsan/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense",
                 "VCPKG_TARGET_TRIPLET": "xcode-tsan"
             }
         },
-        { "name": "xcode-bench", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
         { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "xcode-fix", "inherits": ["xcode", "tidy-fix"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
@@ -142,7 +143,6 @@
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
         { "name": "xcode-asan", "inherits": "report", "configurePreset": "xcode-asan" },
         { "name": "xcode-tsan", "inherits": "report", "configurePreset": "xcode-tsan" },
-        { "name": "xcode-bench", "inherits": "report", "configurePreset": "xcode-bench" },
         { "name": "xcode-lint", "inherits": "report", "configurePreset": "xcode-lint" },
         { "name": "xcode-fix", "inherits": "report", "configurePreset": "xcode-fix" }
     ],

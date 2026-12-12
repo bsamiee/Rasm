@@ -1,0 +1,81 @@
+internal import SwiftDiagnostics
+internal import SwiftIfConfig
+internal import SwiftSyntax
+internal import SwiftSyntaxMacros
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct AnnotatedEnum {
+    let declaration: EnumDeclSyntax
+    let owner: (any DeclGroupSyntax)?
+    let members: [ConditionalMember<DeclSyntax>]
+    let access: DeclModifierListSyntax
+    let genericNames: Set<String>
+
+    var cases: [ConditionalMember<EnumCaseElementSyntax>] { members.flatMap { $0.projecting { $0.as(EnumCaseDeclSyntax.self).map { Array($0.elements) } ?? [] } } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws -> AnnotatedEnum {
+    let target =
+        switch declaration.as(EnumDeclSyntax.self) {
+        case let target?: target
+        case nil: throw MacroExpansionErrorMessage("\(macro) can only be attached to an enum")
+        }
+    let owners = context.lexicalContext.compactMap { $0.asProtocol((any DeclGroupSyntax).self) }
+    let visibilityDiagnostics: [Diagnostic] =
+        !owners.isEmpty && target.modifiers.contains { $0.name.tokenKind == .keyword(.private) }
+        ? [Diagnostic(node: target, message: MacroExpansionErrorMessage("Nested \(macro) enums must be at least fileprivate"))] : []
+    let parameters = target.genericParameterClause?.parameters ?? []
+    let packDiagnostics = parameters.compactMap { parameter in
+        parameter.specifier.map { _ in Diagnostic(node: parameter, message: MacroExpansionErrorMessage("\(macro) does not support parameter packs")) }
+    }
+    try validate(visibilityDiagnostics + packDiagnostics, in: context)
+
+    let original = target.memberBlock.members
+    let regions = try context.buildConfiguration.map { configuration in
+        let configured = original.configuredRegions(in: configuration)
+        try validate(configured.diagnostics, in: context)
+        return configured
+    }
+    let inheritedAccess = owners.first?.as(ExtensionDeclSyntax.self).flatMap { accessModifier(in: $0.modifiers) }
+    let access =
+        (accessModifier(in: target.modifiers) ?? inheritedAccess).map { modifier -> DeclModifierListSyntax in
+            switch modifier.name.tokenKind {
+            case .keyword(.public), .keyword(.package): [modifier.trimmed]
+            default: []
+            }
+        } ?? []
+    let outerParameters = owners.flatMap { $0.asProtocol((any WithGenericParametersSyntax).self)?.genericParameterClause?.parameters.map(\.name) ?? [] }
+    let genericNames = Set((parameters.map(\.name) + outerParameters).map(unescape))
+    return AnnotatedEnum(declaration: target, owner: owners.first, members: conditionalMembers(in: original, configured: regions), access: access, genericNames: genericNames)
+}
+
+func validate(_ diagnostics: [Diagnostic], in context: some MacroExpansionContext) throws(DiagnosticsError) {
+    switch diagnostics.first(where: { $0.diagMessage.severity == .error }) {
+    case .some: throw DiagnosticsError(diagnostics: diagnostics)
+    case nil: diagnostics.forEach(context.diagnose)
+    }
+}
+
+func unescape(_ token: TokenSyntax) -> String { token.identifier?.name ?? token.trimmedDescription }
+
+func nominalName(of type: TypeSyntax) -> String? {
+    switch type.as(TypeSyntaxEnum.self) {
+    case .identifierType(let identifier): unescape(identifier.name)
+    case .memberType(let member): unescape(member.name)
+    default: nil
+    }
+}
+
+extension AttributeSyntax { func argument(named label: String) -> ExprSyntax? { arguments?.as(LabeledExprListSyntax.self)?.first { $0.label?.text == label }?.expression } }
+
+private func accessModifier(in modifiers: DeclModifierListSyntax) -> DeclModifierSyntax? {
+    modifiers.first { modifier in
+        switch modifier.name.tokenKind {
+        case .keyword(.public), .keyword(.package), .keyword(.internal), .keyword(.fileprivate), .keyword(.private): true
+        default: false
+        }
+    }
+}

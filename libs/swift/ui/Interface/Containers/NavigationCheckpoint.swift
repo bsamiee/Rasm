@@ -1,7 +1,6 @@
 internal import ConcurrencyExtras
-internal import Foundation
-internal import Observation
 internal import OrderedCollections
+public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,72 +14,144 @@ public enum NavigationReturnResult: Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
-    private let id: AnyHashableSendable?
+    private let id: ConcurrencyExtras.AnyHashableSendable?
 
-    public init(_ id: (any Hashable & Sendable)? = nil) { self.id = id.map { base in AnyHashableSendable(base) } }
+    public init(_ id: (any Hashable & Sendable)? = nil) { self.id = id.map { ConcurrencyExtras.AnyHashableSendable($0) } }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor @Observable public final class NavigationCheckpointRegistry: Equatable {
-    @ObservationIgnored private var registrations: OrderedDictionary<UUID, (checkpoint: AnyHashable, handler: @MainActor (any Sendable) -> NavigationReturnResult?)> = [:]
-    private var locks: Set<UUID> = []
-
-    public init() {}
-
-    public nonisolated static func == (lhs: NavigationCheckpointRegistry, rhs: NavigationCheckpointRegistry) -> Bool { lhs === rhs }
-
-    public var isLocked: Bool { !locks.isEmpty }
+@MainActor public struct NavigationContext {
+    let registry: NavigationCheckpointRegistry
+    let address: [UUID]
+    let isActive: @MainActor () -> Bool
+    let isCurrent: @MainActor () -> Bool
+    let unwind: @MainActor () -> NavigationUnwind?
+    let unwindChildren: @MainActor ([UUID]) -> [NavigationUnwind]
 
     @discardableResult public func returnTo<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, value: Value, ignoringLocks: Bool = false) -> NavigationReturnResult {
-        isLocked && !ignoringLocks ? .blockedByLock : registrations.values.last { entry in entry.checkpoint == AnyHashable(checkpoint) }?.handler(value) ?? .checkpointNotFound
+        let target = isActive() ? registry.checkpoint(checkpoint, from: address) : nil
+        switch target {
+        case let (address, unwind, deliver)?:
+            let children = unwindChildren(address)
+            let removed = unwind.removed + children.flatMap(\.removed)
+            switch ignoringLocks ? nil : registry.blockingLock(removing: removed) {
+            case nil:
+                unwind.apply()
+                children.forEach { child in child.apply() }
+                deliver(value)
+                return .returned
+            case _?: return .blockedByLock
+            }
+        case nil: return .checkpointNotFound
+        }
     }
 
     @discardableResult public func returnTo(_ checkpoint: NavigationCheckpoint<Void>, ignoringLocks: Bool = false) -> NavigationReturnResult {
         returnTo(checkpoint, value: (), ignoringLocks: ignoringLocks)
     }
+}
 
-    func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, token: UUID, handler: @escaping @MainActor (Value) -> Void) {
-        registrations[token] = (checkpoint, { value in (value as? Value).map(handler).map { .returned } })
+@MainActor struct NavigationUnwind {
+    let removed: [[UUID]]
+    let apply: @MainActor () -> Void
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor @Observable final class NavigationCheckpointRegistry {
+    // --- [CHECKPOINTS]
+
+    @ObservationIgnored private var claims: OrderedDictionary<UUID, Claim> = [:]
+    private struct Claim {
+        let checkpoint: AnyHashable
+        let address: [UUID]
+        let isActive: @MainActor () -> Bool
+        let unwind: @MainActor () -> NavigationUnwind?
+        let deliver: @MainActor (any Sendable) -> Void
     }
 
-    func lock(_ token: UUID) { locks.insert(token) }
+    func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, token: UUID, context: NavigationContext, handler: @escaping @MainActor (Value) -> Void) {
+        claims[token] = Claim(checkpoint: AnyHashable(checkpoint), address: context.address, isActive: context.isActive, unwind: context.unwind) { value in (value as? Value).map(handler) }
+    }
+
+    func checkpoint<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, from address: [UUID]) -> ([UUID], NavigationUnwind, @MainActor (any Sendable) -> Void)? {
+        let key = AnyHashable(checkpoint)
+        let best = claims.values.enumerated().lazy.filter { candidate in candidate.element.checkpoint == key && address.starts(with: candidate.element.address) && candidate.element.isActive() }.max {
+            earlier, later in (earlier.element.address.count, earlier.offset) < (later.element.address.count, later.offset)
+        }
+        return best.flatMap { candidate in candidate.element.unwind().map { unwind in (candidate.element.address, unwind, candidate.element.deliver) } }
+    }
+
+    // --- [LOCKS]
+
+    private var locks: [UUID: [UUID]] = [:]
+
+    func lock(_ token: UUID, at address: [UUID]?) {
+        switch (locks[token], address) {
+        case (let current, let updated?) where current != updated: locks[token] = updated
+        case (.some, nil): locks[token] = nil
+        default: break
+        }
+    }
+
+    func blockingLock(removing addresses: [[UUID]]) -> [UUID]? { locks.values.first { locked in addresses.contains { locked.starts(with: $0) } } }
+
+    func invalidate(_ addresses: [[UUID]]) {
+        let isRemoved: ([UUID]) -> Bool = { address in addresses.contains { address.starts(with: $0) } }
+        claims.removeAll { isRemoved($0.value.address) }
+        locks = locks.filter { !isRemoved($0.value) }
+    }
 
     func release(_ token: UUID) {
-        registrations[token] = nil
-        locks.remove(token)
+        claims[token] = nil
+        lock(token, at: nil)
+    }
+}
+
+@MainActor private final class NavigationClaim {
+    let token = UUID()
+    weak var registry: NavigationCheckpointRegistry?
+    var address: [UUID]?
+
+    isolated deinit { registry?.release(token) }
+
+    func update(_ context: NavigationContext?) {
+        switch (address == context?.address, registry === context?.registry) {
+        case (true, true): break
+        default:
+            registry?.release(token)
+            registry = context?.registry
+            address = context?.address
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension EnvironmentValues { @Entry public var navigationContext: NavigationContext? }
+
 extension View {
     public func navigationCheckpoint<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, action: @escaping @MainActor (Value) -> Void) -> some View {
-        modifier(NavigationClaimModifier(revision: UUID()) { registry, token in registry.register(checkpoint, token: token, handler: action) })
+        modifier(NavigationClaimModifier(revision: UUID()) { context, token in context.registry.register(checkpoint, token: token, context: context, handler: action) })
     }
 
-    public func navigationLocked(_ isLocked: Bool) -> some View { modifier(NavigationClaimModifier(isHeld: isLocked) { registry, token in registry.lock(token) }) }
+    public func navigationLocked(_ isLocked: Bool) -> some View {
+        modifier(NavigationClaimModifier(revision: isLocked) { context, token in context.registry.lock(token, at: isLocked ? context.address : nil) })
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct NavigationClaimModifier: ViewModifier {
-    var isHeld = true
-    var revision: UUID?
-    let claim: @MainActor (NavigationCheckpointRegistry, UUID) -> Void
+private struct NavigationClaimModifier<Revision: Equatable>: ViewModifier {
+    let revision: Revision
+    let install: @MainActor (NavigationContext, UUID) -> Void
 
-    @Environment(NavigationCheckpointRegistry.self) private var registry: NavigationCheckpointRegistry?
-    @State private var token = UUID()
-    @State private var isVisible = false
+    @Environment(\.navigationContext) private var context
+    @State private var claim = NavigationClaim()
 
-    func body(content: Content) -> some View {
-        let holder = isVisible && isHeld ? registry : nil
-        content.onAppear { isVisible = true }.onChange(of: holder) { previous, current in
-            previous?.release(token)
-            current.map { registry in claim(registry, token) }
-        }.onChange(of: revision) { holder.map { registry in claim(registry, token) } }.onDisappear {
-            isVisible = false
-            holder?.release(token)
-        }
+    func body(content: Content) -> some View { content.onChange(of: context?.address, initial: true) { update() }.onChange(of: revision) { update() } }
+
+    private func update() {
+        claim.update(context)
+        context.map { install($0, claim.token) }
     }
 }

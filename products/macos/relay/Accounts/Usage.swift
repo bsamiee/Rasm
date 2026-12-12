@@ -1,5 +1,5 @@
 internal import CasePaths
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 
@@ -12,12 +12,16 @@ nonisolated let readingSeparator: String = " · "
 @CasePathable nonisolated enum RateLimitKind: Hashable, Codable, Sendable {
     case weekly
     case secondaryWeekly
+    case interval(minutes: Int?)
     case model(String)
 
     var name: String {
         switch self {
         case .weekly: "Weekly"
         case .secondaryWeekly: "Secondary Weekly"
+        case .interval(let minutes?) where minutes > 0:
+            Duration.seconds(Double(minutes) * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow))
+        case .interval: "Usage"
         case .model(let name): name
         }
     }
@@ -29,8 +33,10 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     let resetsAt: Date?
 
     init(kind: RateLimitKind, percent: Double, resetsAt: Date?) throws(DomainError<AccountReason>) {
-        guard (0...100).contains(percent) else { throw .init(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange) }
-        (self.kind, self.percent, self.resetsAt) = (kind, percent, resetsAt)
+        switch percent {
+        case 0...100: (self.kind, self.percent, self.resetsAt) = (kind, percent, resetsAt)
+        default: throw .init(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange)
+        }
     }
 
     init(from decoder: any Decoder) throws {
@@ -45,13 +51,15 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     static func moreRestrictive(_ lhs: Self, _ rhs: Self) -> Self { (lhs.percent, lhs.resetsAt ?? .distantPast) >= (rhs.percent, rhs.resetsAt ?? .distantPast) ? lhs : rhs }
 
     func resetText(at now: Date) -> String? {
-        guard !hasReset(at: now), let resetsAt else { return nil }
-        let remaining = resetsAt.timeIntervalSince(now)
-        return switch remaining {
-        case ..<60: "<1m"
-        case ..<86_400: Duration.seconds(remaining).formatted(Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes], width: .narrow))
-        case ..<TimeInterval(6 * 86_400): resetsAt.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-        default: resetsAt.formatted(.monthDay)
+        resetsAt.flatMap { reset in
+            let remaining = reset.timeIntervalSince(now)
+            return switch remaining {
+            case ...0: nil
+            case ..<60: "<1m"
+            case ..<86_400: Duration.seconds(remaining).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
+            case ..<TimeInterval(6 * 86_400): reset.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+            default: reset.formatted(.monthDay)
+            }
         }
     }
 
@@ -108,10 +116,11 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
 
     var weekly: RateLimitWindow? { windows[.weekly] }
     var nextReset: Date? { windows.values.compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
-    func isBlocked(at now: Date) -> Bool { windows[.weekly]?.blocks(at: now) == true || windows[.secondaryWeekly]?.blocks(at: now) == true || ordinaryUsageAllowed == false }
+    private var accountLimits: some Sequence<RateLimitWindow> { windows.values.lazy.filter { !$0.kind.is(\.model) } }
+    func isBlocked(at now: Date) -> Bool { ordinaryUsageAllowed == false || accountLimits.contains { $0.blocks(at: now) } }
+
     func blockingReset(at now: Date) -> RateLimitWindow? {
-        let blocking = [windows[.weekly], windows[.secondaryWeekly]].compactMap(\.self).filter { window in window.blocks(at: now) }
-        return blocking.max { lhs, rhs in (lhs.resetsAt ?? .distantPast) < (rhs.resetsAt ?? .distantPast) } ?? weekly
+        accountLimits.filter { $0.blocks(at: now) }.max { ($0.resetsAt ?? .distantPast) < ($1.resetsAt ?? .distantPast) } ?? weekly
     }
 }
 

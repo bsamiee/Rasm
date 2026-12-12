@@ -10,7 +10,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <utility>
 
 #include "rhino/core/boundary.hpp"
@@ -29,12 +28,11 @@ public:
 
     public:
         Retire_node() noexcept = default;
-        Retire_node(Retire_node&&) = delete("Retire_node sits in the intrusive retirement stack by address");
-        auto operator=(Retire_node&&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement stack by address");
+        Retire_node(Retire_node&&) = delete("Retire_node sits in the intrusive retirement queue by address");
+        auto operator=(Retire_node&&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
         ~Retire_node() noexcept = default;
 
     private:
-        std::atomic<std::size_t> retirements_{0U};
         std::shared_ptr<Retire_node> held_{};
         Retire_node* _Nullable next_{nullptr};
     };
@@ -55,13 +53,13 @@ public:
     static auto end(std::shared_ptr<Retire_node> object) noexcept -> void;
 
 private:
+    struct Retirements;
+
     static thread_local std::uint32_t depth;
-    static std::once_flag source_ready;
-    static std::atomic<Retire_node* _Nullable> pending;
+    static Retirements pending;
     static std::atomic<CFRunLoopSourceRef _Nullable> source;
 
     static auto signal_pending() noexcept -> void;
-    static auto publish(Retire_node& node) noexcept -> void;
     static auto drain() noexcept -> void;
 };
 

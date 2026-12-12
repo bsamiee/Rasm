@@ -36,6 +36,7 @@ const testHost = executor(
         workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
         mode: Schema.Literals(Record.keys(MODES)).annotate({ description: 'Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks' }),
         testSupport: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
+        testDependencies: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Expose harness dependencies before enabling a test probe extension' })),
         suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp' })),
@@ -47,7 +48,7 @@ const testHost = executor(
     }).annotate({
         description: 'Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates',
     }),
-    function* ({ manifest, workspace, mode, testSupport, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, __unparsed__: words, ...gating }, { files, project, projectGraph, root, targetName = 'test-host' }) {
+    function* ({ manifest, workspace, mode, testSupport, testDependencies, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, __unparsed__: words, ...gating }, { files, project, projectGraph, root, targetName = 'test-host' }) {
         const [fs, path, environment] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS'))]);
         const subject = `${project.name}:${targetName}`;
         const spec = MODES[mode];
@@ -96,6 +97,7 @@ const testHost = executor(
                 script,
                 '--archive',
                 archive,
+                ...(testDependencies === true ? ['--test-dependencies'] : []),
                 '--artifacts',
                 artifacts,
                 '--mode',

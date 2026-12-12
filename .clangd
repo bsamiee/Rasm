@@ -1,7 +1,7 @@
 # --- [COMPILE_FLAGS] --------------------------------------------------------------------
 
 If:
-    PathMatch: [libs/cpp/(data|graphics|rhino)/.*, tests/libs/cpp/(data|graphics|rhino)/.*, tests/support/cpp/.*]
+    PathMatch: ['(tests/)?libs/cpp/(graphics|rhino)/.*', tests/support/cpp/.*, tests/benchmarks/cpp/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
@@ -9,11 +9,6 @@ If:
     PathMatch: [libs/cpp/data/.*, tests/libs/cpp/data/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/lint
----
-If:
-    PathMatch: [tests/benchmarks/cpp/(rhino|graphics)/.*]
-CompileFlags:
-    CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
 If:
     PathMatch: [libs/typescript/macos/darwin/sdk\.cpp]

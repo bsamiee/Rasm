@@ -16,10 +16,10 @@ platforms            = ["darwin"]
 [package.metadata.nx.targets.test]
 inputs = [
     "...",
-    "{workspaceRoot}/.config/mise/**/*",
-    { runtime = "mise --version" },
+    "{workspaceRoot}/flake.nix",
+    "{workspaceRoot}/flake.lock",
     { runtime = "xcodebuild -version" },
-    { runtime = "darwin-version --json" },
+    { runtime = "sw_vers" },
 ]
 
 # --- [TARGETS] --------------------------------------------------------------------------

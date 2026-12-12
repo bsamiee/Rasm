@@ -25,7 +25,7 @@ const FIXTURE = /(?:^|\/)fixtures\//u;
 
 const ECOSYSTEMS = {
     typescript: { technologies: new Set(['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare']), source: /\.[cm]?ts$/u, test: /\.(?:test|spec|bench|media)\.[cm]?ts$/u, manifest: /(?:^|\/)package\.json$/u },
-    python: { technologies: new Set(['python', 'uv', 'blender', 'pixi']), source: /\.py$/u, test: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u, manifest: /(?:^|\/)pyproject\.toml$/u },
+    python: { technologies: new Set(['python', 'uv', 'blender']), source: /\.py$/u, test: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u, manifest: /(?:^|\/)pyproject\.toml$/u },
     rust: { technologies: new Set(['rust', 'cargo']), source: /\.rs$/u, test: /(?:^|\/)(?:tests|benches)\//u, manifest: /(?:^|\/)Cargo\.toml$/u },
     dotnet: { technologies: new Set(['dotnet', 'csharp']), source: /\.cs$/u, test: /(?:Tests?|Benchmarks?)\.cs$/u, manifest: /\.csproj$/u },
     cpp: { technologies: new Set(['cpp', 'cmake']), source: /\.(?:cpp|cc|cxx|hpp|h|mm|m)$/u, test: /(?:test|bench)[^/]*\.(?:cpp|cc|cxx|mm)$/iu, manifest: /(?:^|\/)CMakeLists\.txt$/u },

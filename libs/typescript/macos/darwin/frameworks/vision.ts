@@ -1,14 +1,18 @@
+import { Buffer } from 'node:buffer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Context, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, SchemaTransformation } from 'effect';
+import { Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
+import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Image = { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number };
+type Options<Input> = Omit<Input, 'languages'> & { readonly languages: readonly Intl.Locale[]; readonly timeout?: Duration.Input };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,37 +26,64 @@ const Corner = Pair.pipe(Schema.decodeTo(Point, SchemaTransformation.transform<P
 
 const QuadSchema = Schema.Struct(Record.map(Quad.fields, () => Corner)).pipe(Schema.decodeTo(Quad));
 
-const Word = Schema.Struct({ text: Schema.NonEmptyString, quad: QuadSchema });
+const Bounds = Schema.Tuple([Pair, Pair]).pipe(
+    Schema.decodeTo(
+        Box,
+        SchemaTransformation.transform({
+            decode: ([[x, y], [width, height]]) => ({ x, y, width, height }),
+            encode: ({ x, y, width, height }) =>
+                [
+                    [x, y],
+                    [width, height],
+                ] as const,
+        }),
+    ),
+);
 
-const Line = Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Schema.Finite });
+const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+const Geometry = { quad: Schema.optionalKey(QuadSchema), confidence: Schema.optionalKey(Unit) };
+const Word = Schema.Struct({ text: Schema.String, ...Geometry });
+const Line = Schema.Struct({
+    ...Word.fields,
+    words: Schema.Array(Word),
+    alternatives: Schema.Struct({ text: Schema.String, confidence: Geometry.confidence }).pipe(Schema.Array, Schema.optionalKey),
+    languages: Schema.Array(Schema.String),
+    direction: Schema.optionalKey(Schema.String),
+    shouldWrapToNextLine: Schema.optionalKey(Schema.Boolean),
+});
 
-const Span = Schema.Tuple([Schema.Int, Schema.Int]);
+const Text = Schema.Struct({
+    transcript: Schema.String,
+    bounds: Schema.optionalKey(Bounds),
+    alignment: Schema.optionalKey(Schema.String),
+    lines: Schema.Array(Line),
+    words: Word.pipe(Schema.Array, Schema.optionalKey),
+});
 
-const Cell = Schema.Struct({
-    rows: Span,
-    columns: Span,
-    bounds: Schema.Tuple([Pair, Pair]).pipe(
-        Schema.decodeTo(
-            Box,
-            SchemaTransformation.transform({
-                decode: ([[x, y], [width, height]]) => ({ x, y, width, height }),
-                encode: ({ x, y, width, height }) =>
-                    [
-                        [x, y],
-                        [width, height],
-                    ] as const,
+const Child = Schema.suspend((): Schema.Codec<DocumentContainer, unknown> => DocumentContainer);
+const Span = Schema.Tuple([Schema.Natural, Schema.Natural]);
+
+class DocumentContainer extends Schema.Opaque<DocumentContainer>()(
+    Schema.Struct({
+        bounds: Schema.optionalKey(Bounds),
+        text: Text,
+        title: Schema.optionalKey(Text),
+        paragraphs: Schema.Array(Text),
+        barcodes: Schema.Array(Schema.Struct({ symbology: Schema.String, payloadText: Schema.optionalKey(Schema.String), payloadData: Schema.optionalKey(Schema.String), quad: Geometry.quad })),
+        lists: Schema.Array(
+            Schema.Struct({
+                bounds: Schema.optionalKey(Bounds),
+                items: Schema.Array(Schema.Struct({ marker: Schema.String, markerType: Schema.optionalKey(Schema.String), transcript: Schema.String, content: Child })),
             }),
         ),
-    ),
-    lines: Schema.Array(Line),
-});
-
-const Block = Schema.TaggedUnion({
-    title: { lines: Schema.Array(Line) },
-    paragraph: { lines: Schema.Array(Line) },
-    list: { items: Line.pipe(Schema.Array, Schema.Array) },
-    table: { cells: Schema.Array(Cell) },
-});
+        tables: Schema.Array(
+            Schema.Struct({
+                bounds: Schema.optionalKey(Bounds),
+                cells: Schema.Array(Schema.Struct({ rows: Span, columns: Span, content: Child })),
+            }),
+        ),
+    }),
+) {}
 
 const Failure = Schema.Struct({
     $error: Schema.TaggedStruct('DarwinExportsError', {
@@ -67,80 +98,112 @@ const Failure = Schema.Struct({
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 
-const DocumentSuccess = Schema.Struct({ blocks: Schema.Array(Block) });
+const DocumentSuccess = Schema.Struct({ documents: Schema.Array(DocumentContainer) });
+const TextSuccess = Schema.Array(Line);
 
-const TextLine = Schema.Struct({ text: Schema.String, confidence: Schema.Finite, quad: QuadSchema, words: Schema.Array(Word) });
+const RequestFields = {
+    languages: Schema.Array(Schema.String),
+    words: Schema.Array(Schema.String),
+    automaticallyDetectsLanguage: Schema.optionalKey(Schema.Boolean),
+    usesLanguageCorrection: Schema.optionalKey(Schema.Boolean),
+    regionOfInterest: Schema.optionalKey(Schema.Struct({ x: Unit, y: Unit, width: Unit, height: Unit })),
+    orientation: Schema.optionalKey(Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8])),
+};
 
-const TextSuccess = Schema.Array(TextLine);
+const DocumentRequest = Schema.fromJsonString(
+    Schema.Struct({
+        ...RequestFields,
+        minimumTextHeightFraction: Unit.pipe(Schema.NullOr, Schema.optionalKey),
+        maximumCandidateCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+        detectsBarcodes: Schema.optionalKey(Schema.Boolean),
+    }),
+);
 
-const RecognitionLevel = Schema.Literals(['Accurate', 'Fast']);
-
-const DocumentRequest = Schema.fromJsonString(Schema.Struct({ languages: Schema.Array(Schema.String), words: Schema.Array(Schema.String) }));
-
-const TextRequest = Schema.fromJsonString(Schema.Struct({ languages: Schema.Array(Schema.String), words: Schema.Array(Schema.String), level: RecognitionLevel }));
+const TextRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Schema.optionalKey(Unit), level: Schema.Literals(['Accurate', 'Fast']) }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Vision extends Context.Service<Vision>()(MODULE, {
     make: Effect.gen(function* () {
-        const [{ ffi, functions, symbols }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
-        const recognize = <Success, Input>({
-            method,
-            syscall,
-            requestSchema,
-            successSchema,
-            run,
-        }: {
-            readonly method: string;
-            readonly syscall: string;
-            readonly requestSchema: Schema.Codec<Input, string>;
-            readonly successSchema: Schema.Codec<Success, unknown>;
-            readonly run: (image: bigint, request: string) => bigint;
-        }) =>
-            Effect.fnUntraced(function* (image: Image, input: Input) {
-                const stack = yield* Ffi.scopedStack;
-                const space = yield* cf.adoptOrFail(stack, functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())), { module: MODULE, method, syscall: 'CGColorSpaceCreateWithName' });
-                const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
-                const bits = sdk.constants.CHAR_BIT * image.data.BYTES_PER_ELEMENT;
-                if (image.width <= 0 || image.height <= 0 || image.data.length !== image.width * image.height * channels) {
-                    return yield* PlatformError.badArgument({ module: MODULE, method, description: `${image.data.length} samples hold no ${image.width}x${image.height} image of ${channels} channels` });
-                }
-                const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithData(null, image.data, image.data.byteLength, null), { module: MODULE, method, syscall: 'CGDataProviderCreateWithData' });
-                const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), {
-                    module: MODULE,
-                    method,
-                    syscall: 'CGImageCreate',
-                });
-                const request = yield* Schema.encodeEffect(requestSchema)(input).pipe(Effect.orDie);
-                const failed = (description: string): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: MODULE, method, syscall, description });
-                const decode = (cause: Schema.SchemaError): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', module: MODULE, method, syscall, description: cause.message, cause });
-                const parsed = yield* cf.adoptOrFail(stack, run(cgImage, request), { module: MODULE, method, syscall }).pipe(
-                    Effect.flatMap((held) => Effect.fromOption(Option.filter(cf.readValue(held), Predicate.isString), () => failed('returned no string'))),
-                    Effect.flatMap((text) => Schema.decodeEffect(Json)(text).pipe(Effect.mapError(decode))),
-                );
-                return yield* Match.value(parsed).pipe(
-                    Match.when(Schema.is(Failure), ({ $error }) =>
-                        Effect.fail(
-                            Match.value($error.reason).pipe(
-                                Match.when('unsupported', () => PlatformError.badArgument({ module: MODULE, method, description: $error.message })),
-                                Match.orElse(() => failed($error.message)),
+        const [{ ffi, functions, symbols }, cf, notifications, admission, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, Semaphore.make(1), SecureRandom.SecureRandom]);
+        const { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } = sdk.enumerations.darwin_vision_status;
+        const recognize = <Success, Input>({ method, start, requestSchema, successSchema }: { readonly method: string; readonly start: Ffi['Service']['functions']['darwin_vision_text_start']; readonly requestSchema: Schema.Codec<Input, string>; readonly successSchema: Schema.Codec<Success, unknown> }) =>
+            Effect.fnUntraced(
+                function* (image: Image, input: Input, timeout: Duration.Input = '1 minute') {
+                    const call = (syscall: string) => ({ module: MODULE, method, syscall });
+                    const invalid = (description: string, cause?: unknown) => PlatformError.systemError({ _tag: 'InvalidData', ...call(start.name), description, cause });
+                    const stack = yield* Ffi.scopedStack;
+                    const space = yield* cf.adoptOrFail(stack, functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())), call('CGColorSpaceCreateWithName'));
+                    const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
+                    const bits = sdk.constants.CHAR_BIT * image.data.BYTES_PER_ELEMENT;
+                    if (!Number.isSafeInteger(image.width) || !Number.isSafeInteger(image.height) || image.width <= 0 || image.height <= 0 || image.data.length !== image.width * image.height * channels) {
+                        return yield* PlatformError.badArgument({ module: MODULE, method, description: `${image.data.length} samples hold no ${image.width}x${image.height} image of ${channels} channels` });
+                    }
+                    const bytes = yield* cf.adoptOrFail(stack, functions.CFDataCreate(null, image.data, image.data.byteLength), call('CFDataCreate'));
+                    const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithCFData(bytes), call('CGDataProviderCreateWithCFData'));
+                    const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), call('CGImageCreate'));
+                    const request = yield* Schema.encodeEffect(requestSchema)(input).pipe(Effect.mapError((cause) => PlatformError.badArgument({ module: MODULE, method, cause })));
+                    const payload = Buffer.from(request, 'utf-8');
+                    const name = `${MODULE}/${yield* random.uuidV7()}`;
+                    const events = yield* notifications.watch([name]);
+                    const job = yield* Effect.acquireRelease(Effect.sync(() => start(cgImage, payload, payload.byteLength, name)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(start.name), description: 'could not start recognition' }))), (held) =>
+                        Effect.sync(() => functions.darwin_vision_request_close(held)),
+                    );
+                    const result = new BigUint64Array(1);
+                    const wake = events.pipe(
+                        Stream.map(() => {
+                            const status = functions.darwin_vision_request_copy_result(job, result);
+                            return { status, owned: cf.adopt(stack, result[0] ?? 0n) };
+                        }),
+                        Stream.filter(({ status }) => status !== darwin_vision_status_pending),
+                        Stream.runHead,
+                        Effect.flatMap((status) => Effect.fromOption(status, () => invalid('recognition notification stream ended'))),
+                    );
+                    const { status, owned } = yield* wake.pipe(
+                        Effect.timeoutOrElse({
+                            duration: timeout,
+                            orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start.name), description: 'recognition deadline elapsed' })),
+                        }),
+                    );
+                    const text = yield* Match.value(status).pipe(
+                        Match.when(darwin_vision_status_ready, () =>
+                            Effect.fromOption(
+                                Option.flatMap(owned, (held) => Option.filter(cf.readValue(held), Predicate.isString)),
+                                () => invalid('recognition result was not a string'),
                             ),
                         ),
-                    ),
-                    Match.orElse((value) => Schema.decodeUnknownEffect(successSchema)(value).pipe(Effect.mapError(decode))),
-                );
-            }, Effect.scoped);
+                        Match.when(darwin_vision_status_failed, () => Effect.fail(invalid('could not encode recognition result or error'))),
+                        Match.orElse((value) => Effect.fail(invalid(`invalid recognition status ${value}`))),
+                    );
+                    const parsed = yield* Schema.decodeEffect(Json)(text).pipe(Effect.mapError((cause) => invalid(cause.message, cause)));
+                    return yield* Match.value(parsed).pipe(
+                        Match.when(Schema.is(Failure), ({ $error }) =>
+                            Effect.fail(
+                                Match.value($error.reason).pipe(
+                                    Match.when('unsupported', () => PlatformError.badArgument({ module: MODULE, method, description: $error.message, cause: $error })),
+                                    Match.whenOr('malformed', 'encoding', () => invalid($error.message, $error)),
+                                    Match.when('vision', () => PlatformError.systemError({ _tag: 'Unknown', ...call(start.name), description: $error.message, cause: $error })),
+                                    Match.exhaustive,
+                                ),
+                            ),
+                        ),
+                        Match.orElse((value) => Schema.decodeUnknownEffect(successSchema)(value).pipe(Effect.mapError((cause) => invalid(cause.message, cause)))),
+                    );
+                },
+                Effect.scoped,
+                (effect) => admission.withPermit(effect),
+            );
         return {
-            recognizeText: Effect.fn('Vision.recognizeText')((image: Image, { languages, words, level }: { readonly languages: readonly Intl.Locale[]; readonly words: readonly string[]; readonly level: typeof RecognitionLevel.Type }) =>
-                recognize({ method: 'recognizeText', syscall: 'rasm_recognize_text', requestSchema: TextRequest, successSchema: TextSuccess, run: functions.rasm_recognize_text })(image, { languages: languages.map(({ baseName }) => baseName), words, level }),
+            recognizeText: Effect.fn('Vision.recognizeText')((image: Image, { languages, timeout, ...options }: Options<typeof TextRequest.Type>) =>
+                recognize({ method: 'recognizeText', start: functions.darwin_vision_text_start, requestSchema: TextRequest, successSchema: TextSuccess })(image, { ...options, languages: languages.map(({ baseName }) => baseName) }, timeout),
             ),
-            recognizeDocument: Effect.fn('Vision.recognizeDocument')((image: Image, { languages, words }: { readonly languages: readonly Intl.Locale[]; readonly words: readonly string[] }) =>
-                recognize({ method: 'recognizeDocument', syscall: 'rasm_recognize_document', requestSchema: DocumentRequest, successSchema: DocumentSuccess, run: functions.rasm_recognize_document })(image, { languages: languages.map(({ baseName }) => baseName), words }),
+            recognizeDocument: Effect.fn('Vision.recognizeDocument')((image: Image, { languages, timeout, ...options }: Options<typeof DocumentRequest.Type>) =>
+                recognize({ method: 'recognizeDocument', start: functions.darwin_vision_document_start, requestSchema: DocumentRequest, successSchema: DocumentSuccess })(image, { ...options, languages: languages.map(({ baseName }) => baseName) }, timeout),
             ),
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer, SecureRandom.layerWebCrypto]));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

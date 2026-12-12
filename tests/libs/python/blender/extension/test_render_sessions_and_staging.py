@@ -9,15 +9,15 @@ from expression import Ok, Option, Some
 import OpenImageIO
 import pytest
 
+from rasm.blender import render
+from rasm.blender.commands.operators import Call, Done, Empty
+from rasm.blender.data import written
+from rasm.blender.settings import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
+from rasm.imaging.files.buffers import pixels
+from rasm.records import Outcome, Reason
+from rasm.rendering.batch.queue import FixedCamera, MarkedCamera, Marker
 from rasm.testing import refused, settled
-from rasm_extension import render
-from rasm_extension.commands.operators import Call, Done, Empty
-from rasm_extension.data import written
-from rasm_extension.settings import Attachment
-from rasm_imaging import pixels
-from rasm_records import Outcome, Reason
-from rasm_rendering import FixedCamera, MarkedCamera, Marker
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

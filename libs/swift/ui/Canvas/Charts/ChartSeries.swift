@@ -1,9 +1,8 @@
 internal import Algorithms
-internal import Appearance
+internal import Interface
 public import Charts
 public import Foundation
-package import OrderedCollections
-internal import Interaction
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,10 +25,12 @@ public struct ChartSeries<Position: Plottable & Sendable>: Sendable {
         }
     }
 
+    public let id: String?
     public let name: String
     public let samples: [Sample]
 
-    public init(_ name: String, samples: [Sample]) {
+    public init(_ name: String, samples: [Sample], id: String? = nil) {
+        self.id = id
         self.name = name
         self.samples = samples
     }
@@ -45,71 +46,75 @@ public enum SeriesPlotStyle: Sendable {
     case line(interpolation: InterpolationMethod? = nil, area: Bool = false, minimumPointSpacing: CGFloat? = nil)
 }
 
-public struct HistogramBin: Equatable, Identifiable, Sendable {
-    public let lowerBound: Double
-    public let upperBound: Double
-    public let count: Int
-    public var id: Double { lowerBound }
+struct HistogramBin: Equatable, Identifiable, Sendable {
+    let lowerBound: Double
+    let upperBound: Double
+    let count: Int
+    var id: Double { lowerBound }
 
-    public static func counts(_ samples: [Double], binCount: Int? = nil) -> [Self] {
+    var midpoint: Double { lowerBound / 2 + upperBound / 2 }
+    var range: ClosedRange<Double> { lowerBound...upperBound }
+
+    static func counts(_ samples: [Double], binCount: Int? = nil) -> [Self] {
         let finite = samples.filter(\.isFinite)
-        guard let (low, high) = finite.minAndMax() else { return [] }
-        let limit = Double.greatestFiniteMagnitude
-        let padding = low == high ? max(0.5, abs(low) * 0.05) : 0
-        let lower = max(-limit, low - padding)
-        let upper = min(limit, high + padding)
-        let span = upper - lower
-        let candidates = thresholdCandidates(finite: finite, low: low, high: high, lower: lower, upper: upper, span: span, limit: limit, binCount: binCount)
-        let start = min(lower, candidates.first ?? lower)
-        let thresholds = chain(candidates, CollectionOfOne(upper)).reduce(into: [start]) { acc, candidate in if candidate > (acc.last ?? start) { acc.append(candidate) } }
-        let ranges = NumberBins(thresholds: thresholds)
-        let last = ranges.endIndex - 1
-        let counts = finite.reduce(into: Array(repeating: 0, count: ranges.count)) { acc, sample in
-            let index = min(last, max(ranges.startIndex, ranges.index(for: sample)))
-            acc[index - ranges.startIndex] += 1
-        }
-        return zip(ranges, counts).map { range, count in Self(lowerBound: range.lowerBound, upperBound: range.upperBound, count: count) }
+        return finite.minAndMax().map { low, high in
+            let limit = Double.greatestFiniteMagnitude
+            let padding = low == high ? max(0.5, abs(low) * 0.05) : 0
+            let lower = max(-limit, low - padding)
+            let upper = min(limit, high + padding)
+            let candidates = thresholdCandidates(finite: finite, low: low, high: high, lower: lower, upper: upper, binCount: binCount)
+            let start = min(lower, candidates.first ?? lower)
+            let end = max(upper, candidates.last ?? upper)
+            let thresholds = Array(chain(chain(CollectionOfOne(start), candidates), CollectionOfOne(end)).sorted().uniqued())
+            let ranges = NumberBins(thresholds: thresholds)
+            let last = ranges.endIndex - 1
+            let counts = finite.reduce(into: Array(repeating: 0, count: ranges.count)) { counts, sample in
+                let index = min(last, max(ranges.startIndex, ranges.index(for: sample)))
+                counts[index - ranges.startIndex] += 1
+            }
+            return zip(ranges, counts).map { range, count in Self(lowerBound: range.lowerBound, upperBound: range.upperBound, count: count) }
+        } ?? []
     }
 
-    private static func thresholdCandidates(finite: [Double], low: Double, high: Double, lower: Double, upper: Double, span: Double, limit: Double, binCount: Int?) -> [Double] {
-        guard high != low.nextUp, !(low == high && binCount == nil) else { return [] }
-        if let binCount {
-            let unit = NumberBins<Double>(range: 0...1, count: max(1, binCount))
-            return unit.thresholds.dropFirst().dropLast().compactMap { fraction in
-                let threshold = span.isFinite ? lower.addingProduct(span, fraction) : (lower * (1 - fraction)).addingProduct(upper, fraction)
-                return threshold > lower && threshold < upper ? threshold : nil
-            }
-        }
+    private static func thresholdCandidates(finite: [Double], low: Double, high: Double, lower: Double, upper: Double, binCount: Int?) -> [Double] {
+        let span = upper - lower
         let magnitude = max(abs(low), abs(high))
         let resolution = max(low.ulp, high.ulp)
         let sampleCount = Double(finite.count)
-        let nominalWidth = span / sampleCount
-        if nominalWidth > max(resolution, Double.leastNormalMagnitude.squareRoot()), magnitude < (limit / (4 * sampleCount)).squareRoot() {
-            return NumberBins(data: finite, minimumStride: resolution).thresholds
+        switch binCount {
+        case _ where high == low.nextUp, nil where low == high: return []
+        case let count?:
+            let unit = NumberBins<Double>(range: 0...1, count: max(1, count))
+            return unit.thresholds.dropFirst().dropLast().map { fraction in span.isFinite ? lower.addingProduct(span, fraction) : (lower * (1 - fraction)).addingProduct(upper, fraction) }
+        case nil where span / sampleCount > max(resolution, Double.leastNormalMagnitude.squareRoot()) && magnitude < (Double.greatestFiniteMagnitude / (4 * sampleCount)).squareRoot():
+            return NumberBins(data: finite).thresholds
+        case nil:
+            let origin = span.isFinite ? low : 0
+            let scale = span.isFinite ? span : magnitude
+            let values = finite.map { value in (value - origin) / scale }
+            let normalized = NumberBins(data: values, minimumStride: resolution / scale)
+            let limit = Double.greatestFiniteMagnitude
+            return normalized.thresholds.map { value in min(limit, max(-limit, origin.addingProduct(value, scale))) }
         }
-        let origin = span.isFinite ? low : 0
-        let scale = span.isFinite ? span : magnitude
-        let values = finite.map { value in (value - origin) / scale }
-        let normalized = NumberBins(data: values, minimumStride: resolution / scale)
-        return normalized.thresholds.map { value in min(limit, max(-limit, origin.addingProduct(value, scale))) }
     }
 }
 
 public struct ActivityDay: Equatable, Sendable {
     public let date: Date
     public let level: Int
-    public let accessibilityLabel: String?
+    public let accessibilityLabel: LocalizedStringResource?
 
-    public init(_ date: Date, level: Int, accessibilityLabel: String? = nil) {
+    public init(_ date: Date, level: Int, accessibilityLabel: LocalizedStringResource? = nil) {
         self.date = date
         self.level = level
         self.accessibilityLabel = accessibilityLabel
     }
 }
 
-package struct ActivityCell {
+struct ActivityCell {
     static let fillRatio = 0.84
 
+    let date: Date
     let week: Double
     let weekday: Int
     let color: Color
@@ -119,39 +124,55 @@ package struct ActivityCell {
     var end: Double { week + (1 + Self.fillRatio) / 2 }
 }
 
-public struct ActivityCalendar: Equatable, Sendable {
-    public let calendar: Calendar
-    public let days: Range<Date>
-    public let weekCount: Int
+struct ActivityCalendar: Equatable, Sendable {
+    let calendar: Calendar
+    let days: Range<Date>
+    let weekCount: Int
     private let firstWeekCenter: Date
 
-    public init?(_ range: ClosedRange<Date>, calendar: Calendar) {
-        guard range.lowerBound.timeIntervalSinceReferenceDate.isFinite, range.upperBound.timeIntervalSinceReferenceDate.isFinite, let firstDay = calendar.dateInterval(of: .day, for: range.lowerBound),
-            let lastDay = calendar.dateInterval(of: .day, for: range.upperBound), let firstWeek = calendar.dateInterval(of: .weekOfYear, for: firstDay.start),
-            let lastWeek = calendar.dateInterval(of: .weekOfYear, for: lastDay.start)
-        else { return nil }
-        let lastWeekCenter = lastWeek.start.addingTimeInterval(lastWeek.duration / 2)
-        guard let offset = calendar.dateComponents([.weekOfYear], from: firstWeek.start, to: lastWeekCenter).weekOfYear, offset >= 0, lastDay.end > firstDay.start else { return nil }
-        self.calendar = calendar
-        days = firstDay.start..<lastDay.end
-        firstWeekCenter = firstWeek.start.addingTimeInterval(firstWeek.duration / 2)
-        weekCount = offset + 1
+    init?(_ range: ClosedRange<Date>, calendar: Calendar) {
+        switch (
+            calendar.dateInterval(of: .day, for: range.lowerBound), calendar.dateInterval(of: .day, for: range.upperBound), calendar.dateInterval(of: .weekOfYear, for: range.lowerBound),
+            calendar.dateInterval(of: .weekOfYear, for: range.upperBound)
+        ) {
+        case let (firstDay?, lastDay?, firstWeek?, lastWeek?) where lastDay.end > firstDay.start:
+            let lastCenter = lastWeek.start.addingTimeInterval(lastWeek.duration / 2)
+            let offset = calendar.dateComponents([.weekOfYear], from: firstWeek.start, to: lastCenter).weekOfYear
+            switch offset {
+            case let weeks? where weeks >= 0 && weeks < Int.max:
+                self.calendar = calendar
+                days = firstDay.start..<lastDay.end
+                firstWeekCenter = firstWeek.start.addingTimeInterval(firstWeek.duration / 2)
+                weekCount = weeks + 1
+            default: return nil
+            }
+        default: return nil
+        }
     }
 
-    public func week(at index: Int) -> Range<Date>? {
-        guard (0..<weekCount).contains(index), let center = calendar.date(byAdding: .weekOfYear, value: index, to: firstWeekCenter), let week = calendar.dateInterval(of: .weekOfYear, for: center)
-        else { return nil }
-        let start = max(days.lowerBound, week.start)
-        let end = min(days.upperBound, week.end)
-        return start < end ? start..<end : nil
+    func week(at index: Int) -> Range<Date>? {
+        let center = (0..<weekCount).contains(index) ? calendar.date(byAdding: .weekOfYear, value: index, to: firstWeekCenter) : nil
+        return center.flatMap { center in calendar.dateInterval(of: .weekOfYear, for: center) }.flatMap { week in
+            let start = max(days.lowerBound, week.start)
+            let end = min(days.upperBound, week.end)
+            return start < end ? start..<end : nil
+        }
+    }
+
+    func weekIndex(containing date: Date) -> Int? {
+        switch (days.contains(date), calendar.dateInterval(of: .weekOfYear, for: date), calendar.dateInterval(of: .weekOfYear, for: firstWeekCenter)) {
+        case (true, let selected?, let first?): calendar.dateComponents([.weekOfYear], from: first.start, to: selected.start).weekOfYear
+        default: nil
+        }
     }
 }
 
-package struct SeriesChartModel<Position: Plottable & Sendable> where Position.PrimitivePlottable: Comparable & Hashable {
+struct SeriesChartModel<Position: Plottable & Sendable> where Position.PrimitivePlottable: Comparable & Hashable {
     struct Observation: Hashable {
         let position: Position.PrimitivePlottable
         let value: Double
         let series: String
+        let name: String
         let run: Int
     }
 
@@ -159,9 +180,19 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
         let positions: OrderedSet<Position.PrimitivePlottable>
         let ranks: [Int]
         let series: [(indices: Range<Int>, ascending: Bool?)]
-        let names: [String]
         let values: ClosedRange<Double>
-        let points: Set<Observation>
+        let hasArea: Bool
+    }
+
+    struct LineMarks {
+        let lines: [Observation]
+        let gaps: [(position: Position.PrimitivePlottable, value: Double, run: Int)]
+        let points: [Observation]
+    }
+
+    struct PlotAxis: Equatable, Sendable {
+        let first: CGFloat
+        let last: CGFloat
     }
 
     let observations: [Observation]
@@ -172,7 +203,9 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
     let scrollDomain: (span: Double, minimumWidth: Double)?
     let points: [Observation]
     let lineViewport: LineViewport?
-    let seriesCount: Int
+    let names: [String]
+    let labels: [String: String]
+    var seriesCount: Int { names.count }
     let verticalDomain: Bool
     static var isCategorical: Bool { Position.PrimitivePlottable.self == String.self }
 
@@ -184,27 +217,24 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
             }
         let hasMissing = series.lazy.flatMap(\.samples).contains { sample in sample.position != nil && sample.value == nil }
         let built = Self.buildRuns(series, isLine: isLine)
-        let verticalDomain = if case .horizontalBars = style { true } else { false }
-        let isCategorical = verticalDomain || Self.isCategorical
-        let supplied = series.lazy.flatMap(\.samples).compactMap { sample in sample.position?.primitivePlottable }
-        var grouped = OrderedDictionary(grouping: built.observations, by: \.position)
-        let (categories, readings): (OrderedSet<Position.PrimitivePlottable>, OrderedDictionary<Position.PrimitivePlottable, [Observation]>) =
-            if isLine, isCategorical, hasMissing {
-                {
-                    let order = OrderedSet(supplied)
-                    let ordered = OrderedDictionary(uniqueKeysWithValues: order.lazy.compactMap { position in grouped[position].map { (position, $0) } })
-                    return (order, ordered)
-                }()
-            } else {
-                {
-                    if !isCategorical { grouped.sort() }
-                    return (isCategorical ? OrderedSet(grouped.keys) : [], grouped)
-                }()
+        let verticalDomain: Bool =
+            switch style {
+            case .horizontalBars: true
+            case .groupedBars, .stackedBars, .line: false
             }
-        let extent: ClosedRange<Position.PrimitivePlottable>? =
-            if isLine, !isCategorical, hasMissing || spacingInPoints != nil, let (first, last) = supplied.minAndMax(), first < last { first...last } else { nil }
-        let scrollDomain = Self.computeScrollDomain(spacingInPoints: spacingInPoints, categories: categories, extent: extent, keys: grouped.keys)
-        let viewportArea: Bool? = if scrollDomain != nil, case .line(nil, let area, _) = style { area } else { nil }
+        let isCategorical = verticalDomain || Self.isCategorical
+        let supplied = Array(series.lazy.flatMap(\.samples).compactMap { sample in sample.position?.primitivePlottable })
+        let grouped = OrderedDictionary(grouping: built.observations, by: \.position)
+        let categories = isCategorical ? OrderedSet(isLine && hasMissing ? supplied : grouped.keys.elements) : []
+        let readingOrder = isCategorical ? categories.elements : grouped.keys.sorted()
+        let readings = OrderedDictionary(uniqueKeysWithValues: readingOrder.lazy.compactMap { key in grouped[key].map { (key, $0) } })
+        let extent = isLine && !isCategorical ? supplied.minAndMax().flatMap { first, last in first < last ? first...last : nil } : nil
+        let scrollDomain = Self.computeScrollDomain(spacingInPoints: spacingInPoints, categories: categories, extent: extent, keys: readings.keys)
+        let viewportArea: Bool? =
+            switch style {
+            case .line(_, let area, _): area
+            default: nil
+            }
         let extrema = viewportArea != nil || (showsExtrema && isLine) ? built.observations.minAndMax { lhs, rhs in lhs.value < rhs.value } : nil
         let points = Self.collectHighlightPoints(isolated: built.isolated, extrema: showsExtrema && isLine ? extrema : nil)
 
@@ -215,116 +245,227 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
         self.extent = extent
         self.scrollDomain = scrollDomain
         self.points = points
-        self.seriesCount = built.seriesRanges.count
+        let legend = built.seriesRanges.map { range in
+            let sample = built.observations[range.lowerBound]
+            return (sample.series, sample.name)
+        }
+        self.names = legend.map(\.0)
+        self.labels = Dictionary(uniqueKeysWithValues: legend)
         self.verticalDomain = verticalDomain
         self.lineViewport = Self.makeLineViewport(
-            area: viewportArea, extrema: extrema, categories: categories, readings: readings, observations: built.observations, seriesRanges: built.seriesRanges, baseline: baseline, points: points)
+            area: viewportArea, extrema: extrema, categories: categories, readings: readings, observations: built.observations, seriesRanges: built.seriesRanges, baseline: baseline)
     }
 
     static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
         switch (start, end) {
         case (let start as Date, let end as Date): end.timeIntervalSince(start)
         case (let start as any BinaryFloatingPoint, let end as any BinaryFloatingPoint): Double(end) - Double(start)
-        case (let start as any BinaryInteger, let end as any BinaryInteger): if let lower = Int128(exactly: start), let upper = Int128(exactly: end) { Double(upper - lower) } else { nil }
+        case (let start as any BinaryInteger, let end as any BinaryInteger): Self.integerDistance(from: start, to: end)
         default: nil
+        }
+    }
+
+    private static func integerDistance(from start: any BinaryInteger, to end: any BinaryInteger) -> Double {
+        switch (Int128(exactly: start), Int128(exactly: end)) {
+        case let (lower?, upper?):
+            let (difference, overflows) = upper.subtractingReportingOverflow(lower)
+            return overflows ? Double(upper) - Double(lower) : Double(difference)
+        default: return Double(end) - Double(start)
         }
     }
 
     private static func buildRuns(
         _ series: [ChartSeries<Position>], isLine: Bool
     ) -> (observations: [Observation], isolated: [Observation], gaps: [(position: Position.PrimitivePlottable, value: Double, run: Int)], seriesRanges: [Range<Int>]) {
-        let initial = (
-            observations: [Observation](), isolated: [Observation](), gaps: [(position: Position.PrimitivePlottable, value: Double, run: Int)](), seriesRanges: [Range<Int>](),
-            usedLabels: Set(series.lazy.map(\.name)), nextSuffix: [String: Int]()
-        )
-        let built = series.reduce(into: initial) { state, item in
+        let populated = series.compactMap { item -> (id: String, name: String, runs: [ArraySlice<ChartSeries<Position>.Sample>])? in
             let runs = item.samples.split { sample in sample.value == nil }
-            guard !runs.isEmpty else { return }
-            let label = uniqueSeriesLabel(item.name, usedLabels: &state.usedLabels, nextSuffix: &state.nextSuffix)
-            let start = state.observations.count
-            var previous: Observation?
-            for samples in runs {
-                let run = state.observations.count
-                let runPoints = samples.compactMap { sample -> Observation? in
-                    guard let position = sample.position, let value = sample.value else { return nil }
-                    return Observation(position: position.primitivePlottable, value: value, series: label, run: run)
-                }
-                state.observations.append(contentsOf: runPoints)
-                if isLine, let first = runPoints.first {
-                    if let previous {
-                        state.gaps.append((previous.position, previous.value, run))
-                        state.gaps.append((first.position, first.value, run))
+            return runs.isEmpty ? nil : (item.id ?? item.name, item.name, runs)
+        }
+        let usedLabels = Set(populated.lazy.map(\.id))
+        let nameGroups = Dictionary(grouping: populated.indices, by: { populated[$0].id })
+        let assigned = Dictionary(
+            uniqueKeysWithValues: nameGroups.flatMap { name, indices in
+                let alternatives = sequence(first: 2) { $0 + 1 }.lazy.map { "\(name) (\($0))" }.filter { !usedLabels.contains($0) }
+                return Array(zip(indices, chain(CollectionOfOne(name), alternatives)))
+            })
+        let runStarts = populated.lazy.map(\.runs.count).reductions(0) { total, count in total + count }
+        let namedRuns = zip(populated.indices, runStarts).map { index, firstRun in
+            let (id, name, runs) = populated[index]
+            let seriesID = assigned[index] ?? id
+            return runs.enumerated().map { offset, samples in
+                samples.compactMap { sample in
+                    switch (sample.position, sample.value) {
+                    case let (position?, value?): Observation(position: position.primitivePlottable, value: value, series: seriesID, name: name, run: firstRun + offset)
+                    default: nil
                     }
-                    if runPoints.count == 1 { state.isolated.append(first) }
-                    previous = runPoints.last
                 }
             }
-            state.seriesRanges.append(start..<state.observations.count)
         }
-        return (built.observations, built.isolated, built.gaps, built.seriesRanges)
+        let counts = namedRuns.lazy.map { runs in runs.reduce(0) { count, run in count + run.count } }
+        let ranges = counts.reductions(0) { total, count in total + count }.adjacentPairs().map { start, end in start..<end }
+        let observations = namedRuns.flatMap { runs in runs.joined() }
+        let isolated = isLine ? namedRuns.flatMap { runs in runs.compactMap { run in run.count == 1 ? run.first : nil } } : []
+        let gaps =
+            isLine
+            ? namedRuns.flatMap { runs in
+                runs.adjacentPairs().flatMap { previous, current -> [(Position.PrimitivePlottable, Double, Int)] in
+                    switch (previous.last, current.first) {
+                    case let (last?, first?): [(last.position, last.value, first.run), (first.position, first.value, first.run)]
+                    default: []
+                    }
+                }
+            } : []
+        return (observations, isolated, gaps, Array(ranges))
     }
 
     private static func computeScrollDomain(
         spacingInPoints: CGFloat?, categories: OrderedSet<Position.PrimitivePlottable>, extent: ClosedRange<Position.PrimitivePlottable>?, keys: OrderedSet<Position.PrimitivePlottable>
     ) -> (span: Double, minimumWidth: Double)? {
-        spacingInPoints.flatMap { points -> (span: Double, minimumWidth: Double)? in
-            if categories.count > 1 {
-                let span = Double(categories.count)
-                let width = span * Double(points)
-                return width.isFinite ? (span, width) : nil
-            }
-            guard let extent, let span = distance(from: extent.lowerBound, to: extent.upperBound),
-                let interval = keys.adjacentPairs().lazy.compactMap({ first, second in distance(from: first, to: second) }).min(), interval > 0
-            else { return nil }
-            let width = (span / interval) * Double(points)
-            return width.isFinite ? (span, width) : nil
+        spacingInPoints.flatMap { points in
+            let domain: (span: Double, minimumWidth: Double)? =
+                switch (categories.count > 1, extent) {
+                case (true, _): (Double(categories.count), Double(categories.count) * Double(points))
+                case (false, let extent?): continuousScrollDomain(extent, at: Double(points), keys: keys)
+                case (false, nil): nil
+                }
+            return domain.flatMap { entry in entry.minimumWidth.isFinite && entry.span.isFinite && entry.span > 0 && entry.minimumWidth > 0 ? entry : nil }
+        }
+    }
+
+    private static func continuousScrollDomain(
+        _ extent: ClosedRange<Position.PrimitivePlottable>, at spacing: Double, keys: OrderedSet<Position.PrimitivePlottable>
+    ) -> (span: Double, minimumWidth: Double)? {
+        let span = distance(from: extent.lowerBound, to: extent.upperBound)
+        let step = keys.adjacentPairs().lazy.compactMap { leading, trailing in distance(from: leading, to: trailing) }.min()
+        return switch (span, step) {
+        case let (span?, step?) where step > 0: (span, span / step * spacing)
+        default: nil
         }
     }
 
     private static func collectHighlightPoints(isolated: [Observation], extrema: (min: Observation, max: Observation)?) -> [Observation] {
-        guard let extrema else { return isolated }
-        let endpoints: [Observation] = extrema.min.value == extrema.max.value ? [extrema.min] : [extrema.min, extrema.max]
-        let markedRuns = Set(isolated.lazy.map(\.run))
-        return isolated + endpoints.filter { point in !markedRuns.contains(point.run) }
+        extrema.map { samples in
+            let endpoints = samples.min.value == samples.max.value ? [samples.min] : [samples.min, samples.max]
+            let markedRuns = Set(isolated.lazy.map(\.run))
+            return isolated + endpoints.filter { observation in !markedRuns.contains(observation.run) }
+        } ?? isolated
     }
 
     private static func makeLineViewport(
         area: Bool?, extrema: (min: Observation, max: Observation)?, categories: OrderedSet<Position.PrimitivePlottable>, readings: OrderedDictionary<Position.PrimitivePlottable, [Observation]>,
-        observations: [Observation], seriesRanges: [Range<Int>], baseline: Double?, points: [Observation]
+        observations: [Observation], seriesRanges: [Range<Int>], baseline: Double?
     ) -> LineViewport? {
-        guard let area, let extrema else { return nil }
-        let positions = categories.isEmpty ? readings.keys : categories
-        let ranks = observations.compactMap { observation in positions.firstIndex(of: observation.position) }
-        let orderedSeries = seriesRanges.map { indices -> (Range<Int>, Bool?) in
-            let neighbors = ranks[indices].adjacentPairs()
-            let ascending: Bool? = if neighbors.allSatisfy({ previous, next in previous <= next }) { true } else if neighbors.allSatisfy({ previous, next in previous >= next }) { false } else { nil }
-            return (indices, ascending)
+        switch (area, extrema) {
+        case let (area?, extrema?):
+            let positions = categories.isEmpty ? readings.keys : categories
+            let ranks = observations.map { observation in positions.firstIndex(of: observation.position) ?? positions.startIndex }
+            let orderedSeries = seriesRanges.map { indices -> (Range<Int>, Bool?) in
+                let series = ranks[indices]
+                let ascending = (series.first ?? 0) <= (series.last ?? 0)
+                let ordered = series.adjacentPairs().allSatisfy { earlier, later in ascending ? earlier <= later : earlier >= later }
+                return (indices, ordered ? ascending : nil)
+            }
+            let validBaseline = baseline.flatMap { value in value.isFinite ? value : nil }
+            let lower = min(extrema.min.value, validBaseline ?? extrema.min.value)
+            let upper = max(extrema.max.value, validBaseline ?? extrema.max.value)
+            return LineViewport(positions: positions, ranks: ranks, series: orderedSeries, values: area ? min(0, lower)...max(0, upper) : lower...upper, hasArea: area)
+        default: return nil
         }
-        let validBaseline = baseline.flatMap { value in value.isFinite ? value : nil }
-        let lower = min(extrema.min.value, validBaseline ?? extrema.min.value)
-        let upper = max(extrema.max.value, validBaseline ?? extrema.max.value)
-        return LineViewport(
-            positions: positions, ranks: ranks, series: orderedSeries, names: seriesRanges.map { indices in observations[indices.lowerBound].series },
-            values: area ? min(0, lower)...max(0, upper) : lower...upper, points: Set(points))
     }
 
-    private static func uniqueSeriesLabel(_ name: String, usedLabels: inout Set<String>, nextSuffix: inout [String: Int]) -> String {
-        guard let start = nextSuffix[name] else {
-            nextSuffix[name] = 2
-            usedLabels.insert(name)
-            return name
+    func lineMarks(_ viewport: LineViewport, visible: Range<Int>?, containerWidth: CGFloat, pixelLength: CGFloat, preservesTangents: Bool, maximumMarks: Int?) -> LineMarks {
+        let pixels = Int(exactly: (containerWidth / pixelLength).rounded(.up))
+        let budget = max(1, maximumMarks ?? pixels.flatMap { $0 > 0 ? $0 : nil } ?? 256)
+        let neighbors = preservesTangents ? 2 : 1
+        let slices = viewport.series.map { indices, ascending -> (indices: Range<Int>, ordered: Bool) in
+            let ranks = viewport.ranks[indices]
+            switch (visible, ascending, ranks.first, ranks.last) {
+            case let (visible?, _?, first?, last?) where max(first, last) < visible.lowerBound || min(first, last) >= visible.upperBound: return (indices.lowerBound..<indices.lowerBound, true)
+            case let (visible?, isAscending?, _, _):
+                let first = ranks.partitioningIndex { rank in isAscending ? rank >= visible.lowerBound : rank < visible.upperBound }
+                let last = ranks[first...].partitioningIndex { rank in isAscending ? rank >= visible.upperBound : rank < visible.lowerBound }
+                return (max(indices.lowerBound, first - neighbors)..<min(indices.upperBound, last + neighbors), true)
+            default: return (indices, ascending != nil)
+            }
         }
-        let chosen = sequence(first: start) { current in current + 1 }.first { suffix in !usedLabels.contains("\(name) (\(suffix))") } ?? start
-        let unique = "\(name) (\(chosen))"
-        usedLabels.insert(unique)
-        nextSuffix[name] = chosen + 1
-        return unique
+        let candidates = slices.flatMap { indices, ordered in
+            switch visible {
+            case let visible? where !ordered:
+                return indices.filter { index in
+                    let nearby = (index - min(neighbors, index - indices.lowerBound))...(index + min(neighbors, indices.upperBound - 1 - index))
+                    return viewport.ranks[nearby].minAndMax().map { low, high in low < visible.upperBound && high >= visible.lowerBound } ?? false
+                }
+            default: return Array(indices)
+            }
+        }
+        let chordCost = viewport.hasArea ? 2 : 1
+        let sampleLimit = max(1, budget / chordCost)
+        let selected = candidates.count <= sampleLimit ? candidates : decimate(candidates, to: sampleLimit, neighbors: neighbors)
+        let sourcePoints = Set(points)
+        let sampledRuns = selected.chunked(by: { first, second in observations[first].run == observations[second].run })
+        let lines = sampledRuns.filter { $0.count > 1 }.flatMap { $0.map { observations[$0] } }
+        let markers = sampledRuns.flatMap { run in run.lazy.map { observations[$0] }.filter { run.count == 1 || sourcePoints.contains($0) } }
+        let points = Self.spread(markers, across: max(0, budget - lines.count * chordCost))
+        let remaining = max(0, budget - lines.count * chordCost - points.count)
+        let gapPairs = selected.adjacentPairs().compactMap { first, second -> (Int, Int)? in
+            let firstReading = observations[first]
+            let secondReading = observations[second]
+            return second == first + 1 && firstReading.series == secondReading.series && firstReading.run != secondReading.run ? (first, second) : nil
+        }
+        let gaps = Self.spread(gapPairs, across: remaining / 2).flatMap { first, second in
+            [first, second].map { index in (observations[index].position, observations[index].value, observations[second].run) }
+        }
+        return LineMarks(lines: lines, gaps: gaps, points: points)
+    }
+
+    private func decimate(_ candidates: [Int], to limit: Int, neighbors: Int) -> [Int] {
+        let byValue: (Int, Int) -> Bool = { first, second in observations[first].value < observations[second].value }
+        let extrema = candidates.minAndMax(by: byValue)
+        let landmarks = OrderedSet([candidates.first, candidates.last, extrema?.min, extrema?.max].compactMap(\.self)).prefix(limit)
+        let runs = candidates.chunked(on: { observations[$0].run })
+        let boundaries = Array(runs.flatMap { _, run in chain(run.prefix(neighbors), run.suffix(neighbors)) }.uniqued().filter { !landmarks.contains($0) })
+        let anchors = OrderedSet(chain(landmarks, Self.spread(boundaries, across: limit - landmarks.count)))
+        let room = limit - anchors.count
+        let interior = candidates.filter { !anchors.contains($0) }
+        let turningPoints = runs.flatMap { _, run in
+            run.windows(ofCount: 3).compactMap { window -> Int? in
+                let previous = window[window.startIndex]
+                let middle = window[window.startIndex + 1]
+                let next = window[window.startIndex + 2]
+                let turns = byValue(previous, middle) && byValue(next, middle) || byValue(middle, previous) && byValue(middle, next)
+                return turns && !anchors.contains(middle) ? middle : nil
+            }
+        }
+        let detail: [Int]
+        switch turningPoints.count {
+        case ...room:
+            let turns = Set(turningPoints)
+            detail = turningPoints + Self.spread(interior.filter { !turns.contains($0) }, across: room - turningPoints.count)
+        default:
+            let groupSize = (interior.count - 1) / max(1, room / 2) + 1
+            let peaks = interior.chunks(ofCount: groupSize).flatMap { group -> [Int] in
+                group.minAndMax(by: byValue).map { extrema in byValue(extrema.min, extrema.max) ? [extrema.min, extrema.max] : [group[group.startIndex + group.count / 2]] } ?? []
+            }
+            detail = Self.spread(peaks, across: room)
+        }
+        return (anchors.elements + detail).sorted()
+    }
+
+    private static func spread<Item>(_ items: [Item], across count: Int) -> [Item] {
+        switch (items.count, count) {
+        case (_, 0), (0, _): []
+        case (let size, let count) where size <= count: items
+        case (_, 1): [items[items.count / 2]]
+        default: (0..<count).map { index in items[Int((Double(index) * Double(items.count - 1) / Double(count - 1)).rounded())] }
+        }
     }
 }
 
 internal struct ChartPlotFrames: Equatable {
     let plot: CGRect
     let container: CGRect
+
+    func plotPoint(at location: CGPoint) -> CGPoint { CGPoint(x: location.x + container.minX - plot.minX, y: location.y + container.minY - plot.minY) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -348,20 +489,123 @@ internal struct ChartInspectionCallout<Body: View>: View {
     }
 }
 
-internal struct ChartPlotHoverOverlay: View {
+internal struct ChartPlotHoverOverlay<Revision: Equatable>: View {
     let proxy: ChartProxy
-    let frames: ChartPlotFrames?
     let isInteractive: Bool
+    let revision: Revision
     let onFramesChange: (ChartPlotFrames?) -> Void
-    let onHover: (HoverPhase, ChartPlotFrames) -> Void
+    let onHover: (CGPoint?, ChartPlotFrames?) -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var suppressesHover
+    @State private var location: CGPoint?
+
+    private struct Projection: Equatable {
+        let location: CGPoint?
+        let frames: ChartPlotFrames?
+        let revision: Revision
+    }
 
     var body: some View {
-        let containerSize = frames?.container.size ?? .zero
-        Color.clear.contentShape(Rectangle()).frame(width: max(0, containerSize.width), height: max(0, containerSize.height)).onContinuousHover { phase in if let frames { onHover(phase, frames) } }
-            .onGeometryChange(for: ChartPlotFrames?.self) { [plotAnchor = proxy.plotFrame, containerAnchor = proxy.plotContainerFrame] geometry in
-                plotAnchor.map { anchor in ChartPlotFrames(plot: geometry[anchor], container: geometry[containerAnchor ?? anchor]) }
-            } action: { updated in
-                onFramesChange(updated)
-            }.position(x: frames?.container.midX ?? 0, y: frames?.container.midY ?? 0).allowsHitTesting(isInteractive).accessibilityHidden(true)
+        GeometryReader { geometry in
+            let frames = proxy.plotFrame.map { anchor in ChartPlotFrames(plot: geometry[anchor], container: geometry[proxy.plotContainerFrame ?? anchor]) }
+            let container = frames?.container ?? .zero
+            let admitted = isInteractive && isEnabled && !suppressesHover ? location : nil
+            Color.clear.frame(width: container.width, height: container.height).onTrackingHover(isEnabled: isInteractive && isEnabled, options: [.activeInKeyWindow, .inVisibleRect]) { sample in
+                location = sample.location
+            }.position(x: container.midX, y: container.midY).onChange(of: frames, initial: true) { onFramesChange(frames) }.onChange(
+                of: Projection(location: admitted, frames: frames, revision: revision), initial: true
+            ) { _, current in
+                let point = current.location.flatMap { CGRect(origin: .zero, size: container.size).contains($0) ? $0 : nil }
+                onHover(point, current.frames)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct ChartAppearance: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.pixelLength) private var pixelLength
+
+    let series: [String]
+    let overrides: [String: Color]
+    let showsAxes: Bool
+    var labels: [String: String]?
+    var xLabel: (@MainActor (AxisValue) -> Text?)?
+    var yLabel: (@MainActor (AxisValue) -> Text?)?
+
+    private var colors: [Color] {
+        let palette = theme.colors.chartSeries
+        return (palette.isEmpty ? [theme.colors.accent] : palette).map { color in color.color(for: colorScheme, contrast: contrast).swiftUIColor }
+    }
+
+    func body(content: Content) -> some View {
+        let palette = colors
+        let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)) : nil
+        let range = series.map { id in
+            let slot = id.utf8.reduce(UInt64.zero) { sum, byte in (sum &* 31) &+ UInt64(byte) } % UInt64(palette.count)
+            return overrides[id] ?? palette[Int(slot)]
+        }
+        return chart(content, palette: palette, range: range).chartXAxis {
+            axisStroke.map { stroke in
+                AxisMarks { tick in
+                    AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
+                    AxisTick(stroke: stroke).foregroundStyle(theme.colors.border)
+                    switch xLabel?(tick) {
+                    case let text?: AxisValueLabel { text.font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+                    case nil: AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+                    }
+                }
+            }
+        }.chartYAxis {
+            axisStroke.map { stroke in
+                AxisMarks { tick in
+                    AxisGridLine(stroke: stroke).foregroundStyle(theme.colors.borderSubtle)
+                    switch yLabel?(tick) {
+                    case let text?: AxisValueLabel { text.font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+                    case nil: AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+                    }
+                }
+            }
+        }.background(theme.colors.canvas)
+    }
+
+    @ViewBuilder private func chart(_ content: Content, palette: [Color], range: [Color]) -> some View {
+        let styled = styled(content, colors: palette, range: range)
+        switch labels {
+        case let labels? where !labels.isEmpty:
+            styled.chartLegend(position: .bottom, alignment: .leading) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: theme.spacing.sm) { legend(labels, colors: range) }
+                    VStack(alignment: .leading, spacing: theme.spacing.xxs) { legend(labels, colors: range) }
+                }
+            }
+        case .some: styled.chartLegend(.hidden)
+        case nil: styled
+        }
+    }
+
+    private func legend(_ labels: [String: String], colors: [Color]) -> some View {
+        ForEach(Array(zip(series, colors)), id: \.0) { id, color in
+            HStack(spacing: theme.spacing.xxs) {
+                Circle().fill(color).frame(width: theme.spacing.xs, height: theme.spacing.xs).accessibilityHidden(true)
+                Text(verbatim: labels[id] ?? id).font(theme.typography.caption)
+            }
+        }
+    }
+
+    @ViewBuilder private func styled(_ content: Content, colors: [Color], range: [Color]) -> some View {
+        switch series {
+        case []: content.chartForegroundStyleScale(range: colors).foregroundStyle(colors[0])
+        default: content.chartForegroundStyleScale(domain: series, range: range).foregroundStyle(colors[0])
+        }
+    }
+}
+
+extension View {
+    public func chartAppearance(series: [String] = [], colors: [String: Color] = [:], showsAxes: Bool = true) -> some View {
+        modifier(ChartAppearance(series: Array(series.uniqued()), overrides: colors, showsAxes: showsAxes))
     }
 }

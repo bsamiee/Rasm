@@ -77,6 +77,7 @@ describe('@rasm/nx-blender:pack', () => {
     });
 
     it('downloads split-platform wheels verified by SHA-256 into wheelStore and reuses cached wheels on subsequent packs', async ({ workspace }) => {
+        const calls = join(workspace.root, 'uv-calls.log');
         const linuxBytes = Buffer.from('linux-wheel-bytes');
         const macosBytes = Buffer.from('macos-wheel-bytes');
         const linuxSha = createHash('sha256').update(linuxBytes).digest('hex');
@@ -94,14 +95,21 @@ describe('@rasm/nx-blender:pack', () => {
         await once(server, 'listening');
         const { port } = await Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address());
         const base = `http://127.0.0.1:${port}`;
-        const pylock = ['requires-python = "==3.13.*"', '[[packages]]', 'name = "demo"', `wheels = [{ url = "${base}/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hashes = { sha256 = "${linuxSha}" } }, { url = "${base}/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hashes = { sha256 = "${macosSha}" } }]`].join(
-            '\n',
-        );
+        const pylock = [
+            'requires-python = "==3.13.*"',
+            '[[packages]]',
+            'name = "host-library"',
+            'version = "2.0.0"',
+            '[[packages]]',
+            'name = "demo"',
+            `wheels = [{ url = "${base}/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hashes = { sha256 = "${linuxSha}" } }, { url = "${base}/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hashes = { sha256 = "${macosSha}" } }]`,
+        ].join('\n');
         const uv = [
+            `printf '%s: %s\\n' "$PWD" "$*" >> "${calls}"`,
             'case "$*" in',
-            String.raw`  *--only-group*blender*) printf 'requires-python = "==3.13.*"\npackages = [{ name = "bpy" }]\n' ;;`,
+            `  *workspace*list*) printf '%s\\n' '${workspace.root}/tools' ;;`,
             `  *export*) printf '%s\\n' '${pylock}' ;;`,
-            '  *--target*)',
+            '  *" pip sync "*--require-hashes*--target*)',
             '    target="" ; plat=""',
             '    while [ $# -gt 0 ]; do',
             '      case "$1" in',
@@ -133,15 +141,25 @@ describe('@rasm/nx-blender:pack', () => {
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
-                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
+                '.gitignore': 'node_modules\n.bin\n.artifacts\nuv-calls.log\n',
+                'environment/pyproject.toml': '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nminimum-libc-version = { glibc = "2.28" }\n[tool.uv.workspace]\nmembers = ["../tools"]\n[dependency-groups]\nblender = ["host-library==2.0.0"]\n',
+                'environment/uv.lock': 'version = 1\n',
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
-                'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n[dependency-groups]\nblender = ["bpy"]\n',
+                'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
             })
             .graph(blender, { ...SETTINGS, wheelStore });
 
         await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
         await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
 
+        const log = readFileSync(calls, 'utf-8');
+        const exports = log.split('\n').filter((line) => line.includes(' export '));
+        expect(exports).toHaveLength(4);
+        expect(exports.every((line) => line.startsWith(`${join(workspace.root, 'environment')}: `) && line.includes('--package marker-tools'))).toBe(true);
+        const registryExports = exports.filter((line) => line.includes('--no-emit-local'));
+        expect(registryExports).toHaveLength(2);
+        expect(registryExports.every((line) => line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo'))).toBe(true);
+        expect(log).toContain('--python-platform x86_64-manylinux_2_28');
         expect(serve).toHaveBeenCalledTimes(2);
         expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
         expect(existsSync(join(workspace.root, wheelStore, `${macosSha}.whl`))).toBe(true);
@@ -154,12 +172,13 @@ describe('@rasm/nx-blender:pack', () => {
         const uv = [
             `printf '%s\\n' "$*" >> "${calls}"`,
             'case "$*" in',
-            String.raw`  *export*) printf 'requires-python = "==3.13.*"\n[[packages]]\nname = "prebuilt-lib"\ndirectory = { path = "libs/prebuilt" }\n[[packages]]\nname = "fresh-lib"\ndirectory = { path = "libs/fresh" }\n' ;;`,
-            '  *build*--wheel*)',
+            String.raw`  *export*) printf 'requires-python = "==3.13.*"\n[[packages]]\nname = "prebuilt-lib"\ndirectory = { path = "libs/prebuilt", editable = false }\n[[packages]]\nname = "fresh-lib"\ndirectory = { path = "libs/fresh", editable = true }\n' ;;`,
+            '  *build*--no-sources*)',
             '    out=""',
             '    while [ $# -gt 0 ]; do case "$1" in --out-dir) out="$2"; shift 2 ;; *) shift ;; esac; done',
+            '    mkdir -p "$out"',
             '    printf "wheel" > "$out/fresh_lib-0.1.0-py3-none-any.whl" ;;',
-            '  *--script*) exit 0 ;;',
+            `  *--script*) cat >> "${calls}"; printf '\\n' >> "${calls}" ;;`,
             '  *--target*) for folder; do :; done; mkdir -p "$folder" ;;',
             '  *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf "zip" > "$4/marker_tools-1.2.3.zip" ;;',
             'esac',
@@ -172,6 +191,8 @@ describe('@rasm/nx-blender:pack', () => {
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
                 'tools/pyproject.toml': '[project]\nname = "marker-tools"\n',
                 'libs/prebuilt/project.json': '{ "name": "prebuilt-lib", "targets": { "build": { "executor": "nx:noop", "outputs": ["{projectRoot}/dist"] } } }',
+                'tools/libs/prebuilt/pyproject.toml': '[project]\nname = "prebuilt-lib"\nversion = "0.1.0"\nimport-names = ["demo.prebuilt"]\nimport-namespaces = ["demo"]\n',
+                'tools/libs/fresh/pyproject.toml': '[project]\nname = "fresh-lib"\nversion = "0.1.0"\nimport-names = ["demo.fresh"]\nimport-namespaces = ["demo"]\n',
                 'libs/prebuilt/dist/prebuilt_lib-0.1.0-py3-none-any.whl': 'prebuilt',
                 'tools/project.json': '{ "name": "marker-tools", "implicitDependencies": ["prebuilt-lib"] }',
             })
@@ -182,8 +203,9 @@ describe('@rasm/nx-blender:pack', () => {
         const log = readFileSync(calls, 'utf-8');
 
         expect(log).not.toContain('build libs/prebuilt');
-        expect(log).toContain('build libs/fresh --wheel');
+        expect(log).toContain('build libs/fresh --no-sources --wheel');
         expect(log).toContain('vendored.py');
+        expect(log).toContain('"namespaces":["demo"]');
         expect(log).toContain('prebuilt_lib-0.1.0-py3-none-any.whl');
         expect(log).toContain('fresh_lib-0.1.0-py3-none-any.whl');
     });

@@ -25,13 +25,11 @@
 
 namespace {
 
-using rasm::rhino::Pool;
 using rasm::rhino::Refusal;
 using rasm::rhino::scene::prepare_list_parts;
 using rasm::rhino::scene::Rows;
 using rasm::rhino::scene::text_of;
 using rasm::rhino::scene::validate_list_rows;
-using rasm::rhino::viewport::Image;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,18 +55,11 @@ struct Parsed {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto validate(const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
-    const Pool<Image> images{17U};
+    const decltype(rasm::rhino::viewport::State::images) images{17U};
     return validate_list_rows(images, list, std::nullopt);
 }
 
-auto require(bool matched, std::string_view scenario) -> void {
-    if (!matched) {
-        std::println(stderr, "Display list oracle failed: {}", scenario);
-        std::abort();
-    }
-}
-
-auto spans(FuzzedDataProvider& input) -> void {
+auto spans(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     const auto pools = magic_enum::enum_values<rasm_rhino_display_pool>();
     const auto pool = pools[input.ConsumeIntegralInRange<std::size_t>(0U, pools.size() - 1U)];
     const auto absent = input.ConsumeBool();
@@ -76,10 +67,11 @@ auto spans(FuzzedDataProvider& input) -> void {
     list.scale = 3.25;
     std::span{list.pools}[static_cast<std::size_t>(pool)] = {.data = nullptr, .count = absent ? 0U : 1U};
     const auto actual = validate(list);
-    require(absent ? (actual.has_value() && actual->scale == 3.25) : actual == std::unexpected{Refusal::invalid}, magic_enum::enum_name(pool));
+    const bool matches = absent ? actual.has_value() && actual->scale == 3.25 : actual == std::unexpected{Refusal::invalid};
+    return matches ? std::nullopt : std::optional{magic_enum::enum_name(pool)};
 }
 
-auto characters(FuzzedDataProvider& input) -> void {
+auto characters(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     constexpr std::array<std::uint16_t, 5> characters{'K', 'a', '8', 'q', 'Z'};
     constexpr std::wstring_view expected = L"Ka8qZ";
     const auto bounded = input.ConsumeBool();
@@ -91,41 +83,40 @@ auto characters(FuzzedDataProvider& input) -> void {
     list.pools[rasm_rhino_display_pool_characters] = {.data = characters.data(), .count = characters.size()};
     const auto actual = validate(list);
     const bool fits = std::uint64_t{first} + count <= expected.size();
-    require(fits ? actual.has_value() : actual == std::unexpected{Refusal::out_of_range}, "character range validation");
-    if (fits) {
+    const bool valid = fits ? actual.has_value() : actual == std::unexpected{Refusal::out_of_range};
+    const bool content_matches = !fits || (actual && [&] {
         const auto& decoded = text_of(*actual, list.singular);
-        require(count == 0U ? decoded.IsEmpty() : std::wstring_view{static_cast<const wchar_t*>(decoded)} == expected.substr(first, count), "character range content");
-    }
+        return count == 0U ? decoded.IsEmpty() : std::wstring_view{static_cast<const wchar_t*>(decoded)} == expected.substr(first, count);
+    }());
+    return valid ? (content_matches ? std::nullopt : std::optional<std::string_view>{"character range content"}) : std::optional<std::string_view>{"character range validation"};
 }
 
 constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) -> std::optional<Parsed> {
-    if (tokens.empty()) {
-        return std::nullopt;
-    }
-    const auto rest = tokens.first(tokens.size() - 1U);
-    switch (tokens.back()) {
-    case Token::literal:
-        return Parsed{.unused = rest.size(), .stack = 1U};
-    case Token::unknown:
-        return std::nullopt;
-    case Token::add:
-        return self(rest).and_then(
-            [&](Parsed right) { return self(rest.first(right.unused)).transform([right](Parsed left) { return Parsed{.unused = left.unused, .stack = std::max(left.stack, 1U + right.stack)}; }); });
-    }
-    std::unreachable();
+    const auto last = tokens.empty() ? std::nullopt : std::optional{tokens.back()};
+    return last.and_then([&](Token token) -> std::optional<Parsed> {
+        const auto rest = tokens.first(tokens.size() - 1U);
+        switch (token) {
+        case Token::literal:
+            return Parsed{.unused = rest.size(), .stack = 1U};
+        case Token::unknown:
+            return std::nullopt;
+        case Token::add:
+            return self(rest).and_then([&](Parsed right) {
+                return self(rest.first(right.unused)).transform([right](Parsed left) { return Parsed{.unused = left.unused, .stack = std::max(left.stack, 1U + right.stack)}; });
+            });
+        }
+        std::unreachable();
+    });
 };
 
-auto programs(FuzzedDataProvider& input) -> void {
+auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     const auto tokens = input.ConsumeBytes<std::uint8_t>(std::min(input.remaining_bytes(), std::size_t{64}))
                         | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % 3U); })
                         | std::ranges::to<std::vector>();
-    const auto operations =
-        tokens
-        | std::views::transform([](Token token) {
-              const auto kind = token == Token::literal ? rasm_rhino_operation_kind_constant : token == Token::add ? rasm_rhino_operation_kind_add : std::bit_cast<rasm_rhino_operation_kind>(99U);
-              return rasm_rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = kind, .reserved = 0U};
-          })
-        | std::ranges::to<std::vector>();
+    const auto operations = tokens | std::views::transform([](Token token) {
+        const auto kind = token == Token::literal ? rasm_rhino_operation_kind_constant : token == Token::add ? rasm_rhino_operation_kind_add : std::bit_cast<rasm_rhino_operation_kind>(99U);
+        return rasm_rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = kind, .reserved = 0U};
+    }) | std::ranges::to<std::vector>();
     const std::array scalars{rasm_rhino_scalar{.constant = -3.5, .program = {.first = 0U, .count = static_cast<std::uint32_t>(operations.size())}}};
     rasm_rhino_display_list list{};
     list.scale = 1.0;
@@ -134,10 +125,21 @@ auto programs(FuzzedDataProvider& input) -> void {
     const auto actual = validate(list).and_then(prepare_list_parts);
     const auto tree = tokens.empty() ? std::optional{Parsed{.unused = 0U, .stack = 0U}} : parse(tokens);
     const bool fits = tree && tree->unused == 0U;
-    require(fits ? actual.has_value() : actual == std::unexpected{Refusal::invalid}, "postfix grammar");
-    if (fits) {
-        require(actual->stack == tree->stack && actual->programs.size() == (tokens.empty() ? 0U : 1U), "postfix maximum stack and deduplication");
+    const bool valid = fits ? actual.has_value() : actual == std::unexpected{Refusal::invalid};
+    const bool stack_matches = !fits || (actual && actual->stack == tree->stack && actual->programs.size() == (tokens.empty() ? 0U : 1U));
+    return valid ? (stack_matches ? std::nullopt : std::optional<std::string_view>{"postfix maximum stack and deduplication"}) : std::optional<std::string_view>{"postfix grammar"};
+}
+
+auto verify(FuzzedDataProvider& input, Scenario scenario) -> std::optional<std::string_view> {
+    switch (scenario) {
+    case Scenario::span:
+        return spans(input);
+    case Scenario::characters:
+        return characters(input);
+    case Scenario::postfix:
+        return programs(input);
     }
+    std::unreachable();
 }
 
 }
@@ -149,21 +151,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
     FuzzedDataProvider input{bytes, length};
     @autoreleasepool {
-        if (ON::LibraryStatus() == 0U) {
-            ON::Begin();
-        }
-        const auto scenario = input.ConsumeIntegralInRange<std::uint8_t>(0U, 2U);
-        switch (static_cast<Scenario>(scenario)) {
-        case Scenario::span:
-            spans(input);
-            break;
-        case Scenario::characters:
-            characters(input);
-            break;
-        case Scenario::postfix:
-            programs(input);
-            break;
-        }
+        ON::Begin();
+        constexpr auto scenarios = magic_enum::enum_values<Scenario>();
+        const auto scenario = scenarios[input.ConsumeIntegralInRange<std::size_t>(0U, scenarios.size() - 1U)];
+        std::ranges::for_each(verify(input, scenario), [](std::string_view failure) static {
+            std::println(stderr, "Display list oracle failed: {}", failure);
+            std::abort();
+        });
     }
     return 0;
 }

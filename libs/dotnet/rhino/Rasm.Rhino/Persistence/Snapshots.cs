@@ -1,7 +1,11 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Tables;
+using Rasm.Rhino.Objects;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.SnapShots;
@@ -16,16 +20,16 @@ namespace Rasm.Rhino.Persistence;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class SnapshotText {
-    public static Fin<SnapshotText> Validated(string value) => Fault.Unless(Quotable(value), RhinoReason.Unqualified, value).Map(_ => new SnapshotText(value));
+    public static Fin<SnapshotText> Validated(string value) => Fault.Unless(value.Length > 0 && !value.Contains('\0', StringComparison.Ordinal), RhinoReason.Unqualified, value).Map(_ => new SnapshotText(value));
 
-    internal static bool Quotable(string value) => value.Length > 0 && !value.AsSpan().ContainsAny('"', '\r', '\n');
+    internal static bool Quotable(string value) => value.Length > 0 && !value.AsSpan().ContainsAny('"', '\r', '\n') && !value.Contains('\0', StringComparison.Ordinal);
 }
 
 [ValueObject<string>(SkipFactoryMethods = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 public sealed partial class SnapshotName {
-    public static Fin<SnapshotName> Validated(string value) => Fault.Unless(SnapshotText.Quotable(value), RhinoReason.Unqualified, value).Map(_ => new SnapshotName(value));
+    public static Fin<SnapshotName> Validated(string value) => Fault.Unless(value.Length > 0 && !value.Contains('\0', StringComparison.Ordinal), RhinoReason.Unqualified, value).Map(_ => new SnapshotName(value));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -33,9 +37,9 @@ public abstract partial record SnapshotChange {
 
     // --- [CASES]
 
-    public sealed record Save(SnapshotName Name) : SnapshotChange;
+    public sealed record Save(SnapshotName Name, Option<Seq<Guid>> Clients = default) : SnapshotChange;
 
-    public sealed record Restore(SnapshotName Name) : SnapshotChange;
+    public sealed record Restore(SnapshotName Name, Option<Seq<Guid>> Clients = default, bool Animate = false, bool WarnUnsaved = false) : SnapshotChange;
 
     public sealed record Delete(SnapshotName Name) : SnapshotChange;
 
@@ -48,11 +52,63 @@ public abstract partial record SnapshotChange {
     // --- [EXECUTION]
 
     public IO<Unit> Run(RhinoDoc doc) =>
-        from script in IO.lift(() => Script(Conversions.Rows(doc.Snapshots.Names)))
+        IO.lift(() => this is not Import && Snapshots.NativeAvailable)
+            .Bind(native => native && OperatingSystem.IsMacOSVersionAtLeast(27) ? Undoable(doc) : Scripted(doc)).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    private IO<Unit> Undoable(RhinoDoc doc) =>
+        IO.lift(() => doc.UndoRecordingIsActive).Bind(record => record ? Changed(doc) :
+            Commits.Commit(doc, GetType().Name, new RedrawPolicy.Silent(), Changed(doc)).Map(unit));
+
+    private IO<Unit> Scripted(RhinoDoc doc) =>
+        from script in IO.lift(() => ValidScript(Conversions.Rows(doc.Snapshots.Names)))
         from ran in Documents.RunScript(doc, script, echo: false, display: None)
         select ran;
 
+    [SupportedOSPlatform("macos")]
+    private IO<Unit> Changed(RhinoDoc doc) => IO.lift(() => Switch(doc,
+        save: static (document, row) => Write(document, rasm_rhino_snapshot_operation.save, row.Name, savedClients: row.Clients),
+        restore: static (document, row) => Write(document, rasm_rhino_snapshot_operation.restore, row.Name, savedClients: row.Clients,
+            animate: row.Animate, warn: row.WarnUnsaved),
+        delete: static (document, row) => Write(document, rasm_rhino_snapshot_operation.delete, row.Name),
+        rename: static (document, row) => Write(document, rasm_rhino_snapshot_operation.rename, row.Name, key: row.NewName),
+        import: static Fin<Unit> (_, row) => Fault.Of(RhinoReason.Unsupported, row),
+        userText: static (document, row) => Write(document, rasm_rhino_snapshot_operation.user_text, row.Name, key: row.Key,
+            value: row.Value.Map(static text => (string)text).ValueUnsafe())));
+
+    [SupportedOSPlatform("macos")]
+    internal static unsafe Fin<Unit> Write(
+        RhinoDoc doc, rasm_rhino_snapshot_operation operation, SnapshotName name, string? key = null, string? value = null,
+        Option<Seq<Guid>> savedClients = default, bool animate = false, bool warn = false, Guid client = default, bool enabled = false) {
+        using StringWrapper title = new(name);
+        using StringWrapper? label = key is null ? null : new StringWrapper(key);
+        using StringWrapper? content = value is null ? null : new StringWrapper(value);
+        Guid[] clients = [.. savedClients.IfNone([])];
+        fixed (Guid* selected = clients) {
+            rasm_rhino_snapshot_change change = new() {
+                operation = operation, name = (void*)title.ConstPointer,
+                key = (void*)(label?.ConstPointer ?? 0), value = (void*)(content?.ConstPointer ?? 0),
+                clients = selected, client_count = (nuint)clients.Length, client = client, selected_clients = savedClients.IsSome ? (byte)1 : (byte)0,
+                animate = animate ? (byte)1 : (byte)0, warn_unsaved = warn ? (byte)1 : (byte)0, enabled = enabled ? (byte)1 : (byte)0,
+            };
+            return NativeMethods.rasm_rhino_document_snapshot_change(doc.RuntimeSerialNumber, &change).ToFin(name, unit);
+        }
+    }
+
     // --- [SCRIPTS]
+
+    private Fin<string> ValidScript(Seq<string> names) =>
+        from supported in Fault.Unless(this is not Save { Clients.IsSome: true } and not Restore { Clients.IsSome: true }, RhinoReason.Unsupported, this)
+        from quoted in Fault.Unless(Switch(
+            save: static row => SnapshotText.Quotable(row.Name),
+            restore: static row => SnapshotText.Quotable(row.Name),
+            delete: static row => SnapshotText.Quotable(row.Name),
+            rename: static row => SnapshotText.Quotable(row.Name) && SnapshotText.Quotable(row.NewName),
+            import: static row => SnapshotText.Quotable(row.Path),
+            userText: static row => SnapshotText.Quotable(row.Name) && SnapshotText.Quotable(row.Key) && row.Value.ForAll(static value => SnapshotText.Quotable(value))),
+            RhinoReason.Unqualified, this)
+        from script in Script(names)
+        select script;
 
     private Fin<string> Script(Seq<string> names) => Switch(names,
         save: static Fin<string> (held, change) => held.Exists(stored => change.Name == stored)
@@ -225,17 +281,23 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [READINGS] ------------------------------------------------------------------------
+
+public sealed record SnapshotClient(Guid Id, string Name, string Category, bool Enabled, bool PartialRestore);
+
+public sealed record SnapshotThumbnail(int Width, int Height, ReadOnlyMemory<uint> Argb);
+
 public static class Snapshots {
+    internal static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
+
     public static NamedTable Table { get; } = new(nameof(Snapshots), StringComparer.OrdinalIgnoreCase) {
-        Batches = false,
+        Batches = static () => NativeAvailable,
+        ImportBatches = false,
         Entries = Listed,
         Rename = static (doc, entry, name) => Ran(doc, (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name))
             .Apply(static SnapshotChange (current, renamed) => new SnapshotChange.Rename(current, renamed)).As()),
         Delete = static (doc, entry) => Ran(doc, SnapshotName.Validated(entry.Name).Map(static SnapshotChange (held) => new SnapshotChange.Delete(held))),
-        Hold = static (doc, _) =>
-            from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString()))
-            from saved in new SnapshotChange.Save(name).Run(doc)
-            select new NamedWrite(new SnapshotChange.Restore(name).Run(doc), new SnapshotChange.Delete(name).Run(doc)),
+        Hold = static (doc, _) => Held(doc),
         Import = Some(NamedTable.Whole(static (doc, path) => Ran(doc, new SnapshotChange.Import(path)))),
     };
 
@@ -244,4 +306,86 @@ public static class Snapshots {
 
     internal static IO<NamedWrite> Ran(RhinoDoc doc, Fin<SnapshotChange> change) =>
         IO.lift(change).Bind(held => held.Run(doc)).Map(static _ => NamedWrite.Undoable);
+
+    // --- [HOLDS]
+
+    private static IO<NamedWrite> Held(RhinoDoc doc) =>
+        IO.lift(static () => NativeAvailable).Bind(native => native && OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? NativeHold(doc)
+            : from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString()))
+              from saved in new SnapshotChange.Save(name).Run(doc)
+              select new NamedWrite(new SnapshotChange.Restore(name).Run(doc), new SnapshotChange.Delete(name).Run(doc)));
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<NamedWrite> NativeHold(RhinoDoc doc) =>
+        (from session in IO.lift(static () => Session.Native)
+         let serial = doc.RuntimeSerialNumber
+         from hold in Products.Owned(Native.Acquire(serial, (native, value) => NativeMethods.rasm_rhino_document_snapshot_hold(native, serial, value)))
+         from closing in Products.Owned(
+             from source in doc.IsHeadless
+                 ? use(static () => new EventWatcher(includeHeadlessDocuments: true)).Map(static watcher =>
+                     Subscriptions.Inline<DocumentEventArgs>(handler => watcher.CloseDocument += handler, handler => watcher.CloseDocument -= handler))
+                 : IO.pure(Subscriptions.Inline<DocumentEventArgs>(static handler => RhinoDoc.CloseDocument += handler, static handler => RhinoDoc.CloseDocument -= handler))
+             from attached in source.Choose(args => Conversions.Present(args.DocumentSerialNumber == serial, unit)).Attach(_ => hold.Release.OnUiThread())
+             select attached)
+         select new NamedWrite(
+             session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_document_snapshot_hold_restore(native, hold.Value), (status, _) => status.ToFin(serial, unit)),
+             closing.Release.Finally(hold.Release).OnUiThread())).OnUiThread();
+
+    // --- [VIEWS]
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<ViewportInfo> Camera(RhinoDoc doc, SnapshotName name) =>
+        Products.Transfer(static () => new ViewportInfo(), camera =>
+            IO.lift(() => {
+                using StringWrapper title = new(name);
+                return Native.Invoke<Unit>(name, (_, _) => NativeMethods.rasm_rhino_document_snapshot_camera_read(
+                    doc.RuntimeSerialNumber, (void*)title.ConstPointer, (void*)AttributeEdits.NonConstPointer(camera))).Map(_ => camera);
+            })).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<SnapshotThumbnail> Thumbnail(RhinoDoc doc, SnapshotName name, int width, int height) =>
+        IO.lift(() => {
+            using StringWrapper title = new(name);
+            return DocumentRows.Read<SnapshotThumbnail>(name, context => NativeMethods.rasm_rhino_document_snapshot_thumbnail_read(
+                doc.RuntimeSerialNumber, (void*)title.ConstPointer, width, height, (void*)context, &ReceiveThumbnail));
+        }).OnUiThread();
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveThumbnail(void* context, rasm_rhino_snapshot_thumbnail* image) =>
+        DocumentRows.Receive(context, () => new SnapshotThumbnail(image->width, image->height,
+            new ReadOnlySpan<uint>(image->pixels, checked(image->width * image->height)).ToArray()));
+
+    // --- [CLIENTS AND TEXT]
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<Seq<SnapshotClient>> Clients(RhinoDoc doc, SnapshotName name) =>
+        IO.lift(() => {
+            using StringWrapper title = new(name);
+            return DocumentRows.Read<Seq<SnapshotClient>>(name, context => NativeMethods.rasm_rhino_document_snapshot_clients_read(
+                doc.RuntimeSerialNumber, (void*)title.ConstPointer, (void*)context, &ReceiveClients));
+        }).OnUiThread();
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveClients(void* context, rasm_rhino_snapshot_client* rows, nuint count) =>
+        DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_snapshot_client>(rows, checked((int)count)).ToArray())
+            .Map(static row => new SnapshotClient(row.id, DocumentRows.Text(row.name), DocumentRows.Text(row.category), row.enabled is not 0, row.partial is not 0)).Strict());
+
+    [SupportedOSPlatform("macos")]
+    public static IO<Unit> EnableClient(RhinoDoc doc, SnapshotName name, Guid client, bool enabled, bool partialRestore = false) =>
+        IO.lift(() => SnapshotChange.Write(doc, partialRestore ? rasm_rhino_snapshot_operation.client_partial : rasm_rhino_snapshot_operation.client_enabled,
+            name, client: client, enabled: enabled)).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<HashMap<string, string>> UserText(RhinoDoc doc, SnapshotName name) =>
+        IO.lift(() => {
+            using StringWrapper title = new(name);
+            return DocumentRows.Read<HashMap<string, string>>(name, context => NativeMethods.rasm_rhino_document_snapshot_text_read(
+                doc.RuntimeSerialNumber, (void*)title.ConstPointer, (void*)context, &ReceiveText));
+        }).OnUiThread();
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveText(void* context, rasm_rhino_snapshot_text* rows, nuint count) =>
+        DocumentRows.Receive(context, () => toHashMap(toSeq(new ReadOnlySpan<rasm_rhino_snapshot_text>(rows, checked((int)count)).ToArray())
+            .Map(static row => (DocumentRows.Text(row.key), DocumentRows.Text(row.value)))));
 }

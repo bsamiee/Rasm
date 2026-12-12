@@ -1,6 +1,6 @@
 import AppKit
 import Applications
-import Errors
+import Encoding
 import Foundation
 import Testing
 import TestSupport

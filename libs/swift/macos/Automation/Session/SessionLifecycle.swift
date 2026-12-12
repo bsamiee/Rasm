@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import AppKit
-internal import AppleEvents
 internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
@@ -8,8 +7,8 @@ internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
 internal import CoreServices.AE
-internal import Diagnostics
-package import Errors
+internal import Hosting
+public import Encoding
 internal import Files
 internal import Foundation
 internal import OrderedCollections
@@ -25,9 +24,61 @@ extension InstanceState.Activity.Status { init(unresponsive thread: MainThread.S
 // --- [SERVICES] ------------------------------------------------------------------------
 
 extension ApplicationSession {
+    // --- [NOTIFICATION_HANDLE]
+
+    final class NoticeElement: Hashable, Sendable {
+        private let address: UInt
+
+        init(retaining element: AXUIElement) { address = unsafe UInt(bitPattern: Unmanaged.passRetained(element).toOpaque()) }
+
+        deinit { unsafe reference.release() }
+
+        private var reference: Unmanaged<AXUIElement> {
+            switch unsafe UnsafeRawPointer(bitPattern: address) {
+            case let pointer?: unsafe Unmanaged.fromOpaque(pointer)
+            case nil: preconditionFailure("A retained accessibility element cannot have a null address")
+            }
+        }
+
+        var element: AXUIElement { withExtendedLifetime(self) { unsafe reference.takeUnretainedValue() } }
+
+        static func == (left: NoticeElement, right: NoticeElement) -> Bool { left.element == right.element }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(element) }
+    }
+
     // --- [LIFECYCLE]
 
-    func start(windows notices: AsyncStream<Result<SessionRegistry.Notice, DomainError<AutomationReason>>>, ending: @escaping @Sendable () async -> Void) {
+    func observe(
+        until stop: AsyncStream<Void>, receiving windows: @escaping @Sendable (@escaping @Sendable (Result<SessionRegistry.Notice, DomainError<AutomationReason>>) async -> Void) async -> Void,
+        started: @escaping @Sendable () async -> Void
+    ) async {
+        await Task.race {
+            await self.follow(windows: windows, started: started)
+        } against: {
+            _ = await stop.first { _ in true }
+        }
+        await withTaskCancellationShield { await close() }
+    }
+
+    private nonisolated func follow(
+        windows: @escaping @Sendable (@escaping @Sendable (Result<SessionRegistry.Notice, DomainError<AutomationReason>>) async -> Void) async -> Void, started: @escaping @Sendable () async -> Void
+    ) async {
+        await prepareObservation()
+        await withDiscardingTaskGroup { group in
+            group.addTask { await self.updates.stream.forEach { _ in _ = await self.update() } }
+            group.addTask { await windows { notice in await self.note(notice) } }
+            group.addTask { await self.windowUpdates.stream.forEach { _ in await self.refresh() } }
+            await (Task.isCancelled ? nil : started)?()
+            await instance.lifetime(clock: SuspendingClock()).forEach { next in
+                group.cancelAll()
+                await self.publish(next)
+            }
+            group.cancelAll()
+        }
+    }
+
+    private func prepareObservation() {
         observer = Result { () throws(DomainError<WindowServerReason>) in try AXObserverSession(pid: instance.process.pid) { [weak self] element, name, fields in self?.noticed(element, name, fields) }
         }.mapError(DomainError<AutomationReason>.init)
         language =
@@ -38,46 +89,47 @@ extension ApplicationSession {
         register()
         refresh()
         updates.continuation.yield()
-        living = Task {
-            await withDiscardingTaskGroup { group in
-                group.addTask { await self.updates.stream.reduce(into: ()) { _, _ in _ = await self.update() } }
-                group.addTask { await notices.reduce(into: ()) { _, notice in await self.note(notice) } }
-                group.addTask { await self.windowUpdates.stream.reduce(into: ()) { _, _ in await self.refresh() } }
-                await instance.lifetime(clock: SuspendingClock()).reduce(into: ()) { _, next in
-                    group.cancelAll()
-                    publish(next)
-                }
-                group.cancelAll()
-            }
-            await withTaskCancellationShield {
-                let table = handleStore.tableFile.url
-                closed = true
-                stepped.finish()
-                switch state {
-                case .exited:
-                    _ = Result { () throws in try table.ifPresent { () throws in try FileManager.default.removeItem(at: table) } }.error.map { error in
-                        send(.failure(DomainError<AutomationReason>(file: table, error)))
-                    }
-                case .running, .failed: relinquish()
-                }
-                observer = nil
-                observations = []
-                updates.continuation.finish()
-                windowUpdates.continuation.finish()
-                live.finish()
-                notified.values.forEach { channel in channel.finish() }
-                processing.finish()
-                let sample = exchange(&sampling, with: nil)?.task
-                sample?.cancel()
-                await sample?.value
-                await ending()
-            }
-        }
     }
 
-    func finish() async {
-        living?.cancel()
-        await living?.value
+    private func close() async {
+        closed = true
+        stopping.finish()
+        _ = await stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
+        arrangement = ArrangementState()
+        stepped.finish()
+        let retired: URL? =
+            switch state {
+            case .exited: handleStore.tableFile.url
+            case .running where instance.process.hasExited, .failed where instance.process.hasExited: handleStore.tableFile.url
+            case .running, .failed: nil
+            }
+        switch retired {
+        case let table?:
+            _ = Result { () throws in try table.ifPresent { () throws in try FileManager.default.removeItem(at: table) } }.error.map { error in
+                send(.failure(DomainError<AutomationReason>(file: table, error)))
+            }
+        case nil: relinquish()
+        }
+        observer?[case: \.success]?.invalidate()
+        observer = nil
+        observations = []
+        _ = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }
+        updates.continuation.finish()
+        windowUpdates.continuation.finish()
+        live.finish()
+        notified.values.forEach { channel in channel.finish() }
+        processing.finish()
+        let sample = exchange(&sampling, with: nil)?.task
+        sample?.cancel()
+        await sample?.value
+    }
+
+    func requireOpen() throws(DomainError<AutomationReason>) {
+        switch (closed || instance.process.hasExited, Task.isCancelled) {
+        case (_, true): throw .init(subject: instance.displayName, reason: .cancelled)
+        case (true, false): throw .init(subject: instance.displayName, reason: .system(.noSuchProcess))
+        case (false, false): break
+        }
     }
 
     private nonisolated func noticed(_ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
@@ -86,7 +138,7 @@ extension ApplicationSession {
         case nil:
             let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
             let cleared: Set<NSAccessibility.Notification> = menuVisibilityNotifications.contains(name) ? menuVisibilityNotifications : []
-            let changed = (named.isEmpty ? [element] : named).map { changed in (changed, Set([name])) }
+            let changed: [(NoticeElement, Set<NSAccessibility.Notification>)] = (named.isEmpty ? [element] : named).map { changed in (NoticeElement(retaining: changed), [name]) }
             let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
             pendingNotifications.withLock { pending in pending.merge(changed) { held, arrived in held.subtracting(cleared).union(arrived) } }
             _ = announcement.map { text in announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) } }
@@ -116,38 +168,64 @@ extension ApplicationSession {
 
     func watch(_ next: ObservationMode) {
         mode = next
-        switch next {
-        case .active: updates.continuation.yield()
-        case .passive: relinquish()
+        switch (next, steps) {
+        case (.active, _): updates.continuation.yield()
+        case (.passive, 0): relinquish()
+        case (.passive, _): break
         }
         register()
     }
 
     func register() {
+        let ready = instance.isFinishedLaunching
+        switch (registrationReady, ready) {
+        case (false, true):
+            rejected = rejected.filter { _, answer in answer == .cannotComplete }
+            supported = nil
+        case (_, _): break
+        }
+        registrationReady = ready
         let session = observer?[case: \.success]
+        let tracking: ObservationMode = steps > 0 ? .active : mode
         let read: (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue])? =
-            switch (mode, supported, session) {
+            switch (tracking, supported, session) {
             case (.active, nil, _?): applicationElement.attributes(Array(processedSessionNotifications.keys))
             case (.active, _, _), (.passive, _, _): nil
             }
         supported = read.flatMap { read in read.answer == .success ? Set(processedSessionNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) : nil } ?? supported
         let wanted: Set<NSAccessibility.Notification> =
-            switch mode {
+            switch tracking {
             case .active:
                 Set(sessionNotifications).subtracting(
                     Set(processedSessionNotifications.values).subtracting(supported ?? []).union(processingFollowed.withLock { followed in followed } ? [] : [.mainThreadIdle]))
             case .passive: passiveSessionNotifications
             }
-        let added = sessionNotifications.filter { notification in wanted.contains(notification) && !answered.contains(notification) }
-        let removed = answered.subtracting(wanted).filter { notification in steps == 0 || notification == .mainThreadIdle }
-        let answers: [(notification: NSAccessibility.Notification, answer: AXError)] =
-            session.map { session in
-                added.map { notification in (notification, session.addNotification(notification, for: applicationElement)) }
-                    + removed.map { notification in (notification, session.removeNotification(notification, for: applicationElement)) }
-            } ?? []
-        answered.formSymmetricDifference(answers.filter { entry in entry.answer != .cannotComplete }.map(\.notification))
-        answers.filter { entry in ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(entry.answer) }.forEach {
-            notification, answer in send(.failure(DomainError<AutomationReason>(answer, subject: "\(notification.rawValue) of \(instance.displayName)", process: instance.process)))
+        let target = applicationElement
+        let pending = rejected.filter { _, answer in answer == .cannotComplete }.keys
+        let unsupported = rejected.filter { _, answer in answer == .notificationUnsupported }.keys
+        let adding = wanted.subtracting(answered).subtracting(unsupported)
+        let removing = answered.union(pending).subtracting(wanted)
+        switch session {
+        case nil: break
+        case let observer?:
+            let added = sessionNotifications.filter(adding.contains)
+            let removed = sessionNotifications.filter { name in removing.contains(name) && (steps == 0 || name == .mainThreadIdle) }
+            let additions = added.map { name in (name, observer.addNotification(name, for: target)) }
+            let removals = removed.map { name in (name, observer.removeNotification(name, for: target)) }
+            additions.forEach { notification, answer in
+                switch answer {
+                case .success, .notificationAlreadyRegistered:
+                    answered.insert(notification)
+                    rejected[notification] = nil
+                default: rejected[notification] = answer
+                }
+            }
+            answered.subtract(removed)
+            removed.forEach { notification in rejected[notification] = nil }
+            let routine: Set<AXError> = [.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered]
+            (additions + removals).filter { _, answer in !routine.contains(answer) }.forEach { notification, answer in
+                send(.failure(DomainError<AutomationReason>(answer, subject: "\(notification.rawValue) of \(instance.displayName)", process: instance.process)))
+            }
         }
     }
 
@@ -218,7 +296,8 @@ extension ApplicationSession {
             closed
             ? nil
             : Result { () throws(DomainError<AutomationReason>) -> InstanceState.Activity in
-                let noticed = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }
+                let queued = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }
+                let noticed = Dictionary(uniqueKeysWithValues: queued.map { entry in (entry.key.element, entry.value) })
                 arrangement.arrangementWindows.filter { _, element in noticed[element]?.contains(.uiElementDestroyed) == true }.keys.forEach(forgetArrangement(of:))
                 let marked = exchange(&reconciliation.deferredNotifications, with: [:]).merging(noticed) { deferred, arrived in
                     (arrived.isDisjoint(with: menuVisibilityNotifications) ? deferred : deferred.subtracting(menuVisibilityNotifications)).union(arrived)
@@ -241,7 +320,7 @@ extension ApplicationSession {
                     switch Result(catching: { () throws(DomainError<AutomationReason>) -> [AXUIElement: Set<NSAccessibility.Notification>] in
                         _ = try (held || (instance.activationPolicy == .prohibited && marked.isEmpty) ? nil : marked).map(reconcile)
                         let trial: Result<Assistance, DomainError<AutomationReason>>? = try
-                            (assistance == .undecided && !held && mode == .active ? applicationElement.settable(.manualAccessibility) : nil).map { accepts in
+                            (assistance == .undecided && !held && (mode == .active || steps > 0) ? applicationElement.settable(.manualAccessibility) : nil).map { accepts in
                                 accepts ? manuallyAccessible(true) : .success(.unmanaged)
                             }
                         assistance =
@@ -333,7 +412,7 @@ extension ApplicationSession {
 
     // --- [QUIT]
 
-    package enum QuitMode: String, Decodable, Sendable {
+    public enum QuitMode: String, Decodable, Sendable {
         case asking, saving, discarding, forcing
 
         var saveOptions: (quitting: OSType, closing: OSType?)? {
@@ -346,7 +425,8 @@ extension ApplicationSession {
         }
     }
 
-    package func quit(_ mode: QuitMode) async throws(DomainError<AutomationReason>) -> (state: InstanceState, released: DomainError<AutomationReason>?) {
+    public func quit(_ mode: QuitMode) async throws(DomainError<AutomationReason>) -> (state: InstanceState, released: DomainError<AutomationReason>?) {
+        try requireOpen()
         let options = mode.saveOptions
         let scripted: Installation? = try DomainError<AutomationReason>.catching {
             try options.flatMap { _ in instance.bundleURL }.map { url in try Installation(at: url) }.flatMap { installation in try installation.scriptable ? installation : nil }

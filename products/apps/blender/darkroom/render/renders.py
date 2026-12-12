@@ -14,8 +14,8 @@ from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetS
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import Some
 
-from rasm_extension.commands import PopupKind, PopupTarget
-from rasm_extension.render import (
+from rasm.blender.commands import PopupKind, PopupTarget
+from rasm.blender.render import (
     camera_border,
     Category,
     COLLECTIONS,
@@ -40,7 +40,7 @@ from rasm_extension.render import (
     ScenePaths,
     selection_border,
 )
-from rasm_extension.ui import Append, Beside, Child, Opens, OperatorButton, Panel, PanelCopy, PresetMenu
+from rasm.blender.ui import Append, Beside, Child, Opens, OperatorButton, Panel, PanelCopy, PresetMenu
 
 from ..catalog import chain, render, stacks, tiles
 from ..effects.finish.dither import diffuse

@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_imaging` scrambled Sobol integration, diffraction `Pupil.kernel`, `Specks`, and noise tiles."""
+"""Benchmarks for `rasm.imaging` scrambled Sobol integration, diffraction `Pupil.kernel`, `Specks`, and noise tiles."""
 
 from expression import Ok
 import numpy as np
@@ -6,11 +6,15 @@ import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.geometry.frames import Raster, Region
+from rasm.imaging.geometry.lenses import Aperture
+from rasm.imaging.sampling import tiles
+from rasm.imaging.sampling.integration import footprint, integrated, Population, Precision
+from rasm.imaging.sampling.tiles import Pupil, rng, Specks
+from rasm.records import content_hash
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
-from rasm_imaging import Aperture, footprint, integrated, Population, Precision, Pupil, Raster, Region, rng, Specks, tiles
-from rasm_records import content_hash
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

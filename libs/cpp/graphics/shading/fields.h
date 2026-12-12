@@ -86,12 +86,6 @@ struct Field_sample {
 
 static inline auto wedge(const float2 first, const float2 second) -> float { return first.x * second.y - first.y * second.x; }
 
-static inline auto segment_offset(const float2 point, const float2 start, const float2 end) -> float2 {
-    const float2 edge = end - start;
-    const float2 reach = point - start;
-    return reach - edge * metal::saturate(metal::dot(reach, edge) / metal::length_squared(edge));
-}
-
 static inline auto segment_side(const float2 point, const float2 start, const float2 end) -> float { return wedge(end - start, point - start); }
 
 static inline auto rounded_box(const float2 point, const float2 extent, const float radius) -> float {
@@ -137,16 +131,13 @@ static inline auto field_box(const float2 point, const float2 extent, const floa
 static inline auto field_polygon(const float2 point, const float2 extent, const float sides, const float inset, const float roundness) -> Field_sample {
     const float span = M_PI_F / sides;
     const float radius = roundness * extent.x;
-    float cosine = 0.0F;
-    const float sine = metal::sincos(span, cosine);
-    const float depth = cosine * (1.0F - inset);
+    const float2 side = bearing(span);
+    const float depth = side.x * (1.0F - inset);
     const float reach = extent.x - radius;
     const float2 outer = float2(0.0F, reach);
-    const float2 inner = float2(reach * depth * sine, reach * depth * cosine);
+    const float2 inner = reach * depth * side.yx;
     const float angle = metal::precise::atan2(point.x, point.y);
-    float turned_cosine = 0.0F;
-    const float turned_sine = metal::sincos(metal::abs(angle - 2.0F * span * metal::rint(angle * sides * (0.5F * M_1_PI_F))), turned_cosine);
-    const float2 folded = metal::length(point) * float2(turned_sine, turned_cosine);
+    const float2 folded = metal::length(point) * bearing(metal::abs(angle - 2.0F * span * metal::rint(angle * sides * (0.5F * M_1_PI_F)))).yx;
     return Field_sample{metal::copysign(metal::length(segment_offset(folded, outer, inner)), segment_side(folded, outer, inner)) - radius, extent.x * (1.0F + depth)};
 }
 
@@ -241,9 +232,10 @@ static inline auto field_primitive(const rasm_metal_distance_field_code code, co
 
 template <ushort... Slot>
 [[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const uint count, const float2 pixel, const metal::integer_sequence<ushort, Slot...>) -> Field_sample {
-    using Stack = metal::array<Field_sample, sizeof...(Slot)>;
-    const auto shifted = [](const Stack stack, const Field_sample top, const ushort drop) { return Stack{{(Slot == 0U ? top : stack[(Slot + drop - 1U) % sizeof...(Slot)])...}}; };
-    const auto stepped = [&](const Stack stack, const rasm_metal_field_instruction_parameters instruction) __attribute__((always_inline)) {
+    const auto shifted = [](const auto stack, const Field_sample top, const ushort drop) {
+        return metal::array<Field_sample, sizeof...(Slot)>{{(Slot == 0U ? top : stack[(Slot + drop - 1U) % sizeof...(Slot)])...}};
+    };
+    const auto stepped = [&](const auto stack, const rasm_metal_field_instruction_parameters instruction) __attribute__((always_inline)) {
         const rasm_metal_distance_field_code code = instruction.code;
         const float amount = instruction.first.x;
         return code <= rasm_metal_distance_field_code_capsule
@@ -251,16 +243,16 @@ template <ushort... Slot>
                : code == rasm_metal_distance_field_code_placed   ? stack
                : code == rasm_metal_distance_field_code_inverted ? shifted(stack, field_inverted(stack[0]), 1U)
                                                                  : shifted(stack,
-                                                                           code == rasm_metal_distance_field_code_union          ? field_union(stack[1], stack[0], amount)
-                                                                           : code == rasm_metal_distance_field_code_difference   ? field_difference(stack[1], stack[0], amount)
-                                                                           : code == rasm_metal_distance_field_code_intersection ? field_intersection(stack[1], stack[0], amount)
-                                                                                                                                 : field_morph(stack[1], stack[0], amount),
-                                                                           2U);
+                                                                       code == rasm_metal_distance_field_code_union          ? field_union(stack[1], stack[0], amount)
+                                                                       : code == rasm_metal_distance_field_code_difference   ? field_difference(stack[1], stack[0], amount)
+                                                                       : code == rasm_metal_distance_field_code_intersection ? field_intersection(stack[1], stack[0], amount)
+                                                                                                                             : field_morph(stack[1], stack[0], amount),
+                                                                       2U);
     };
-    const auto run = [&](const auto& self, const device uchar* const record, const uint left, const Stack stack) __attribute__((always_inline)) -> float2 {
+    const auto run = [&](const auto& self, const device uchar* const record, const uint left, const metal::array<Field_sample, sizeof...(Slot)> stack) __attribute__((always_inline)) -> float2 {
         return left == 0U ? float2(stack[0].distance, stack[0].width) : self(self, next_record(record), left - 1U, stepped(stack, parameters_of<rasm_metal_field_instruction_parameters>(record)));
     };
-    const float2 sampled = run(run, instructions, count, Stack{{(void(Slot), field_empty())...}});
+    const float2 sampled = run(run, instructions, count, metal::array<Field_sample, sizeof...(Slot)>{{(void(Slot), field_empty())...}});
     return Field_sample{sampled.x, sampled.y};
 }
 
@@ -281,11 +273,6 @@ static inline auto field_stroke(const float distance, const float width, const f
     const float small = metal::min(width, band);
     const float large = metal::max(width, band);
     return metal::max(0.0F, metal::min(small, small / 2.0F - (metal::abs(distance) - large / 2.0F))) / band;
-}
-
-static inline auto smootherstep(const float edge0, const float edge1, const float x) -> float {
-    const float t = metal::saturate((x - edge0) / (edge1 - edge0));
-    return t * t * t * (t * (6.0F * t - 15.0F) + 10.0F);
 }
 
 // --- [SPOTS]
@@ -330,6 +317,28 @@ static inline auto spot_coverage(const rasm_metal_spot_function_code spot, const
 static inline auto optical_coverage(const float optical_depth) -> float {
     const float half_depth = optical_depth / 2.0F;
     return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
+}
+
+// --- [JUMP_FLOOD]
+
+static inline auto seed_distances_squared(const int2 point, const float4 seeds) -> int2 {
+    const int4 delta = point.xyxy - int4(seeds);
+    return metal::select(int2(INT_MAX), delta.xz * delta.xz + delta.yw * delta.yw, seeds.xz >= 0.0F);
+}
+
+template <typename Sample>
+static inline auto jump_flood_step(const uint2 point, const uint2 extent, const int stride, const Sample sample) -> float4 {
+    const int2 own = int2(point);
+    const float4 center = sample(point);
+    const auto flooded = [&](const auto& self, const int tap, const float4 best, const int2 distances) -> float4 {
+        const int cell = tap + tap / 4;
+        const uint2 at = uint2(own + stride * int2(cell % 3 - 1, cell / 3 - 1));
+        const float4 candidate = metal::all(at < extent) ? sample(at) : best;
+        const int2 separations = seed_distances_squared(own, candidate);
+        const float4 nearest = metal::select(best, candidate, (separations < distances).xxyy);
+        return tap < 7 ? self(self, tap + 1, nearest, metal::min(separations, distances)) : nearest;
+    };
+    return flooded(flooded, 0, center, seed_distances_squared(own, center));
 }
 
 // --- [SIGNED_DISTANCE_AND_ANTIALIASING]

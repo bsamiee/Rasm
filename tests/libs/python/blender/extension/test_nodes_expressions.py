@@ -7,10 +7,10 @@ import bpy
 import msgspec
 import numpy as np
 
+from rasm.blender import nodes
+from rasm.blender.data import Identity
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_extension import nodes
-from rasm_extension.data import Identity
-from rasm_records import Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

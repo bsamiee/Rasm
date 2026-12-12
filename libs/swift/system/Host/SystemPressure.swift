@@ -1,41 +1,38 @@
 internal import AsyncAlgorithms
-package import Dispatch
+public import Dispatch
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum SystemPressure: Sendable {
+public enum SystemPressure: Sendable {
     // --- [MODELS]
 
-    package struct MemoryLevel: OptionSet, Hashable, Sendable {
-        package static let normal = Self(rawValue: 1 << 0)
-        package static let warning = Self(rawValue: 1 << 1)
-        package static let critical = Self(rawValue: 1 << 2)
+    public struct MemoryLevel: OptionSet, Hashable, Sendable {
+        public static let normal = Self(rawValue: DispatchSource.MemoryPressureEvent.normal.rawValue)
+        public static let warning = Self(rawValue: DispatchSource.MemoryPressureEvent.warning.rawValue)
+        public static let critical = Self(rawValue: DispatchSource.MemoryPressureEvent.critical.rawValue)
+        public static let all = Self(rawValue: DispatchSource.MemoryPressureEvent.all.rawValue)
 
-        package let rawValue: UInt
+        public let rawValue: UInt
 
-        package init(rawValue: UInt) { self.rawValue = rawValue }
-
-        package init(event: DispatchSource.MemoryPressureEvent) {
-            let mapping: [(DispatchSource.MemoryPressureEvent, Self)] = [(.normal, .normal), (.warning, .warning), (.critical, .critical)]
-            self.init(rawValue: mapping.reduce(0) { mask, entry in event.contains(entry.0) ? mask | entry.1.rawValue : mask })
-        }
+        public init(rawValue: UInt) { self.rawValue = rawValue }
     }
 
     // --- [OBSERVATION]
 
-    package static func changes(queue: DispatchQueue = .global()) -> AsyncStream<MemoryLevel> {
-        let (levels, continuation) = AsyncStream<MemoryLevel>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
-        source.setEventHandler {
-            let level = MemoryLevel(event: source.data)
-            if !level.isEmpty { continuation.yield(level) }
+    public static func changes(matching mask: MemoryLevel = .all, queue: DispatchQueue? = nil) -> some AsyncSequence<MemoryLevel, Never> & Sendable {
+        let (events, continuation) = AsyncStream<MemoryLevel>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        switch mask.isEmpty {
+        case true: continuation.finish()
+        case false:
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: .init(rawValue: mask.rawValue), queue: queue)
+            source.setEventHandler { [weak source] in _ = source.map { source in continuation.yield(.init(rawValue: source.data.rawValue)) } }
+            continuation.onTermination = { _ in source.cancel() }
+            source.activate()
         }
-        continuation.onTermination = { _ in source.cancel() }
-        source.activate()
-        return levels
+        return levels(from: events)
     }
 
-    package static func levels(from rawLevels: some AsyncSequence<MemoryLevel, Never> & Sendable) -> some AsyncSequence<MemoryLevel, Never> & Sendable {
+    static func levels(from rawLevels: some AsyncSequence<MemoryLevel, Never> & Sendable) -> some AsyncSequence<MemoryLevel, Never> & Sendable {
         rawLevels.filter { level in !level.isEmpty }.removeDuplicates()
     }
 }

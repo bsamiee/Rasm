@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import RigidTransform, Rotation
 
-from rasm_imaging import (
+from rasm.imaging.geometry.arithmetic import gaussian, periodic, smoothstep, WaveProfile
+from rasm.imaging.geometry.frames import Quad
+from rasm.imaging.geometry.panoramas import (
     Camera,
     CentralCylindrical,
     Equirectangular,
@@ -16,18 +18,13 @@ from rasm_imaging import (
     FisheyeEquisolid,
     folded,
     from_polar,
-    gaussian,
     MirrorBall,
     Panini,
     Panoramas,
     PanoramaView,
-    periodic,
-    Quad,
     Rectilinear,
-    smoothstep,
     Stereographic,
     to_polar,
-    WaveProfile,
 )
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

@@ -36,7 +36,6 @@ namespace {
 using Catch::Generators::from_range;
 using Catch::Generators::table;
 using Catch::Matchers::RangeEquals;
-using rasm::rhino::Pool;
 using rasm::rhino::Refusal;
 using rasm::rhino::scene::cast;
 using rasm::rhino::scene::prepare_list_parts;
@@ -47,11 +46,6 @@ using rasm::rhino::viewport::Bitmap;
 using rasm::rhino::viewport::Image;
 using rasm::rhino::viewport::Svg;
 using rasm::test::expected_refusal;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Decision = std::expected<void, Refusal>;
-using Unique_file = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -123,7 +117,7 @@ auto part_at(std::uint32_t group = 0U) -> rasm_rhino_part {
 }
 
 auto validate(const rasm_rhino_display_list& list, std::optional<const Rows&> prior = std::nullopt) -> std::expected<Rows, Refusal> {
-    const Pool<Image> images{17U};
+    const decltype(rasm::rhino::viewport::State::images) images{17U};
     @autoreleasepool {
         if (ON::LibraryStatus() == 0U) {
             ON::Begin();
@@ -132,7 +126,7 @@ auto validate(const rasm_rhino_display_list& list, std::optional<const Rows&> pr
     }
 }
 
-constexpr auto decision = [](const std::expected<Rows, Refusal>& outcome) -> Decision { return outcome.transform([](const Rows&) {}); };
+constexpr auto decision = [](const std::expected<Rows, Refusal>& outcome) -> std::expected<void, Refusal> { return outcome.transform([](const Rows&) {}); };
 
 auto Scene::list() const -> rasm_rhino_display_list {
     rasm_rhino_display_list spec{};
@@ -161,7 +155,7 @@ TEST_CASE("A nullable span describes absence only at zero count in every display
 }
 
 TEST_CASE("Display ranges fit exactly through the last element and cannot wrap into the pool", "[unit][rhino][lists]") {
-    const auto [first, count, want] = GENERATE(table<std::uint32_t, std::uint32_t, Decision>({
+    const auto [first, count, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::expected<void, Refusal>>({
         {0U, 12U, {}},
         {11U, 1U, {}},
         {12U, 0U, {}},
@@ -186,7 +180,7 @@ TEST_CASE("Display ranges fit exactly through the last element and cannot wrap i
 }
 
 TEST_CASE("Every component has exactly one finite initial value", "[unit][rhino][lists]") {
-    const auto [values, want] = GENERATE(table<std::vector<double>, Decision>({
+    const auto [values, want] = GENERATE(table<std::vector<double>, std::expected<void, Refusal>>({
         {{1.5, -2.0, 0.0}, {}},
         {{subnormal, 2.0, 9.0}, {}},
         {{1.0, 2.0}, std::unexpected{Refusal::invalid}},
@@ -204,7 +198,7 @@ TEST_CASE("Every component has exactly one finite initial value", "[unit][rhino]
 }
 
 TEST_CASE("Display scale rejects nonpositive and nonfinite values", "[unit][rhino][lists]") {
-    const auto [scale, want] = GENERATE(table<double, Decision>({
+    const auto [scale, want] = GENERATE(table<double, std::expected<void, Refusal>>({
         {0.125, {}},
         {17.0, {}},
         {0.0, std::unexpected{Refusal::out_of_range}},
@@ -220,7 +214,7 @@ TEST_CASE("Display scale rejects nonpositive and nonfinite values", "[unit][rhin
 }
 
 TEST_CASE("Alternate palettes require exactly two equal style banks", "[unit][rhino][lists]") {
-    const auto [style_count, alternate, want] = GENERATE(table<std::size_t, std::uint32_t, Decision>({
+    const auto [style_count, alternate, want] = GENERATE(table<std::size_t, std::uint32_t, std::expected<void, Refusal>>({
         {1U, 0U, {}},
         {2U, 1U, {}},
         {4U, 2U, {}},
@@ -239,7 +233,7 @@ TEST_CASE("Alternate palettes require exactly two equal style banks", "[unit][rh
 }
 
 TEST_CASE("Alternate styles can reference the primary bank only", "[unit][rhino][lists]") {
-    const auto [style, want] = GENERATE(table<std::uint32_t, Decision>({{0U, {}}, {1U, std::unexpected{Refusal::out_of_range}}}));
+    const auto [style, want] = GENERATE(table<std::uint32_t, std::expected<void, Refusal>>({{0U, {}}, {1U, std::unexpected{Refusal::out_of_range}}}));
     CAPTURE(style);
     const Scene scene{};
     auto list = scene.list();
@@ -258,7 +252,7 @@ TEST_CASE("Alternate styles can reference the primary bank only", "[unit][rhino]
 }
 
 TEST_CASE("Formats accept normal factors and dimensions zero through three only", "[unit][rhino][lists]") {
-    const auto [factor, dimension, want] = GENERATE(table<double, std::int32_t, Decision>({
+    const auto [factor, dimension, want] = GENERATE(table<double, std::int32_t, std::expected<void, Refusal>>({
         {2.5, 0, {}},
         {-2.5, 1, {}},
         {1.0, 2, {}},
@@ -279,7 +273,7 @@ TEST_CASE("Formats accept normal factors and dimensions zero through three only"
 }
 
 TEST_CASE("Mixed-radix pieces require positive radix and nonnegative padding", "[unit][rhino][lists]") {
-    const auto [radix, padding, want] = GENERATE(table<double, std::int32_t, Decision>({
+    const auto [radix, padding, want] = GENERATE(table<double, std::int32_t, std::expected<void, Refusal>>({
         {60.0, 2, {}},
         {12.0, 0, {}},
         {0.0, 2, std::unexpected{Refusal::out_of_range}},
@@ -297,7 +291,7 @@ TEST_CASE("Mixed-radix pieces require positive radix and nonnegative padding", "
 }
 
 TEST_CASE("Graduation uses a positive step unless explicit marks are provided", "[unit][rhino][lists]") {
-    const auto [step, count, want] = GENERATE(table<double, std::uint32_t, Decision>({
+    const auto [step, count, want] = GENERATE(table<double, std::uint32_t, std::expected<void, Refusal>>({
         {0.25, 0U, {}},
         {0.0, 3U, {}},
         {-1.0, 3U, {}},
@@ -315,7 +309,7 @@ TEST_CASE("Graduation uses a positive step unless explicit marks are provided", 
 }
 
 TEST_CASE("Color component overrides are absent or exactly four HSVA scalars", "[unit][rhino][lists]") {
-    const auto [count, want] = GENERATE(table<std::uint32_t, Decision>({
+    const auto [count, want] = GENERATE(table<std::uint32_t, std::expected<void, Refusal>>({
         {0U, {}},
         {4U, {}},
         {1U, std::unexpected{Refusal::invalid}},
@@ -332,7 +326,7 @@ TEST_CASE("Color component overrides are absent or exactly four HSVA scalars", "
 }
 
 TEST_CASE("Motion axes and spans match named components except for uniform scale", "[unit][rhino][lists]") {
-    const auto [kind, axes, components, spans, want] = GENERATE(table<rasm_rhino_motion_kind, std::uint32_t, std::uint32_t, std::uint32_t, Decision>({
+    const auto [kind, axes, components, spans, want] = GENERATE(table<rasm_rhino_motion_kind, std::uint32_t, std::uint32_t, std::uint32_t, std::expected<void, Refusal>>({
         {rasm_rhino_motion_kind_translate, 1U, 1U, 0U, {}},
         {rasm_rhino_motion_kind_translate, 7U, 3U, 6U, {}},
         {rasm_rhino_motion_kind_scale, 7U, 1U, 2U, {}},
@@ -365,7 +359,7 @@ TEST_CASE("Motion axes and spans match named components except for uniform scale
 }
 
 TEST_CASE("A path has either control places or samples with four span scalars", "[unit][rhino][lists]") {
-    const auto [places, samples, spans, degree, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t, Decision>({
+    const auto [places, samples, spans, degree, want] = GENERATE(table<std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t, std::expected<void, Refusal>>({
         {6U, 0U, 0U, 1, {}},
         {0U, 2U, 4U, 1, {}},
         {6U, 2U, 4U, 1, std::unexpected{Refusal::invalid}},
@@ -401,7 +395,7 @@ TEST_CASE("A path has either control places or samples with four span scalars", 
 }
 
 TEST_CASE("Shape sweep grid permits no lines or multiple lines but not one", "[unit][rhino][lists]") {
-    const auto [latitudes, longitudes, lat_highlight, lon_highlight, want] = GENERATE(table<std::int32_t, std::int32_t, std::int32_t, std::int32_t, Decision>({
+    const auto [latitudes, longitudes, lat_highlight, lon_highlight, want] = GENERATE(table<std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::expected<void, Refusal>>({
         {0, 0, 0, 0, {}},
         {2, 3, 1, 2, {}},
         {1, 3, 0, 0, std::unexpected{Refusal::invalid}},
@@ -432,7 +426,7 @@ TEST_CASE("Shape sweep grid permits no lines or multiple lines but not one", "[u
 }
 
 TEST_CASE("Ruler faces-plane orientation alone requires a valid plane", "[unit][rhino][lists]") {
-    const auto [flags, plane, want] = GENERATE(table<rasm_rhino_ruler_flags, rasm_rhino_plane, Decision>({
+    const auto [flags, plane, want] = GENERATE(table<rasm_rhino_ruler_flags, rasm_rhino_plane, std::expected<void, Refusal>>({
         {rasm_rhino_ruler_flags_none, {}, {}},
         {rasm_rhino_ruler_flags_faces_normal, {}, {}},
         {rasm_rhino_ruler_flags_faces_plane, xy, {}},
@@ -496,19 +490,18 @@ TEST_CASE("Projection geometry is accepted as a viewport but cannot be drawn as 
 }
 
 TEST_CASE("Shadow references accept a bitmap, not an SVG or retired image handle", "[unit][rhino][lists]") {
-    const auto [svg, retired, want] = GENERATE(table<bool, bool, Decision>({
+    const auto [svg, retired, want] = GENERATE(table<bool, bool, std::expected<void, Refusal>>({
         {false, false, {}},
         {true, false, std::unexpected{Refusal::mismatched}},
         {false, true, std::unexpected{Refusal::missing}},
     }));
     CAPTURE(svg, retired);
     ON::Begin();
-    Pool<Image> images{17U};
+    decltype(rasm::rhino::viewport::State::images) images{17U};
     const auto handle = images.add([svg](rasm_rhino_handle) -> std::expected<Image, Refusal> { return svg ? Image{Svg{.text = ON_wString{L"<svg/>"}}} : Image{Bitmap{}}; });
     REQUIRE(handle.has_value());
-    if (retired) {
-        REQUIRE(images.remove(*handle).has_value());
-    }
+    const bool configured = !retired || images.remove(*handle).has_value();
+    REQUIRE(configured);
     Scene scene{};
     scene.styles.front().shadow.image = *handle;
     @autoreleasepool {
@@ -578,7 +571,7 @@ TEST_CASE("Every interned character reference must be within the character pool 
 TEST_CASE("Scalar programs reject underflow, leftover operands, unknown opcodes and invalid references", "[unit][rhino][lists]") {
     const rasm_rhino_operation literal{.constant = 7.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_constant, .reserved = 0U};
     const rasm_rhino_operation add{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U};
-    const auto [program, want] = GENERATE_COPY(table<std::vector<rasm_rhino_operation>, Decision>({
+    const auto [program, want] = GENERATE_COPY(table<std::vector<rasm_rhino_operation>, std::expected<void, Refusal>>({
         {{literal}, {}},
         {{literal, literal, add}, {}},
         {{add}, std::unexpected{Refusal::invalid}},
@@ -676,11 +669,10 @@ TEST_CASE("Self references and mutual dependencies have no topological order", "
 }
 
 TEST_CASE("Primitive owners follow their authored ranges, independent of part order", "[unit][rhino][lists]") {
-    using Owners = std::array<std::uint32_t, 3>;
-    const auto [first, second, want] = GENERATE(table<rasm_rhino_range, rasm_rhino_range, std::optional<Owners>>({
-        {{.first = 0U, .count = 1U}, {.first = 1U, .count = 2U}, Owners{0U, 1U, 1U}},
-        {{.first = 2U, .count = 1U}, {.first = 0U, .count = 2U}, Owners{1U, 1U, 0U}},
-        {{.first = 0U, .count = 0U}, {.first = 0U, .count = 3U}, Owners{1U, 1U, 1U}},
+    const auto [first, second, want] = GENERATE(table<rasm_rhino_range, rasm_rhino_range, std::optional<std::array<std::uint32_t, 3>>>({
+        {{.first = 0U, .count = 1U}, {.first = 1U, .count = 2U}, std::array<std::uint32_t, 3>{0U, 1U, 1U}},
+        {{.first = 2U, .count = 1U}, {.first = 0U, .count = 2U}, std::array<std::uint32_t, 3>{1U, 1U, 0U}},
+        {{.first = 0U, .count = 0U}, {.first = 0U, .count = 3U}, std::array<std::uint32_t, 3>{1U, 1U, 1U}},
         {{.first = 0U, .count = 1U}, {.first = 2U, .count = 1U}, std::nullopt},
         {{.first = 0U, .count = 2U}, {.first = 1U, .count = 2U}, std::nullopt},
         {{.first = 0U, .count = 1U}, {.first = 1U, .count = 1U}, std::nullopt},
@@ -713,7 +705,7 @@ TEST_CASE("Primitive owners follow their authored ranges, independent of part or
 }
 
 TEST_CASE("A component rest range is absent or selects one scalar", "[unit][rhino][lists]") {
-    const auto [rest, want] = GENERATE(table<rasm_rhino_range, Decision>({
+    const auto [rest, want] = GENERATE(table<rasm_rhino_range, std::expected<void, Refusal>>({
         {{0U, 0U}, {}},
         {{11U, 1U}, {}},
         {{0U, 2U}, std::unexpected{Refusal::invalid}},
@@ -726,7 +718,7 @@ TEST_CASE("A component rest range is absent or selects one scalar", "[unit][rhin
 }
 
 TEST_CASE("A rail with explicit places requires at least two complete points and a positive degree", "[unit][rhino][lists]") {
-    const auto [count, degree, want] = GENERATE(table<std::uint32_t, std::int32_t, Decision>({
+    const auto [count, degree, want] = GENERATE(table<std::uint32_t, std::int32_t, std::expected<void, Refusal>>({
         {6U, 1, {}},
         {9U, 2, {}},
         {3U, 1, std::unexpected{Refusal::invalid}},
@@ -742,7 +734,7 @@ TEST_CASE("A rail with explicit places requires at least two complete points and
 }
 
 TEST_CASE("A readout format index is required by value runs but not literal text", "[unit][rhino][lists]") {
-    const auto [kind, format, want] = GENERATE(table<rasm_rhino_readout_kind, std::uint32_t, Decision>({
+    const auto [kind, format, want] = GENERATE(table<rasm_rhino_readout_kind, std::uint32_t, std::expected<void, Refusal>>({
         {rasm_rhino_readout_kind_value, 0U, {}},
         {rasm_rhino_readout_kind_text, max_index, {}},
         {rasm_rhino_readout_kind_displacement, max_index, {}},
@@ -758,7 +750,7 @@ TEST_CASE("A readout format index is required by value runs but not literal text
 }
 
 TEST_CASE("Input kinds validate only the operands used by that gesture", "[unit][rhino][lists]") {
-    const auto [input, want] = GENERATE(table<rasm_rhino_input, Decision>({
+    const auto [input, want] = GENERATE(table<rasm_rhino_input, std::expected<void, Refusal>>({
         {{0.0, {}, {}, max_index, max_index, 0U, max_index, {}, rasm_rhino_input_kind_press}, {}},
         {{0.0, {}, {}, 0U, 2U, 0U, 0U, {}, rasm_rhino_input_kind_choose}, {}},
         {{0.0, {}, {}, 0U, 3U, 0U, 0U, {}, rasm_rhino_input_kind_choose}, std::unexpected{Refusal::out_of_range}},
@@ -787,7 +779,7 @@ TEST_CASE("Input kinds validate only the operands used by that gesture", "[unit]
 }
 
 TEST_CASE("A drawn cell needs two components while a list cell needs one", "[unit][rhino][lists]") {
-    const auto [kind, component, want] = GENERATE(table<rasm_rhino_cell_kind, std::uint32_t, Decision>({
+    const auto [kind, component, want] = GENERATE(table<rasm_rhino_cell_kind, std::uint32_t, std::expected<void, Refusal>>({
         {rasm_rhino_cell_kind_drawn, 1U, {}},
         {rasm_rhino_cell_kind_drawn, 2U, std::unexpected{Refusal::out_of_range}},
         {rasm_rhino_cell_kind_list, 2U, {}},
@@ -813,7 +805,7 @@ TEST_CASE("A drawn cell needs two components while a list cell needs one", "[uni
 }
 
 TEST_CASE("A program referencing a screen part cannot place a model part", "[unit][rhino][lists]") {
-    const auto [frame_kind, want] = GENERATE(table<rasm_rhino_frame_kind, Decision>({
+    const auto [frame_kind, want] = GENERATE(table<rasm_rhino_frame_kind, std::expected<void, Refusal>>({
         {rasm_rhino_frame_kind_model, std::unexpected{Refusal::invalid}},
         {rasm_rhino_frame_kind_screen, {}},
     }));
@@ -924,31 +916,28 @@ TEST_CASE("Display value updates and refused redefinitions preserve unrelated co
 
 TEST_CASE("Checked-in display validation fuzz seeds replay in filename order", "[unit][rhino][lists][replay]") {
     const auto corpus = std::filesystem::path{RASM_LIST_VALIDATION_SEED_CORPUS};
-    auto paths = std::filesystem::directory_iterator{corpus}
-                 | std::views::filter([](const auto& entry) { return entry.is_regular_file(); })
-                 | std::views::transform([](const auto& entry) { return entry.path(); })
-                 | std::ranges::to<std::vector>();
+    auto paths = std::filesystem::directory_iterator{corpus} | std::views::filter([](const auto& entry) { return entry.is_regular_file(); }) | std::views::transform([](const auto& entry) {
+        return entry.path();
+    }) | std::ranges::to<std::vector>();
     REQUIRE_FALSE(paths.empty());
     std::ranges::sort(paths);
-    for (const auto& path : paths) {
+    std::ranges::for_each(paths, [](const std::filesystem::path& path) static {
         INFO(path.filename().string());
-        Unique_file file{std::fopen(path.c_str(), "rb"), &std::fclose};
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> file{std::fopen(path.c_str(), "rb"), &std::fclose};
         REQUIRE(file != nullptr);
         const auto size = std::filesystem::file_size(path);
         REQUIRE(size > 0U);
-        const auto bytes = std::views::indices(static_cast<std::size_t>(size))
-                           | std::views::transform([&file](std::size_t) {
-                                 const int byte = std::fgetc(file.get());
-                                 REQUIRE(byte != EOF);
-                                 return static_cast<std::uint8_t>(byte);
-                             })
-                           | std::ranges::to<std::vector>();
+        const auto bytes = std::views::indices(static_cast<std::size_t>(size)) | std::views::transform([&file](std::size_t) {
+            const int byte = std::fgetc(file.get());
+            REQUIRE(byte != EOF);
+            return static_cast<std::uint8_t>(byte);
+        }) | std::ranges::to<std::vector>();
         REQUIRE(std::fgetc(file.get()) == EOF);
         REQUIRE(std::ferror(file.get()) == 0);
         REQUIRE(std::feof(file.get()) != 0);
         REQUIRE(std::fclose(file.release()) == 0);
         CHECK(LLVMFuzzerTestOneInput(bytes.data(), bytes.size()) == 0);
-    }
+    });
 }
 
 }

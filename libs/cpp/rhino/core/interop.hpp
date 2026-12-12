@@ -66,18 +66,26 @@ template <typename Element, std::ranges::sized_range Range, std::indirectly_regu
     requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
 auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> bool {
     const auto count = static_cast<std::size_t>(std::ranges::size(range));
-    const bool held = std::in_range<int>(count) && (count == 0U || array.Reserve(count) != nullptr);
-    array.SetCount(held ? static_cast<int>(count) : 0);
-    std::ranges::transform(range | std::views::take(array.Count()), array.Array(), projection);
-    return held;
+    ON_SimpleArray<Element> grown;
+    const auto target = !std::in_range<int>(count)                            ? std::nullopt
+                        : count <= static_cast<std::size_t>(array.Capacity()) ? std::optional<ON_SimpleArray<Element>&>{array}
+                        : grown.Reserve(count) != nullptr                     ? std::optional<ON_SimpleArray<Element>&>{grown}
+                                                                              : std::nullopt;
+    return target
+        .transform([&](ON_SimpleArray<Element>& held) {
+            held.SetCount(static_cast<int>(count));
+            std::ranges::transform(range, held.Array(), projection);
+            return &held == &array ? true : (array = std::move(grown), true);
+        })
+        .value_or(false);
 }
 
 template <std::ranges::sized_range Range,
-          std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity,
-          typename Element = std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>>
+    std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity,
+    typename Element = std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>>
 auto simple_array_of(const Range& range, Projection projection = {}) -> std::expected<ON_SimpleArray<Element>, Refusal> {
     ON_SimpleArray<Element> array;
-    return assign_range(array, range, projection) ? std::expected<ON_SimpleArray<Element>, Refusal>{std::move(array)} : std::unexpected{Refusal::out_of_memory};
+    return require(assign_range(array, range, projection), Refusal::out_of_memory).transform([&] { return std::move(array); });
 }
 
 // --- [TEXT]

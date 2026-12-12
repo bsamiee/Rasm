@@ -73,7 +73,7 @@ const ApplicationRpcs = RpcGroup.make(
     }),
 );
 const InteractionRpcs = RpcGroup.make(
-    Rpc.make('act', { payload: { instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording) }, success: Action.Outcome, error: AutomationError.Thrown }),
+    Rpc.make('act', { payload: { instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording), ...Action.Policy.fields }, success: Action.Outcome, error: AutomationError.Thrown }),
     Rpc.make('activate', { payload: { instance }, success: Instance.ActivationState, error: AutomationError.Thrown }),
     Rpc.make('quit', {
         payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) },

@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_typography` outline geometry: piece grouping, area/perimeter, broad-nib sweeping, extrusion, and monoline strokes."""
+"""Benchmarks for `rasm.typography` outline geometry: piece grouping, area/perimeter, broad-nib sweeping, extrusion, and monoline strokes."""
 
 import math
 
@@ -6,7 +6,10 @@ import msgspec
 import pytest
 
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, fixture_cache_filter, memory_footprint, memory_footprint_budget
-from rasm_typography import area, extruded, monoline, perimeter, pieces, Point, swept
+from rasm.typography.faces.glyphs import Point
+from rasm.typography.outlines.measure import perimeter
+from rasm.typography.outlines.nib import extruded, monoline, swept
+from rasm.typography.outlines.paths import area, pieces
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

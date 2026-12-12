@@ -4,6 +4,8 @@ from collections.abc import Iterator, Mapping
 from functools import partial
 from importlib import import_module
 from pathlib import Path
+import sys
+import tomllib
 from types import ModuleType, SimpleNamespace
 
 import bpy
@@ -14,11 +16,11 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
+from rasm.blender.render import CompositorEffect, CompositorRecord
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
 from rasm.blender_host.plugin import preview_sampler, PreviewSampler
+from rasm.rendering.batch.supervision import HostCommands
 from rasm.testing import settled
-from rasm_extension.render import CompositorEffect, CompositorRecord
-from rasm_rendering import HostCommands
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -50,10 +52,10 @@ def _wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, 
                     process.kill()
                     process.wait()
                 queues.preparing = NOTHING
-    refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.rendering.RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
+    refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.module("rasm.rendering.batch.supervision").RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
     refused_record = settled(refused_file.found())
     assert refused_record.is_none(), refused_record
-    sent_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.rendering.RunFile.SENT), decoder=darkroom.plans.SENT_DECODER)
+    sent_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.module("rasm.rendering.batch.supervision").RunFile.SENT), decoder=darkroom.plans.SENT_DECODER)
     match settled(sent_file.found()):
         case Some(record):
             return record
@@ -65,10 +67,16 @@ def _stage(
     darkroom: SimpleNamespace, config: PyOpenColorIO.Config, scene: bpy.types.Scene, plane: npt.NDArray[np.float32], values: Mapping[object, object], /, *, precision: object | None = None
 ) -> object:
     height, width, channels = plane.shape
-    buf = settled(darkroom.imaging.located(plane, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT))))
-    raster = darkroom.imaging.Raster(bounds=darkroom.imaging.Region(), shape=(height, width))
+    buf = settled(darkroom.module("rasm.imaging.files.buffers").located(plane, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT))))
+    raster = darkroom.module("rasm.imaging.geometry.frames").Raster(bounds=darkroom.module("rasm.imaging.geometry.frames").Region(), shape=(height, width))
     return darkroom.render.Stage(
-        identity=darkroom.identity, values=values, config=config, image=buf, rasters=(raster, raster), scene=scene, precision=darkroom.imaging.Precision() if precision is None else precision
+        identity=darkroom.identity,
+        values=values,
+        config=config,
+        image=buf,
+        rasters=(raster, raster),
+        scene=scene,
+        precision=darkroom.module("rasm.imaging.sampling.integration").Precision() if precision is None else precision,
     )
 
 
@@ -155,8 +163,21 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
     def load(name: str, /) -> ModuleType:
         return import_module(f"{addon.__name__}.{name}")
 
-    data = load("rasm_extension.data")
-    render = load("rasm_extension.render")
+    installed = Path(addon.__file__ or "").resolve().parent
+    origins = tomllib.loads((installed / "vendored-imports.toml").read_text(encoding="utf-8"))
+    assert {"rasm.blender", "rasm.imaging", "rasm.records", "rasm.rendering", "rasm.telemetry"} <= origins.keys()
+    for name, origin in origins.items():
+        assert Path(load(name).__file__ or "").resolve() == installed / origin
+
+    workspace = Path(__file__).resolve().parents[5] / "libs/python/blender/pyproject.toml"
+    pins = dict(pin.lower().split("==", 1) for pin in tomllib.loads(workspace.read_text(encoding="utf-8"))["dependency-groups"]["blender"])
+    host_python = Path(sys.base_prefix).resolve()
+    for distribution, module in (("numpy", np), ("opencolorio", PyOpenColorIO), ("openimageio", OpenImageIO)):
+        assert Path(module.__file__).resolve().is_relative_to(host_python)
+        assert module.__version__ == pins[distribution]
+
+    data = load("rasm.blender.data")
+    render = load("rasm.blender.render")
     catalog = load("catalog")
 
     def place(scene: bpy.types.Scene, effect: CompositorEffect, record: CompositorRecord | None = None, *, values: Mapping[object, object] | None = None) -> bpy.types.SceneCompositorEffect:
@@ -171,12 +192,10 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
         addon=addon,
         identity=identity,
         data=data,
-        nodes=load("rasm_extension.nodes"),
+        nodes=load("rasm.blender.nodes"),
         render=render,
-        plans=load("rasm_extension.render._sessions.plans"),
-        records=load("rasm_records"),
-        rendering=load("rasm_rendering"),
-        imaging=load("rasm_imaging"),
+        plans=load("rasm.blender.render._sessions.plans"),
+        records=load("rasm.records"),
         catalog=catalog,
         renders=load("render.renders"),
         temporal=load("render.temporal"),

@@ -8,11 +8,11 @@ import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Sch
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { args: '--expect-no-changes' } };
+const release = { args: '--production' };
 const RUNS = {
-    install: { args: ['install'], serial: true },
-    deploy: { args: ['deploy'], serial: true, configurations: RUN_CONFIGURATIONS },
-    'dry-run': { args: ['deploy', '--operation=preview'], serial: false, configurations: RUN_CONFIGURATIONS },
+    install: { args: ['install'], afterBuild: true },
+    deploy: { args: ['deploy'], afterBuild: true, parallelism: false, configurations: { release } },
+    'dry-run': { args: ['deploy', '--operation=preview'], afterBuild: false, configurations: { release, converged: { args: '--expect-no-changes' } } },
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,10 +84,12 @@ const plugin = Plugin({
                   ]
                 : [];
         });
+        const requested = new Set(missed);
+        const programFiles = new Set(programCandidates.map(Struct.get('file')));
         const hosting = programCandidates.flatMap((program) => Array.fromNullishOr(program.hosts).map((hosts) => ({ program, hosts })));
         const matched = yield* (Array.isReadonlyArrayNonEmpty(hosting) ? Effect.asSome(glob(hosting.map(({ hosts }) => `**/${escapeGlob(hosts.config)}`))) : Effect.succeedNone).pipe(Effect.map((globbed) => new Set(Option.getOrElse(globbed, Array.empty).flat())));
         const hostedCandidates = manifests
-            .filter(({ file }) => missed.includes(file) && !programCandidates.some((program) => program.file === file))
+            .filter(({ file }) => requested.has(file) && !programFiles.has(file))
             .flatMap(({ file, root }) =>
                 Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts.config)))).map(({ program, hosts }) => {
                     const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, jsonCache);
@@ -150,18 +152,18 @@ const plugin = Plugin({
                 before,
                 after,
                 ordered,
-            }: { readonly root: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (name: string) => NonNullable<TargetConfiguration['dependsOn']>; readonly ordered: NonNullable<TargetConfiguration['inputs']> },
+            }: { readonly root: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']>; readonly ordered: NonNullable<TargetConfiguration['inputs']> },
         ) =>
-            Record.collect(RUNS, (verb, { args, serial, ...configured }) => {
-                const dependsOn = [...before, ...(serial ? after(targetName(verb)) : [])];
+            Record.collect(RUNS, (verb, { args, afterBuild, ...configured }) => {
+                const dependsOn = [...before, ...(afterBuild ? after(verb) : [])];
                 return {
                     verb,
                     target: {
                         executor: 'nx:run-commands',
-                        options: { command: ['node', posix.relative(root, program.entry), ...args], cwd: root },
+                        options: { command: ['node', posix.relative(root, program.entry), ...args].map(quoteShellArg).join(' '), cwd: root },
+                        cache: false,
                         ...(dependsOn.length > 0 && { dependsOn }),
-                        ...(serial && { parallelism: false }),
-                        inputs: [...inputs, ...(serial ? ordered : [])],
+                        inputs: [...inputs, ...(afterBuild ? ordered : [])],
                         ...configured,
                         metadata: { description: `Runs Pulumi program ${program.name ?? program.root}` },
                     } satisfies TargetConfiguration,
@@ -169,7 +171,7 @@ const plugin = Plugin({
             });
         const definitions = {
             ...Record.fromIterableWith(
-                [...programs.values()].filter(({ file }) => missed.includes(file)),
+                [...programs.values()].filter(({ file }) => requested.has(file)),
                 (program) => {
                     const build = targetName('build');
                     const builds = [...(program.closure.needsSelfBuild ? [build] : []), ...(program.closure.needsDepBuild ? [`^${targetGlob('build')}`] : [])];
@@ -195,7 +197,7 @@ const plugin = Plugin({
                                                           executor: 'nx:run-commands',
                                                           options: {
                                                               commands: Record.toEntries(program.packages).flatMap(([name, { source, version, parameters }]) => [
-                                                                  ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters],
+                                                                  ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters].map(quoteShellArg).join(' '),
                                                                   `cd ${quoteShellArg(posix.join('sdks', name, 'nodejs'))} && node scripts/postinstall.js`,
                                                               ]),
                                                               cwd: program.root,
@@ -225,7 +227,7 @@ const plugin = Plugin({
                                                       } satisfies TargetConfiguration,
                                                   },
                                               ]),
-                                        ...runs(program, { root: program.root, inputs: [input(program.root), ...program.config.inputs], before: program.hasCodegen ? [targetName('codegen')] : [], after: (name) => [...builds, `^${name}`], ordered: [] }),
+                                        ...runs(program, { root: program.root, inputs: [input(program.root), ...program.config.inputs], before: [...(program.hasCodegen ? [targetName('codegen')] : []), ...builds], after: (verb) => [`^${targetName(verb)}`], ordered: [] }),
                                     ],
                                 },
                             },
@@ -247,7 +249,7 @@ const plugin = Plugin({
                                     root,
                                     inputs: NxWorkspace.joinInputs([input(root), ...config.inputs, { input: programInput, projects }, { input: programInput, projects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]),
                                     before: program.hasCodegen ? [{ projects, target: targetName('codegen') }] : [],
-                                    after: (name) => [buildName, `^${name}`, { projects, target: name }],
+                                    after: (verb) => [buildName, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects, target: targetName(verb) }] : [])],
                                     ordered: [{ dependentTasksOutputFiles: '**/*' }],
                                 }),
                             },

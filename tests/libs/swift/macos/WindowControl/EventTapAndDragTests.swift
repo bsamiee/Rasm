@@ -4,11 +4,10 @@ internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
-internal import KeyLayout
+internal import Desktop
+internal import Keyboard
 internal import Synchronization
 internal import Testing
-internal import WindowLayout
-
 @testable internal import WindowControl
 @testable internal import WindowServer
 

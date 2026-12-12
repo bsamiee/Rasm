@@ -1,7 +1,6 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
-internal import Errors
 internal import Foundation
 internal import RPC
 internal import Testing
@@ -28,7 +27,7 @@ private struct Peer {
         var peer = Self(incoming: transport.input, outgoing: transport.messages.makeAsyncIterator())
         return try await RPCConnection<Method, DomainError<RPCReason>>.run(
             reading: transport.lines, writing: { line in try transport.write(line) }, timeout: .seconds(5), handler: handler, failure: { failure in failure }
-        ) { connection in await Result { () async throws -> Value in try await body(connection, &peer) } }.get()
+        ) { connection in try await body(connection, &peer) }
     }
 
     mutating func sent() async throws -> [String: JSONValue] {
@@ -48,7 +47,7 @@ private struct Peer {
             async let second = connection.request(.sum, params: [10, 20], returning: Int.self)
             let requests = [try await peer.sent(), try await peer.sent()]
             for request in requests.reversed() {
-                let total: Int64 = if case .array(let terms)? = request["params"] { terms.reduce(0) { sum, term in if case .integer(let value) = term { sum + value } else { sum } } } else { 0 }
+                let total: Int128 = if case .array(let terms)? = request["params"] { terms.reduce(0) { sum, term in if case .integer(let value) = term { sum + value } else { sum } } } else { 0 }
                 try peer.reply(["id": try #require(request["id"]), "result": .integer(total)])
             }
             return (try await [first, second], Set(requests.map { request in [request["method"], request["params"]] }))

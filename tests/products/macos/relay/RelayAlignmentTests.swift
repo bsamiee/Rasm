@@ -2,8 +2,9 @@ internal import AppKit
 internal import CoreGraphics
 internal import CoreText
 internal import CustomDump
-internal import Errors
+internal import Encoding
 internal import Foundation
+internal import Interface
 internal import OrderedCollections
 @testable import Relay
 internal import SnapshotTestSupport
@@ -227,7 +228,9 @@ private struct PixelBuffer: Sendable {
             """
         let shortOnlyLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(shortOnlyJSON.utf8))
         let shortOnlyUsage = try shortOnlyLimits.usage(identity: identity, observedAt: epoch)
-        #expect(shortOnlyUsage.windows.isEmpty)
+        expectNoDifference(Array(shortOnlyUsage.windows.keys), [.interval(minutes: 300), .interval(minutes: 1440)])
+        expectNoDifference(shortOnlyUsage.windows[.interval(minutes: 300)]?.percent, 90)
+        expectNoDifference(shortOnlyUsage.windows[.interval(minutes: 1440)]?.percent, 20)
 
         let wrongAccountJSON = """
             {
@@ -365,9 +368,11 @@ private struct PixelBuffer: Sendable {
     }
 
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
-        let plain = AppDelegate.statusGlyphs.plain
-        let plainRepeat = AppDelegate.statusGlyphs.plain
-        let dotted = AppDelegate.statusGlyphs.attention
+        let renderer = StatusItemGlyphRenderer()
+        let mark = NSImage(resource: .mark)
+        let plain = renderer.image(for: StatusItemGlyphSpec(baseImage: mark))
+        let plainRepeat = renderer.image(for: StatusItemGlyphSpec(baseImage: mark))
+        let dotted = renderer.image(for: StatusItemGlyphSpec(baseImage: mark, hasStatusDot: true))
 
         #expect(plain.isTemplate)
         #expect(dotted.isTemplate)

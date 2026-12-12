@@ -125,9 +125,9 @@ public class NativeBoundaryBenchmarks {
 
         foreach (int pointsPerAxis in new[] { 4, 12 }) {
             using MorphControl control = RhinoBenchHost.Run(Cage(pointsPerAxis).ToMorphControl([]));
-            CageState actual = RhinoBenchHost.Run(CageState.Read(control));
+            CageDefinition actual = RhinoBenchHost.Run(CageDefinition.Read(control));
             DigestValidator.RequireEqual("Rhino.Interop.CageControlPoints", pointsPerAxis * pointsPerAxis * pointsPerAxis, actual.Points.Count);
-            DigestValidator.RequireEqual("Rhino.Interop.CageAxis", pointsPerAxis, actual.Definition.R.PointCount);
+            DigestValidator.RequireEqual("Rhino.Interop.CageAxis", pointsPerAxis, actual.R.PointCount);
         }
     }
 

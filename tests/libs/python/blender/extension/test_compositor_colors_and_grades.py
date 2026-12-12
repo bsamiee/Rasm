@@ -11,13 +11,14 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
+from rasm.blender.data import Identity
+from rasm.blender.nodes import column, Expr, rgba, sampled, xyz
+from rasm.blender.render import CompositorRecord, curved, from_ycc, grades, GraphInputs, hsy, logarithmic, matrixed, Mix, nonnegative, preserved, ycc
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.imaging.color.luts import Lattice, Uniform
+from rasm.imaging.color.processors import converted, lin_to_log
+from rasm.records import Outcome
 from rasm.testing import settled
-from rasm_extension.data import Identity
-from rasm_extension.nodes import column, Expr, rgba, sampled, xyz
-from rasm_extension.render import CompositorRecord, curved, from_ycc, grades, GraphInputs, hsy, logarithmic, matrixed, Mix, nonnegative, preserved, ycc
-from rasm_imaging import converted, Lattice, lin_to_log, Uniform
-from rasm_records import Outcome
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

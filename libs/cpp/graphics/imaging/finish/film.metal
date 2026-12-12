@@ -65,35 +65,29 @@ inline auto spots(const thread Spot_parameters& spot, const uint2 fields, const 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void damage_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                             metal::texture2d<float, metal::access::read> frame [[texture(1)]],
-                             metal::texture2d<float, metal::access::read> rule [[texture(2)]],
-                             constant Damage_marks& marks [[buffer(0)]],
-                             const uint2 position [[thread_position_in_grid]],
-                             const uint index [[thread_index_in_threadgroup]]) {
+    metal::texture2d<float, metal::access::read> frame [[texture(1)]],
+    metal::texture2d<float, metal::access::read> rule [[texture(2)]],
+    constant Damage_marks& marks [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 color = frame.read(position);
-    threadgroup metal::array<uint3, 5> drawn;
-    const auto& fields = shared(drawn, index, [&] {
-        return metal::array<uint3, 5>{
-            mark_fields(marks.specks.mark, 0U), mark_fields(marks.dirt.mark, 1U), mark_fields(marks.blotches.mark, 2U), mark_fields(marks.scratches, 3U), mark_fields(marks.hairs, 4U)};
-    });
+    const metal::array<uint3, 5> fields{
+        mark_fields(marks.specks.mark, 0U), mark_fields(marks.dirt.mark, 1U), mark_fields(marks.blotches.mark, 2U), mark_fields(marks.scratches, 3U), mark_fields(marks.hairs, 4U)};
     const Damage_marks local = marks;
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 offset = pixel_offset(position, extent);
     const float side = metal::min(extent.x, extent.y);
     const float2 scratched = local.scratch_count > 0.0F && fields[3].x != 0U ? scratches(local, fields[3].z, offset, extent.x) : float2(0.0F);
     const float2 haired = local.hair_share > 0.0F && fields[4].x != 0U ? hairs(local, fields[4].z, offset) : float2(0.0F);
-    const float4 spotted = marked(marked(marked(color, spots(local.specks, fields[0].xy, offset, side, rule)), spots(local.dirt, fields[1].xy, offset, side, rule)),
-                                  spots(local.blotches, fields[2].xy, offset, side, rule));
+    const float4 spotted = marked(
+        marked(marked(color, spots(local.specks, fields[0].xy, offset, side, rule)), spots(local.dirt, fields[1].xy, offset, side, rule)), spots(local.blotches, fields[2].xy, offset, side, rule));
     output.write(marked(marked(spotted, scratched), haired), position);
 }
 
 [[kernel]] void flicker_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                             metal::texture2d<float, metal::access::read> frame [[texture(1)]],
-                             constant Flicker_gain& parameters [[buffer(0)]],
-                             const uint2 position [[thread_position_in_grid]],
-                             const uint index [[thread_index_in_threadgroup]]) {
+    metal::texture2d<float, metal::access::read> frame [[texture(1)]],
+    constant Flicker_gain& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 color = frame.read(position);
-    threadgroup float flicker;
-    const float gain = shared(flicker, index, [&] { return metal::exp2(parameters.depth * fbm(1, float4(parameters.position, 0.0F, 0.0F, 0.0F), parameters.octaves, seeded(parameters.seed))); });
+    const float gain = metal::exp2(parameters.depth * fbm(1, float4(parameters.position, 0.0F, 0.0F, 0.0F), parameters.octaves, seeded(parameters.seed)));
     output.write(float4(color.rgb * gain, color.a), position);
 }

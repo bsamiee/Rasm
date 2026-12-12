@@ -11,7 +11,7 @@ namespace {
 // --- [MASKS]
 
 auto keyed(const Mask_parameters mask, const float4 stored) -> float {
-    const float3 straight = unpremultiply(stored, Alpha_association::stored).rgb;
+    const float3 straight = unpremultiply_translucent(stored).rgb;
     const float2 levels = float2(metal::dot(float3(mask.luminance), stored.rgb), metal::dot(float3(mask.luminance), straight));
     const float lightness = levels.x * metal::select(stored.a, 1.0F, stored.a > 0.0F && stored.a < 1.0F);
     const bool within = levels.y >= mask.levels.x && levels.y <= mask.levels.y;
@@ -53,7 +53,7 @@ auto weight(const device uchar* const steps, const float4 backdrop, const uint2 
     const float2 factors = porter_duff_factors(parameters.alpha, scaled(amount, over.a), under.a);
     const float source_factor = scaled(amount, factors.x);
     const auto blended = [&] {
-        const float3 mixed = over.a * blend(parameters.mode, unpremultiply(under, Alpha_association::stored).rgb, unpremultiply(over, Alpha_association::stored).rgb);
+        const float3 mixed = over.a * blend(parameters.mode, unpremultiply_translucent(under).rgb, unpremultiply_translucent(over).rgb);
         return metal::select((1.0F - under.a) * over.rgb + under.a * mixed, mixed, bool3(under.a == 1.0F));
     };
     const bool overlap = source_factor != 0.0F && under.a != 0.0F && parameters.mode != blending_mode_code_normal && parameters.mode != blending_mode_code_dissolve;

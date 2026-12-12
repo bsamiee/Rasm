@@ -14,7 +14,15 @@ import pytest
 
 from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf
-from rasm_typography import area, Binary, extruded, Face, imported, Joins, monoline, Outlines, perimeter, pieces, Point, recorded, Source, swept, TextNaskh, Values
+from rasm.typography.faces.declaration import Face, TextNaskh, Values
+from rasm.typography.faces.glyphs import Point, recorded, Source
+from rasm.typography.faces.importing import imported
+from rasm.typography.outlines.measure import perimeter
+from rasm.typography.outlines.nib import extruded, monoline, swept
+from rasm.typography.outlines.paths import area, pieces
+from rasm.typography.rules.fits import Outlines
+from rasm.typography.rules.joins import Joins
+from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

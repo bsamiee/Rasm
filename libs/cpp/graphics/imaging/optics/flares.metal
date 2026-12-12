@@ -11,7 +11,7 @@
 
 // --- [ANCHORS]
 
-inline auto anchor_point(const thread Anchor_parameters& anchor) -> float3 {
+inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const Optional<Projected> source = anchor.projected == 0U    ? Optional<Projected>{{float2(anchor.position), INFINITY}, true}
                                        : anchor.target.w != 0.0F ? camera_pixel(anchor.camera, float4(anchor.target).xyz)
                                                                  : distant(anchor.camera, float4(anchor.target).xyz);
@@ -103,20 +103,15 @@ inline auto ray_marched(const thread Ray_march& parameters, const metal::texture
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void flare_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                            rasm_metal_table_texture table [[texture(1)]],
-                            metal::texture2d<float, metal::access::read> visibility [[texture(2)]],
-                            constant Flare_layer& parameters [[buffer(0)]],
-                            constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                            const uint2 within [[thread_position_in_grid]],
-                            const uint index [[thread_index_in_threadgroup]]) {
+    rasm_metal_table_texture table [[texture(1)]],
+    metal::texture2d<float, metal::access::read> visibility [[texture(2)]],
+    constant Flare_layer& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 seen = visibility.read(uint2(0U));
     const float visible = metal::select(1.0F, seen.r, seen.a > 0.0F);
-    threadgroup float3 anchored;
-    const float3 source = shared(anchored, index, [&] {
-        const Anchor_parameters anchor = parameters.anchor;
-        return anchor_point(anchor);
-    });
+    const float3 source = anchor_point(parameters.anchor);
     const bool present = !metal::isnan(source.z);
     const float side = float(metal::min(output.get_width(), output.get_height()));
     const metal::float3x2 frame = transform(parameters.frame);
@@ -129,15 +124,10 @@ inline auto ray_marched(const thread Ray_march& parameters, const metal::texture
 }
 
 [[kernel]] void flare_occlusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                                metal::texture2d<float, metal::access::read> depth [[texture(1)]],
-                                constant Flare_occlusion& parameters [[buffer(0)]],
-                                const uint2 position [[thread_position_in_grid]],
-                                const uint index [[thread_index_in_threadgroup]]) {
-    threadgroup float3 anchored;
-    const float3 source = shared(anchored, index, [&] {
-        const Anchor_parameters anchor = parameters.anchor;
-        return anchor_point(anchor);
-    });
+    metal::texture2d<float, metal::access::read> depth [[texture(1)]],
+    constant Flare_occlusion& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const float3 source = anchor_point(parameters.anchor);
     const float2 pixel = metal::floor(source.xy - parameters.radius) + float2(position);
     const bool reached = metal::distance(pixel + 0.5F, source.xy) <= parameters.radius || metal::all(pixel == metal::floor(source.xy));
     const bool inside = reached && metal::all(pixel >= 0.0F && pixel < float2(depth.get_width(), depth.get_height()));
@@ -146,33 +136,23 @@ inline auto ray_marched(const thread Ray_march& parameters, const metal::texture
 }
 
 [[kernel]] void ray_occlusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                              metal::texture2d<float, metal::access::read> light [[texture(1)]],
-                              metal::texture2d<float, metal::access::read> depth [[texture(2)]],
-                              constant Ray_occlusion& parameters [[buffer(0)]],
-                              const uint2 position [[thread_position_in_grid]],
-                              const uint index [[thread_index_in_threadgroup]]) {
-    threadgroup float3 anchored;
-    const float3 source = shared(anchored, index, [&] {
-        const Anchor_parameters anchor = parameters.anchor;
-        return anchor_point(anchor);
-    });
+    metal::texture2d<float, metal::access::read> light [[texture(1)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(2)]],
+    constant Ray_occlusion& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const float3 source = anchor_point(parameters.anchor);
     const bool hidden = metal::all(position < uint2(depth.get_width(), depth.get_height())) && depth.read(position).r < source.z;
     output.write(metal::select(light.read(position), float4(0.0F), bool4(hidden)), position);
 }
 
 [[kernel]] void ray_march(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-                          metal::texture2d<float, metal::access::read> light [[texture(1)]],
-                          rasm_metal_table_texture tint [[texture(2)]],
-                          constant Ray_march& parameters [[buffer(0)]],
-                          constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                          const uint2 within [[thread_position_in_grid]],
-                          const uint index [[thread_index_in_threadgroup]]) {
+    metal::texture2d<float, metal::access::read> light [[texture(1)]],
+    rasm_metal_table_texture tint [[texture(2)]],
+    constant Ray_march& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    threadgroup float3 anchored;
-    const float3 source = shared(anchored, index, [&] {
-        const Anchor_parameters anchor = parameters.anchor;
-        return anchor_point(anchor);
-    });
+    const float3 source = anchor_point(parameters.anchor);
     const auto traced = [&] {
         const Ray_march local = parameters;
         return float4(ray_marched(local, light, source.xy, position), 1.0F);

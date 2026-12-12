@@ -62,6 +62,8 @@ static_assert(alignof(rasm_metal_camera_parameters) == 4U);
 static_assert(__builtin_offsetof(rasm_metal_camera_parameters, lens) == 64U);
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/optics.h"
+
 struct Window {
     float2 center;
     float2 size;
@@ -135,7 +137,7 @@ static inline auto panini_covers(const rasm_metal_projection_parameters lens, co
     const auto centered = [&] { return (pixel - 0.5F * extent_of(lens)) * (float2(1.0F, -1.0F) / float(lens.width)); };
     const auto pinhole = [&] {
         const float2 plane = to_window(lens, window, pixel) * float2(1.0F, -1.0F);
-        const Optional<float2> straight = distorting(lens) ? ideal(lens.distortion, plane) : Optional<float2>{plane, true};
+        const Optional<float2> straight = distorting(lens) ? undistorted(lens.distortion, plane) : Optional<float2>{plane, true};
         return Optional<float3>{metal::normalize(float3(straight.value * float2(1.0F, -1.0F), -1.0F)), straight.has_value};
     };
     const auto equirectangular = [&] {
@@ -253,8 +255,8 @@ static inline auto reprojected(
 
 static inline auto illumination(const rasm_metal_projection_parameters lens, const float2 pixel) -> Optional<float> {
     const Optional<Ray> traced = ray(lens, window_of(lens), pixel);
-    const float squared = traced.value.direction.z * traced.value.direction.z;
-    return {squared * squared, traced.has_value};
+    const float3 heading = traced.value.direction;
+    return {relative_illumination(heading.z * heading.z, metal::length_squared(heading.xy)), traced.has_value};
 }
 
 static inline auto world_point(const rasm_metal_camera_parameters camera, const float2 pixel, const float depth) -> float3 {

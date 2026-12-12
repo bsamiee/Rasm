@@ -56,8 +56,10 @@ const from = Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window',
 
 class StepOutcome extends Schema.Opaque<StepOutcome>()(
     Schema.Struct({
-        proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged']),
+        proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']),
+        frame: Schema.optionalKey(Element.Frame),
         route: Schema.optionalKey(Route),
+        inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean, sessionTapReceipt: Schema.Boolean })),
         tried: omitDefault.list(Schema.Struct({ route: Kind, failure: AutomationError.Stated })),
         activation: Schema.optionalKey(Instance.ActivationState),
         popUps: omitDefault.list(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
@@ -66,6 +68,7 @@ class StepOutcome extends Schema.Opaque<StepOutcome>()(
         evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
         openedContainer: Schema.optionalKey(Element.Ref),
         restored: Schema.optionalKey(AutomationError.Stated),
+        blockedBy: Schema.optionalKey(Schema.Natural),
     }),
 ) {}
 class Pasteboard extends Schema.Opaque<Pasteboard>()(
@@ -95,8 +98,8 @@ class SystemLoad extends Schema.Opaque<SystemLoad>()(Schema.Struct({ vmStatistic
 class Load extends Schema.Opaque<Load>()(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array), vmStatistics: Fields, end: SystemLoad })) {}
 class Diagnosis extends Schema.Opaque<Diagnosis>()(
     Schema.Struct({
-        usage: Instance.UsageInterval,
-        powerAssertions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+        usage: AutomationError.Result(Instance.UsageInterval),
+        powerAssertions: Instance.fields.powerAssertions.schema,
         load: AutomationError.Result(Load),
         faults: Schema.Array(LogEntry).pipe(AutomationError.Result),
     }),
@@ -107,6 +110,11 @@ class Recording extends Schema.Opaque<Recording>()(Schema.Struct({ ...Struct.pic
 
 const Action = {
     Route,
+    Policy: Schema.Struct({
+        observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey),
+        through: Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused', 'system'])),
+        batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
+    }),
     Step: Schema.Union([
         Schema.TaggedStruct('key', {
             key: Schema.optionalKey(Element.Shortcut.fields.key),
@@ -153,6 +161,7 @@ const Action = {
         diagnosis: Schema.optionalKey(Diagnosis),
         written: Schema.optionalKey(Written),
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
+        pasteboardChange: Schema.optionalKey(Schema.Struct({ before: Schema.Int, after: Schema.Int, attribution: Schema.Literal('unknown') })),
         frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, AutomationError.Result)),
         released: omitDefault.list(AutomationError.Stated),
     }),

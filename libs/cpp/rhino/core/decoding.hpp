@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -27,9 +28,6 @@ concept Outcome = requires { typename Value::value_type; } && std::same_as<Value
 
 template <typename Value, typename... Cases>
 concept One_of = (std::same_as<Value, Cases> || ...);
-
-template <typename Value>
-using Outcome_of = std::conditional_t<Outcome<Value>, Value, std::expected<Value, Refusal>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -92,33 +90,29 @@ constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<vo
 // --- [ELEMENTS]
 
 template <typename Element>
-auto elements_of(const Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<const Element>, Refusal> {
-    if (count != 0 && first == nullptr) {
-        return std::unexpected{Refusal::invalid};
-    }
-#pragma clang unsafe_buffer_usage begin
-    return std::span<const Element>{first, count};
-#pragma clang unsafe_buffer_usage end
+auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<Element>, Refusal> {
+    constexpr auto maximum = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(Element);
+    return require(count == 0 || first != nullptr, Refusal::invalid).and_then([count] { return require(count <= maximum, Refusal::out_of_range); }).transform([first, count] {
+        return std::views::counted(first, static_cast<std::ptrdiff_t>(count));
+    });
 }
 
 template <typename Element>
 auto ensure_slot(std::vector<Element>& items) -> void {
-    if (items.size() == items.capacity()) {
-        items.reserve(std::max<std::size_t>(items.capacity() * 2U, 4U));
-    }
+    const auto capacity = items.capacity();
+    const auto expanded = std::min(items.max_size(), std::max<std::size_t>(capacity * 2U, 4U));
+    items.reserve(items.size() == capacity ? std::max(capacity + 1U, expanded) : capacity);
 }
 
 template <std::ranges::sized_range Elements,
-          std::invocable<std::ranges::range_reference_t<const Elements>> Decode,
-          typename Decoded = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Elements>>>
+    std::invocable<std::ranges::range_reference_t<const Elements>> Decode,
+    typename Decoded = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Elements>>>
 auto decode_each(const Elements& elements, Decode decode) -> std::expected<std::vector<typename Decoded::value_type>, typename Decoded::error_type> {
-    using Element = Decoded::value_type;
-    using Result = std::expected<std::vector<Element>, typename Decoded::error_type>;
-    std::vector<Element> values;
+    std::vector<typename Decoded::value_type> values;
     values.reserve(static_cast<std::size_t>(std::ranges::size(elements)));
-    return std::ranges::fold_left(elements, Result{std::move(values)}, [&decode](Result held, auto&& element) {
-        return std::move(held).and_then([&decode, &element](std::vector<Element> collected) {
-            return std::invoke(decode, element).transform([&collected](Element value) {
+    return std::ranges::fold_left(elements, std::expected<decltype(values), typename Decoded::error_type>{std::move(values)}, [&decode](auto held, auto&& element) {
+        return std::move(held).and_then([&decode, &element](auto collected) {
+            return std::invoke(decode, std::forward<decltype(element)>(element)).transform([&collected](Decoded::value_type value) {
                 collected.push_back(std::move(value));
                 return std::move(collected);
             });
@@ -130,22 +124,21 @@ auto decode_each(const Elements& elements, Decode decode) -> std::expected<std::
 
 template <typename... Values>
 constexpr auto all(const std::expected<Values, Refusal>&... checks) noexcept -> std::expected<void, Refusal> {
-    std::expected<void, Refusal> result{};
-    const bool _ = ((checks ? true : (result = std::unexpected{checks.error()}, false)) && ...);
-    return result;
+    const std::array<std::expected<void, Refusal>, sizeof...(checks)> results{(checks ? std::expected<void, Refusal>{} : std::unexpected{checks.error()})...};
+    const auto first = std::ranges::find_if_not(results, &std::expected<void, Refusal>::has_value);
+    return first == results.end() ? std::expected<void, Refusal>{} : *first;
 }
 
-template <typename Build, typename... Values, typename Built = Outcome_of<std::invoke_result_t<Build&, Values...>>>
-    requires std::invocable<Build&, Values...>
-auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
-    return all(parts...).and_then([&] -> Built {
-        if constexpr (std::is_void_v<std::invoke_result_t<Build&, Values...>>) {
-            std::invoke(build, *std::move(parts)...);
-            return {};
-        } else {
-            return Built{std::invoke(build, *std::move(parts)...)};
-        }
-    });
+template <typename Build, typename... Values>
+    requires std::invocable<Build&, Values...> && Outcome<std::invoke_result_t<Build&, Values...>>
+auto build_from(Build build, std::expected<Values, Refusal>... parts) {
+    return all(parts...).and_then([&] { return std::invoke(build, *std::move(parts)...); });
+}
+
+template <typename Build, typename... Values>
+    requires std::invocable<Build&, Values...> && (!Outcome<std::invoke_result_t<Build&, Values...>>)
+auto build_from(Build build, std::expected<Values, Refusal>... parts) {
+    return all(parts...).transform([&] { return std::invoke(build, *std::move(parts)...); });
 }
 
 // --- [ENUMERATIONS]

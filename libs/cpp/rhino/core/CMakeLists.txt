@@ -7,7 +7,7 @@ project(rasm-rhino-core LANGUAGES CXX)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-rhino-abi INTERFACE)
-target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES handles.hpp status.hpp)
+target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES status.hpp)
 target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles)
 
 if(NOT APPLE OR NOT magic-enum IN_LIST VCPKG_MANIFEST_FEATURES OR NOT unordered-dense IN_LIST VCPKG_MANIFEST_FEATURES)

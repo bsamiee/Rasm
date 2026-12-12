@@ -9,11 +9,11 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.blender.data import aspect, Change, Handle, Handler, hit, holder, IdName, instances, meshed, normalized, Refusal, retained, Tag, Update, written
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.plugin import Registered
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_extension.data import aspect, Change, Handle, Handler, hit, holder, IdName, instances, meshed, normalized, Refusal, retained, Tag, Update, written
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

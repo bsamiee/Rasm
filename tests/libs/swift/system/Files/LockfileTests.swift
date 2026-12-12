@@ -1,6 +1,6 @@
 import Clocks
 import CustomDump
-import Errors
+import Encoding
 import Files
 import Foundation
 import System

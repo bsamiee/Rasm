@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using Rasm.Rhino.Document;
@@ -36,7 +38,7 @@ internal sealed partial class ModeChange {
     public bool Records { get; }
 }
 
-internal sealed record ModePlan(Guid Id, ModeTable Table, ModeTable Owned, ModeChange Change);
+internal sealed record ModePlan(Guid Id, Guid Base, ModeTable Table, ModeTable Owned, ModeChange Change);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,35 +64,52 @@ public static class DisplayModes {
         from owner in IO.lift(static () => Session.PlugIn.Id)
         from package in IO.lift(FolderPath.Installed(Session.Assembly))
         from modes in spec.Modes
-        from present in Products.Acquired(Products.Many(static () => DisplayModeDescription.GetDisplayModes()))
+        from present in Products.Acquired(Products.Many(static () => DisplayModeDescription.GetDisplayModes()).OnUiThread())
             .Map(static held => toHashMap(held.Map(static mode => (mode.Id, mode.EnglishName)))).Bracket()
-        from bases in Products.Each(modes.Map(static mode => mode.Base).Distinct().Map(static id => Keys(id).Map(table => (id, table))))
+        from bases in Products.Each(modes.Map(static mode => mode.Base).Distinct().Map(static id => BaseKeys(id).Map(table => (id, table))))
         let sources = toHashMap(bases)
         from plans in Products.Each(modes.Map(mode => Planned(Id(owner, mode), mode, sources[mode.Base], package, present)))
         let declared = plans.Map(static plan => plan.Id).Strict()
         let imported = plans.Filter(static plan => plan.Change.Imports).Map(static plan => plan.Id).Strict()
         let candidates = toSeq<(Guid Id, string Name)>(present).Filter(mode => mode.Id == Uuid.NewNameBased(owner, mode.Name) && !declared.Exists(id => id == mode.Id))
             .Map(mode => (mode.Id, Successor: spec.Successors.Find(mode.Name).Map(successor => Id(owner, successor)))).Strict()
-        from retired in (from moved in Products.Each(plans.Filter(static plan => plan.Change.Imports).Map(static plan => Imported(plan.Id, plan.Table)))
+        from retired in (from moved in Products.Each(plans.Filter(static plan => plan.Change.Imports).Map(static plan => Applied(plan.Id, plan.Base, plan.Table)))
                          from recorded in Products.Each(plans.Filter(static plan => plan.Change.Records).Map(static plan => Record(plan.Id, plan.Owned)))
-                         from gone in Retired(declared, candidates)
-                         select gone).Finally(IO.lift(DisplayModeDescription.SaveDisplayModes))
-        from raised in IO.lift(() => Raise(imported + retired))
+                         from gone in Retired(candidates)
+                         select gone).Finally(IO.lift(DisplayModeDescription.SaveDisplayModes).OnUiThread())
+        from redrawn in when(!imported.IsEmpty, Redrawn).As()
+        from raised in IO.lift(() => Raise((OperatingSystem.IsMacOSVersionAtLeast(27) ? Seq<Guid>() : imported) + retired))
         select imported;
 
     public static IO<Unit> Update(Seq<Guid> ids, Seq<Action<DisplayModeDescription>> edits, HashMap<ModeKey, ModeValue> keys) =>
         from formatted in IO.lift(() => ModeTable.Of(keys, None))
-        from patched in Products.Each(ids.Map(id =>
-            from before in Keys(id)
-            from table in edits.IsEmpty ? IO.pure(before) : Edited(id, edits)
-            from recorded in Recorded(id)
-            let written = table.Since(before).With(formatted)
-            from imported in unless(formatted.Rows.IsEmpty, Imported(id, table.With(formatted))).As()
-            from marked in Record(id, recorded.IfNone(ModeTable.Empty).With(written))
-            select unit))
-        from reassigned in unless(formatted.Rows.IsEmpty, Reassigned(toHashMap(ids.Map(static id => (id, id))))).As()
-        from saved in IO.lift(DisplayModeDescription.SaveDisplayModes)
-        from raised in IO.lift(() => Raise(ids))
+        from patched in Products.Each(ids.Map(id => OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? With(id, staged => NativeUpdate(id, staged, edits, formatted))
+            : FileUpdate(id, edits, formatted)))
+        from saved in IO.lift(DisplayModeDescription.SaveDisplayModes).OnUiThread()
+        from redrawn in when(!ids.IsEmpty, Redrawn).As()
+        from raised in when(!OperatingSystem.IsMacOSVersionAtLeast(27), IO.lift(() => Raise(ids))).As()
+        select unit;
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> NativeUpdate(Guid id, DisplayModeDescription staged, Seq<Action<DisplayModeDescription>> edits, ModeTable formatted) =>
+        from before in NativeKeys(staged)
+        from pipeline in Pipeline(staged)
+        from typed in IO.lift(() => edits.Iter(edit => edit(staged))).OnUiThread()
+        from rows in when(!formatted.Rows.IsEmpty, WriteRows(staged, formatted)).As()
+        from after in NativeKeys(staged)
+        from updated in when(after != before, CommitMode(staged, pipeline)).As()
+        from recorded in Recorded(id)
+        from stored in Record(id, recorded.IfNone(ModeTable.Empty).With(after.Since(before)).With(formatted))
+        select unit;
+
+    private static IO<Unit> FileUpdate(Guid id, Seq<Action<DisplayModeDescription>> edits, ModeTable formatted) =>
+        from before in Keys(id)
+        from table in edits.IsEmpty ? IO.pure(before) : Edited(id, edits)
+        from recorded in Recorded(id)
+        let written = table.Since(before).With(formatted)
+        from imported in unless(formatted.Rows.IsEmpty, Imported(id, table.With(formatted))).As()
+        from marked in Record(id, recorded.IfNone(ModeTable.Empty).With(written))
         select unit;
 
     private static IO<ModePlan> Planned(Guid id, DisplayModeDefinition mode, ModeTable source, FolderPath package, HashMap<Guid, string> present) =>
@@ -104,24 +123,78 @@ public static class DisplayModes {
         from live in present.ContainsKey(id) ? Keys(id).Map(static table => Some(table)) : IO.pure(Option<ModeTable>.None)
         from recorded in Recorded(id)
         let written = touched.With(formatted)
-        select new ModePlan(id, source.With(written), written.Owned, live.Match(
+        select new ModePlan(id, mode.Base, source.With(written), written.Owned, live.Match(
             Some: held => held.Holds(written.Owned, wanted, package) ? ModeChange.Recorded : recorded.Exists(held.Covers) ? ModeChange.Imported : ModeChange.Kept,
             None: static () => ModeChange.Imported));
 
     private static IO<ModeTable> Touched(DisplayModeDefinition mode, ModeTable source) =>
-        mode.Edits.IsEmpty
-            ? IO.pure(ModeTable.Empty)
+        mode.Edits.IsEmpty ? IO.pure(ModeTable.Empty) : OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? With(mode.Base, staged =>
+                from rows in WriteRows(staged, source)
+                from changed in IO.lift(() => mode.Edits.Iter(edit => edit(staged))).OnUiThread()
+                from edited in NativeKeys(staged)
+                select edited.Since(source))
             : use(IO.lift(() => Conversions.Required(Conversions.Present(DisplayModeDescription.CopyDisplayMode(mode.Base, Guid.NewGuid().ToString())))),
                     static copy => IO.lift(() => ignore(DisplayModeDescription.DeleteDisplayMode(copy))))
                 .Bind(copy => Edited(copy, mode.Edits)).Map(edited => edited.Since(source)).Bracket();
 
     private static IO<ModeTable> Edited(Guid id, Seq<Action<DisplayModeDescription>> edits) =>
-        from updated in With(id, staged => Products.Accepted(() => {
+        from updated in With(id, staged => IO.lift(() => {
             edits.Iter(edit => edit(staged));
             return DisplayModeDescription.UpdateDisplayMode(staged, bSave: false);
-        }))
+        })).OnUiThread()
         from edited in Keys(id)
         select edited;
+
+    private static IO<Unit> Applied(Guid id, Guid basis, ModeTable table) =>
+        OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? IO.lift(() => Optional(DisplayModeDescription.GetDisplayMode(id))).OnUiThread().Bind(live => live.Match(
+                Some: staged => use(() => staged).Bind(mode => Patched(mode, table)).Bracket(),
+                None: () => With(basis, staged => Added(id, staged, table, persistent: true).Map(unit))))
+            : Imported(id, table);
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> Patched(DisplayModeDescription staged, ModeTable table) =>
+        from before in NativeKeys(staged)
+        from pipeline in Pipeline(staged)
+        from written in WriteRows(staged, table)
+        from after in NativeKeys(staged)
+        from updated in when(after != before, CommitMode(staged, pipeline)).As()
+        select unit;
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<Guid> Added(Guid id, DisplayModeDescription staged, ModeTable table, bool persistent) =>
+        from written in WriteRows(staged, table)
+        from identitySet in IO.lift(() => NativeMethods.rasm_rhino_document_display_mode_identity((void*)NonConstPointer(staged), id, persistent ? (byte)1 : (byte)0).ToFin(id, unit)).OnUiThread()
+        from added in IO.lift(() => Conversions.Required(Conversions.Present(DisplayModeDescription.AddDisplayMode(staged)))).OnUiThread()
+        from placed in (IO.lift(() => Fault.Unless(added == id, RhinoReason.Mismatched, (id, added)))
+            | @catch(error => IO.lift(() => { _ = DisplayModeDescription.DeleteDisplayMode(added); }) >> IO.fail<Unit>(error))).OnUiThread()
+        from committed in IO.lift(() => { _ = DisplayModeDescription.UpdateDisplayMode(staged, bSave: false); }).OnUiThread()
+        select added;
+
+    [SupportedOSPlatform("macos")]
+    public static IO<Unit> Restore(Guid id) =>
+        With(id, static staged =>
+            from defaults in NativeKeys(staged, factory: true)
+            from restored in Patched(staged, defaults)
+            from saved in IO.lift(DisplayModeDescription.SaveDisplayModes).OnUiThread()
+            from redrawn in Redrawn
+            select unit);
+
+    [SupportedOSPlatform("macos")]
+    public static IO<T> Temporary<T>(Guid basis, string name, HashMap<ModeKey, ModeValue> keys, Func<Guid, IO<T>> body) =>
+        (from rows in IO.lift(() => ModeTable.Of(keys.AddOrUpdate(ModeKey.s_englishName, new ModeValue.Text(name)), None))
+         from mode in Products.Acquired(With(basis, staged => Added(Guid.NewGuid(), staged, rows, persistent: false)),
+             static id => Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(id)).OnUiThread())
+         from used in body(mode)
+         select used).Bracket();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> CommitMode(DisplayModeDescription staged, Guid priorPipeline) =>
+        from current in Pipeline(staged)
+        from accepted in Products.Accepted(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false)).OnUiThread()
+        from reset in when(current != priorPipeline, ResetPipelines).As()
+        select unit;
 
     private static IO<Unit> Imported(Guid id, ModeTable table) =>
         from deleted in IO.lift(() => ignore(DisplayModeDescription.DeleteDisplayMode(id)))
@@ -131,16 +204,16 @@ public static class DisplayModes {
             select unit)
         select imported;
 
-    private static IO<Seq<Guid>> Retired(Seq<Guid> declared, Seq<(Guid Id, Option<Guid> Successor)> candidates) =>
+    private static IO<Seq<Guid>> Retired(Seq<(Guid Id, Option<Guid> Successor)> candidates) =>
         from unedited in Products.Each(candidates.Map(static mode =>
             from live in Keys(mode.Id)
             from recorded in Recorded(mode.Id)
             select Conversions.Present(recorded.Exists(live.Covers), (mode.Id, Successor: mode.Successor || live.Rows.Find(ModeKey.s_derivedFrom).Bind(parseGuid)))))
         let retired = unedited.Somes()
         from moves in IO.lift(retired.Traverse(static mode => Conversions.Required(mode.Successor).Map(target => (mode.Id, target))).As())
-        from moved in Reassigned(toHashMap(declared.Map(static id => (id, id))).AddOrUpdateRange(moves))
+        from moved in Reassigned(toHashMap(moves))
         from deleted in Products.Each(retired.Map(static mode =>
-            from removed in Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(mode.Id))
+            from removed in Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(mode.Id)).OnUiThread()
             from forgotten in SettingsNode.Options.Child("DisplayAttributesManager").Delete(mode.Id.ToString("D"))
             from unrecorded in Stored(mode.Id).Write(None)
             select unit))
@@ -151,13 +224,23 @@ public static class DisplayModes {
     private static Preference<Option<string>> Stored(Guid id) =>
         Preference.Setting(SettingsNode.Current.Child(nameof(DisplayModes)), id.ToString("D"), hidden: true);
 
-    private static IO<Option<ModeTable>> Recorded(Guid id) => Stored(id).Read.Map(static text => text.Map(ModeTable.Parse));
+    private static IO<Option<ModeTable>> Recorded(Guid id) => Stored(id).Read.Map(static text => text.Map(ModeTable.Read));
 
-    private static IO<Unit> Record(Guid id, ModeTable owned) => Keys(id).Bind(live => Stored(id).Write(live.Restricted(owned).Owned.Rendered(id)));
+    private static IO<Unit> Record(Guid id, ModeTable owned) => Keys(id).Bind(live => Stored(id).Write(live.Restricted(owned).Owned.Serialized));
 
     // --- [FILES]
 
     public static IO<ModeTable> Keys(Guid id) =>
+        OperatingSystem.IsMacOSVersionAtLeast(27) ? With(id, static mode => NativeKeys(mode)) : FileKeys(id);
+
+    private static IO<ModeTable> BaseKeys(Guid id) =>
+        OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? With(id, static mode => NativeKeys(mode, factory: true)
+                | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Missing,
+                    NativeKeys(mode)))
+            : FileKeys(id);
+
+    private static IO<ModeTable> FileKeys(Guid id) =>
         With(id, static mode => Scoped(file =>
             from exported in Products.Accepted(() => DisplayModeDescription.ExportToFile(mode, file))
             from table in IO.lift(() => ModeTable.Parse(File.ReadAllText(file)))
@@ -168,6 +251,71 @@ public static class DisplayModes {
             IO.lift(() => OutputPath.Of(Path.Join(folder.FullName, $"{nameof(DisplayModes)}.ini"))).Bind(body)
                 .Finally(IO.lift(() => folder.Delete(recursive: true))));
 
+    // --- [PROFILES]
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<ModeTable> NativeKeys(DisplayModeDescription mode, bool factory = false) =>
+        IO.lift(() => DocumentRows.Read<ModeTable>(mode.Id, context => {
+            rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_rows_read((void*)ConstPointer(mode), factory ? (byte)1 : (byte)0, (void*)context, &ReceiveRows);
+            GC.KeepAlive(mode);
+            return status;
+        })).OnUiThread();
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void ReceiveRows(void* context, rasm_rhino_mode_row* rows, nuint count) =>
+        DocumentRows.Receive(context, () => new ModeTable(toHashMap(toSeq(new ReadOnlySpan<rasm_rhino_mode_row>(rows, checked((int)count)).ToArray())
+            .Map(static row => (new ModeKey(Conversions.Present(DocumentRows.Text(row.section)), DocumentRows.Text(row.key)), DocumentRows.Text(row.value))))));
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<Unit> WriteRows(DisplayModeDescription mode, ModeTable table) =>
+        IO.lift(() => {
+            ModeRow[] rows = table.Ordered;
+            string characters = string.Concat(rows.SelectMany(static row => new[] { row.Section, row.Name, row.Value }));
+            fixed (char* start = characters) {
+                nint units = (nint)start;
+                rasm_rhino_mode_row[] values = [.. rows.Zip(toSeq(rows).Scan(0, static (offset, row) => offset + (row.Section?.Length ?? 0) + row.Name.Length + row.Value.Length),
+                    (row, offset) => Encoded(row, (char*)units + offset))];
+                fixed (rasm_rhino_mode_row* pinned = values) {
+                    rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_rows_write((void*)NonConstPointer(mode), pinned, (nuint)values.Length);
+                    GC.KeepAlive(mode);
+                    return status.ToFin(mode.Id, unit);
+                }
+            }
+        }).OnUiThread();
+
+    private static unsafe rasm_rhino_mode_row Encoded(ModeRow row, char* units) {
+        int section = row.Section?.Length ?? 0;
+        int key = row.Name.Length;
+        return new() {
+            section = new() { units = (ushort*)units, count = (nuint)section },
+            key = new() { units = (ushort*)(units + section), count = (nuint)key },
+            value = new() { units = (ushort*)(units + section + key), count = (nuint)row.Value.Length },
+        };
+    }
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<Guid> Pipeline(DisplayModeDescription mode) =>
+        IO.lift(() => {
+            Guid id = default;
+            rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_pipeline((void*)ConstPointer(mode), &id);
+            GC.KeepAlive(mode);
+            return status.ToFin(mode.Id, id);
+        }).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> ResetPipelines =>
+        IO.lift(static () => Products.Each(Conversions.Rows(RhinoDoc.OpenDocuments()), static (doc, _) =>
+            NativeMethods.rasm_rhino_document_display_mode_reset_pipelines(doc.RuntimeSerialNumber).ToFin(doc.RuntimeSerialNumber, unit)).Map(static _ => unit)).OnUiThread();
+
+    private static IO<Unit> Redrawn =>
+        IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Iter(static doc => doc.Views.Redraw())).OnUiThread();
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern nint ConstPointer(DisplayModeDescription mode);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern nint NonConstPointer(DisplayModeDescription mode);
+
     // --- [HOLDERS]
 
     private static IO<Unit> Reassigned(HashMap<Guid, Guid> moves) =>
@@ -176,7 +324,9 @@ public static class DisplayModes {
     private static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves) =>
         moves.Filter(static (source, target) => source != target) switch {
             var moved =>
-                from overrides in moved.IsEmpty ? IO.pure(HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>()) : Overrides(doc, moved)
+                from overrides in !moved.IsEmpty && OperatingSystem.IsMacOSVersionAtLeast(27)
+                    ? Overrides(doc, moved)
+                    : IO.pure(HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>())
                 from written in Products.Each(Seq(
                     Viewports.Edit(
                         doc,
@@ -198,8 +348,10 @@ public static class DisplayModes {
     private static IO<HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved) =>
         from candidates in new ObjectTarget.Lookup(static table => table.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
             .Objects(doc)
-        from overridden in candidates.TraverseM(found => DisplayModeRule.DisplayMaterialRefs(doc, found.Id).Map(held => (
-            Found: found, Rows: toSeq<(Guid Slot, Guid Mode)>(held).Choose(row => moved.Find(row.Mode).Map(target => (row.Slot, Target: target))).Strict()))).As()
+        from current in DisplayModeRule.DisplayMaterialRefs(doc, candidates.Map(static found => found.Id))
+        let overridden = candidates.Map(found => (Found: found, Rows:
+            toSeq<(Guid Slot, Guid Mode)>(current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))
+                .Choose(row => moved.Find(row.Mode).Map(target => (row.Slot, Target: target))).Strict()))
         select toHashMap(overridden.Filter(static row => !row.Rows.IsEmpty).Map(static row => (row.Found.Id, row)));
 
     private static Option<Guid> Shown(RhinoViewport viewport) {
@@ -229,7 +381,7 @@ public static class DisplayModes {
     // --- [TABLES]
 
     public static IO<TValue> With<TValue>(Guid id, Func<DisplayModeDescription, IO<TValue>> body) =>
-        use(Products.Of(() => DisplayModeDescription.GetDisplayMode(id))).Bind(body).Bracket();
+        use(Products.Of(() => DisplayModeDescription.GetDisplayMode(id)).OnUiThread()).Bind(body).Bracket();
 
     // --- [MATERIALS]
 

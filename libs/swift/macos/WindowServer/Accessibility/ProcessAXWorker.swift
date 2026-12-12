@@ -5,11 +5,11 @@ internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
 internal import Darwin
-internal import Encoding
-package import Errors
+package import Encoding
 internal import Foundation
 package import Processes
 internal import Synchronization
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -112,7 +112,6 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     private struct State: Sendable {
         var live: Live? = Live()
         var circuit = Circuit.closed(failures: 0)
-        var exhausted: Set<NSAccessibility.Attribute> = []
 
         mutating func admit(_ job: (id: UUID, priority: AXCallPriority, run: @Sendable () -> Void, cancel: @Sendable () -> Void), then drain: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
             live?.jobs.append(job)
@@ -159,7 +158,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             switch (route, pid) {
             case (let route?, _): route
             case (nil, getpid()): .main
-            case (nil, _): .thread(DedicatedRunLoopThread(name: "rasm.ax.worker.\(pid)"))
+            case (nil, _): .thread(DedicatedRunLoopThread(name: "Accessibility.worker.\(pid)"))
             }
         windows = AXWindowIdentityCache(pid: pid, policy: policy)
     }
@@ -183,14 +182,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         case .main: await MainActor.run { self.execute(operation) }
         case .caller: execute(operation)
         case .thread where Task.isCancelled: .failed(cancellation)
-        case .thread(let thread):
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { (continuation: CheckedContinuation<AXCallOutcome<Value>, Never>) in
-                    self.submit(operation, priority: priority, id: id, on: thread) { outcome in continuation.resume(returning: outcome) }
-                }
-            } onCancel: {
-                self.state.withLock { held in held.live?.withdraw(id) }?()
-            }
+        case .thread(let thread): await perform(operation, priority: priority, id: id, on: thread)
         }
     }
 
@@ -204,10 +196,44 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }
     }
 
+    private func perform<Value: Sendable>(
+        _ operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value, priority: AXCallPriority, id: UUID, on thread: DedicatedRunLoopThread
+    ) async -> AXCallOutcome<Value> {
+        let cancelled = Atomic(false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.submit(operation, priority: priority, id: id, on: thread, cancelled: { cancelled.load(ordering: .acquiring) }) { outcome in continuation.resume(returning: outcome) }
+            }
+        } onCancel: {
+            cancelled.store(true, ordering: .releasing)
+            self.state.withLock { held in held.live?.withdraw(id) }?()
+        }
+    }
+
     package func readAttributes(
         of element: AXUIElement, attributes requested: [NSAccessibility.Attribute], priority: AXCallPriority = .medium
     ) async -> AXCallOutcome<(values: [NSAccessibility.Attribute: AttributeValue], dropped: [NSAccessibility.Attribute])> {
         await perform(priority: priority) { () throws(DomainError<WindowServerReason>) in try self.attributes(requested, of: element) }
+    }
+
+    package func readElementSync(of element: AXUIElement) -> AXCallOutcome<(element: AccessibilityElement, handles: [AXUIElement])> {
+        performSync { () throws(DomainError<WindowServerReason>) in
+            let target = self.timed(element)
+            var handles = [target]
+            let intern = { (ref: AXUIElement) in
+                handles.append(ref)
+                return AccessibilityElement.ID(rawValue: handles.count - 1)
+            }
+            let (answer, read) = target.element(0, reading: { requested, advertised in self.batch(requested, of: target, advertised: advertised, interning: intern) }, interning: intern)
+            switch answer {
+            case .success: return (read, handles)
+            case let refused: throw DomainError<WindowServerReason>(refused, subject: "AX element", process: self.pid)
+            }
+        }
+    }
+
+    package func access<Value: Sendable>(_ element: AXUIElement, _ operation: @escaping @Sendable (AXUIElement) throws(DomainError<WindowServerReason>) -> Value) async -> AXCallOutcome<Value> {
+        await perform { () throws(DomainError<WindowServerReason>) in try operation(self.timed(element)) }
     }
 
     package func notifications(
@@ -219,14 +245,14 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             switch startObserver {
             case let start?: try start(pid, events) { event in continuation.yield(event) }
             case nil:
-                try AXObserverSession(pid: pid, detachTimeout: policy.observerDetachTimeout) { element, notification, _ in
+                try AXObserverSession(pid: pid, detachTimeout: policy.observerDetachTimeout) { [weak windows] element, notification, _ in
                     let (window, created): (CGWindowID?, CGWindowID?) =
                         switch notification {
-                        case .uiElementDestroyed: (windows.remove(element), nil)
-                        case .windowCreated: (windows.id(of: element) ?? element.drawingWindowID).map { window in (window, window) } ?? (nil, nil)
-                        default: (windows.id(of: element) ?? element.drawingWindowID, nil)
+                        case .uiElementDestroyed: (windows?.remove(element), nil)
+                        case .windowCreated: (windows?.id(of: element) ?? element.drawingWindowID).map { window in (window, window) } ?? (nil, nil)
+                        default: (windows?.id(of: element) ?? element.drawingWindowID, nil)
                         }
-                    _ = created.map { created in windows.store(element, for: created) }
+                    _ = created.map { created in windows?.store(element, for: created) }
                     continuation.yield((notification, window))
                 }.register(events)
             }
@@ -243,12 +269,13 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
 
     private func submit<Value: Sendable>(
         _ operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value, priority: AXCallPriority, id: UUID, on thread: DedicatedRunLoopThread,
-        deliver: @escaping @Sendable (AXCallOutcome<Value>) -> Void
+        cancelled: @escaping @Sendable () -> Bool = { false }, deliver: @escaping @Sendable (AXCallOutcome<Value>) -> Void
     ) {
-        let next = state.withLock { held in
-            held.admit((id: id, priority: priority, run: { deliver(self.execute(operation)) }, cancel: { deliver(.failed(self.cancellation)) })) { [weak self] in
-                thread.runLoop.perform { self?.state.withLock { held in held.live?.next() }?() }
-            }
+        let cancel: @Sendable () -> Void = { deliver(.failed(self.cancellation)) }
+        let run: @Sendable () -> Void = { deliver(cancelled() ? .failed(self.cancellation) : self.execute(operation)) }
+        let next: @Sendable () -> Void = state.withLock { held in
+            cancelled()
+                ? cancel : held.admit((id: id, priority: priority, run: run, cancel: cancel)) { [weak self] in thread.runLoop.perform { self?.state.withLock { held in held.live?.next() }?() } }
         }
         next()
     }
@@ -284,9 +311,9 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
 
     // --- [ACCESSIBILITY]
 
-    fileprivate var application: AXUIElement { timed(AXUIElementCreateApplication(pid)) }
+    package var application: AXUIElement { timed(AXUIElementCreateApplication(pid)) }
 
-    fileprivate func timed(_ element: AXUIElement) -> AXUIElement {
+    package func timed(_ element: AXUIElement) -> AXUIElement {
         _ = AXUIElementSetMessagingTimeout(element, Float(policy.messagingTimeout / .seconds(1)))
         return element
     }
@@ -294,29 +321,43 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     fileprivate func attributes(
         _ requested: [NSAccessibility.Attribute], of element: AXUIElement
     ) throws(DomainError<WindowServerReason>) -> (values: [NSAccessibility.Attribute: AttributeValue], dropped: [NSAccessibility.Attribute]) {
-        let batch = timed(element).attributes(requested)
-        let values =
-            switch batch.answer {
-            case .success: batch.values
-            case let refused: throw DomainError<WindowServerReason>(refused, subject: requested.map(\.rawValue).joined(separator: ","), process: pid)
-            }
-        let exhausted = state.withLock { held in held.exhausted }
-        let stalled = requested.filter { attribute in values[attribute]?.refused == .known(.cannotComplete) }
-        let retried: [(attribute: NSAccessibility.Attribute, read: (answer: AXError, value: AttributeValue?)?)] = stalled.map { attribute in
-            (attribute, (0..<(exhausted.contains(attribute) ? 0 : policy.droppedAttributeRetryCap)).lazy.map { _ in element.value(attribute) }.first { read in read.answer != .cannotComplete })
-        }
-        let dropped = retried.filter { entry in entry.read == nil }.map(\.attribute)
-        let recovered: [(NSAccessibility.Attribute, AttributeValue)] = retried.compactMap { attribute, read in
-            read.flatMap { read -> AttributeValue? in
-                switch read.answer {
-                case .success: read.value
-                case .attributeUnsupported, .noValue: nil
-                case let refused: .refused(error: .known(refused))
+        let batch = batch(requested, of: timed(element), advertised: nil, interning: { _ in nil })
+        switch batch.answer {
+        case .success:
+            let dropped = batch.slots.filter { slot in
+                switch slot.observation {
+                case .refused(.cannotComplete), .unanswered: true
+                case .value, .refused, .malformed: false
                 }
-            }.map { value in (attribute, value) }
+            }.map(\.attribute)
+            return (batch.values.filter { attribute, _ in !dropped.contains(attribute) }, dropped)
+        case let refused: throw DomainError<WindowServerReason>(refused, subject: requested.map(\.rawValue).joined(separator: ","), process: pid)
         }
-        state.withLock { held in held.exhausted = held.exhausted.subtracting(requested).union(dropped) }
-        return (values.filter { attribute, _ in !stalled.contains(attribute) }.merging(recovered) { _, retry in retry }, dropped)
+    }
+
+    private func batch(
+        _ requested: [NSAccessibility.Attribute], of target: AXUIElement, advertised: Set<NSAccessibility.Attribute>?, interning intern: (AXUIElement) -> AccessibilityElement.ID?
+    ) -> AXAttributeBatch {
+        var batch = target.attributeBatch(requested, interning: intern)
+        let pending = batch.slots.indices.filter { index in
+            switch batch.slots[index].observation {
+            case .unanswered, .refused(.cannotComplete): batch.answer == .success
+            case .value, .refused, .malformed: false
+            }
+        }
+        let offered = advertised ?? (pending.isEmpty ? [] : Set(target.attributeNames().names))
+        let recovered = pending.filter { index in offered.contains(batch.slots[index].attribute) }.prefix(policy.droppedAttributeRetryCap).map { index in
+            (index, target.rawAttribute(batch.slots[index].attribute))
+        }
+        recovered.forEach { index, read in
+            batch.slots[index].recovery =
+                switch (read.answer, read.value) {
+                case let (.success, value?): AttributeValue.observe(value, interning: intern)
+                case (.success, nil): .unanswered
+                case (let refused, _): .refused(refused)
+                }
+        }
+        return batch
     }
 
     fileprivate func window(_ id: CGWindowID) throws(DomainError<WindowServerReason>) -> AXUIElement? {
@@ -423,9 +464,7 @@ package struct AXWindowAccess: Sendable {
 
     // --- [FACTORIES]
 
-    package static func live(connectionID: Int32, workerPolicy: AXWorkerPolicy = .default) -> Self {
-        hosted(by: ProcessAXWorkerPool(connectionID: connectionID, policy: workerPolicy).worker(for:), target: nil)
-    }
+    package static func live(in pool: ProcessAXWorkerPool) -> Self { hosted(by: pool.worker(for:), target: nil) }
 
     package static func targeted(_ element: AXUIElement, windowID: CGWindowID, pid: pid_t, connectionID: Int32) -> Self {
         let worker = (try? ProcessInstance(of: pid)).map { identity in ProcessAXWorker<ContinuousClock>(pid: pid, connectionID: connectionID, identity: identity) }

@@ -1,4 +1,4 @@
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import Observation
 
@@ -12,19 +12,31 @@ enum StorageState: Equatable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@Observable final class AccountModel: Codable {
+@Observable final class AccountModel: Identifiable, Codable {
     private enum CodingKeys: CodingKey { case signIn, usage }
 
     static let usageReadSpacing: (active: Duration, inactive: Duration) = (.seconds(180), .seconds(1800))
 
-    var account: Account
+    nonisolated let id: UUID
+    nonisolated let provider: Provider
+    private(set) var identity: AccountIdentity
+    var account: Account { Account(id: id, provider: provider, identity: identity) }
     var signIn: SignInCause?
     var usage: UsageState
     var isActive: Bool = false
     var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
-    @ObservationIgnored var failure: FailureRecord?
+    var failure: FailureRecord?
 
-    init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (self.account, self.usage, self.signIn) = (account, usage, signIn) }
+    init(account: Account, usage: UsageState, signIn: SignInCause? = nil) {
+        (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn)
+    }
+
+    func update(_ current: AccountIdentity) throws(DomainError<AccountReason>) {
+        switch identity.isSameAccount(as: current) {
+        case true: identity = current
+        case false: throw .init(provider, .activeAccountChanged)
+        }
+    }
 
     convenience init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,9 +58,9 @@ enum StorageState: Equatable, Sendable {
     var canActivate: Bool { isConnected && acceptsOperation && !isActive }
 
     var usageReadAfter: Date? {
-        usage.usage.map { usage in
+        usage.usage.flatMap { usage in
             let spaced = usage.observedAt.addingTimeInterval((isActive ? Self.usageReadSpacing.active : Self.usageReadSpacing.inactive) / .seconds(1))
-            return usage.nextReset.map { reset in min(reset, spaced) } ?? spaced
+            return usage.windows.isEmpty ? nil : usage.nextReset.map { reset in min(reset, spaced) } ?? spaced
         }
     }
 

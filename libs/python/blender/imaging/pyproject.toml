@@ -1,14 +1,15 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-imaging"
-version         = "0.1.0"
-description     = "Image science: OCIO color, film formation, OIIO and EXR files, lenses and panoramas, sampling, and metering"
-license         = "MIT"
-authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
-classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Scientific/Engineering :: Image Processing"]
-requires-python = ">=3.13"
-import-names    = ["rasm_imaging"]
+name              = "rasm-imaging"
+version           = "0.1.0"
+description       = "Image science: OCIO color, film formation, OIIO and EXR files, lenses and panoramas, sampling, and metering"
+license           = "MIT"
+authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Scientific/Engineering :: Image Processing"]
+requires-python   = ">=3.13"
+import-names      = ["rasm.imaging"]
+import-namespaces = ["rasm"]
 
 dependencies = [
     # --- [CORE]
@@ -43,8 +44,11 @@ Issues   = "https://github.com/bsamiee/Rasm/issues"
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["uv_build>=0.13.8,<0.14.0"]
-build-backend = "uv_build"
+requires      = ["hatchling>=1.33"]
+build-backend = "hatchling.build"
 
-[tool.uv.build-backend]
-module-root = ""
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../.config/python/rasm-imaging"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/imaging" }

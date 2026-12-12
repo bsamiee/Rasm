@@ -15,12 +15,15 @@
 
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
+#include "rhino/interactive/scene/pen.hpp"
 
 namespace rasm::rhino::scene {
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
-using Clock = std::chrono::steady_clock;
+struct Clock : std::chrono::steady_clock {
+    static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
+};
 
 enum class Claim : std::uint8_t {
     label,
@@ -70,9 +73,23 @@ struct Run {
     double height;
 };
 
+struct Shaft {
+    ON_Xform model;
+    ON_SHA1_Hash projection;
+    std::array<double, 1> extent;
+    std::array<std::optional<ON_Xform>, 2> heads;
+    std::optional<ON_Interval> span;
+};
+
 struct Stroke {
     std::unique_ptr<ON_Curve> curve;
+    std::optional<ON_NurbsCurve> nurbs{};
+    ON_BoundingBox bounds{};
+    std::optional<double> length{};
     CRhinoCacheHandle cache{};
+    std::vector<Pen> pens{};
+    std::optional<Shaft> shaft{};
+    std::array<CRhinoCacheHandle, 2> head_caches{};
     std::array<ON_Arrowhead::arrow_type, 2> heads{};
     bool inked{};
 };
@@ -92,12 +109,10 @@ struct Mark {
 
 struct Marks {
     std::vector<ON_Line> lines{};
-    std::vector<ON_Line> dashes{};
     std::vector<Run> runs{};
     std::vector<Mark> labels{};
     std::vector<double> values{};
     ON_SHA1_Hash digest{};
-    ON_SHA1_Hash dashed{};
 };
 
 struct Primitive_cache {
@@ -105,6 +120,7 @@ struct Primitive_cache {
     std::vector<Run> runs{};
     std::optional<ON_Hatch> fill{};
     std::shared_ptr<const ON_Brep> form{};
+    std::vector<ON_NurbsCurve> edges{};
     std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     CRhinoSubDDisplay subd{};
     std::optional<CDisplayPipelineMaterial> material{};
@@ -145,6 +161,27 @@ struct Candidate {
 
 static_assert(sizeof(Candidate) == 104U);
 
+struct View {
+    std::optional<const ON_Viewport&> viewport{};
+    std::optional<const CRhinoDoc&> document{};
+    ON_Xform camera;
+    ON_Xform device;
+    ON_Xform local;
+    ON_SHA1_Hash projection{};
+    ON_4iRect port{};
+    double dpi;
+    double point_size{};
+    unsigned int serial{};
+    bool dark{};
+};
+
+struct Frame {
+    View view;
+    Clock::time_point at;
+    std::uint64_t list_revision;
+    unsigned int serial;
+};
+
 struct Evaluation {
     std::vector<double> results;
     std::vector<std::uint64_t> stamps;
@@ -156,19 +193,24 @@ struct Evaluation {
     std::vector<std::optional<Run>> readouts{};
     std::vector<Candidate> candidates{};
     std::vector<ON_3dPoint> points{};
+    std::vector<double> components{};
+    std::optional<Frame> frame{};
     ON_Xform screen{};
     Clock::time_point at{};
     std::uint64_t revision{};
+    std::uint64_t sampled_revision{};
+    std::uint64_t cell_revision{};
+    std::uint64_t labeled_revision{};
     double dpi{};
     double point_size{};
     unsigned int viewport{};
-    unsigned int frame{};
+    std::optional<unsigned int> labeled_frame{};
+    std::optional<unsigned int> redraw_frame{};
     ON_SHA1_Hash formatting{};
     ON_SHA1_Hash digest{};
     bool dark{};
+    bool complete{};
 };
-
-static_assert(sizeof(Evaluation) == 456U);
 
 struct Look {
     std::reference_wrapper<const rasm_rhino_style> row;
@@ -186,20 +228,6 @@ struct Look {
     double halo_width;
     double dash_on;
     double dash_off;
-};
-
-struct View {
-    std::optional<const ON_Viewport&> viewport{};
-    std::optional<const CRhinoDoc&> document{};
-    ON_Xform camera;
-    ON_Xform device;
-    ON_Xform local;
-    ON_SHA1_Hash projection{};
-    ON_4iRect port{};
-    double dpi;
-    double point_size{};
-    unsigned int serial{};
-    bool dark{};
 };
 
 struct View_canvas {
@@ -243,6 +271,8 @@ public:
     auto part() const noexcept -> std::uint32_t { return part_; }
 
     auto source() const noexcept -> Source { return source_; }
+
+    auto value(std::uint32_t component) const noexcept [[clang::nonallocating]] -> double;
 };
 
 struct Selection {
@@ -258,6 +288,17 @@ struct Hit {
     double depth;
     ON_3dPoint origin;
     std::uint32_t part;
+    double selection_distance{};
+    double selection_depth{};
+    ON_3dPoint selection_point{};
+};
+
+struct Pick_sample {
+    double distance{};
+    double depth{};
+    std::optional<ON_3dPoint> point{};
+
+    auto precedes(const Pick_sample& other) const noexcept -> bool { return distance < other.distance || (!(other.distance < distance) && depth > other.depth); }
 };
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
@@ -282,7 +323,7 @@ auto is_flat(const rasm_rhino_part& part) noexcept -> bool;
 
 auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool;
 
-auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction) -> rasm_rhino_style_state;
+auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rasm_rhino_style_state;
 
 auto record(List& list, std::uint32_t part, rasm_rhino_style_state from, rasm_rhino_style_state to, Clock::time_point now) -> void;
 
@@ -302,13 +343,15 @@ auto part_frame_of(const Reader& reader, const View& view) -> ON_Xform;
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform;
 
-auto evaluation_for(List& list, unsigned int viewport) -> Evaluation&;
+auto evaluation_for(List& list, unsigned int viewport, bool complete = false) -> Evaluation&;
 
-auto fit_to_port(List& list, Evaluation& evaluation, const Selection& selection, double dpi) -> void;
+auto fit_to_port(const List& list, Evaluation& evaluation, const Selection& selection, double dpi) -> bool;
 
 auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void;
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
+
+auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::optional<Evaluation&>;
 
 auto evaluate(const Reader& reader, const rasm_rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
@@ -342,9 +385,11 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
 
 auto pick(List& list, const CRhinoPickContext& context, const Selection& selection) -> std::optional<Hit>;
 
-auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& context, const Selection& selection, CRhinoObjRefArray& picked) -> int;
+auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& context, const Selection& selection, CRhinoObjRefArray& picked, Clock::time_point now) -> int;
 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox;
+
+auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> ON_BoundingBox;
 
 auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect> port, std::uint32_t part) -> std::optional<double>;
 
@@ -364,14 +409,22 @@ auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rh
 
 auto build(const Reader& reader, std::uint32_t primitive) -> void;
 
-auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal>;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox;
 
-auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer, const ON_Xform& placed) -> std::optional<double>;
+auto pick_sample(const Reader& reader,
+    std::uint32_t primitive,
+    const CRhinoPickContext& context,
+    const ON_Xform& placed,
+    const std::optional<ON_Xform>& device,
+    std::optional<ON_2dPoint> pointer,
+    double pick_radius) -> std::optional<Pick_sample>;
 
-auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool;
+auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool;
+
+auto snap_parts(const Reader& reader, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const ON_Xform& placed) -> bool;
 
 }

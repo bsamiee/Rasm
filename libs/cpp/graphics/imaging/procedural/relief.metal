@@ -21,12 +21,11 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void surface_raindrops(Write output [[texture(0)]], constant Surface_raindrops_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void surface_raindrops(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_raindrops_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    float cosine = 0.0F;
-    const float sine = metal::sincos(parameters.direction + M_PI_2_F, cosine);
-    const metal::float2x2 spin = metal::float2x2(float2(cosine, -sine), float2(sine, cosine));
-    const float2 at = glass_cell(parameters.surface, position, extent) * spin - float2(0.0F, parameters.fall * parameters.surface.time);
+    const metal::float2x2 spin = rotation(parameters.direction + M_PI_2_F);
+    const float2 at = spin * glass_cell(parameters.surface, position, extent) - float2(0.0F, parameters.fall * parameters.surface.time);
     const float4 draw = white(2, float4(at, 0.0F, 0.0F), seeded(parameters.surface.seed));
     const float radius = 0.5F * parameters.size * (1.0F - parameters.variation * draw.w);
     const auto beaded = [&]() -> float4 {
@@ -37,34 +36,37 @@ inline auto glass_height(const Surface_parameters surface, const float2 extent, 
         const auto [drop, trail] = metal::select(float2(inside > 0.0F), metal::smoothstep(float2(0.0F), width, inside), width > 0.0F);
         const float lag = metal::select(0.0F, parameters.trails * (1.0F + off.y / (0.25F + 0.5F * draw.z)), off.y <= 0.0F);
         const float bead = off.x / reach.y;
-        const float4 relief = float4(metal::select(float2(0.0F), -(1.0F + parameters.lens) * (off * metal::transpose(spin)), drop > 0.0F),
-                                     lag * (1.0F - drop) * metal::sqrt(metal::max(0.0F, 1.0F - bead * bead)),
-                                     metal::max(drop, lag * trail));
+        const float4 relief = float4(
+            metal::select(float2(0.0F), -(1.0F + parameters.lens) * (off * spin), drop > 0.0F), lag * (1.0F - drop) * metal::sqrt(metal::max(0.0F, 1.0F - bead * bead)), metal::max(drop, lag * trail));
         return glass_plane(parameters.surface, extent, relief);
     };
     output.write(draw.x >= parameters.density || radius <= 0.0F ? float4(0.0F) : beaded(), position);
 }
 
-[[kernel]] void surface_blocks(Write output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void surface_blocks(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 edge = 2.0F * metal::fract(glass_cell(parameters, position, extent)) - 1.0F;
     const float2 bevel = 1.0F - edge * edge * (edge * edge);
     output.write(glass_height(parameters, extent, bevel.x * bevel.y), position);
 }
 
-[[kernel]] void surface_canvas(Write output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void surface_canvas(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
     const auto [across, down] = metal::sinpi(2.0F * glass_cell(parameters, position, extent));
     output.write(glass_height(parameters, extent, 0.5F + 0.5F * across * down), position);
 }
 
-[[kernel]] void surface_frosted(Write output [[texture(0)]], constant Surface_frosted_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void surface_frosted(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_frosted_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 cell = glass_cell(parameters.surface, position, extent);
     output.write(glass_height(parameters.surface, extent, 0.5F + 0.5F * fbm(2, float4(cell, 0.0F, 0.0F), parameters.octaves, branch(seeded(parameters.surface.seed), 2U))), position);
 }
 
-[[kernel]] void surface_tiny_lens(Write output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void surface_tiny_lens(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 centered = metal::fract(glass_cell(parameters, position, extent)) - 0.5F;
     output.write(glass_height(parameters, extent, metal::sqrt(metal::max(0.0F, 1.0F - 4.0F * metal::length_squared(centered)))), position);

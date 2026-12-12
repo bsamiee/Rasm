@@ -12,10 +12,15 @@ import PyOpenColorIO
 import pytest
 import tifffile
 
+from rasm.imaging.color.processors import REC709_SCENE
+from rasm.imaging.files import images
+from rasm.imaging.files.buffers import Depth
+from rasm.imaging.files.documents import Document, LayerGroup, PixelLayer
+from rasm.imaging.files.images import Codec, Compression, Deflate, emitted, ImageFile, Plain, read_file, Storage, Subimage
+from rasm.imaging.files.multilayer import Multilayer, Pass, PassRole
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
-from rasm_imaging import Codec, Compression, Deflate, Depth, Document, emitted, ImageFile, images, LayerGroup, Multilayer, Pass, PassRole, PixelLayer, Plain, read_file, REC709_SCENE, Storage, Subimage
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

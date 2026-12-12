@@ -1,4 +1,4 @@
-package import Errors
+public import Encoding
 internal import Algorithms
 internal import AppKit
 internal import Applications
@@ -10,6 +10,7 @@ internal import Foundation
 internal import OrderedCollections
 internal import Processes
 internal import System
+internal import Tagged
 internal import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -56,7 +57,24 @@ extension ApplicationSession {
 
     func read(_ element: AXUIElement) -> (answer: AXError, element: AccessibilityElement) {
         let asked: ContinuousClock.Instant = .now
-        let (answer, read) = element.element(intern(element), interning: intern)
+        let id = intern(element)
+        let (answer, read): (AXError, AccessibilityElement) =
+            switch Result(catching: { () throws(DomainError<AutomationReason>) in try worker(for: element) }) {
+            case .success(let worker):
+                switch worker.readElementSync(of: element) {
+                case .success(let observation): remap(observation.element, source: observation.handles, to: id)
+                case .failed(let failure):
+                    switch failure.reason {
+                    case .accessibility(let status): (status.code, AccessibilityElement(id: id))
+                    case .privacy: (.apiDisabled, AccessibilityElement(id: id))
+                    case .notOpen, .noSuchProcess: (.invalidUIElement, AccessibilityElement(id: id))
+                    case .unanswered, .unansweredMayHaveRun, .unresponsive: (.cannotComplete, AccessibilityElement(id: id))
+                    default: (.failure, AccessibilityElement(id: id))
+                    }
+                case .unresponsive, .circuitOpen: (.cannotComplete, AccessibilityElement(id: id))
+                }
+            case .failure: (.invalidUIElement, AccessibilityElement(id: id))
+            }
         reconciliation.unanswered = answer == .cannotComplete ? reconciliation.unanswered ?? asked : nil
         let text: String? = answer == .success && read.role.map(textRoles.contains) == true ? read.values[.value]?.text : nil
         let visible: String? = text.flatMap { value in
@@ -65,9 +83,19 @@ extension ApplicationSession {
         return (answer, visible.map { visible in read.merging([.value: .text(value: visible)]) } ?? read)
     }
 
+    private func remap(_ node: AccessibilityElement, source: [AXUIElement], to id: AccessibilityElement.ID) -> (AXError, AccessibilityElement) {
+        let mapped = Dictionary(uniqueKeysWithValues: source.enumerated().map { slot, element in (AccessibilityElement.ID(rawValue: slot), intern(element).rawValue) })
+        return (
+            .success,
+            AccessibilityElement(
+                id: id, values: node.values.compactMapValues { value in value.referring(to: mapped) }, actions: node.actions, window: node.window, descriptions: node.descriptions,
+                settable: node.settable, rows: node.rows)
+        )
+    }
+
     func readAvailable(_ element: AXUIElement) throws(DomainError<AutomationReason>) -> AccessibilityElement? {
         let (answer, shown) = read(element)
-        return try element.answered(answer, shown, reading: "element")
+        return answer == .invalidUIElement ? nil : try element.answered(answer, shown, reading: "element")
     }
 
     func application() throws(DomainError<AutomationReason>) -> AccessibilityElement {
@@ -89,11 +117,12 @@ extension ApplicationSession {
         let top: AccessibilityElement.ID = intern(applicationElement)
         let shared: Set<CGWindowID> = Set(reconciliation.rows.filter(\.shared).map(\.number))
         let pending = starts.reversed().map { start in (id: start.id, parent: AccessibilityElement.ID?.none, reach: start.reach, depth: start.depth) }
-        let visits = Swift.sequence(state: (read: Set<AccessibilityElement.ID>(), pending: pending)) {
+        let visits = Swift.sequence(state: (read: Set<AccessibilityElement.ID>(), expanded: [AccessibilityElement.ID: Int](), pending: pending)) {
             [self] state -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), DomainError<AutomationReason>>? in
             state.pending.popLast().map { next -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), DomainError<AutomationReason>> in
                 let room: Bool = state.read.count < policy.walkBudget && !Task.isCancelled
-                let element: AXUIElement? = room && !state.read.contains(next.id) ? handleStore.handles[next.id] : nil
+                let element: AXUIElement? =
+                    room && (!state.read.contains(next.id) || (next.reach != .application && (state.expanded[next.id].map { $0 < next.depth } ?? true))) ? handleStore.handles[next.id] : nil
                 let shown: (answer: AXError, element: AccessibilityElement)? = element.map { element in read(element) }
                 let node: AccessibilityElement? = shown.flatMap { shown in shown.answer == .success ? shown.element : nil }
                 let (reach, depth): (Reach, Int) =
@@ -101,14 +130,19 @@ extension ApplicationSession {
                     case let (.menu, role?) where !menuRoles.contains(role): (.window, .max)
                     case (.menu, _), (.window, _), (.application, _): (next.reach, next.depth)
                     }
+                let capacity = max(0, policy.walkBudget - state.read.count - state.pending.count - 1)
+                let remote = node.flatMap { node in
+                    element.flatMap { element in
+                        node.window.map(shared.contains) == true && element.isRemoteWebContent && reach == .window ? element.nativeSearch([.anyTypeSearchKey], limit: capacity, visibleOnly: true) : nil
+                    }
+                }
                 let grown = Result { () throws(DomainError<AutomationReason>) -> AccessibilityElement? in
                     let expansion: (node: AccessibilityElement, children: [AccessibilityElement.ID], below: Reach)? =
                         switch (element, node, reach) {
                         case let (_, node?, .window) where next.parent != nil && node.role == .menu: nil
                         case let (_, node?, .application): (node, [], .application)
                         case let (_, node?, .window) where node.role == .menuBar || node.role == .menuBarItem: (node, node.elementChildren, .menu)
-                        case let (element?, node?, .window) where node.window.map(shared.contains) == true && element.isRemoteWebContent:
-                            (node, try element.elements(matching: [.anyTypeSearchKey], containing: nil, visibleOnly: true).map { child in intern(child) }, .window)
+                        case let (_, node?, .window) where remote?.answer == .success: (node, (remote?.elements ?? []).map { child in intern(child) }, .window)
                         case let (_, node?, .window): (node, node.children(paging: page), .window)
                         case let (_, node?, .menu) where depth > 0: (node, node.elementChildren, .menu)
                         case let (_, node?, .menu): (node, [], .menu)
@@ -116,6 +150,7 @@ extension ApplicationSession {
                         }
                     _ = expansion.map { node, children, below in
                         state.read.insert(node.id)
+                        _ = reach != .application ? state.expanded.updateValue(max(state.expanded[node.id] ?? -1, depth), forKey: node.id) : nil
                         let climb = (node.values[.parent]?.elements ?? []).filter { parent in reach != .menu && node.role != .window && parent != top && !state.read.contains(parent) }.map { parent in
                             (id: parent, parent: AccessibilityElement.ID?.none, reach: Reach.window, depth: 0)
                         }
@@ -127,7 +162,7 @@ extension ApplicationSession {
                 case _ where !room, (_, .cannotComplete, _): .success((nil, ([next] + exchange(&state.pending, with: [])).map { entry in entry.parent ?? entry.id }))
                 case let (element?, .apiDisabled?, _): .failure(element.failure(.apiDisabled, reading: "element"))
                 case let (_, _, .failure(failure)): .failure(failure)
-                case let (_, _, .success(node)): .success((node, []))
+                case let (_, _, .success(node)): .success((node, remote?.answer == .success && remote?.elements.count == capacity ? [next.id] : []))
                 }
             }
         }
@@ -259,9 +294,32 @@ extension ApplicationSession {
 
     // --- [INTERFACE]
 
-    package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers? = nil) async throws(DomainError<AutomationReason>) -> InterfaceTree {
-        _ = await stepped.stream(initial: [()]).first { _ in closed || Self.stepping || steps == 0 }
-        try (closed ? .failure(DomainError<AutomationReason>(subject: instance.displayName, reason: .system(.noSuchProcess))) : Result<Void, DomainError<AutomationReason>>.success(())).get()
+    public func interfaceChanges() throws(DomainError<AutomationReason>) -> some AsyncSequence<InterfaceSnapshot, Never> & Sendable {
+        try requireOpen()
+        let reports = live.stream(
+            initial: sent.keys.sorted().compactMap { ref in
+                sent[ref].map { snapshot in
+                    .observation(SessionSnapshot(instance: instance.process, identifier: instance.bundleIdentifier, language: language.minimalIdentifier, observation: snapshot))
+                }
+            })
+        watch(.active)
+        return reports.compactMap { message in message.observation?.observation }
+    }
+
+    public func locate(_ locator: Locator) async throws(DomainError<AutomationReason>) -> ElementReference {
+        try requireOpen()
+        let element = try await resolve(intern(locator.stored))
+        return switch bind(element) {
+        case let reference?: reference
+        case nil: throw .init(subject: "locator of \(instance.displayName)", reason: .absent)
+        }
+    }
+
+    private var interfaceReady: Bool { closed || steps == 0 }
+
+    public func interface(_ scope: InterfaceTree.ReadScope = .application, known: InterfaceTree.CachedContainers? = nil) async throws(DomainError<AutomationReason>) -> InterfaceTree {
+        _ = await stepped.stream(initial: [()]).first { @Sendable _ in Self.stepping ? true : await self.interfaceReady }
+        try requireOpen()
         watch(.active)
         _ = update()
         let cached: InterfaceTree.CachedContainers? = shifted() ? nil : known
@@ -275,6 +333,7 @@ extension ApplicationSession {
             let unverified: Bool = bars.isEmpty || bars.contains { bar in !verified.contains(bar.locator.stored) }
             var read: AccessibilitySnapshot = try snapshot(of: app, full: Set(app.values[.windows]?.elements ?? []).subtracting(kept).union(unverified ? app.menuBars : []))
             read.recognized = try await recognizeText(in: read.coverage.drawn.filter(\.popUp).map(\.window.number), labels: cached?.labels ?? [])
+            try requireOpen()
             let tree: InterfaceTree = try merged(read)
             let cursor: DesktopCursor? = instance.isActive ? await CursorController(connection: connection).currentCursor(windows: connection.windows()) : nil
             let pointer: InterfaceTree.Pointer? =
@@ -293,8 +352,13 @@ extension ApplicationSession {
             }
         case .menu(let ref): return try level(of: ref)
         case .rows(let ref, let from, let count):
+            let end = from.addingReportingOverflow(count)
+            let window: Range<Int> =
+                switch (from, count, end.overflow) {
+                case (0..., 0..., false): from..<end.partialValue
+                case (_, _, _): throw .init(subject: "rows of ref \(ref)", reason: .invalidStep(field: .range, rules: ["row offset and count must describe a nonnegative range within Int"]))
+                }
             let (collection, element, control, container, root) = try held(ref)
-            let window: Range<Int> = from..<(from + count)
             let positions: [(bar: AXUIElement, before: Double)] = try Array(
                 element.ancestors.prefix(policy.lineageLimit).prefix { ancestor in ancestor != applicationElement }.map { ancestor throws(DomainError<AutomationReason>) in
                     try ancestor.elements(.verticalScrollBar) + ancestor.elements(.horizontalScrollBar)

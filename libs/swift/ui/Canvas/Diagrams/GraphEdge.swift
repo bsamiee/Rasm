@@ -1,9 +1,8 @@
 internal import Algorithms
-internal import Appearance
+internal import Interface
 public import CoreGraphics
-internal import Errors
-internal import Foundation
-internal import Interaction
+internal import Desktop
+public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,119 +15,125 @@ public enum GraphEdgeStyle: Equatable, Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct GraphEdgeGeometry: Equatable, Sendable {
-    public let start: CGPoint
-    public let end: CGPoint
-    public let startEdge: GraphPortEdge
-    public let endEdge: GraphPortEdge
-    public let style: GraphEdgeStyle
+struct GraphEdgeGeometry: Equatable, Sendable {
+    let start: CGPoint
+    let end: CGPoint
+    let startEdge: Edge
+    let endEdge: Edge
+    let style: GraphEdgeStyle
+    let clearance: CGFloat?
 
-    public init(start: CGPoint, end: CGPoint, startEdge: GraphPortEdge = .trailing, endEdge: GraphPortEdge = .leading, style: GraphEdgeStyle = .bezier()) {
+    init(start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil) {
         self.start = start
         self.end = end
         self.startEdge = startEdge
         self.endEdge = endEdge
         self.style = style
+        self.clearance = clearance.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
     }
 
-    public var isValid: Bool { start.isFinite && end.isFinite }
+    var isValid: Bool { start.isFinite && end.isFinite }
 
-    public var controlPoints: (c1: CGPoint, c2: CGPoint) {
+    var controlPoints: (c1: CGPoint, c2: CGPoint) {
         let distance = hypot(end.x - start.x, end.y - start.y)
         let curvature: CGFloat =
             switch style {
             case .bezier(let factor): factor.isFinite ? max(0.05, factor) : 0.45
             case .orthogonal, .straight: 0
             }
-        let handle = max(24, distance * curvature)
+        let handle = max(clearance ?? 0, distance * curvature)
         let n1 = startEdge.outwardNormal
         let n2 = endEdge.outwardNormal
         return (CGPoint(x: start.x + n1.dx * handle, y: start.y + n1.dy * handle), CGPoint(x: end.x + n2.dx * handle, y: end.y + n2.dy * handle))
     }
 
-    public var midpoint: CGPoint {
-        guard isValid else { return .zero }
-        switch style {
-        case .straight: return CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        case .bezier:
-            let (c1, c2) = controlPoints
-            let x = 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x
-            let y = 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y
-            return CGPoint(x: x, y: y)
-        case .orthogonal: return Self.polylineMidpoint(orthogonalVertices()) ?? CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        }
+    var midpoint: CGPoint { path.trimmedPath(from: 0, to: 0.5).currentPoint ?? start }
+
+    var path: Path {
+        isValid
+            ? Path { path in
+                path.move(to: start)
+                switch style {
+                case .straight: path.addLine(to: end)
+                case .bezier:
+                    let (c1, c2) = controlPoints
+                    path.addCurve(to: end, control1: c1, control2: c2)
+                case .orthogonal(let cornerRadius):
+                    let vertices = orthogonalVertices()
+                    let radius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
+                    Self.appendOrthogonal(vertices, cornerRadius: radius, to: &path)
+                }
+            } : Path()
     }
 
-    public var path: Path {
-        guard isValid else { return Path() }
-        return Path { path in
-            path.move(to: start)
-            switch style {
-            case .straight: path.addLine(to: end)
-            case .bezier:
-                let (c1, c2) = controlPoints
-                path.addCurve(to: end, control1: c1, control2: c2)
-            case .orthogonal(let cornerRadius):
-                let vertices = orthogonalVertices()
-                let radius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
-                Self.appendOrthogonal(vertices, cornerRadius: radius, to: &path)
+    func orthogonalVertices() -> [CGPoint] {
+        let delta = CGVector(dx: abs(end.x - start.x), dy: abs(end.y - start.y))
+        let startLead = clearance ?? (startEdge.isHorizontal ? delta.dx : delta.dy) / 4
+        let endLead = clearance ?? (endEdge.isHorizontal ? delta.dx : delta.dy) / 4
+        let outward = startEdge.outwardNormal
+        let inward = endEdge.outwardNormal
+        let exit = CGPoint(x: start.x + outward.dx * startLead, y: start.y + outward.dy * startLead)
+        let entry = CGPoint(x: end.x + inward.dx * endLead, y: end.y + inward.dy * endLead)
+        let middle: [CGPoint]
+        switch outward.dx * inward.dy - outward.dy * inward.dx {
+        case 0:
+            let horizontal = outward.dy == 0
+            let from = horizontal ? exit : CGPoint(x: exit.y, y: exit.x)
+            let to = horizontal ? entry : CGPoint(x: entry.y, y: entry.x)
+            let forward = horizontal ? outward.dx : outward.dy
+            let shoulder = max(startLead, endLead, delta.dx / 4, delta.dy / 4)
+            let lane: [CGPoint]
+            switch (outward.dx * inward.dx + outward.dy * inward.dy, from.y - to.y, (to.x - from.x) * forward) {
+            case (1, let separation, _) where separation != 0:
+                let x = forward > 0 ? max(from.x, to.x) : min(from.x, to.x)
+                lane = [CGPoint(x: x, y: from.y), CGPoint(x: x, y: to.y)]
+            case (-1, _, 0...):
+                let x = from.x / 2 + to.x / 2
+                lane = [CGPoint(x: x, y: from.y), CGPoint(x: x, y: to.y)]
+            default:
+                let y = from.y == to.y ? from.y + shoulder : from.y / 2 + to.y / 2
+                lane = [CGPoint(x: from.x, y: y), CGPoint(x: to.x, y: y)]
             }
+            middle = horizontal ? lane : lane.map { CGPoint(x: $0.y, y: $0.x) }
+        default:
+            let startsHorizontal = outward.dy == 0
+            let horizontal = startsHorizontal ? exit : entry
+            let vertical = startsHorizontal ? entry : exit
+            let xDirection = startsHorizontal ? outward.dx : inward.dx
+            let yDirection = startsHorizontal ? inward.dy : outward.dy
+            let bend = CGPoint(x: vertical.x, y: horizontal.y)
+            let x = xDirection > 0 ? max(horizontal.x, bend.x) : min(horizontal.x, bend.x)
+            let y = yDirection > 0 ? max(vertical.y, bend.y) : min(vertical.y, bend.y)
+            let route = bend == CGPoint(x: x, y: y) ? [bend] : [CGPoint(x: x, y: horizontal.y), CGPoint(x: x, y: y), CGPoint(x: vertical.x, y: y)]
+            middle = startsHorizontal ? route : Array(route.reversed())
         }
-    }
-
-    public func orthogonalVertices() -> [CGPoint] {
-        let lead: CGFloat = 20
-        let exitPoint = CGPoint(x: start.x + startEdge.outwardNormal.dx * lead, y: start.y + startEdge.outwardNormal.dy * lead)
-        let entryPoint = CGPoint(x: end.x + endEdge.outwardNormal.dx * lead, y: end.y + endEdge.outwardNormal.dy * lead)
-        switch (startEdge.isHorizontal, endEdge.isHorizontal) {
-        case (true, true):
-            let midX = (exitPoint.x + entryPoint.x) / 2
-            return [start, exitPoint, CGPoint(x: midX, y: exitPoint.y), CGPoint(x: midX, y: entryPoint.y), entryPoint, end]
-        case (false, false):
-            let midY = (exitPoint.y + entryPoint.y) / 2
-            return [start, exitPoint, CGPoint(x: exitPoint.x, y: midY), CGPoint(x: entryPoint.x, y: midY), entryPoint, end]
-        case (true, false): return [start, exitPoint, CGPoint(x: entryPoint.x, y: exitPoint.y), entryPoint, end]
-        case (false, true): return [start, exitPoint, CGPoint(x: exitPoint.x, y: entryPoint.y), entryPoint, end]
-        }
-    }
-
-    private static func polylineMidpoint(_ vertices: [CGPoint]) -> CGPoint? {
-        guard vertices.count >= 2 else { return nil }
-        let segments: [(start: CGPoint, end: CGPoint, length: CGFloat)] = vertices.adjacentPairs().map { a, b in (a, b, hypot(b.x - a.x, b.y - a.y)) }
-        let cumulative = segments.reductions(CGFloat.zero) { sum, segment in sum + segment.length }
-        guard let totalLength = cumulative.last, totalLength > 0 else { return vertices.first }
-        let half = totalLength * 0.5
-        let index = cumulative.dropFirst().partitioningIndex { distance in distance >= half } - 1
-        let segment = segments[index]
-        let fraction = segment.length > 0 ? (half - cumulative[index]) / segment.length : 0
-        return CGPoint(x: segment.start.x + (segment.end.x - segment.start.x) * fraction, y: segment.start.y + (segment.end.y - segment.start.y) * fraction)
+        return [start, exit] + middle + [entry, end]
     }
 
     private static func appendOrthogonal(_ vertices: [CGPoint], cornerRadius: CGFloat, to path: inout Path) {
-        guard vertices.count >= 2 else { return }
-        guard cornerRadius > 0, vertices.count >= 3 else {
-            for point in vertices.dropFirst() { path.addLine(to: point) }
-            return
-        }
-        for window in vertices.windows(ofCount: 3) {
-            let previous = window[window.startIndex]
-            let corner = window[window.index(after: window.startIndex)]
-            let next = window[window.index(window.startIndex, offsetBy: 2)]
-            let v1 = CGVector(dx: corner.x - previous.x, dy: corner.y - previous.y)
-            let v2 = CGVector(dx: next.x - corner.x, dy: next.y - corner.y)
-            let len1 = hypot(v1.dx, v1.dy)
-            let len2 = hypot(v2.dx, v2.dy)
-            guard len1 > 1e-4, len2 > 1e-4 else {
-                path.addLine(to: corner)
-                continue
+        switch cornerRadius {
+        case 0... where cornerRadius > 0 && vertices.count >= 3:
+            vertices.windows(ofCount: 3).forEach { window in
+                let previous = window[window.startIndex]
+                let corner = window[window.startIndex + 1]
+                let next = window[window.startIndex + 2]
+                let incoming = CGVector(dx: corner.x - previous.x, dy: corner.y - previous.y)
+                let outgoing = CGVector(dx: next.x - corner.x, dy: next.y - corner.y)
+                let before = hypot(incoming.dx, incoming.dy)
+                let after = hypot(outgoing.dx, outgoing.dy)
+                switch min(before, after) {
+                case 0.0001...:
+                    let radius = min(cornerRadius, before / 2, after / 2)
+                    let start = CGPoint(x: corner.x - incoming.dx / before * radius, y: corner.y - incoming.dy / before * radius)
+                    let end = CGPoint(x: corner.x + outgoing.dx / after * radius, y: corner.y + outgoing.dy / after * radius)
+                    path.addLine(to: start)
+                    path.addQuadCurve(to: end, control: corner)
+                default: path.addLine(to: corner)
+                }
             }
-            let r = min(cornerRadius, len1 / 2, len2 / 2)
-            let p1 = CGPoint(x: corner.x - v1.dx / len1 * r, y: corner.y - v1.dy / len1 * r)
-            let p2 = CGPoint(x: corner.x + v2.dx / len2 * r, y: corner.y + v2.dy / len2 * r)
-            path.addLine(to: p1)
-            path.addQuadCurve(to: p2, control: corner)
+            _ = vertices.last.map { path.addLine(to: $0) }
+        default: path.addLines(vertices)
         }
-        if let last = vertices.last { path.addLine(to: last) }
     }
 }
 
@@ -138,27 +143,31 @@ public struct GraphEdge<Label: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
     @State private var isHovered = false
 
     private let geometry: GraphEdgeGeometry
     private let isSelected: Bool
     private let lineWidth: CGFloat
+    private let dash: [CGFloat]
+    private let accessibilityLabel: LocalizedStringResource?
     private let color: Color?
     private let action: (() -> Void)?
     private let label: Label
-    private let hasLabel: Bool
 
     public init(
-        from start: CGPoint, to end: CGPoint, startEdge: GraphPortEdge = .trailing, endEdge: GraphPortEdge = .leading, style: GraphEdgeStyle = .bezier(), isSelected: Bool = false,
-        lineWidth: CGFloat = 1.5, color: Color? = nil, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
+        from start: CGPoint, to end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, isSelected: Bool = false,
+        lineWidth: CGFloat = 1.5, dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, action: (() -> Void)? = nil,
+        @ContentBuilder label: () -> Label = { EmptyView() }
     ) {
-        self.geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style)
+        self.geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance)
         self.isSelected = isSelected
         self.lineWidth = max(0.5, lineWidth.isFinite ? lineWidth : 1.5)
         self.color = color
+        self.dash = dash.filter { length in length.isFinite && length > 0 }
+        self.accessibilityLabel = accessibilityLabel
         self.action = action
         self.label = label()
-        self.hasLabel = Label.self != EmptyView.self
     }
 
     public var body: some View {
@@ -167,13 +176,20 @@ public struct GraphEdge<Label: View>: View {
         let resolvedColor = color ?? adaptiveStroke.color(for: colorScheme, contrast: contrast).swiftUIColor
         let strokeWidth = isSelected ? max(2, lineWidth + 0.5) : lineWidth
         let hitPath = edgePath.strokedPath(StrokeStyle(lineWidth: max(12, strokeWidth * 4)))
-        let interactivePath = edgePath.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)).contentShape(hitPath).onHoverIntent { admitted in
-            isHovered = admitted
+        let strokeDash = usesNonColorCue && isSelected && dash.isEmpty ? [theme.spacing.xxs, theme.spacing.xxs] : dash
+        let interactivePath = edgePath.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(hitPath).onHoverIntent {
+            admitted in isHovered = admitted
         }.cursorStyle(action != nil ? .link : nil)
 
         ZStack {
-            if let action { Button(action: action) { interactivePath }.buttonStyle(.plain) } else { interactivePath }
-            if hasLabel { label.position(geometry.midpoint) }
-        }
+            switch action {
+            case let activate?:
+                Button(action: activate) { interactivePath }.buttonStyle(.plain).accessibilityLabel(accessibilityLabel.map(Text.init) ?? Text("Connection", bundle: .module)).accessibilityAddTraits(
+                    isSelected ? .isSelected : [])
+            case nil: interactivePath.allowsHitTesting(false).accessibilityHidden(true)
+            }
+            let position = geometry.isValid ? edgePath.trimmedPath(from: 0, to: 0.5).currentPoint ?? geometry.start : nil
+            position.map { label.position($0) }
+        }.layoutDirectionBehavior(.fixed)
     }
 }

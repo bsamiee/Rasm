@@ -12,9 +12,9 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm_extension.data import Tag
-from rasm_extension.nodes import Expr, EXPRESSIONS, Interface, InterfacePanel, Loaded, math, MenuItem, MenuItems, mixed, Scalar, Socket, StockInput, switched, textures, vector, xyz
-from rasm_extension.render import (
+from rasm.blender.data import Tag
+from rasm.blender.nodes import Expr, EXPRESSIONS, Interface, InterfacePanel, Loaded, math, MenuItem, MenuItems, mixed, Scalar, Socket, StockInput, switched, textures, vector, xyz
+from rasm.blender.render import (
     blurred,
     Border,
     CLOCK,
@@ -40,8 +40,11 @@ from rasm_extension.render import (
     uv_mapped,
     with_alpha,
 )
-from rasm_imaging import GRAY, placement, Population, smoothstep, stream
-from rasm_records import Outcome, paired
+from rasm.imaging.color.processors import GRAY
+from rasm.imaging.geometry.arithmetic import smoothstep
+from rasm.imaging.sampling.integration import placement, Population
+from rasm.imaging.sampling.tiles import stream
+from rasm.records import Outcome, paired
 
 from ..grade.exposure import LATER, later
 from .bases import bases, Basis, Perlin, textured

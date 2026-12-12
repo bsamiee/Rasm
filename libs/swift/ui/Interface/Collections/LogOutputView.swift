@@ -1,7 +1,5 @@
 internal import AppKit
-internal import Appearance
 public import Foundation
-internal import Interaction
 internal import Search
 public import SwiftUI
 
@@ -54,6 +52,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var followsTail = true
     @State private var scrollPosition = ScrollPosition(idType: ID.self, edge: .bottom)
     @State private var contentHeight: CGFloat?
+    @State private var firstVisible: ID?
+    @State private var unfilteredTop: ID?
 
     public init(_ lines: [LogOutputLine<ID>], title: LocalizedStringResource? = nil, maxFittedHeight: CGFloat? = 240, wrapsLines: Bool = true, isExpanded: Binding<Bool>? = nil) {
         self.lines = lines
@@ -84,7 +84,18 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
             VStack(alignment: .leading, spacing: theme.spacing.xs) {
                 query.map { text in
                     HStack(spacing: theme.spacing.sm) {
-                        FieldControl(.search, mode: .search(Binding(get: { query ?? "" }, set: { updated in query = query.map { _ in updated } })), chrome: .glass)
+                        FieldControl(
+                            .search,
+                            mode: .search(
+                                Binding(
+                                    get: { query ?? "" },
+                                    set: { updated in
+                                        switch (search.isEmpty, SearchMatcher(updated, locale: locale).isEmpty) {
+                                        case (true, false): unfilteredTop = firstVisible
+                                        default: break
+                                        }
+                                        query = query.map { _ in updated }
+                                    })), chrome: .glass)
                         text.isEmpty ? nil : tally(visible.count)
                         Button(.dismiss, systemImage: "xmark") { query = nil }.labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
@@ -106,15 +117,25 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                     } action: { height in
                         contentHeight = height
                     }
-                }.scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(maxHeight: contentHeight ?? maxFittedHeight)
-                    .background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).onScrollPhaseChange { previous, phase, context in
+                }.scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($scrollPosition).defaultScrollAnchor(.bottom, for: .initialOffset).frame(
+                    maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) }
+                ).onScrollTargetVisibilityChange(idType: ID.self) { ids in firstVisible = ids.first }.background(theme.colors.canvas, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
+                    .onScrollPhaseChange { previous, phase, context in
                         followsTail =
                             switch (matches, phase) {
                             case (nil, .tracking), (nil, .interacting), (nil, .decelerating): false
                             case (nil, .idle) where previous != .animating: context.geometry.isNear(.bottom, within: 0.01)
                             case (_?, _), (nil, .idle), (nil, .animating): followsTail
                             }
-                    }.onChange(of: followsTail && matches == nil ? lines.last : nil) { _, tail in tail.map { _ in scrollPosition.scrollTo(edge: .bottom) } }
+                    }.onChange(of: followsTail && matches == nil ? lines.last : nil) { _, tail in tail.map { _ in scrollPosition.scrollTo(edge: .bottom) } }.onChange(of: search.isEmpty) {
+                        _, isUnfiltered in
+                        switch (isUnfiltered, followsTail, unfilteredTop) {
+                        case (true, true, _): scrollPosition.scrollTo(edge: .bottom)
+                        case (true, false, let position?): scrollPosition.scrollTo(id: position, anchor: .top)
+                        case (true, false, nil): scrollPosition.scrollTo(edge: .top)
+                        case (false, _, _): scrollPosition.scrollTo(edge: .top)
+                        }
+                    }
             }
         } label: {
             HStack(spacing: theme.spacing.sm) {
@@ -122,6 +143,11 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 Spacer(minLength: 0)
                 tally(lines.count).accessibilityLabel(Text("\(lines.count) lines", bundle: .module))
                 Group {
+                    (!followsTail && search.isEmpty)
+                        ? Button(LocalizedStringResource("Follow output", bundle: .module), systemImage: "arrow.down.to.line") {
+                            followsTail = true
+                            scrollPosition.scrollTo(edge: .bottom)
+                        }.help(Text("Follow output", bundle: .module)) : nil
                     Button(.find, systemImage: "magnifyingglass") { (query, expansion.wrappedValue) = query == nil ? ("", true) : (nil, expansion.wrappedValue) }.keyboardShortcut("f").help(
                         Text(.find))
                     Button(LocalizedStringResource("Copy All", bundle: .module), systemImage: "doc.on.doc") {

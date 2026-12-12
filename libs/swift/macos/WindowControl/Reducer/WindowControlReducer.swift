@@ -1,6 +1,7 @@
+internal import CasePathsCore
+internal import Desktop
 internal import Foundation
-internal import KeyLayout
-internal import WindowLayout
+internal import Keyboard
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -14,33 +15,24 @@ extension DesktopState {
         case .input(let input): reduce(input)
         case .windowServer(let serverEvent): observe(serverEvent) + refreshSwitcher()
         case .windowObserved(let snapshot): observe(snapshot) + refreshSwitcher()
-        case .focusObserved(let windowID): (exchange(&focusedWindowID, with: windowID) == windowID ? [] : [focusBorder]) + refreshSwitcher()
+        case .applicationsObserved(let applications): (exchange(&self.applications, with: applications) == applications ? [] : refreshSwitcher())
+        case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]
+        case .frontmostChanged(let pid): exchange(&frontmostPID, with: pid) == pid ? [] : refreshSwitcher()
+        case .focusObserved(let windowID): observeFocus(windowID) + refreshSwitcher()
         case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay):
             cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay) + refreshSwitcher()
         case .radialCycleAdvance: advanceRadial()
         case .cooperativeResize(let windowID, let proposedFrame): cooperativeResize(windowID, to: proposedFrame)
-        case .switcherOpen(let slot): openSwitcher(slot: slot)
-        case .switcherQueryChanged(let query): refreshSwitcher(query: query)
-        case .switcherSelect(let windowID): refreshSwitcher(selecting: windowID)
-        case .switcherCommit: commitSwitcher()
-        case .switcherCancel: cancelSwitcher()
-        case .stripCentered(let columnID): cancelStripSwipe() + centerStripColumn(columnID)
-        case .zoneQuickSwitch(let hotkey, let displayID): switchZoneLayout(hotkey: hotkey, on: displayID)
-        case .zoneAssignLayout(let layout, let surface): assignZoneLayout(layout, to: surface)
-        case .zoneEditBegin(let surface): beginZoneEditing(surface)
+        case .switcherInteraction(let session, let action): switcherInteraction(action, in: session)
+        case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
+        case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
+        case .tabSelected(let key, let member): selectTab(member, in: key)
         case .zoneEditUpdate(let layout, let selectedIndices): updateZoneEditing(layout: layout, selectedIndices: selectedIndices)
         case .zoneEditCommit: commitZoneEditing()
         case .zoneEditCancel: cancelZoneEditing()
-        case .zoneCycleTab(let surface, let zoneIndex, let order): cycleZoneTab(on: surface, zone: zoneIndex, order: order)
+        case .workspaceCaptureCancel: cancelWorkspaceCapture()
         case .stashRevealDue(let windowID): revealDueStash(windowID)
-        case .workspaceLayoutCapture(let name, let id): captureWorkspaceLayout(named: name, id: id)
-        case .workspaceLayoutApply(let id): workspaceLayouts[id].map { layout in applyWorkspaceLayout(layout) } ?? []
-        case .workspaceLayoutSave(let layout): saveWorkspaceLayout(layout)
-        case .workspaceLayoutDelete(let id): workspaceLayouts.removeValue(forKey: id).map { _ in [DesktopEffect.deleteWorkspaceLayout(id: id)] } ?? []
-        case .virtualWorkspaceSwitch(let slot): switchVirtualWorkspace(to: slot)
-        case .toggleScratchpad(let name): toggleScratchpad(named: name)
-        case .setSpaceLayoutMode(let spaceID, let mode): cancelStripSwipe() + setLayoutMode(mode, for: spaceID)
-        case .shutdown: exitInteractionMode() + restoreStashOnShutdown() + [.hideFocusBorder, .hideStripEdgePeeks]
+        case .shutdown: exitInteractionMode() + restoreStashOnShutdown() + [.hideFocusBorder, .hideWorkspaceNavigation]
         }
     }
 
@@ -48,10 +40,18 @@ extension DesktopState {
 
     private mutating func reduce(_ input: InputEvent) -> [DesktopEffect] {
         switch (input, interactionMode) {
-        case (.hotKey(_, let shortcut, .pressed), _), (.keyChord(let shortcut), _):
-            bindings.link(for: shortcut).map { link in cancelStripSwipe() + execute(link.command, on: .focused, shiftHeld: shortcut.modifiers.contains(.shift), sequenceOrigin: link.sequenceOriginID) }
-                ?? []
+        case (.hotKey(let id, let shortcut, .pressed), _):
+            bindings.link(for: shortcut).flatMap { link in link.id == id ? link : nil }.map { link in
+                switch link.command {
+                case .switcherOpen where !shortcut.modifiers.isEmpty: []
+                case .switcherMove where interactionMode[case: \.switcher]?.input.hold != nil, .switcherAction where interactionMode[case: \.switcher]?.input.hold != nil: []
+                default: executeKey(link)
+                }
+            } ?? []
+        case (.hotKey(let id, let shortcut, .cancelled), .switcher(let current)): current.input.hold?.bindingID == id && current.input.hold?.shortcut == shortcut ? cancelSwitcher() : []
         case (.hotKey, _): []
+        case (.keyChord(let shortcut), _): bindings.link(for: shortcut).map { link in executeKey(link) } ?? []
+        case (.switcherKey(let event), _): switcherKey(event)
         case (.modifierTrigger(let trigger), _): steerRadial(trigger.phase, at: trigger.cursorLocation, movement: nil, modifiers: trigger.activeModifiers)
         case (.mouseTrigger(let mouse), .radial) where mouse.buttonNumber == 0 && mouse.phase == .began: advanceRadial()
         case (.mouseTrigger(let mouse), .radial) where mouse.buttonNumber == 0: []
@@ -62,16 +62,19 @@ extension DesktopState {
         case (.pointerMoved(let location, _), .radial): moveRadial(to: location)
         case (.pointerMoved(let location, let timestamp), .idle), (.pointerMoved(let location, let timestamp), .swiping): hoverStash(at: location, time: timestamp)
         case (.trackpadGesture, .swiping), (.trackpadGesture, .dragging), (.trackpadGesture, .switcher), (.trackpadGesture, .zoneEditing), (.pointerMoved, .dragging), (.pointerMoved, .switcher),
-            (.pointerMoved, .zoneEditing):
+            (.pointerMoved, .zoneEditing), (.trackpadGesture, .capturingWorkspace), (.pointerMoved, .capturingWorkspace):
             []
         case (.dragHover(let hover), _): dragHover(hover)
         }
     }
 
+    private mutating func executeKey(_ link: BindingLink<SystemShortcut>) -> [DesktopEffect] {
+        cancelStripSwipe() + execute(link.command, on: .focused, shiftHeld: link.trigger.modifiers.contains(.shift), sequenceOrigin: link.sequenceOriginID)
+    }
+
     private mutating func performBinding(of gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         switch (gesture.kind, gesture.phase, gesture.kind.binding.flatMap { binding in policy.gestureBindings[binding] }) {
-        case (.swipe(.left, _), .began, .stripViewport): beginStripSwipe(gesture, sign: 1)
-        case (.swipe(.right, _), .began, .stripViewport): beginStripSwipe(gesture, sign: -1)
+        case (.swipe(let direction, _), .began, .stripViewport): beginStripSwipe(gesture, sign: Double(direction.step.dx + direction.step.dy) * -1)
         case (_, .ended, .execute(let command)), (_, .ended, .stripViewport(let command?)): execute(command, on: .focused)
         case (_, .began, _), (_, .changed, _), (_, .cancelled, _), (_, .ended, .stripViewport(nil)), (_, .ended, nil): []
         }

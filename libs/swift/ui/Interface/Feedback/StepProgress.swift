@@ -1,4 +1,3 @@
-internal import Appearance
 internal import Foundation
 public import SwiftUI
 
@@ -38,95 +37,105 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     private let layout: StepProgressLayout
     private let status: (Steps.Element) -> StepStatus
     private let time: (Steps.Element) -> Text?
+    private let artwork: (Steps.Element) -> Image?
     private let content: (Steps.Element) -> StepContent
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     public init(
         _ steps: Steps, layout: StepProgressLayout = .vertical(), status: @escaping (Steps.Element) -> StepStatus, time: @escaping (Steps.Element) -> Text? = { _ in nil },
-        @ContentBuilder content: @escaping (Steps.Element) -> StepContent
+        artwork: @escaping (Steps.Element) -> Image? = { _ in nil }, @ContentBuilder content: @escaping (Steps.Element) -> StepContent
     ) {
         self.steps = steps
         self.layout = layout
         self.status = status
         self.time = time
+        self.artwork = artwork
         self.content = content
     }
 
     public var body: some View {
-        let count = steps.count
         Group {
-            switch layout {
-            case .vertical(let placement):
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(steps.enumerated(), id: \.element.id) { offset, step in row(step, timePlacement: placement, isFirst: offset == 0, isLast: offset == count - 1) }
+            switch (layout, dynamicTypeSize.isAccessibilitySize) {
+            case (.vertical(let placement), false): timeline(timePlacement: placement)
+            case (.vertical, true): timeline(timePlacement: .below)
+            case (.horizontal, true): timeline(timePlacement: .below)
+            case (.horizontal, false):
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in column(step, offset: offset) } }
+                    timeline(timePlacement: .below)
                 }
-            case .horizontal: HStack(alignment: .top, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in column(step, position: offset + 1, count: count) } }
             }
         }.accessibilityElement(children: .contain)
     }
 
-    private var isCompact: Bool { controlSize == .small || controlSize == .mini }
+    private func timeline(timePlacement: StepTimePlacement) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in row(step, timePlacement: timePlacement, offset: offset) } }
+    }
 
-    private func mark(_ status: StepStatus, size: CGFloat) -> some View {
-        Image(systemName: status.traits.symbol).font(.system(size: size)).foregroundStyle(theme.colors[status.traits.role]).frame(width: size, height: size).accessibilityHidden(true)
+    private var markSize: CGFloat {
+        let role = MeterStyle.labelRole(for: controlSize)
+        return theme.typography.font(for: role).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs
+    }
+
+    private func mark(_ status: StepStatus, for step: Steps.Element) -> some View {
+        let traits = status.traits
+        let size = markSize
+        let image = differentiateWithoutColor ? nil : artwork(step)
+        return (image ?? Image(systemName: traits.symbol)).resizable().scaledToFit().foregroundStyle(theme.colors[traits.role]).frame(width: size, height: size).accessibilityHidden(true)
     }
 
     private func stamp(_ step: Steps.Element, role: Typography.Role = .caption) -> Text? { time(step)?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary) }
 
-    private func row(_ step: Steps.Element, timePlacement: StepTimePlacement, isFirst: Bool, isLast: Bool) -> some View {
+    private func row(_ step: Steps.Element, timePlacement: StepTimePlacement, offset: Int) -> some View {
         let state = status(step)
-        let (markSize, inset): (CGFloat, CGFloat) = isCompact ? (15, 4) : (20, 6)
-        let spacing = theme.spacing.item
+        let (spacing, inset) = (theme.spacing.item, theme.spacing.xs)
         let timeWidth: CGFloat? =
             switch timePlacement {
-            case .leading(let width): max(0, width)
-            case .below, .inline: nil
+            case .leading(let width) where width.isFinite && width > 0: width
+            case .leading, .below, .inline: nil
             }
 
         return HStack(alignment: .top, spacing: spacing) {
             timeWidth.map { width in ZStack { stamp(step) }.frame(width: width, alignment: .trailing) }
-            mark(state, size: markSize)
-            switch timePlacement {
-            case .below:
-                VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                    content(step)
-                    stamp(step)
-                }
-            case .inline:
-                HStack(alignment: .firstTextBaseline) {
-                    content(step)
-                    Spacer(minLength: 0)
-                    stamp(step)
-                }
-            case .leading: content(step)
+            mark(state, for: step)
+            let inline = timePlacement == .inline
+            let layout = inline ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.sm)) : AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs))
+            layout {
+                content(step)
+                timeWidth == nil ? stamp(step)?.frame(maxWidth: inline ? .infinity : nil, alignment: inline ? .trailing : .leading) : nil
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, inset).background(alignment: .topLeading) {
             VStack(spacing: markSize) {
-                Rectangle().frame(height: inset).opacity(isFirst ? 0 : 1)
-                Rectangle().opacity(isLast ? 0 : 1)
-            }.foregroundStyle(theme.colors.border).frame(width: pixelLength).frame(width: markSize).padding(.leading, timeWidth.map { width in width + spacing } ?? 0).allowsHitTesting(false)
-        }.accessibilityElement(children: .combine).accessibilityValue(Text(state.traits.label))
+                Rectangle().fill(theme.colors[connection(at: offset - 1)]).frame(height: inset).opacity(offset > 0 ? 1 : 0)
+                Rectangle().fill(theme.colors[state == .complete ? .success : .border]).opacity(offset + 1 < steps.count ? 1 : 0)
+            }.frame(width: pixelLength).frame(width: markSize).padding(.leading, timeWidth.map { width in width + spacing } ?? 0).allowsHitTesting(false).accessibilityHidden(true)
+        }.accessibilityElement(children: .combine).accessibilityValue(readout(of: state, at: offset))
     }
 
-    private func column(_ step: Steps.Element, position: Int, count: Int) -> some View {
+    private func column(_ step: Steps.Element, offset: Int) -> some View {
         let state = status(step)
-        let markSize: CGFloat = isCompact ? 16 : 20
-        let isLast = position == count
+        return VStack(spacing: theme.spacing.xs) {
+            mark(state, for: step)
+            content(step).font(theme.typography.caption).multilineTextAlignment(.center)
+            stamp(step, role: .caption2)
+        }.frame(maxWidth: .infinity).background(alignment: .top) {
+            HStack(spacing: markSize + 2 * theme.spacing.xs) {
+                Rectangle().fill(theme.colors[connection(at: offset - 1)]).opacity(offset > 0 ? 1 : 0)
+                Rectangle().fill(theme.colors[state == .complete ? .success : .border]).opacity(offset + 1 < steps.count ? 1 : 0)
+            }.frame(height: pixelLength).padding(.top, (markSize - pixelLength) / 2).allowsHitTesting(false).accessibilityHidden(true)
+        }.accessibilityElement(children: .combine).accessibilityValue(readout(of: state, at: offset))
+    }
 
-        return HStack(alignment: .top, spacing: 0) {
-            VStack(spacing: theme.spacing.xs) {
-                mark(state, size: markSize)
-                content(step).font(theme.typography.caption).multilineTextAlignment(.center)
-                stamp(step, role: .caption2)
-            }.accessibilityElement(children: .combine).accessibilityValue(
-                Text("\(Text("\(Text(position, format: .number)) of \(Text(count, format: .number))", bundle: .module)): \(Text(state.traits.label))", bundle: .module))
-            isLast
-                ? nil
-                : Rectangle().fill(theme.colors[state == .complete ? .success : .border]).frame(height: pixelLength).frame(maxWidth: .infinity).padding(.top, markSize / 2).padding(
-                    .horizontal, theme.spacing.xs)
-        }.frame(maxWidth: isLast ? nil : .infinity, alignment: .leading)
+    private func connection(at offset: Int) -> Palette.Role { (offset >= 0 && status(steps[steps.index(steps.startIndex, offsetBy: offset)]) == .complete) ? .success : .border }
+
+    private func readout(of status: StepStatus, at offset: Int) -> Text {
+        let position = Text("\(Text(offset + 1, format: .number)) of \(Text(steps.count, format: .number))", bundle: .module)
+        return Text("\(position): \(Text(status.traits.label))", bundle: .module)
     }
 }

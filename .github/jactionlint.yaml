@@ -14,7 +14,7 @@ rules:
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 
 self-hosted-runner:
-    labels: [ubuntu-slim, ubuntu-26.04, xcode-27, windows-2025, self-hosted, unreal]
+    labels: [ubuntu-slim, ubuntu-26.04, xcode-27, windows-2025, self-hosted, unreal, macOS, ARM64, rhino-licensed, metal, blender-ui]
     strict-labels: true
 
 # --- [SHELLCHECK] -----------------------------------------------------------------------
@@ -27,10 +27,10 @@ shellcheck:
 ignores:
     - rule: secrets-outside-env
       file: .github/workflows/ci.yml
-      reason: CI reads cache, signing, and registry secrets on every branch, so an environment adds no protection
+      reason: CI uses read-only task-cache credentials on review branches, and write and signing credentials on main
     - rule: secrets-outside-env
       file: .github/workflows/host-tests.yml
-      reason: Host suites read Rhino license secrets on every branch, so an environment adds no protection
+      reason: The host workflow runs manually on main and uses a Rhino license on the Windows runner
     - rule: self-hosted-runner
       file: .github/workflows/ci.yml
       job: unreal

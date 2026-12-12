@@ -3,7 +3,7 @@ internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import Foundation
 internal import Host
-internal import KeyLayout
+internal import Keyboard
 
 // --- [MODELS] --------------------------------------------------------------------------
 

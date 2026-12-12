@@ -8,7 +8,7 @@ publish           = false
 autotests         = false
 
 [package.metadata.nx.targets.test]
-inputs = ["...", "{workspaceRoot}/.config/mise/locks/npm-modelcontextprotocol-conformance/**/*"]
+inputs = ["...", { externalDependencies = ["@modelcontextprotocol/conformance"] }]
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

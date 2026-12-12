@@ -10,9 +10,9 @@ import msgspec
 import numpy as np
 import pytest
 
+from rasm.records import Reason
+from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 from rasm.testing import refused, settled
-from rasm_records import Reason
-from rasm_rendering import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

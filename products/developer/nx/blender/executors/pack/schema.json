@@ -6,7 +6,7 @@
         "outputPath": {
             "type": "string",
             "minLength": 1,
-            "description": "Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first"
+            "description": "Workspace-relative folder where completed archives replace earlier versions of the extension"
         },
         "workspace": {
             "type": "string",

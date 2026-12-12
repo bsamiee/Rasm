@@ -37,6 +37,7 @@ endif()
 # --- [STANDARD_LIBRARIES]
 
 if(NOT CMAKE_HOST_WIN32)
+    string(APPEND CMAKE_CXX_FLAGS_INIT " -fexperimental-library")
     block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_CXX_STANDARD_LIBRARIES_INIT)
         if(CMAKE_HOST_APPLE)
             set(loaded "-Wl,-load_hidden,")

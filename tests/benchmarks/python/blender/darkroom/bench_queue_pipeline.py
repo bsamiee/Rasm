@@ -15,15 +15,15 @@ import msgspec
 import numpy as np
 import pytest
 
+from rasm.blender.data import assigned
+from rasm.blender.render import Dispatcher, Sent
 from rasm.blender_host.bench.devices import available_backends, ComputeBackend, configure_cycles_device, resolve_backend
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink, build_architectural_studio
 from rasm.blender_host.pixels import assert_non_black, read_exr
+from rasm.rendering.batch.supervision import Run
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
-from rasm_extension.data import assigned
-from rasm_extension.render import Dispatcher, Sent
-from rasm_rendering import Run
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

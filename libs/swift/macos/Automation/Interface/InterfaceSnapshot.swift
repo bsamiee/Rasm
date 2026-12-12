@@ -1,14 +1,13 @@
 internal import AppKit
 internal import CoreGraphics
 internal import Encoding
-internal import Errors
-internal import Foundation
+public import Foundation
 internal import OrderedCollections
-internal import WindowServer
+public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct InterfaceSnapshot: Encodable, Sendable {
+public struct InterfaceSnapshot: Encodable, Sendable {
     // --- [TYPES]
 
     struct ControlDescriptor: Encodable, Equatable, Sendable {
@@ -43,10 +42,10 @@ struct InterfaceSnapshot: Encodable, Sendable {
     // --- [PROPERTIES]
 
     let build: String?
-    let container: Locator
+    public let container: Locator
     let kind: Container.Kind
-    let title: String?
-    let modal: Bool
+    public let title: String?
+    public let modal: Bool
     let layer: CGWindowLevel?
     let size: CGSize?
     let `default`: Locator?
@@ -54,13 +53,13 @@ struct InterfaceSnapshot: Encodable, Sendable {
     let close: Locator?
     let opened: Date
     let at: Date
-    let truncated: Bool
+    public let truncated: Bool
     let opener: Opener?
     let documents: OrderedSet<String>
     let conditions: [Condition]
     let controls: [String: ControlDescriptor]
     let layout: [String: CGRect]
-    let values: [String: AttributeValue.Scalar]
+    public let values: [String: AttributeValue.Scalar]
 
     // --- [INITIALIZATION]
 

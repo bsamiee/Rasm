@@ -8,11 +8,11 @@ import bpy
 from expression import Ok, Option, Some
 import pytest
 
+from rasm.blender.data import Registration, Snapshot, Subscription, Timer
+from rasm.blender.ui import AreaQuery, Canvas, Drawing, DrawingPart, Metrics, Overlay, Rect, Signal
 from rasm.blender_host.plugin import UiPump
+from rasm.records import Outcome, Reason
 from rasm.testing import refused, settled
-from rasm_extension.data import Registration, Snapshot, Subscription, Timer
-from rasm_extension.ui import AreaQuery, Canvas, Drawing, DrawingPart, Metrics, Overlay, Rect, Signal
-from rasm_records import Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

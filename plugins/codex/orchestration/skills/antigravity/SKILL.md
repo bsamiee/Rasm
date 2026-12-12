@@ -1,6 +1,6 @@
 ---
 name: antigravity
-description: "Use when work needs what Google's agent does natively and this one does not: watching video or hearing audio, judging or generating images, reading scanned or long PDFs by sight, Google-grounded web research, cheap bulk passes over many files, a long build left running on Google's quota, or a second implementer, reviewer, or prose writer from another model family, covering headless `agy` runs, model choice, briefs, structured results, and result checks"
+description: "Use when the user asks to run a task with the Antigravity CLI (`agy`)."
 ---
 
 # [DELEGATE_ANTIGRAVITY]

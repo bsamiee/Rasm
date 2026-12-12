@@ -1,6 +1,5 @@
-internal import Appearance
+internal import Interface
 public import CoreGraphics
-internal import Motion
 internal import ShaderLayout
 public import SwiftUI
 
@@ -33,7 +32,7 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
             {
                 let pointer = context.interaction.isActive ? context.interaction.normalizedLocation : .zero
                 let refract = Float(min(max(refractionPixels, 0), 24)) * scale
-                let uniforms = rasm_effect_uniforms.make(
+                let uniforms = EffectUniforms.make(
                     primary: context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), secondary: context.theme.shadow,
                     params0: SIMD4(Float(max(4, morphSmoothness)), Float(min(max(dropletScale, 0.12), 0.48)), Float(max(2, shadowFeather)), refract),
                     params1: SIMD4(Float(pointer.x), Float(pointer.y), 0, 0), time: Float(context.time))
@@ -43,24 +42,25 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
             {
                 let clampedRadius = max(4, dropRadius)
                 let pad = clampedRadius * 0.55 * CGFloat(budget.sampleScale)
-                let uniforms = rasm_effect_uniforms.make(
+                let uniforms = EffectUniforms.make(
                     primary: context.resolveColor(rimColor, fallback: \.border),
-                    params0: SIMD4(Float(min(max(dropCount, 1), 6)), Float(clampedRadius), Float(max(0, orbitRadius)), Float(max(4, morphSmoothness))), time: Float(context.time))
+                    params0: SIMD4(Float(min(max(dropCount, 1), 6)), Float(clampedRadius), Float(max(0, orbitRadius)), Float(max(4, morphSmoothness))), params1: SIMD4(scale, 0, 0, 0),
+                    time: Float(context.time))
                 return .layer(EffectShaderID.orbitingRefractiveDrops.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
             }()
         case .volumetricJelly(let thickness, let squash, let absorptionDensity, let tint, let tintOpacity, let specularColor):
             {
                 let effThickness = Float(min(max(thickness, 4), 48)) * scale
-                let uniforms = rasm_effect_uniforms.make(
+                let uniforms = EffectUniforms.make(
                     primary: context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)), secondary: context.resolveColor(specularColor, fallback: \.primaryInk),
-                    params0: SIMD4(effThickness, Float(min(max(squash, -0.35), 0.35)), Float(min(max(absorptionDensity, 0.01), 0.25)), 0), time: Float(context.time))
+                    params0: SIMD4(effThickness, Float(min(max(squash, -0.35), 0.35)), Float(min(max(absorptionDensity, 0.01), 0.25)), Float(8 + 2 * budget.maxBlurTaps)), time: Float(context.time))
                 let pad = CGFloat(effThickness * 0.7)
                 return .layer(EffectShaderID.volumetricJellySDF.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
             }()
         case .waterCaustics(let waveScale, let amplitude, let causticGain, let speed, let tint):
             {
                 let effectiveAmp = Float(min(max(amplitude, 0), 24)) * scale
-                let uniforms = rasm_effect_uniforms.make(
+                let uniforms = EffectUniforms.make(
                     primary: context.resolveColor(tint, fallback: \.primaryInk), params0: SIMD4(Float(max(1, waveScale)), effectiveAmp, Float(min(max(causticGain, 0), 2)), Float(speed)),
                     time: Float(context.time))
                 let pad = CGFloat(effectiveAmp) * 40.4
@@ -69,7 +69,3 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == LiquidDynamicsEffect { public static func liquid(_ effect: LiquidDynamicsEffect) -> LiquidDynamicsEffect { effect } }

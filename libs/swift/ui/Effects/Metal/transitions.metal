@@ -4,6 +4,7 @@
 
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
+#include <pair.h>
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 #include "transitions.h"
@@ -138,3 +139,77 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const float dissolve = metal::smoothstep(p - 0.1F, p + 0.1F, dust * 0.85F + (1.0F - uv.y) * 0.15F) * (1.0F - p * 0.5F);
     return sampled * half(transition_mask(p, dissolve));
 }
+
+// --- [PAIR_SAMPLING]
+
+static inline auto transition_field(const device float* const samples, const int count, const uint2 size, const float2 uv) -> float4 {
+    const uint2 extent = metal::max(size, 1U);
+    const float2 point = metal::saturate(uv) * float2(extent - 1U);
+    const uint2 first = uint2(metal::floor(point));
+    const uint2 second = metal::min(first + 1U, extent - 1U);
+    const float2 blend = metal::fract(point);
+    const auto sample = [&](const uint2 at) {
+        const uint index = (at.y * extent.x + at.x) * 2U;
+        return index + 1U < uint(metal::max(count, 0)) ? float2(samples[index], samples[index + 1U]) : float2(0.0F);
+    };
+    return float4(metal::mix(metal::mix(sample(first), sample(uint2(second.x, first.y)), blend.x),
+                            metal::mix(sample(uint2(first.x, second.y)), sample(second), blend.x), blend.y), 0.0F, 1.0F);
+}
+
+template <typename To, typename Step>
+static inline auto transition_layer(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const float2 to_extent, const To to, const Step step,
+                                    const device void* const uniforms_ptr, const int uniforms_size, const device float* const samples, const int sample_count,
+                                    const device half4* const palette, const int palette_count) -> half4 {
+    const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, to_extent};
+    const bool encoded = palette_count < 3 || pair_encoded_working_space(palette[0]);
+    const PairedTransitionUniforms stored = load_uniforms<PairedTransitionUniforms>(uniforms_ptr, uniforms_size);
+    const auto with_palette = [&] {
+        PairedTransitionUniforms result = stored;
+        result.tint = unpremultiply(pair_linearize(float4(palette[1]), encoded));
+        result.ground = unpremultiply(pair_linearize(float4(palette[2]), encoded));
+        return result;
+    };
+    const PairedTransitionUniforms uniforms = palette_count >= 3 ? with_palette() : stored;
+    const auto from = [&](const float2 uv) { return pair_linearize(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw)), encoded); };
+    const auto incoming = [&](const float2 uv) { return pair_linearize(to(uv), encoded); };
+    const auto field = [&](const float2 uv) { return transition_field(samples, sample_count, uniforms.fieldSize, uv); };
+    const Pair_sources inputs{from, incoming, field};
+    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(pair_encode_srgb(step(location, uniforms, inputs), encoded)) : half4(0.0H);
+}
+
+#define PAIRED_TRANSITION_ENTRY(Name, Apply)                                                                                                                   \
+    [[stitchable]] half4 transition_##Name##_clear(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const uniforms,     \
+        const int size, const device float* const values, const int count, const device half4* const palette, const int colors) {                                \
+        const auto clear = [](const float2) { return float4(0.0F); };                                                                                             \
+        const auto apply = [](const Pair_location point, const PairedTransitionUniforms state, const auto input) { return Apply(point, state, input); };         \
+        return transition_layer(position, layer, bounds, float2(0.0F), clear, apply, uniforms, size, values, count, palette, colors);                             \
+    }                                                                                                                                                          \
+    [[stitchable]] half4 transition_##Name##_image(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const uniforms,     \
+        const int size, const device float* const values, const int count, const device half4* const palette, const int colors,                                 \
+        const metal::texture2d<half> destination) {                                                                                                             \
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);                                           \
+        const auto to = [&](const float2 uv) { return float4(destination.sample(linear, uv)); };                                                                  \
+        const auto apply = [](const Pair_location point, const PairedTransitionUniforms state, const auto input) { return Apply(point, state, input); };         \
+        const float2 extent = float2(destination.get_width(), destination.get_height());                                                                         \
+        return transition_layer(position, layer, bounds, extent, to, apply, uniforms, size, values, count, palette, colors);                                    \
+    }
+
+#define TRANSITION_BOUNDED(Name)                                                                                                                                \
+    PAIRED_TRANSITION_ENTRY(Name, [](const Pair_location loc, const PairedTransitionUniforms config, const auto pair) {                                            \
+        return pair_transition(loc, config, pair, [](const Pair_location at, const PairedTransitionUniforms settings, const auto src) {                               \
+            return pair_##Name(at, settings, src);                                                                                                                   \
+        });                                                                                                                                                     \
+    })
+
+TRANSITION_BOUNDED(linear_crossfade)
+TRANSITION_BOUNDED(map_wipe)
+PAIRED_TRANSITION_ENTRY(container_morph, pair_container_morph)
+TRANSITION_BOUNDED(displace_crossfade)
+TRANSITION_BOUNDED(cross_zoom)
+TRANSITION_BOUNDED(whip_pan)
+TRANSITION_BOUNDED(page_curl)
+TRANSITION_BOUNDED(tile_flip)
+TRANSITION_BOUNDED(panel_fold)
+
+#undef TRANSITION_BOUNDED
+#undef PAIRED_TRANSITION_ENTRY

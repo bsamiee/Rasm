@@ -7,12 +7,12 @@ import bpy
 from expression import Some
 import pytest
 
+from rasm.blender.data import assigned, Descriptor, RnaPath, Snapshot, Value
+from rasm.blender.settings import Attachment
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
 from rasm.blender_host.plugin import datablock_counts, Registered
 from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture
-from rasm_extension.data import assigned, Descriptor, RnaPath, Snapshot, Value
-from rasm_extension.settings import Attachment
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

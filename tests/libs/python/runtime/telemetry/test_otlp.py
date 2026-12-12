@@ -1,4 +1,4 @@
-"""OTLP HTTP trace collector (`rasm_telemetry.otlp.Collector`): option forwarding, compression codecs, environment fallback, and wire-to-in-memory span parity."""
+"""OTLP HTTP trace collector (`rasm.telemetry.otlp.Collector`): option forwarding, compression codecs, environment fallback, and wire-to-in-memory span parity."""
 
 from dataclasses import replace
 import gzip
@@ -12,8 +12,8 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 
+from rasm.telemetry.otlp import Collector
 from rasm.testing.hosting import Answer, Hosted
-from rasm_telemetry.otlp import Collector
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

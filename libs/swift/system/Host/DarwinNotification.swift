@@ -1,6 +1,6 @@
 internal import Darwin
-internal import Dispatch
-public import Errors
+public import Dispatch
+public import Encoding
 internal import OrderedCollections
 internal import notify
 
@@ -34,30 +34,31 @@ public struct NotifyStatus: StatusCode {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct DarwinNotification: ~Copyable, Sendable {
+public struct DarwinNotification: ~Copyable, Sendable {
     // --- [REGISTRATION]
 
-    package let name: String
+    public let name: String
     private var token: Int32?
 
-    package init(name: String) { self.name = name }
+    public init(name: String) { self.name = name }
 
-    deinit { if let token { _ = notify_cancel(token) } }
+    deinit { _ = token.map(notify_cancel) }
 
     // --- [STATE]
 
-    package var state: UInt64 {
+    public var state: UInt64 {
         get throws(NotifyStatus) {
-            guard let token else {
-                let reading: Int32 = try Self.register(name)
+            switch token {
+            case let reading?: return try Self.read(reading)
+            case nil:
+                let reading = try Self.register(name)
                 defer { _ = notify_cancel(reading) }
                 return try Self.read(reading)
             }
-            return try Self.read(token)
         }
     }
 
-    package mutating func set(state: UInt64) throws(DomainError<HostReason>) {
+    public mutating func set(state: UInt64) throws(DomainError<HostReason>) {
         let name = name
         let current: UInt64 = try DomainError<HostReason>.catching(subject: name, as: HostReason.notify) { () throws(NotifyStatus) in
             let holding: Int32 =
@@ -69,12 +70,28 @@ package struct DarwinNotification: ~Copyable, Sendable {
             try Self.check(notify_set_state(holding, state))
             return try Self.read(holding)
         }
-        guard current == state else { throw .init(subject: name, reason: .readBack(current)) }
+        switch current {
+        case state: break
+        default: throw .init(subject: name, reason: .readBack(current))
+        }
     }
 
-    private static func check(_ status: UInt32) throws(NotifyStatus) { guard status == NOTIFY_STATUS_OK else { throw NotifyStatus(status) } }
+    private static func check(_ status: UInt32) throws(NotifyStatus) {
+        switch status {
+        case UInt32(NOTIFY_STATUS_OK): break
+        default: throw NotifyStatus(status)
+        }
+    }
+
+    private static func validate(_ name: String) throws(NotifyStatus) {
+        switch name.utf8.contains(0) {
+        case true: throw NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME))
+        case false: break
+        }
+    }
 
     private static func register(_ name: String) throws(NotifyStatus) -> Int32 {
+        try validate(name)
         var token: Int32 = NOTIFY_TOKEN_INVALID
         try check(unsafe notify_register_check(name, &token))
         return token
@@ -88,40 +105,52 @@ package struct DarwinNotification: ~Copyable, Sendable {
 
     // --- [DELIVERY]
 
-    package func post() throws(DomainError<HostReason>) {
+    public func post() throws(DomainError<HostReason>) {
         try Self.validatePostPermission(name: name, euid: geteuid())
-        try DomainError<HostReason>.catching(subject: name, as: HostReason.notify) { () throws(NotifyStatus) in try Self.check(unsafe notify_post(name)) }
+        try DomainError<HostReason>.catching(subject: name, as: HostReason.notify) { () throws(NotifyStatus) in
+            try Self.validate(name)
+            try Self.check(unsafe notify_post(name))
+        }
     }
 
     static func validatePostPermission(name: String, euid: uid_t) throws(DomainError<HostReason>) {
         let own = "user.uid.\(euid)"
         let reserved: Bool = name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
-        guard euid == 0 || !reserved else { throw .init(subject: name, reason: .reserved(euid)) }
+        switch euid {
+        case 0: break
+        case _ where reserved: throw .init(subject: name, reason: .reserved(euid))
+        default: break
+        }
     }
 
-    package func notifications() throws(NotifyStatus) -> AsyncStream<Void> { try Self.observe([name]) }
+    public func notifications(queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(NotifyStatus) -> AsyncStream<Void> {
+        try Self.observe([name], queue: queue, bufferingPolicy: bufferingPolicy)
+    }
 
-    package static func observe(_ names: [String]) throws(NotifyStatus) -> AsyncStream<Void> {
-        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        guard !names.isEmpty else {
-            delivery.finish()
-            return wakes
-        }
+    public static func observe(
+        _ names: some Sequence<String>, queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)
+    ) throws(NotifyStatus) -> AsyncStream<Void> {
+        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: bufferingPolicy)
         let uniqueNames = OrderedSet(names)
-        var registered: [Int32] = []
-        registered.reserveCapacity(uniqueNames.count)
-        do throws(NotifyStatus) {
-            for name in uniqueNames {
-                var token: Int32 = NOTIFY_TOKEN_INVALID
-                try check(unsafe notify_register_dispatch(name, &token, .global()) { _ in delivery.yield() })
-                registered.append(token)
-            }
-        } catch {
-            for held in registered { _ = notify_cancel(held) }
-            throw error
+        switch uniqueNames.count {
+        case 0: delivery.finish()
+        default:
+            let registrations = try uniqueNames.map { name throws(NotifyStatus) in try Subscription(name: name, queue: queue, delivery: delivery) }
+            delivery.onTermination = { _ in withExtendedLifetime(registrations) {} }
         }
-        let tokens = registered
-        delivery.onTermination = { _ in for token in tokens { _ = notify_cancel(token) } }
         return wakes
+    }
+
+    private final class Subscription: Sendable {
+        private let token: Int32
+
+        init(name: String, queue: DispatchQueue, delivery: AsyncStream<Void>.Continuation) throws(NotifyStatus) {
+            try DarwinNotification.validate(name)
+            var registered: Int32 = NOTIFY_TOKEN_INVALID
+            try DarwinNotification.check(unsafe notify_register_dispatch(name, &registered, queue) { _ in delivery.yield() })
+            token = registered
+        }
+
+        deinit { _ = notify_cancel(token) }
     }
 }

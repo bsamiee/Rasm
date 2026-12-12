@@ -2,7 +2,6 @@ internal import CasePathsCore
 internal import CustomDump
 internal import Darwin
 internal import Encoding
-internal import Errors
 internal import Foundation
 internal import RPC
 internal import System
@@ -23,12 +22,12 @@ private enum SocketRequest: Decodable, Sendable {
         let directory = try #require(TemporaryDirectory.current)
         let socketPath = FilePath(directory.appending(component: "rpc.sock").path(percentEncoded: false))
         let server = Task.immediate {
-            try await UnixSocketServer.serve(at: socketPath) { (request: SocketRequest) in
+            try await RPCServer(on: .socket(URL(filePath: socketPath.string))) { (request: SocketRequest) in
                 switch request {
                 case .ping(let value): .value(value)
                 case .add(let left, let right): .value(left + right)
                 }
-            }
+            }.run()
         }
         defer { server.cancel() }
         let client = try UnixSocket.connect(to: socketPath)
@@ -56,10 +55,10 @@ private enum SocketRequest: Decodable, Sendable {
         let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
         let (dropped, drop) = AsyncStream<DomainError<RPCReason>>.makeStream()
         let server = Task.immediate {
-            try await UnixSocketServer.serve(at: socketPath, allowedUID: Darwin.geteuid() &+ 1, onDrop: { error in drop.yield(error) }) { (_: SocketRequest) in
+            try await RPCServer(on: .socket(URL(filePath: socketPath.string)), allowedUID: Darwin.geteuid() &+ 1, onDrop: { error in drop.yield(error) }) { (_: SocketRequest) in
                 Issue.record("Unauthorized peer reached the request handler")
                 return .value(nil)
-            }
+            }.run()
         }
         defer {
             server.cancel()
@@ -82,12 +81,12 @@ private enum SocketRequest: Decodable, Sendable {
         let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
         let (dropped, drop) = AsyncStream<DomainError<RPCReason>>.makeStream()
         let server = Task.immediate {
-            try await UnixSocketServer.serve(at: socketPath, maxLineBytes: 32, onDrop: { error in drop.yield(error) }) { (request: SocketRequest) in
+            try await RPCServer(on: .socket(URL(filePath: socketPath.string)), maxLineBytes: 32, onDrop: { error in drop.yield(error) }) { (request: SocketRequest) in
                 switch request {
                 case .ping(let value): .value(value)
                 case .add(let left, let right): .value(left + right)
                 }
-            }
+            }.run()
         }
         defer {
             server.cancel()
@@ -113,7 +112,7 @@ private enum SocketRequest: Decodable, Sendable {
         try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: targetURL)
         let socketPath = FilePath(linkURL.path(percentEncoded: false))
 
-        let error = try await #require(throws: DomainError<RPCReason>.self) { try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value(nil) } }
+        let error = try await #require(throws: DomainError<RPCReason>.self) { try await RPCServer(on: .socket(URL(filePath: socketPath.string))) { (_: SocketRequest) in .value(nil) }.run() }
         #expect(error.reason.is(\.transport))
         #expect(FileManager.default.fileExists(atPath: targetURL.path(percentEncoded: false)))
         #expect(try String(contentsOf: targetURL, encoding: .utf8) == "keep")
@@ -127,12 +126,12 @@ private enum SocketRequest: Decodable, Sendable {
         let stale = try UnixSocket.bind(to: socketPath)
         _ = Darwin.close(stale.rawValue)
 
-        let active = Task.immediate { try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("ok") } }
+        let active = Task.immediate { try await RPCServer(on: .socket(URL(filePath: socketPath.string))) { (_: SocketRequest) in .value("ok") }.run() }
         defer { active.cancel() }
         let client = try UnixSocket.connect(to: socketPath)
         defer { _ = Darwin.close(client.rawValue) }
 
-        let conflict = try await #require(throws: DomainError<RPCReason>.self) { try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("conflict") } }
+        let conflict = try await #require(throws: DomainError<RPCReason>.self) { try await RPCServer(on: .socket(URL(filePath: socketPath.string))) { (_: SocketRequest) in .value("conflict") }.run() }
         #expect(conflict.reason.is(\.transport))
         try client.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8))
         let reply = try JSONDecoder().decode(JSONValue.self, from: client.readLine())

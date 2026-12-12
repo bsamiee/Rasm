@@ -1,7 +1,7 @@
 internal import CoreGraphics
 internal import Foundation
 internal import Tagged
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,6 +43,23 @@ extension DesktopState {
         case .cascadeAll: arrangeWindows(.cascade(), around: target)
         case .switcherMove(let direction): stepSwitcher(direction)
         case .switcherAction(let action): performSwitcherAction(action)
+        case .switcherOpen(let slot): openSwitcher(slot: slot)
+        case .editZones: activeDisplay.map { display in beginZoneEditing(surfaceKey(for: display)) } ?? []
+        case .zones(.edit(let surface)): beginZoneEditing(surface)
+        case .zones(.assign(let layout, let surface)): assignZoneLayout(layout, to: surface)
+        case .zones(.quickSwitch(let hotkey, let displayID)): switchZoneLayout(hotkey: hotkey, on: displayID)
+        case .zones(.cycleTab(let surface, let zoneIndex, let reverse)): cycleZoneTab(on: surface, zone: zoneIndex, order: reverse ? .reverse : .forward)
+        case .workspace(.capture(let name, let id)): captureWorkspaceLayout(named: name, id: id)
+        case .workspace(.editCapture(let name, let id)): beginWorkspaceCapture(named: name, id: id)
+        case .workspace(.apply(let id)): workspaceLayouts[id].map { layout in applyWorkspaceLayout(layout) } ?? []
+        case .workspace(.applyNamed(let name)): workspaceLayout(named: name).map { layout in applyWorkspaceLayout(layout) } ?? []
+        case .workspace(.save(let layout)): saveWorkspaceLayout(layout)
+        case .workspace(.delete(let id)): workspaceLayouts.removeValue(forKey: id).map { _ in [DesktopEffect.deleteWorkspaceLayout(id: id)] } ?? []
+        case .workspace(.undoLayout): rewindWorkspaceLayout(.undo)
+        case .workspace(.redoLayout): rewindWorkspaceLayout(.redo)
+        case .workspace(.switchTo(let slot)): switchVirtualWorkspace(to: slot)
+        case .workspace(.toggleScratchpad(let name)): toggleScratchpad(named: name)
+        case .workspace(.setLayoutMode(let spaceID, let mode)): (spaceID ?? activeSpaceID).map { id in cancelStripSwipe() + setLayoutMode(mode, for: id) } ?? []
         case .display(let selector):
             locate(target).flatMap { window, current in
                 destination(of: selector, from: current).flatMap { display in
@@ -113,7 +130,7 @@ extension DesktopState {
         case .initial: ledger.initialFrame(for: window.id, mappedTo: display)
         case .paired(let primary, _): frame(of: primary, for: window, on: display)
         case .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize, .stripCenter,
-            .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .display, .space, .system, .stash, .unstash:
+            .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .display, .space, .system, .stash, .unstash:
             nil
         }
     }
@@ -148,6 +165,26 @@ extension DesktopState {
         }
     }
 
+    mutating func settle(_ request: FrameWriteRequest, applied: CGRect?, from previous: DesktopState) {
+        let id = WindowSnapshot.ID(rawValue: request.windowID)
+        switch windows[id] {
+        case let current? where current.pid == request.pid && current.frame == request.targetFrame:
+            let prior = previous.windows[id].flatMap { $0.pid == current.pid ? $0 : nil }
+            ledger.settle(request.targetFrame, for: id, applied: applied, restoring: prior.flatMap { previous.ledger.entries[$0.id] })
+            switch (applied, prior) {
+            case let (frame?, _) where frame != current.frame: _ = move(id, to: frame)
+            case let (nil, source?):
+                windows[id] = current.with { window in
+                    window.frame = source.frame
+                    window.spaceID = source.spaceID
+                    window.displayID = source.displayID
+                }
+            default: break
+            }
+        default: break
+        }
+    }
+
     func written(_ requests: [FrameWriteRequest?]) -> [DesktopEffect] {
         let writes = requests.compactMap(\.self)
         return (writes.isEmpty ? [] : [.writeFrames(writes)]) + focusBorder(affecting: Set(writes.map { write in WindowSnapshot.ID(rawValue: write.windowID) }))
@@ -176,6 +213,7 @@ extension DesktopState {
         case .dragging(let session): cancelDrag(session)
         case .switcher: cancelSwitcher()
         case .zoneEditing: cancelZoneEditing()
+        case .capturingWorkspace: cancelWorkspaceCapture()
         case .swiping: cancelStripSwipe()
         }
     }

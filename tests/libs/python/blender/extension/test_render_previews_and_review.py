@@ -10,14 +10,17 @@ import numpy.typing as npt
 import OpenImageIO
 import PyOpenColorIO
 
+from rasm.blender.data import Snapshot
+from rasm.blender.render import Aim, ChartCalibration, ChartEditing, Charting, CompletedRender, fingerprinted, PlacedChart, RenderHistory
+from rasm.blender.ui import PreferencesPage
 from rasm.blender_host.plugin import Registered
+from rasm.imaging.color.calibration import PublishedChart
+from rasm.imaging.color.processors import DisplayView
+from rasm.imaging.files.images import emitted, Subimage
+from rasm.imaging.files.multilayer import Multilayer
+from rasm.records import Reason
 from rasm.testing import refused, settled
 from rasm.testing.arrays import uniform_rgba
-from rasm_extension.data import Snapshot
-from rasm_extension.render import Aim, ChartCalibration, ChartEditing, Charting, CompletedRender, fingerprinted, PlacedChart, RenderHistory
-from rasm_extension.ui import PreferencesPage
-from rasm_imaging import DisplayView, emitted, Multilayer, PublishedChart, Subimage
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

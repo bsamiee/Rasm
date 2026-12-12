@@ -25,7 +25,15 @@ const UNSUPPORTED = new Intl.Locale('tlh');
 const TEXT = 'ORANGE PLANT';
 const IMAGE = { data: new Uint8ClampedArray(20 * 10 * 4).fill(255), width: 20, height: 10, resolution: { x: 72, y: 72 } };
 const QUAD = { upperLeft: [2, 3], upperRight: [15, 3], lowerLeft: [2, 7], lowerRight: [15, 7] };
-const LINE = { words: [{ text: 'Cell', quad: QUAD }], confidence: 0.72 };
+const LINE = { text: 'Cell', quad: QUAD, words: [{ text: 'Cell', quad: QUAD }], confidence: 0.72, languages: ['en'] };
+const BOUNDS = [
+    [2, 3],
+    [13, 4],
+];
+const TAIL_QUAD = { upperLeft: [16, 3], upperRight: [19, 3], lowerLeft: [16, 7], lowerRight: [19, 7] };
+const MIXED = { transcript: 'Cell Tail', lines: [{ ...LINE, text: 'Cell Tail', words: [...LINE.words, { text: 'Tail', quad: TAIL_QUAD }] }] };
+const TEXT_REGION = { transcript: 'Cell', bounds: BOUNDS, lines: [LINE] };
+const CONTAINER = { text: TEXT_REGION, bounds: BOUNDS, paragraphs: [], tables: [], lists: [], barcodes: [] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,10 +66,14 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
         Effect.fnUntraced(function* (native) {
             const cf = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native), Effect.orDie);
             const run = Object.assign(
-                (_: unknown, encoded: unknown) => {
-                    assert.deepStrictEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(encoded), request);
+                (...args: Parameters<Ffi['Service']['functions']['darwin_vision_text_start']>) => {
+                    const [, encoded, count, notification] = args;
+                    const payload = Schema.decodeUnknownSync(Schema.instanceOf(Buffer))(encoded);
+                    assert.strictEqual(payload.byteLength, Number(count));
+                    assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(payload.toString('utf-8')), request);
                     using stack = new DisposableStack();
                     const ref = Result.getOrThrow(cf.createValue(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(raw), stack));
+                    assert.strictEqual(native.functions.notify_post(notification), sdk.enumerations.notify_status.NOTIFY_STATUS_OK);
                     return native.functions.CFRetain(ref);
                 },
                 { pointer: 0n },
@@ -76,8 +88,16 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
                 ...native,
                 functions: {
                     ...native.functions,
-                    rasm_recognize_text: options.request === 'Text' ? run : forbidden,
-                    rasm_recognize_document: options.request === 'Documents' ? run : forbidden,
+                    darwin_vision_text_start: options.request === 'Text' ? run : forbidden,
+                    darwin_vision_document_start: options.request === 'Documents' ? run : forbidden,
+                    darwin_vision_request_copy_result: Object.assign(
+                        (...[job, output]: Parameters<Ffi['Service']['functions']['darwin_vision_request_copy_result']>) => {
+                            Schema.decodeUnknownSync(Schema.instanceOf(BigUint64Array))(output).set([native.functions.CFRetain(job)]);
+                            return sdk.enumerations.darwin_vision_status.darwin_vision_status_ready;
+                        },
+                        { pointer: 0n },
+                    ),
+                    darwin_vision_request_close: native.functions.CFRelease,
                 },
             };
         }),
@@ -102,6 +122,7 @@ it.layer(Vision.layer)('Vision native image boundary', (suite) => {
                 line.words.map(({ text }) => text),
                 ['ORANGE', 'PLANT'],
             );
+            assert.isDefined(line.quad);
             assert.isAbove(line.quad.upperLeft.x, 40);
             assert.isBelow(line.quad.upperLeft.x, 75);
             assert.isAbove(line.quad.lowerRight.x, 420);
@@ -140,22 +161,22 @@ it.effect(
         const recognizer = yield* recognizing(
             { request: 'Documents', words: ['Cell'] },
             {
-                blocks: [
-                    { _tag: 'title', lines: [LINE] },
-                    { _tag: 'list', items: [[LINE], [LINE, LINE]] },
+                documents: [
                     {
-                        _tag: 'table',
-                        cells: [
+                        ...CONTAINER,
+                        text: MIXED,
+                        paragraphs: [MIXED],
+                        title: TEXT_REGION,
+                        lists: [
                             {
-                                rows: [2, 4],
-                                columns: [7, 8],
-                                bounds: [
-                                    [2, 3],
-                                    [13, 4],
+                                bounds: BOUNDS,
+                                items: [
+                                    { marker: '1.', transcript: 'Cell', content: CONTAINER },
+                                    { marker: '2.', transcript: 'Cell Cell', content: { ...CONTAINER, text: { ...TEXT_REGION, lines: [LINE, LINE] } } },
                                 ],
-                                lines: [LINE],
                             },
                         ],
+                        tables: [{ bounds: BOUNDS, cells: [{ rows: [2, 4], columns: [7, 8], content: CONTAINER }] }],
                     },
                 ],
             },
@@ -175,30 +196,34 @@ it.effect(
                 { _tag: 'Heading', level: 1, lines: [expectedLine] },
                 { _tag: 'List', items: [[expectedLine], [expectedLine, expectedLine]] },
                 { _tag: 'Table', cells: [{ row: 2, column: 7, rowSpan: 3, columnSpan: 2, header: false, bounds: { x: 2, y: 3, width: 13, height: 4 }, lines: [expectedLine] }] },
+                { _tag: 'Paragraph', lines: [{ confidence: 0.72, words: [{ text: 'Tail', confidence: 0.72, quad: { upperLeft: { x: 16, y: 3 }, upperRight: { x: 19, y: 3 }, lowerLeft: { x: 16, y: 7 }, lowerRight: { x: 19, y: 7 } } }] }] },
             ],
         });
     }),
 );
 
 it.effect(
-    'adapts text lines to paragraphs and drops lines with no words',
+    'adapts text lines to paragraphs and keeps a transcript when word geometry is unavailable',
     Effect.fnUntraced(function* () {
         const recognizer = yield* recognizing(
             { request: 'Text', level: 'Fast', words: ['Cell'] },
             [
                 { ...LINE, text: 'Cell', quad: QUAD },
-                { text: 'noise', confidence: 0.2, quad: QUAD, words: [] },
+                { text: 'noise', confidence: 0.2, quad: QUAD, words: [], languages: [] },
             ],
             { languages: ['en-US'], words: ['Cell'], level: 'Fast' },
         );
         const recognition = yield* recognizer.recognize(IMAGE, { languages: [ENGLISH] });
         assert.deepStrictEqual(
             recognition.blocks.map(({ _tag }) => _tag),
-            ['Paragraph'],
+            ['Paragraph', 'Paragraph'],
         );
         assert.deepStrictEqual(
             recognition.words().map(({ text, confidence }) => ({ text, confidence })),
-            [{ text: 'Cell', confidence: 0.72 }],
+            [
+                { text: 'Cell', confidence: 0.72 },
+                { text: 'noise', confidence: 0.2 },
+            ],
         );
     }),
 );
@@ -257,10 +282,10 @@ it.effect(
 it.effect(
     'refuses NUL subsystems; skips disabled and invalid categories; sanitizes written text and closes owned handles',
     Effect.fnUntraced(function* () {
-        const open = vi.fn<(...args: Parameters<Ffi['Service']['functions']['rasm_log_open']>) => ReturnType<Ffi['Service']['functions']['rasm_log_open']>>(() => 27n);
-        const enabled = vi.fn<(...args: Parameters<Ffi['Service']['functions']['rasm_log_enabled']>) => ReturnType<Ffi['Service']['functions']['rasm_log_enabled']>>((_, severity) => (severity === 3 ? 1 : 0));
-        const write = vi.fn<Ffi['Service']['functions']['rasm_log_write']>();
-        const close = vi.fn<Ffi['Service']['functions']['rasm_log_close']>();
+        const open = vi.fn<(...args: Parameters<Ffi['Service']['functions']['darwin_unified_log_open']>) => ReturnType<Ffi['Service']['functions']['darwin_unified_log_open']>>(() => 27n);
+        const enabled = vi.fn<(...args: Parameters<Ffi['Service']['functions']['darwin_unified_log_is_enabled']>) => ReturnType<Ffi['Service']['functions']['darwin_unified_log_is_enabled']>>((_, severity) => (severity === sdk.constants.OS_LOG_TYPE_ERROR ? 1 : 0));
+        const write = vi.fn<Ffi['Service']['functions']['darwin_unified_log_write']>();
+        const close = vi.fn<Ffi['Service']['functions']['darwin_unified_log_close']>();
         const message = vi.fn<() => string>(() => 'alpha\0beta');
         yield* Effect.scoped(
             Effect.gen(function* () {
@@ -269,10 +294,10 @@ it.effect(
                         ...native,
                         functions: {
                             ...native.functions,
-                            rasm_log_open: Object.assign(open, { pointer: 0n }),
-                            rasm_log_enabled: Object.assign(enabled, { pointer: 0n }),
-                            rasm_log_write: Object.assign(write, { pointer: 0n }),
-                            rasm_log_close: Object.assign(close, { pointer: 0n }),
+                            darwin_unified_log_open: Object.assign(open, { pointer: 0n }),
+                            darwin_unified_log_is_enabled: Object.assign(enabled, { pointer: 0n }),
+                            darwin_unified_log_write: Object.assign(write, { pointer: 0n }),
+                            darwin_unified_log_close: Object.assign(close, { pointer: 0n }),
                         },
                     }),
                 );
@@ -288,11 +313,11 @@ it.effect(
 
         expect(open).toHaveBeenCalledExactlyOnceWith('synthetic-subsystem', 'topic');
         expect(enabled.mock.calls).toStrictEqual([
-            [27n, 1],
-            [27n, 3],
+            [27n, sdk.constants.OS_LOG_TYPE_INFO],
+            [27n, sdk.constants.OS_LOG_TYPE_ERROR],
         ]);
         expect(message).toHaveBeenCalledOnce();
-        expect(write).toHaveBeenCalledExactlyOnceWith(27n, 3, 'alpha\uFFFDbeta');
+        expect(write).toHaveBeenCalledExactlyOnceWith(27n, sdk.constants.OS_LOG_TYPE_ERROR, 'alpha\uFFFDbeta', sdk.enumerations.darwin_unified_log_privacy.darwin_unified_log_privacy_private);
         expect(close).toHaveBeenCalledExactlyOnceWith(27n);
     }),
 );
@@ -321,7 +346,7 @@ it.effect(
                     return 0;
                 });
                 vi.spyOn(functions, 'notify_cancel').mockReturnValue(0);
-                vi.spyOn(functions, 'rasm_host_low_power_mode_read').mockReturnValue(1);
+                vi.spyOn(functions, 'darwin_low_power_mode_read').mockReturnValue(1);
                 vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockImplementation(() => {
                     using stack = new DisposableStack();
                     return functions.CFRetain(Result.getOrThrow(cf.createValue({ cpu: 1, battery: 3 }, stack)));

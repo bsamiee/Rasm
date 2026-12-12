@@ -8,9 +8,9 @@ from expression import Error
 import pytest
 import sysexits
 
-from rasm_cli import exited
-from rasm_foundry import app
-from rasm_records import Reason
+from rasm.cli import exited
+from rasm.foundry import app
+from rasm.records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

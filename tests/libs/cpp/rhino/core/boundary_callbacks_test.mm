@@ -11,6 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <exception>
@@ -44,11 +45,7 @@ using rasm::rhino::Refusal;
 using rasm::rhino::Registration;
 using rasm::test::expected_refusal;
 
-// --- [TYPES] ----------------------------------------------------------------------------
-
-using Failure = void (*)();
-using Answer = std::expected<void, Refusal>;
-using Value = std::expected<int, Refusal>;
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 static_assert(!std::is_copy_constructible_v<Protected_region::Retire_node>);
 static_assert(!std::is_copy_assignable_v<Protected_region::Retire_node>);
@@ -57,18 +54,17 @@ static_assert(!std::is_move_assignable_v<Protected_region::Retire_node>);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Callback_state {
-    std::vector<int> events;
-    void (*_Nullable unregister)(void*){};
-    void* _Nullable owner{};
-    int releases{};
-    bool alive_in_callback{};
-};
-
 struct Callbacks {
     void* context;
     rasm_rhino_status (*on)(void*, const int*);
     void (*released)(void*);
+};
+
+struct Callback_state {
+    std::vector<int> events;
+    std::optional<std::unique_ptr<Registration<Callbacks>>&> owner;
+    int releases{};
+    bool alive_in_callback{};
 };
 
 struct Retirement {
@@ -100,9 +96,7 @@ auto callbacks(Callback_state& state) -> Callbacks {
             [](void* context, const int* event) {
                 auto& observed = *static_cast<Callback_state*>(context);
                 observed.events.push_back(*event);
-                if (observed.unregister != nullptr) {
-                    observed.unregister(observed.owner);
-                }
+                std::ranges::for_each(observed.owner, [](auto& owner) { owner.reset(); });
                 observed.alive_in_callback = observed.releases == 0;
                 return rasm_rhino_status_declined;
             },
@@ -139,7 +133,7 @@ auto isolated_case(NSString* name) -> void {
 // --- [TESTS] ----------------------------------------------------------------------------
 
 TEST_CASE("boundary translates foreign failures to precise statuses and clears output before work", "[unit][abi]") {
-    const auto [failure, expected] = GENERATE(Catch::Generators::table<Failure, rasm_rhino_status>({
+    const auto [failure, expected] = GENERATE(Catch::Generators::table<decltype(&objc_failure), rasm_rhino_status>({
         {allocation_failure, rasm_rhino_status_out_of_memory},
         {standard_failure, rasm_rhino_status_failed},
         {unknown_failure, rasm_rhino_status_failed},
@@ -148,23 +142,20 @@ TEST_CASE("boundary translates foreign failures to precise statuses and clears o
     CAPTURE(expected);
 
     int calls = 0;
-    CHECK(boundary([&] -> Answer {
-              ++calls;
-              failure();
-              return {};
-          })
-          == expected);
+    CHECK(boundary([&] -> std::expected<void, Refusal> {
+        ++calls;
+        failure();
+        return {};
+    }) == expected);
     CHECK(calls == 1);
 
     int output = 529;
     int observed = -17;
-    CHECK(boundary(std::optional<int&>{output},
-                   [&] -> Value {
-                       observed = output;
-                       failure();
-                       return 31;
-                   })
-          == expected);
+    CHECK(boundary(std::optional<int&>{output}, [&] -> std::expected<int, Refusal> {
+        observed = output;
+        failure();
+        return 31;
+    }) == expected);
     CHECK(observed == 0);
     CHECK(output == 0);
 }
@@ -174,16 +165,14 @@ TEST_CASE("boundary initializes writable output before work and writes only succ
         {Refusal::mismatched, rasm_rhino_status_mismatched, 0},
         {std::nullopt, rasm_rhino_status_done, 137},
     }));
-    const auto result = refusal ? Value{std::unexpect, *refusal} : Value{137};
+    const auto result = refusal ? std::expected<int, Refusal>{std::unexpect, *refusal} : std::expected<int, Refusal>{137};
     CAPTURE(result);
     int output = 529;
     int observed = -17;
-    CHECK(boundary(std::optional<int&>{output},
-                   [&] {
-                       observed = output;
-                       return result;
-                   })
-          == expected_status);
+    CHECK(boundary(std::optional<int&>{output}, [&] {
+        observed = output;
+        return result;
+    }) == expected_status);
     CHECK(observed == 0);
     CHECK(output == expected_output);
 }
@@ -203,7 +192,7 @@ TEST_CASE("boundary clears a dirty pointer output before returning refusal", "[u
 
 TEST_CASE("boundary rejects absent output without calling work", "[unit][abi]") {
     bool entered = false;
-    const auto status = boundary(std::optional<int&>{}, [&] -> Value {
+    const auto status = boundary(std::optional<int&>{}, [&] -> std::expected<int, Refusal> {
         entered = true;
         return 137;
     });
@@ -212,7 +201,7 @@ TEST_CASE("boundary rejects absent output without calling work", "[unit][abi]") 
 }
 
 TEST_CASE("contain invokes a callable fallback only after failure and keeps subsequent work usable", "[unit][abi]") {
-    const auto failure = GENERATE(static_cast<Failure>(allocation_failure), static_cast<Failure>(standard_failure), static_cast<Failure>(unknown_failure), static_cast<Failure>(objc_failure));
+    const auto failure = GENERATE(&allocation_failure, &standard_failure, &unknown_failure, &objc_failure);
     int calls = 0;
     contain([&] {
         ++calls;
@@ -264,14 +253,12 @@ TEST_CASE("only accepted registrations release their callback context exactly on
 }
 
 TEST_CASE("callback unregistration keeps the adopted context alive through ask and notify", "[unit]") {
-    using Entry = Registration<Callbacks>;
     Callback_state state;
-    auto owner = std::make_unique<Entry>(callbacks(state));
-    state.owner = &owner;
-    state.unregister = [](void* context) { static_cast<std::unique_ptr<Entry>*>(context)->reset(); };
+    auto owner = std::make_unique<Registration<Callbacks>>(callbacks(state));
+    state.owner = owner;
     owner->adopt();
 
-    const auto invoke = GENERATE(+[](Entry& entry) { CHECK_THAT(entry.ask(137), expected_refusal(Refusal::declined)); }, +[](Entry& entry) { entry.notify(137); });
+    const auto invoke = GENERATE(+[](Registration<Callbacks>& entry) { CHECK_THAT(entry.ask(137), expected_refusal(Refusal::declined)); }, +[](Registration<Callbacks>& entry) { entry.notify(137); });
     invoke(*owner);
 
     CHECK(owner == nullptr);
@@ -355,18 +342,14 @@ TEST_CASE("concurrent worker publications conserve every distinct retirement exa
     const auto observed = std::make_shared<Retirement>();
     std::latch start{static_cast<std::ptrdiff_t>(producers)};
     std::array<std::jthread, producers> workers;
-    for (std::size_t producer = 0; producer < producers; ++producer) {
-        workers[producer] = std::jthread{[&, producer] {
+    std::ranges::transform(std::views::indices(producers), workers.begin(), [&](std::size_t producer) {
+        return std::jthread{[&, producer] {
             const Protected_region region;
             start.arrive_and_wait();
-            for (int item = 0; item < items; ++item) {
-                Protected_region::end(std::make_shared<Retired>(observed, (static_cast<int>(producer) * items) + item));
-            }
+            std::ranges::for_each(std::views::indices(items), [&](int item) { Protected_region::end(std::make_shared<Retired>(observed, (static_cast<int>(producer) * items) + item)); });
         }};
-    }
-    for (auto& worker : workers) {
-        worker.join();
-    }
+    });
+    std::ranges::for_each(workers, &std::jthread::join);
 
     CHECK(observed->ids.empty());
     CHECK(drain_one() == kCFRunLoopRunHandledSource);
@@ -430,21 +413,17 @@ TEST_CASE("concurrent retirements of shared owners still release each object onc
 
     std::latch start{static_cast<std::ptrdiff_t>(producers + 1U)};
     std::array<std::jthread, producers> workers;
-    for (auto& worker : workers) {
-        worker = std::jthread{[&start](std::vector<std::shared_ptr<Retired>> held) {
-                                  start.arrive_and_wait();
-                                  for (auto& owner : held) {
-                                      Protected_region::end(std::move(owner));
-                                  }
-                              },
-                              owners};
-    }
+    std::ranges::generate(workers, [&] {
+        return std::jthread{[&start](std::vector<std::shared_ptr<Retired>> held) {
+                                start.arrive_and_wait();
+                                std::ranges::for_each(held, [](auto& owner) { Protected_region::end(std::move(owner)); });
+                            },
+            owners};
+    });
     owners.clear();
     start.arrive_and_wait();
     CHECK(drain_one() != kCFRunLoopRunFinished);
-    for (auto& worker : workers) {
-        worker.join();
-    }
+    std::ranges::for_each(workers, &std::jthread::join);
     CHECK(drain_one() != kCFRunLoopRunFinished);
 
     const auto expected = std::views::iota(0, items) | std::ranges::to<std::vector>();

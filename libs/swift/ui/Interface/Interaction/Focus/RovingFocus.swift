@@ -1,0 +1,140 @@
+internal import Algorithms
+public import CoreGraphics
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum RovingBoundary: Equatable, Hashable, Sendable {
+    case clamp
+    case wrap
+}
+
+public enum RovingDelta: Equatable, Hashable, Sendable {
+    case up
+    case down
+    case left
+    case right
+    case home
+    case end
+    case pageUp(Int = 5)
+    case pageDown(Int = 5)
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public enum RovingFocus: Sendable {
+    // --- [ONE_DIMENSIONAL]
+
+    public static func step<ID: Equatable>(in eligible: [ID], current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
+        let origin = current.flatMap { eligible.firstIndex(of: $0) }
+        return origin.map { origin in eligible[index(advancing: origin, count: eligible.count, by: offset, boundary: boundary)] } ?? (offset < 0 ? eligible.last : eligible.first)
+    }
+
+    private static func index(advancing index: Int, count: Int, by offset: Int, boundary: RovingBoundary) -> Int {
+        let lower = -index
+        let upper = count - index - 1
+        let displacement =
+            switch boundary {
+            case .clamp: min(max(offset, lower), upper)
+            case .wrap:
+                switch offset % count {
+                case let remainder where remainder < lower: remainder + count
+                case let remainder where remainder > upper: remainder - count
+                case let remainder: remainder
+                }
+            }
+        return index + displacement
+    }
+
+    // --- [TWO_DIMENSIONAL]
+
+    public static func step2D<ID: Equatable>(in rows: [[ID]], current: ID?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> ID? {
+        let nonEmptyRows = rows.filter { row in !row.isEmpty }
+        let position = current.flatMap { coordinates(of: $0, in: nonEmptyRows) }
+        let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
+        return switch (position, delta) {
+        case (_, .end): nonEmptyRows.last?.last
+        case (_, .home), (nil, _): nonEmptyRows.first?.first
+        case (let position?, .left): step(in: nonEmptyRows[position.row], current: current, offset: -horizontalSign, boundary: boundary)
+        case (let position?, .right): step(in: nonEmptyRows[position.row], current: current, offset: horizontalSign, boundary: boundary)
+        case (let position?, .up): verticalStep(in: nonEmptyRows, from: position, rowDelta: -1, boundary: boundary)
+        case (let position?, .down): verticalStep(in: nonEmptyRows, from: position, rowDelta: 1, boundary: boundary)
+        case (let position?, .pageUp(let count)): verticalStep(in: nonEmptyRows, from: position, rowDelta: -max(1, count), boundary: boundary)
+        case (let position?, .pageDown(let count)): verticalStep(in: nonEmptyRows, from: position, rowDelta: max(1, count), boundary: boundary)
+        }
+    }
+
+    public static func nearest<ID: Equatable>(from current: ID?, direction: MoveCommandDirection, in items: [(id: ID, frame: CGRect)], layoutDirection: LayoutDirection = .leftToRight) -> ID? {
+        let anchor = current.flatMap { id in items.first { item in item.id == id }?.frame }
+        let axis: CGVector? =
+            switch (direction, layoutDirection) {
+            case (.up, _): CGVector(dx: 0, dy: -1)
+            case (.down, _): CGVector(dx: 0, dy: 1)
+            case (.left, .leftToRight), (.right, .rightToLeft): CGVector(dx: -1, dy: 0)
+            case (.right, .leftToRight), (.left, .rightToLeft): CGVector(dx: 1, dy: 0)
+            @unknown default: nil
+            }
+        return switch (anchor, axis) {
+        case (nil, _): items.first?.id
+        case (.some, nil): nil
+        case let (anchor?, axis?):
+            items.lazy.filter { item in item.id != current }.compactMap { item -> (id: ID, score: CGFloat)? in
+                let dx = item.frame.midX - anchor.midX
+                let dy = item.frame.midY - anchor.midY
+                let primary = dx * axis.dx + dy * axis.dy
+                let orthogonal = abs(dx * -axis.dy + dy * axis.dx)
+                let score = primary + orthogonal * 2.5
+                return primary > 0.5 && score.isFinite ? (item.id, score) : nil
+            }.min { first, second in first.score < second.score }?.id
+        }
+    }
+
+    private static func coordinates<ID: Equatable>(of target: ID, in rows: [[ID]]) -> (row: Int, column: Int)? {
+        rows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: target).map { columnIndex in (rowIndex, columnIndex) } }
+    }
+
+    private static func verticalStep<ID>(in rows: [[ID]], from location: (row: Int, column: Int), rowDelta: Int, boundary: RovingBoundary) -> ID {
+        let row = rows[index(advancing: location.row, count: rows.count, by: rowDelta, boundary: boundary)]
+        return row[min(location.column, row.count - 1)]
+    }
+}
+
+extension View {
+    public func onRovingMoveCommand(axes: Axis.Set = [.vertical, .horizontal], perform: @escaping @MainActor (RovingDelta) -> Bool) -> some View {
+        modifier(RovingMoveModifier(axes: axes, perform: perform))
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+private struct RovingMoveModifier: ViewModifier {
+    let axes: Axis.Set
+    let perform: @MainActor (RovingDelta) -> Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        content.onMoveCommand { direction in
+            let delta: RovingDelta? =
+                switch (isEnabled, direction, layoutDirection) {
+                case (true, .up, _) where axes.contains(.vertical): .up
+                case (true, .down, _) where axes.contains(.vertical): .down
+                case (true, .left, .leftToRight) where axes.contains(.horizontal), (true, .right, .rightToLeft) where axes.contains(.horizontal): .left
+                case (true, .right, .leftToRight) where axes.contains(.horizontal), (true, .left, .rightToLeft) where axes.contains(.horizontal): .right
+                default: nil
+                }
+            _ = delta.map(perform)
+        }.onKeyPress(keys: [.home, .end, .pageUp, .pageDown], phases: [.down, .repeat]) { press in
+            let delta: RovingDelta? =
+                switch (isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key) {
+                case (true, .home): .home
+                case (true, .end): .end
+                case (true, .pageUp) where axes.contains(.vertical): .pageUp()
+                case (true, .pageDown) where axes.contains(.vertical): .pageDown()
+                default: nil
+                }
+            return delta.map(perform) == true ? .handled : .ignored
+        }
+    }
+}

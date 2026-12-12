@@ -1,5 +1,6 @@
+internal import simd
+internal import Interface
 public import CoreGraphics
-internal import Errors
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,27 +31,32 @@ public enum MediaEffect: InlineSurfaceEffect {
         let scale = budget.sampleScale
         return switch self {
         case .grain(let amount, let grainSize, let chromatic, let seed, let animated):
-            EffectShaderID.photographicFilmGrain.pass(SIMD4(amount.clamped(to: 0...0.5), max(1, grainSize), chromatic.clamped(to: 0...1), 0), seed: seed, time: animated ? context.time : 0)
+            EffectShaderID.photographicFilmGrain.pass(SIMD4(simd_clamp(amount, 0, 0.5), max(1, grainSize), simd_clamp(chromatic, 0, 1), 0), seed: seed, time: animated ? context.time : 0)
         case .damage(let gateWeave, let flicker, let scratches, let seed):
             EffectShaderID.filmDamageFlicker.pass(
-                SIMD4(max(0, gateWeave) * scale, flicker.clamped(to: 0...0.5), scratches.clamped(to: 0...1), 0), seed: seed, time: context.time, reach: { SIMD2($0.x, $0.x / 2) })
+                SIMD4(max(0, gateWeave) * scale, simd_clamp(flicker, 0, 0.5), simd_clamp(scratches, 0, 1), 0), seed: seed, time: context.time,
+                reach: { parameters in SIMD2(parameters.x, parameters.x / 2) })
         case .crtRaster(let curvature, let scanlineStrength, let maskStrength, let scanlineCount):
             EffectShaderID.crtRasterPhosphor.pass(
-                SIMD4(curvature.clamped(to: 0...0.5), scanlineStrength.clamped(to: 0...1), maskStrength.clamped(to: 0...1), max(60, scanlineCount)), reach: { SIMD2(size.width, size.height) * $0.x })
+                SIMD4(simd_clamp(curvature, 0, 0.5), simd_clamp(scanlineStrength, 0, 1), simd_clamp(maskStrength, 0, 1), max(60, scanlineCount)),
+                reach: { parameters in SIMD2(size.width, size.height) * parameters.x })
         case .vhsStatic(let tracking, let chromaBleed, let snowAmount, let seed):
             EffectShaderID.analogVHSStatic.pass(
-                SIMD4(max(0, tracking), chromaBleed.clamped(to: 0...16) * scale, snowAmount.clamped(to: 0...1), 0), seed: seed, time: context.time, reach: { SIMD2($0.x * 21 + 0.4 + $0.y, 0) })
+                SIMD4(max(0, tracking), simd_clamp(chromaBleed, 0, 16) * scale, simd_clamp(snowAmount, 0, 1), 0), seed: seed, time: context.time,
+                reach: { parameters in SIMD2(parameters.x * 21 + 0.4 + parameters.y, 0) })
         case .blockGlitch(let blockSize, let displacement, let density, let seed):
-            EffectShaderID.digitalBlockGlitch.pass(SIMD4(max(4, blockSize), abs(displacement) * scale, density.clamped(to: 0...1), 0), seed: seed, time: context.time, reach: { SIMD2($0.y * 1.3, 0) })
-        case .jpegDegrade(let quality): EffectShaderID.jpegCodecDegrade.pass(SIMD4(quality.clamped(to: 0.05...1), 0, 0, 0), reach: { _ in SIMD2(repeating: 16) })
-        case .dither(let levels, let spread, let mode, let seed): EffectShaderID.ditherQuantize.pass(SIMD4(max(2, levels), spread.clamped(to: 0...2), 0, 0), mode: mode.rawValue, seed: seed)
+            EffectShaderID.digitalBlockGlitch.pass(
+                SIMD4(max(4, blockSize), abs(displacement) * scale, simd_clamp(density, 0, 1), 0), seed: seed, time: context.time, reach: { parameters in SIMD2(parameters.y * 1.3, 0) })
+        case .jpegDegrade(let quality): EffectShaderID.jpegCodecDegrade.pass(SIMD4(simd_clamp(quality, 0.05, 1), 0, 0, 0), reach: { _ in SIMD2(repeating: 16) })
+        case .dither(let levels, let spread, let mode, let seed): EffectShaderID.ditherQuantize.pass(SIMD4(max(2, levels), simd_clamp(spread, 0, 2), 0, 0), mode: mode.rawValue, seed: seed)
         case .halftone(let pitch, let angle, let paperColor):
-            EffectShaderID.halftoneScreen.pass(SIMD4(max(3, pitch), angle.radians, 0, 0), secondary: context.resolveColor(paperColor, fallback: \.canvas), reach: { SIMD2(repeating: $0.x) })
-        case .mosaic(let blockSize, let bevel): EffectShaderID.mosaicPixelate.pass(SIMD4(max(1, blockSize), bevel.clamped(to: 0...1), 0, 0), reach: { SIMD2(repeating: $0.x) })
+            EffectShaderID.halftoneScreen.pass(
+                SIMD4(max(3, pitch), angle.radians, 0, 0), secondary: context.resolveColor(paperColor, fallback: \.canvas), reach: { parameters in SIMD2(repeating: parameters.x) })
+        case .mosaic(let blockSize, let bevel): EffectShaderID.mosaicPixelate.pass(SIMD4(max(1, blockSize), simd_clamp(bevel, 0, 1), 0, 0), reach: { parameters in SIMD2(repeating: parameters.x) })
         case .asciiMosaic(let cellSize, let foregroundTint, let tintOpacity, let background):
             EffectShaderID.asciiGlyphMosaic.pass(
-                SIMD4(max(6, cellSize), 0, 0, 0), primary: context.resolveColor(foregroundTint, fallback: \.accent, opacity: tintOpacity.clamped(to: 0...1)),
-                secondary: context.resolveColor(background, fallback: \.canvas), reach: { SIMD2(repeating: $0.x) })
+                SIMD4(max(6, cellSize), 0, 0, 0), primary: context.resolveColor(foregroundTint, fallback: \.accent, opacity: simd_clamp(tintOpacity, 0, 1)),
+                secondary: context.resolveColor(background, fallback: \.canvas), reach: { parameters in SIMD2(repeating: parameters.x) })
         }
     }
 }

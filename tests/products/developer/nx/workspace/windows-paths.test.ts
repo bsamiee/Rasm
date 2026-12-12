@@ -14,10 +14,6 @@ vi.mock(import('node:path'), async (actual) => {
 
 const files = {
     'package.json': '{ "name": "repo" }',
-    '.github/workflows/ci.yml': 'on: push\n',
-    '.config/mise.toml': '[tools]\n',
-    '.config/mise.lock': '',
-    '.config/mise.ci.lock': '',
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

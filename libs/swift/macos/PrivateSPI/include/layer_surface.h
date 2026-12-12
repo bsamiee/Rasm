@@ -50,7 +50,7 @@ __attribute__((objc_runtime_visible))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-RASM_SPI(CGError, SLSSetWindowLayerContext, int32_t connection, uint32_t window, CAContext* context);
+SPI_WEAK_FUNCTION(CGError, SLSSetWindowLayerContext, int32_t connection, uint32_t window, CAContext* context);
 
 #endif
 

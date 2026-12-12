@@ -10,8 +10,8 @@ from hypothesis import example, given, strategies
 import numpy as np
 import pytest
 
+from rasm.records import accumulated, Fault, Outcome, paired, Reason, shown, typed
 from rasm.testing import refused, settled
-from rasm_records import accumulated, Fault, Outcome, paired, Reason, shown, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

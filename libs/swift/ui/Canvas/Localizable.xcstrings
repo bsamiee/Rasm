@@ -14,8 +14,14 @@
     "%@–%@": {
       "comment": "Formats a histogram bin's lower and upper bounds."
     },
+    "Bidirectional": {
+      "comment": "Accessibility value for a graph port that both receives and emits connections."
+    },
     "Cancel Move": {
       "comment": "Accessibility action cancelling an in-progress canvas drag."
+    },
+    "Connection": {
+      "comment": "Fallback accessibility label for an interactive graph edge."
     },
     "Count": {
       "comment": "Axis label for histogram bin counts."
@@ -23,11 +29,23 @@
     "Current": {
       "comment": "Accessibility state for the current graph node."
     },
+    "Drawing": {
+      "comment": "Fallback accessibility label for the PencilKit editor."
+    },
+    "Image": {
+      "comment": "Command menu title for the focused image viewer."
+    },
     "In Selection": {
       "comment": "Accessibility state for a graph node inside a multi-selection."
     },
+    "Input": {
+      "comment": "Accessibility value for an input graph port."
+    },
     "Less": {
       "comment": "Low-end label on the activity heatmap legend."
+    },
+    "Markup": {
+      "comment": "Accessibility label for the PaperKit markup editor."
     },
     "More": {
       "comment": "High-end label on the activity heatmap legend."
@@ -46,6 +64,9 @@
     },
     "No Chart Data": {
       "comment": "Empty-state title shown when a chart has no finite samples."
+    },
+    "Output": {
+      "comment": "Accessibility value for an output graph port."
     },
     "Port": {
       "comment": "Fallback accessibility label for an untitled graph port."

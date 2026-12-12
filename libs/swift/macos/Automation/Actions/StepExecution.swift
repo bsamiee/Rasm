@@ -6,13 +6,14 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
-internal import Errors
-internal import Imaging
-internal import KeyLayout
+internal import Encoding
+internal import Rendering
+internal import Desktop
+internal import Keyboard
+internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
-internal import Trust
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -47,36 +48,69 @@ extension ActionStep {
                 switch prepared.planned.plan {
                 case .posting(let entry, let inputs, let readBack): try await deliver(inputs, along: entry, readBack, prepared)
                 case .proven(.accepted):
-                    try await session.next(
-                        { [activation = prepared.activation] change in
-                            await session.evidence(of: change, target: target).map { _ in StepOutcome(proof: .change, activation: activation ?? change[case: \.prompting].flatMap(\.activation)) }
-                        }, in: changes, clock: environment.clock) ?? StepOutcome(proof: .accepted)
+                    switch await Result(catching: { () async throws(DomainError<AutomationReason>) in
+                        try await session.next(
+                            { [activation = prepared.activation] change in
+                                await session.evidence(of: change, target: target).map { evidence in
+                                    StepOutcome(proof: .change, activation: activation ?? change[case: \.prompting].flatMap(\.activation), evidence: evidence)
+                                }
+                            }, in: changes, clock: environment.clock)
+                    }) {
+                    case .success(let observed): observed ?? StepOutcome(proof: .accepted)
+                    case .failure(let failure): StepOutcome(proof: failure.reason == .system(.noSuchProcess) ? .exit : .accepted, tried: [StepOutcome.Attempt(route: .accessibility, failure: failure)])
+                    }
                 case .proven(let proof): StepOutcome(proof: proof)
-                case .answered(let readBack): try await confirm(readBack, through: .accessibility, seeing: changes)
+                case .answered(let readBack):
+                    switch await Result(catching: { () async throws(DomainError<AutomationReason>) in try await confirm(readBack, through: .accessibility, seeing: changes) }) {
+                    case .success(let observed): observed
+                    case .failure(let failure):
+                        StepOutcome(proof: failure.reason == .system(.noSuchProcess) ? .exit : .unanswered, tried: [StepOutcome.Attempt(route: .accessibility, failure: failure)])
+                    }
                 case .opening: StepOutcome(proof: .change)
                 }
-            let reported = try await confirmed.route != nil && confirmed.proof == .value ? step.scrolled(.reporting, on: session, windowRecords: windowRecords, policy: environment.policy) : nil
+            let report = await Result { () async throws(DomainError<AutomationReason>) in
+                try await confirmed.route != nil && confirmed.proof == .value ? step.scrolled(.reporting, on: session, windowRecords: windowRecords, policy: environment.policy) : nil
+            }
+            let reported = report[case: \.success].flatMap(\.self)
+            let failed = report.error.map { failure in StepOutcome.Attempt(route: confirmed.route?.kind ?? .accessibility, failure: failure) }
             await session.invalidate(window: reported?.host ?? reported?.window)
             return StepOutcome(
-                proof: confirmed.proof, route: confirmed.route, tried: prepared.planned.tried + confirmed.tried, activation: confirmed.activation ?? prepared.activation,
+                proof: confirmed.proof, frame: prepared.planned.frame, route: confirmed.route, inputDelivery: confirmed.inputDelivery,
+                tried: prepared.planned.tried + confirmed.tried + [failed].compactMap(\.self), activation: confirmed.activation ?? prepared.activation,
                 scrolled: reported?.scrolled ?? prepared.revealed, resolved: prepared.resolution, evidence: confirmed.evidence, openedContainer: prepared.openedContainer,
-                restored: confirmed.restored ?? prepared.unrestored)
+                restored: DomainError<AutomationReason>.joined([confirmed.restored, prepared.unrestored], subject: step.description))
         }
 
         private func deliver(_ inputs: [Input], along entry: InputRoute, _ readBack: ReadBack, _ prepared: ReadyStep) async throws(DomainError<AutomationReason>) -> StepOutcome {
-            let lifted: HeldContact? = inputs.count == 1 && inputs[0].edges == [.up] ? environment.held.withLock { contacts in contacts[inputs[0].contact] } : nil
-            let below: Set<InputRoute.Kind> = step.from.map { from in Set(InputRoute.Kind.allCases.prefix { kind in kind != from }) } ?? []
+            let lifted = try environment.held.withLock { contacts throws(DomainError<AutomationReason>) -> HeldContact? in
+                let overlap = inputs.first { input in input.edges.contains(.down) && contacts[input.contact] != nil }
+                return switch overlap {
+                case let overlap?: throw .init(subject: "held \(overlap.contact)", reason: .refused)
+                case nil: inputs.count == 1 && inputs[0].edges == [.up] ? contacts[inputs[0].contact] : nil
+                }
+            }
+            let allowed = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
             let barred = foreign && InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window }
-            let routes: [InputRoute] =
-                lifted.map { lifted in [lifted.route] } ?? entry.escalation(window: prepared.planned.window).filter { route in !below.contains(route.kind) && !(foreign && route.kind == .focused) }
-            let retryable: [PartialCaseKeyPath<AutomationReason>] = [\.refused, \.absent, \.noChangeSeen, \.systemShortcut, \.frontElsewhere, \.keyFocusElsewhere, \.covered, \.windowServer]
+            let target = prepared.planned.window.flatMap { number -> CGWindowID? in
+                switch entry {
+                case .process(let receiver?) where windowRecords.first(where: { row in row.id == number })?.ownerPID != receiver: nil
+                case .process, .window, .focused, .system: number
+                }
+            }
+            let candidates = lifted.map { lifted in [lifted.route] } ?? entry.escalation(window: target)
+            let routes = candidates.filter { route in
+                let focused = route.kind == InputRoute.Kind.focused
+                return allowed.contains(route.kind) && !(foreign && focused)
+            }
+            let retryable: [PartialCaseKeyPath<AutomationReason>] = [\.refused, \.absent, \.systemShortcut, \.frontElsewhere, \.keyFocusElsewhere, \.covered, \.windowServer]
             let start: (failed: [StepOutcome.Attempt], reached: Result<StepOutcome, DomainError<AutomationReason>>?) = ([], nil)
-            let delivery = await routes.prefix(inputs.allSatisfy { input in input.edges == ActionStep.everyEdge } ? routes.count : 1).async.reduce(start) { state, route in
+            let choices = routes.prefix(inputs.allSatisfy { input in input.edges == ActionStep.everyEdge } ? routes.count : 1)
+            let delivery = await choices.async.reduce(start) { state, route in
                 switch state.reached {
                 case .some: state
                 case nil:
                     switch await Result(catching: { () async throws(DomainError<AutomationReason>) in
-                        try await attempt(route, inputs, readBack, prepared, clickState: lifted?.clickState ?? 1, barred: barred, after: state.failed)
+                        try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred, after: state.failed)
                     }) {
                     case .failure(let failure) where retryable.contains(where: { path in failure.reason.is(path) }): (state.failed + [StepOutcome.Attempt(route: route.kind, failure: failure)], nil)
                     case let reached: (state.failed, reached)
@@ -85,14 +119,16 @@ extension ActionStep {
             }
             return switch delivery.reached {
             case let reached?: try reached.get()
-            case nil: throw .init(subject: step.description, reason: .undelivered(routes: delivery.failed.keyed(by: \.route).mapValues(\.failure.reason)))
+            case nil:
+                throw .init(
+                    subject: step.description,
+                    reason: .undelivered(routes: delivery.failed.isEmpty ? [candidates.first?.kind ?? entry.kind: .refused] : delivery.failed.keyed(by: \.route).mapValues(\.failure.reason)))
             }
         }
 
         private func attempt(
-            _ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, clickState: Int64, barred: Bool, after failed: [StepOutcome.Attempt]
+            _ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool, after failed: [StepOutcome.Attempt]
         ) async throws(DomainError<AutomationReason>) -> StepOutcome {
-            var generator = SystemRandomNumberGenerator()
             let process = session.instance.process.pid
             let pressing = inputs.contains { input in input.contact.is(\.button) }
             let pointed = pressing ? inputs.first?.path.first : nil
@@ -102,14 +138,21 @@ extension ActionStep {
                 }
             }
             let corners = { (frame: CGRect?) -> [Double] in frame.map { frame in [frame.minX, frame.minY, frame.maxX, frame.maxY] } ?? [] }
+            let resolved = inputs.map { input in
+                switch lifted {
+                case let lifted?:
+                    let actual = input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in Input.Contact.key(.code(code)) } ?? input.contact
+                    return Input(contact: actual, path: input.path, hold: input.hold, modifiers: lifted.release.modifiers, schedule: input.schedule, edges: input.edges)
+                case nil: return input
+                }
+            }
             let timeline =
                 switch (pointed, prepared.landing) {
                 case (_?, let landing?)
                 where under?.number != landing.number || !corners(landing.frame).elementsEqual(corners(under?.frame), by: { start, end in abs(start - end) <= environment.policy.landingTolerance }):
                     throw DomainError<AutomationReason>(subject: "target under pointer", reason: .notOpen(nearest: []))
-                case (nil, _), (_, nil), (_?, _?): try environment.timeline(for: inputs, clickState: clickState, using: &generator)
+                case (nil, _), (_, nil), (_?, _?): try await environment.timeline(for: resolved, clickState: lifted?.clickState ?? 1, using: lifted?.release.source)
                 }
-            let fronted = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
             let hosted = { () throws(DomainError<AutomationReason>) -> Set<CGWindowID> in
                 let rows = InstanceState.Window.listed(in: session.connection, where: \.onScreen)
                 let served = try Set(
@@ -119,15 +162,9 @@ extension ActionStep {
                     })
                 return Set(rows.lazy.filter { row in served.contains(row.owner) }.map(\.number))
             }
-            let (drawing, summoning, refusal): (Int?, Set<CGWindowID>?, DomainError<AutomationReason>?) =
-                switch readBack {
-                case .change:
-                    (
-                        barred ? nil : pictured, barred ? try hosted() : nil,
-                        route.kind == .window && !foreign && pressing && fronted != process ? DomainError<AutomationReason>(subject: "\(route.kind)", reason: .noChangeSeen) : nil
-                    )
-                case .posting, .value, .position: (nil, nil, nil)
-                }
+            let observing = environment.policy.observations
+            let drawing = readBack.is(\.change) && !barred && observing.contains(.pixels) ? pictured : nil
+            let summoning = try readBack.is(\.change) && barred && observing.contains(.foreground) ? hosted() : nil
             let posting = { () async throws(DomainError<AutomationReason>) -> StepOutcome in
                 let (shot, missed): ((ref: Int, first: CGImage, second: CGImage)?, [StepOutcome.Attempt]) =
                     switch drawing {
@@ -145,44 +182,71 @@ extension ActionStep {
                     case .position: session.notices(of: .valueChanged)
                     case .posting, .change, .value: nil
                     }
+                let focusEvents = prepared.planned.focusRef != nil && lifted == nil ? await session.messages() : nil
+                let received = Atomic<Bool>(false)
                 let posted = try await route.post(
-                    timeline.events, for: process, connection: session.connection, timeout: session.policy.messagingTimeout,
-                    matching: { proving async throws(DomainError<AutomationReason>) in
-                        try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, processed: processed, shot: shot, refusing: refusal, proving: proving)
+                    timeline.events, from: timeline.source, for: process, connection: session.connection, timeout: session.policy.messagingTimeout, clock: environment.clock,
+                    beforeKeyboard: { () async throws(DomainError<AutomationReason>) in
+                        switch (prepared.planned.focusRef, focusEvents) {
+                        case let (ref?, events?): try await requireKeyboardFocus(ref, seeing: events)
+                        case (nil, _), (_, nil): break
+                        }
                     },
-                    onPosted: { [partials = timeline.partials] in
+                    matching: { proving async throws(DomainError<AutomationReason>) in
+                        try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, processed: processed, shot: shot, proving: proving) { delivered in
+                            received.store(delivered, ordering: .relaxed)
+                        }
+                    }, onReleased: { control in lifted?.release.discard(control) },
+                    onPosted: { [partials = timeline.partials] recovering in
                         environment.held.withLock { contacts in
-                            partials.forEach { input, edge, clicks in
-                                contacts[input.contact] =
-                                    switch edge {
-                                    case .down: HeldContact(clickState: clicks, route: route, path: Array(input.path.suffix(1)))
-                                    case .up: contacts[input.contact].flatMap { kept in kept.route == route ? nil : kept }
-                                    }
+                            partials.forEach { partial in
+                                switch partial.edge {
+                                case .down: _ = recovering.map { release in contacts[inputs[partial.index].contact] = HeldContact(clickState: partial.clickState, route: route, release: release) }
+                                case .up: break
+                                }
                             }
                         }
                     })
-                return StepOutcome(proof: posted.proof.proof, route: route, tried: failed + missed + posted.proof.tried, evidence: posted.proof.evidence, restored: posted.restored)
+                let released: [DomainError<AutomationReason>] =
+                    switch (lifted, posted.proof) {
+                    case (let kept?, .success):
+                        { () -> [DomainError<AutomationReason>] in
+                            _ = environment.held.withLock { contacts in inputs.first.flatMap { input in contacts.removeValue(forKey: input.contact) } }
+                            return kept.release.post().errors
+                        }()
+                    default: []
+                    }
+                let failures = [posted.restored] + released.map { Optional.some($0) }
+                let restored = DomainError<AutomationReason>.joined(failures, subject: route.kind.rawValue)
+                let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: received.load(ordering: .relaxed), sessionTapReceipt: posted.tapped)
+                return switch posted.proof {
+                case .success(let confirmed):
+                    StepOutcome(proof: confirmed.proof, route: route, inputDelivery: receipt, tried: failed + missed + confirmed.tried, evidence: confirmed.evidence, restored: restored)
+                case .failure(let failure):
+                    StepOutcome(proof: .unanswered, route: route, inputDelivery: receipt, tried: failed + missed + [StepOutcome.Attempt(route: route.kind, failure: failure)], restored: restored)
+                }
             }
             let summoned = { (listed: Set<CGWindowID>) async throws(DomainError<AutomationReason>) -> StepOutcome in
                 try await session.foregroundGrant.permit(process)
+                let fronted = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
                 let fronts: AsyncStream<ApplicationSession.Message>? = await fronted == process ? session.messages() : nil
                 let posted = try await posting()
-                let shown = try hosted()
-                let lowered: ApplicationSession.ActivationState? =
+                switch await Result(catching: { () async throws(DomainError<AutomationReason>) -> ApplicationSession.ActivationState? in
+                    let shown = try hosted()
                     switch shown.isStrictSubset(of: listed) ? fronts : nil {
                     case let fronts?:
-                        try await session.next({ change in change[case: \.frontmost] == false ? ApplicationSession.ActivationState.restored(back: true) : nil }, in: fronts, clock: environment.clock)
-                    case nil: nil
+                        switch try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock) {
+                        case .some: return .restored(back: true)
+                        case nil: break
+                        }
+                    case nil: break
                     }
-                let activation: ApplicationSession.ActivationState? =
-                    switch lowered {
-                    case let lowered?: lowered
-                    case nil where shown == listed: nil
-                    case nil:
-                        try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() } == process
-                            ? .foreground : fronts.map { _ in ApplicationSession.ActivationState.restored(back: true) }
-                    }
-                return StepOutcome(proof: shown == listed ? posted.proof : .change, route: route, tried: posted.tried, activation: activation, evidence: posted.evidence, restored: posted.restored)
+                    let front = try shown != listed ? DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() } : nil
+                    return front == process ? .foreground : nil
+                }) {
+                case .success(let activation): return posted.with { outcome in outcome.activation = activation }
+                case .failure(let failure): return posted.with { outcome in outcome.tried.append(StepOutcome.Attempt(route: route.kind, failure: failure)) }
+                }
             }
             return switch summoning {
             case let listed?: try await summoned(listed)
@@ -190,62 +254,72 @@ extension ActionStep {
             }
         }
 
+        private func requireKeyboardFocus(_ ref: Int, seeing events: AsyncStream<ApplicationSession.Message>) async throws(DomainError<AutomationReason>) {
+            let focused = { @Sendable () async throws(DomainError<AutomationReason>) -> Bool in
+                try await session.perform(on: ref) { element throws(DomainError<AutomationReason>) in try element?.acceptsKeyboardFocus() == true }
+            }
+            let confirmed =
+                try await focused()
+                ? true
+                : session.next(
+                    { (change: InstanceEvent.Change) async -> Result<Bool, DomainError<AutomationReason>>? in
+                        switch change {
+                        case .focused:
+                            switch await Result(catching: focused) {
+                            case .success(false): nil
+                            case let read: read
+                            }
+                        default: nil
+                        }
+                    }, in: events, clock: environment.clock)?.get() ?? false
+            switch confirmed {
+            case true: break
+            case false: throw .init(subject: "focus of ref \(ref)", reason: .readBack(nil))
+            }
+        }
+
         private func confirm(
             _ readBack: ReadBack, through kind: InputRoute.Kind, seeing events: AsyncStream<ApplicationSession.Message>, valued: AsyncStream<Void>? = nil,
             processed: (reports: AsyncStream<ApplicationSession.Processed>, idling: Bool)? = nil, shot: (ref: Int, first: CGImage, second: CGImage)? = nil,
-            refusing refusal: DomainError<AutomationReason>? = nil, proving: (userData: ClosedRange<Int64>, stateID: Int64)? = nil
+            proving: (userData: ClosedRange<Int64>, stateID: Int64)? = nil, received: @Sendable (Bool) -> Void = { _ in }
         ) async throws(DomainError<AutomationReason>) -> StepOutcome {
             let clock = environment.clock
             let deadline = clock.now.advanced(by: session.policy.messagingTimeout)
-            let delivered = try await session.delivered(proving, in: processed?.reports, clock: clock)
-            let idles = processed.flatMap { processed in delivered && processed.idling ? processed.reports : nil }
-            let undrawn: StepOutcome.Proof =
-                switch kind {
-                case .accessibility: .accepted
-                case .source, .process, .window, .focused, .system: delivered ? .delivered : .posted
-                }
+            async let arrival = Result { () async throws(DomainError<AutomationReason>) -> Bool in
+                let delivered = try await session.delivered(proving, in: processed?.reports, clock: clock)
+                received(delivered)
+                return delivered
+            }
             switch readBack {
-            case .posting: return StepOutcome(proof: undrawn)
-            case .change:
-                let heard = { @Sendable () async throws(DomainError<AutomationReason>) -> StepOutcome.Evidence? in
-                    try await session.next(
-                        { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock,
-                        within: clock.now.duration(to: deadline))
+            case .posting:
+                let local: StepOutcome.Proof = kind == .accessibility ? .accepted : .posted
+                return switch await arrival {
+                case .success(true): StepOutcome(proof: .delivered)
+                case .success(false): StepOutcome(proof: local)
+                case .failure(let failure) where failure.reason == .unansweredMayHaveRun: StepOutcome(proof: local, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
+                case .failure(let failure): throw failure
                 }
-                let found: StepOutcome.Evidence? =
-                    switch (shot, idles) {
-                    case let (shot?, idles?):
-                        try await Task.race(
-                            heard,
-                            until: { () async -> Result<StepOutcome.Evidence?, DomainError<AutomationReason>>? in
-                                switch await Result(catching: { () async throws(DomainError<AutomationReason>) in
-                                    try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline)) ? drawn(shot) : nil
-                                }) {
-                                case .success(let evidence?): .success(evidence)
-                                case .success(nil), .failure: nil
-                                }
-                            })
-                    case (nil, _), (_, nil): try await heard()
+            case .change:
+                let found = try await session.next(
+                    { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock,
+                    within: clock.now.duration(to: deadline))
+                return switch (found, shot) {
+                case (let evidence?, _): StepOutcome(proof: .change, evidence: evidence)
+                case (nil, let shot?):
+                    switch await Result(catching: { () async throws(DomainError<AutomationReason>) in try await drawn(shot) }) {
+                    case .success(let evidence?): StepOutcome(proof: .change, evidence: evidence)
+                    case .success(nil): StepOutcome(proof: .unanswered)
+                    case .failure(let failure): StepOutcome(proof: .unanswered, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
                     }
-                let redrawn: Result<StepOutcome.Evidence?, DomainError<AutomationReason>>? =
-                    switch (found, shot) {
-                    case (nil, let shot?): await Result(catching: { () async throws(DomainError<AutomationReason>) in try await drawn(shot) })
-                    case (_?, _), (_, nil): nil
-                    }
-                return switch (found, redrawn, refusal) {
-                case (let evidence?, _, _), (nil, .success(let evidence?), _): StepOutcome(proof: .change, evidence: evidence)
-                case (nil, _, let refusal?): throw refusal
-                case (nil, .failure(let failure), nil): StepOutcome(proof: undrawn, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
-                case (nil, .success(nil), nil), (nil, nil, nil): StepOutcome(proof: undrawn)
+                case (nil, nil): StepOutcome(proof: .unanswered)
                 }
             case .value(let attribute, let before, let after, let masked):
                 let read = { @Sendable () async throws(DomainError<AutomationReason>) -> AttributeValue.Scalar? in
                     try await session.perform(on: target.control) { element throws(DomainError<AutomationReason>) in try element?.value(attribute)?.scalar }
                 }
-                let idled = try await session.drained(idles, clock: clock, within: clock.now.duration(to: deadline))
                 let first = try await read()
                 let awaited: Result<AttributeValue.Scalar?, DomainError<AutomationReason>>? =
-                    try await idled || first?.states(after, masked: masked) == true
+                    try await first?.states(after, masked: masked) == true
                     ? .success(first)
                     : session.next(
                         { (change: InstanceEvent.Change) async -> Result<AttributeValue.Scalar?, DomainError<AutomationReason>>? in
@@ -266,7 +340,7 @@ extension ActionStep {
                     }
                 return switch value {
                 case let value? where value.states(after, masked: masked): StepOutcome(proof: .value)
-                case before: StepOutcome(proof: undrawn)
+                case before: StepOutcome(proof: .unanswered)
                 case let value: throw .init(subject: "\(attribute.rawValue) after \(step.description)", reason: .readBack(value))
                 }
             case .position(let before):
@@ -276,12 +350,10 @@ extension ActionStep {
                         try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
                     }
                     let first = try await position()
-                    let idled = try await first == before ? session.drained(idles, clock: clock, within: session.policy.messagingTimeout) : false
-                    let settled = try await idled ? position() : first
-                    return try await settled == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : settled
+                    return try await first == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : first
                 }
                 let after = reached ?? before
-                return StepOutcome(proof: after != before && after.count == before.count ? .value : undrawn)
+                return StepOutcome(proof: after != before && after.count == before.count ? .value : .unanswered)
             }
         }
 
@@ -297,17 +369,35 @@ extension ActionStep {
 extension ActionStep {
     // --- [STEP_EXECUTION]
 
-    func run(on session: ApplicationSession, clipboard: Int, environment: InputEnvironment<some Clock<Duration>>) async throws(DomainError<AutomationReason>) -> StepOutcome {
-        switch action {
-        case .arrange(let ref, let arrangement, let motion): try await StepOutcome(proof: .value, frame: session.applyArrangement(arrangement, at: ref, motion: motion, policy: environment.policy))
-        case .set(clipboard, let value):
+    func run(on session: ApplicationSession, clipboard: Int?, environment: InputEnvironment<some Clock<Duration>>) async throws(DomainError<AutomationReason>) -> StepOutcome {
+        let allowed = InputRoute.Kind.allowed(from: from, through: environment.policy.through)
+        switch (from, allowed.isEmpty) {
+        case (.source, _), (_, true): throw .init(subject: description, reason: .undelivered(routes: [from ?? .accessibility: .refused]))
+        case (_, false): break
+        }
+        let path: [Int] =
+            switch action {
+            case .input(_, let path, _, _, _, _, _, _): path.compactMap { target in target[case: \.element] }
+            case .arrange, .press, .set, .select, .replace: []
+            }
+        let refs = [action.ref].compactMap(\.self) + path
+        switch (Task.isCancelled, reference) {
+        case (true, _): throw .init(subject: description, reason: .cancelled)
+        case (false, let scope?) where scope.binding < 0 && refs.contains(scope.binding) && refs.allSatisfy({ ref in ref == scope.binding || ref >= 0 }): _ = try await session.element(scope)
+        case (false, nil) where refs.allSatisfy({ ref in ref >= 0 }): break
+        default: throw .init(subject: description, reason: .notOpen(nearest: []))
+        }
+        return switch (action, reference) {
+        case let (.press(_, name), scope?) where (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: scope)
+        case (.arrange(let ref, let arrangement, let motion), _): try await session.applyArrangement(arrangement, at: ref, motion: motion, policy: environment.policy, clock: environment.clock)
+        case (.set(let ref, let value), _) where ref == clipboard:
             switch try value.text.map({ text throws(DomainError<AutomationReason>) in try Pasteboard.write(text, to: .general) }) {
             case .some: StepOutcome(proof: .accepted)
             case .none: throw .init(subject: "clipboard", reason: .invalidValue(value))
             }
-        case .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _), .input(_, _, .some(let ref), _, _, _, _, _):
+        case (.press(let ref, _), _), (.set(let ref, _), _), (.select(let ref, _), _), (.replace(let ref, _, _), _), (.input(_, _, .some(let ref), _, _, _, _, _), _):
             try await reaching([ref], on: session, environment: environment)
-        case .input(_, let path, .none, _, _, _, _, _): try await reaching(path.compactMap { target in target[case: \.element] }, on: session, environment: environment)
+        case (.input(_, let path, .none, _, _, _, _, _), _): try await reaching(path.compactMap { target in target[case: \.element] }, on: session, environment: environment)
         }
     }
 
@@ -327,7 +417,7 @@ extension ActionStep {
             ? (value: attempt(), activation: nil, restored: nil) : session.presenting(closed, clock: environment.clock) { _ async throws(DomainError<AutomationReason>) in try await attempt() }
         return scoped.value.with { outcome in
             outcome.activation = scoped.activation ?? outcome.activation
-            outcome.restored = outcome.restored ?? scoped.restored
+            outcome.restored = DomainError<AutomationReason>.joined([outcome.restored, scoped.restored], subject: description)
         }
     }
 
@@ -385,7 +475,7 @@ extension ActionStep {
     }
 
     private func pointing(
-        _ contact: Input.Contact, along path: [PointerTarget], hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<Input.Edge>, windows: [CGWindowID],
+        _ contact: Input.Contact, along path: [PointerTarget], hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<ActionStep.Edge>, windows: [CGWindowID],
         after scrolled: (window: CGWindowID?, position: [Double]), on session: ApplicationSession, windowRecords: [WindowRecord], policy: ActionPolicy
     ) async throws(DomainError<AutomationReason>) -> ReadyStep {
         let process = session.instance.process.pid
@@ -460,7 +550,7 @@ extension ActionStep {
         let tried = reached.flatMap(\.tried)
         let planned: Planned =
             switch (pressed, route) {
-            case let (pressed?, _) where !pressed.plan.is(\.opening): Planned(window: pressed.window ?? window, plan: pressed.plan, tried: tried + pressed.tried)
+            case let (pressed?, _) where !pressed.plan.is(\.opening): Planned(window: pressed.window ?? window, plan: pressed.plan, tried: tried + pressed.tried, focusRef: pressed.focusRef)
             case (_, let route?):
                 Planned(
                     window: window,

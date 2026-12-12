@@ -33,6 +33,7 @@ libs/typescript/typography/typesetting/composition/operator-dictionary.ts
 libs/typescript/typography/typesetting/font/mac-encodings.ts
 libs/typescript/typography/typesetting/text/italic-mappings.ts
 libs/typescript/macos/darwin/sdk.ts
+libs/typescript/macos/darwin/include/
 libs/typescript/macos/darwin/*.dylib
 libs/typescript/system/shell/programs/catalog/
 

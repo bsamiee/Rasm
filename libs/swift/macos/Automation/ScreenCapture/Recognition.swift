@@ -1,47 +1,47 @@
-internal import CoreGraphics
+public import CoreGraphics
 internal import DarwinExports
-internal import Errors
+internal import Encoding
 internal import Foundation
-internal import Imaging
+internal import Rendering
 internal import Vision
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct RecognizedText: Encodable, Hashable, Sendable {
+public struct RecognizedText: Encodable, Hashable, Sendable {
     private enum CodingKeys: CodingKey { case text, frame, imageFrame, enabled }
 
-    let text: String
-    let frame: CGRect
-    let imageFrame: CGRect
-    let enabled: Bool
+    public let text: String
+    public let frame: CGRect
+    public let imageFrame: CGRect
+    public let enabled: Bool
     let trailing: Bool
 }
 
-struct RecognizedBarcode: Encodable, Sendable {
-    let payload: String?
-    let symbology: String
-    let frame: CGRect
+public struct RecognizedBarcode: Encodable, Sendable {
+    public let payload: String?
+    public let symbology: String
+    public let frame: CGRect
 }
 
-struct RecognizedTable: Encodable, Sendable {
-    struct Cell: Encodable, Sendable {
-        let text: String
-        let frame: CGRect
+public struct RecognizedTable: Encodable, Sendable {
+    public struct Cell: Encodable, Sendable {
+        public let text: String
+        public let frame: CGRect
     }
 
-    let rows: [[Cell]]
-    let frame: CGRect
+    public let rows: [[Cell]]
+    public let frame: CGRect
 }
 
-struct Recognition: Sendable {
+public struct Recognition: Sendable {
     enum Purpose: Sendable {
         case capture(delivered: CGSize)
         case labels(Set<String>)
     }
 
-    let text: [RecognizedText]
-    let barcodes: [RecognizedBarcode]
-    let tables: [RecognizedTable]
+    public let text: [RecognizedText]
+    public let barcodes: [RecognizedBarcode]
+    public let tables: [RecognizedTable]
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +58,7 @@ extension Recognition {
             case .labels(let labels): (labels, pixels, false)
             }
         let request = RecognizeDocumentsRequest(
-            languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels), candidates: labels.isEmpty ? 1 : 10, barcodes: barcodes)
+            languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels), candidates: labels.isEmpty ? 1 : 10, barcodes: barcodes, minimumTextHeight: .any)
         let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
         let documents: [DocumentObservation.Container] =
             switch await Result(catching: { try await request.perform(on: image).map(\.document) }) {

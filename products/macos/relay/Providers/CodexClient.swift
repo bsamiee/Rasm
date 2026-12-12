@@ -2,7 +2,6 @@ internal import AppKit
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
 internal import Logging
@@ -10,7 +9,7 @@ internal import Processes
 internal import RPC
 internal import Subprocess
 internal import System
-internal import Telemetry
+internal import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 

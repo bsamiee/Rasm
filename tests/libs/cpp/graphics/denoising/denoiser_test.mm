@@ -538,13 +538,6 @@ TEST_CASE("Half4 out-of-place denoising preserves the input and output alpha whi
         request.input_scale = input_scale;
         request.format = rasm_metal_pixel_format_half4;
         request.flags = flags;
-        if (ldr && commit_status == oidn::Error::InvalidOperation) {
-            REQUIRE(fixture.execute(request) == invalid);
-            fixture.sync();
-            CHECK(read_pixels<Half_pixel>(image, pixels) == input);
-            CHECK(read_pixels<Half_pixel>(output, pixels) == initial_output);
-            return;
-        }
         const char* const commit_message = commit_diagnostic != nullptr ? commit_diagnostic : "";
         INFO(commit_message);
         REQUIRE(commit_status == oidn::Error::None);

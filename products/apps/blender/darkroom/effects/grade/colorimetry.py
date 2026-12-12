@@ -8,11 +8,14 @@ from expression import Ok, Some
 import numpy as np
 import PyOpenColorIO
 
-from rasm_extension.data import Identity
-from rasm_extension.nodes import Expr, Interface, InterfacePanel, MenuItem, Socket, StockInput, xyz
-from rasm_extension.render import ColorSpace, CompositorEffect, CompositorRecord, entered, grades, GraphInputs, matrixed, Mix, READ, space_item, tint_of
-from rasm_imaging import basis, ImageFile, Samples, WhitePoint
-from rasm_records import Fault, Faults, Outcome, paired, Reason
+from rasm.blender.data import Identity
+from rasm.blender.nodes import Expr, Interface, InterfacePanel, MenuItem, Socket, StockInput, xyz
+from rasm.blender.render import ColorSpace, CompositorEffect, CompositorRecord, entered, grades, GraphInputs, matrixed, Mix, READ, space_item, tint_of
+from rasm.imaging.analysis.metering import Samples
+from rasm.imaging.color.colorimetry import WhitePoint
+from rasm.imaging.color.processors import basis
+from rasm.imaging.files.images import ImageFile
+from rasm.records import Fault, Faults, Outcome, paired, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

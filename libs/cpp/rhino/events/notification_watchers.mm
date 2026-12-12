@@ -2,7 +2,7 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#include <array>
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <expected>
@@ -35,15 +35,12 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
     const auto objects = [](const CRhinoObject* const* list, int count) {
         return elements_of(list, std::in_range<std::size_t>(count) ? static_cast<std::size_t>(count) : 0U).value_or(std::span<const CRhinoObject* const>{});
     };
-    const std::span selected = objects(parameters.m_object_selected_list, parameters.m_object_selected_count);
-    const std::span deselected = objects(parameters.m_object_deselected_list, parameters.m_object_deselected_count);
-    const std::span named = selected.empty() ? deselected : selected;
-    return {
-        .numbers =
-            std::array{selected, deselected} | std::views::join | std::views::transform([](const CRhinoObject* object) { return object->RuntimeSerialNumber(); }) | std::ranges::to<std::vector>(),
-        .split = selected.size(),
-        .document = named.empty() ? 0U : named.front()->DocumentRuntimeSerialNumber(),
-    };
+    const auto nonnull = std::views::filter([](const CRhinoObject* object) static { return object != nullptr; });
+    auto selected = objects(parameters.m_object_selected_list, parameters.m_object_selected_count) | nonnull;
+    auto deselected = objects(parameters.m_object_deselected_list, parameters.m_object_deselected_count) | nonnull;
+    const auto serials = std::views::transform([](const CRhinoObject* object) static { return object->RuntimeSerialNumber(); });
+    const auto* const first = !selected.empty() ? selected.front() : !deselected.empty() ? deselected.front() : nullptr;
+    return Event{.document = first == nullptr ? 0U : first->DocumentRuntimeSerialNumber()}.with_groups(&Event::numbers, selected | serials, deselected | serials);
 }
 
 auto encode(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<rasm_rhino_uuid>(parameters.m_changed_display_mode_id)}; }
@@ -56,42 +53,32 @@ auto encode(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters
 
 auto encode(const CRhinoTargetDocChanged::CParameters& parameters) -> Event { return {.document = parameters.m_previous_target_rhino_doc_sn}; }
 
-auto encode(const CRhinoUiFileEvent::CParameters& parameters) -> Event {
-    return {.ids = {std::bit_cast<rasm_rhino_uuid>(parameters.ItemId())}, .id = std::bit_cast<rasm_rhino_uuid>(parameters.FileId())};
+auto encode(const CRhinoUiFileEvent::CParameters& parameters, const ON_UUID& event_id) -> std::optional<Event> {
+    return parameters.EventId() == event_id ? std::optional{Event{.ids = {std::bit_cast<rasm_rhino_uuid>(parameters.ItemId())}, .id = std::bit_cast<rasm_rhino_uuid>(parameters.FileId())}}
+                                            : std::nullopt;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 template <typename Notification>
+constexpr bool sdk_headless = !std::same_as<Notification, CRhinoModelessUserInterfaceDocChanged> && !std::same_as<Notification, CRhinoUiFileEvent>;
+
+template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
 class Notification_watcher final : public Sdk_watcher<Notification> {
 public:
     using Sdk_watcher<Notification>::Sdk_watcher;
 
     auto Notify(const Notification::CParameters& parameters) -> void override {
-        contain([&] {
-            if constexpr (std::same_as<Notification, CRhinoUiFileEvent>) {
-                if (parameters.EventId() != this->EventId()) {
-                    return;
-                }
-            }
-            if constexpr (!std::constructible_from<Notification, ON_UUID, bool, bool>) {
-                if (!this->allows_headless_application() && RhinoApp().IsHeadless()) {
-                    return;
-                }
-            }
-            this->deliver(this->kind(), encode(parameters));
-        });
+        this->deliver(
+            Kind,
+            [&] -> std::optional<Event> {
+                return sdk_headless<Notification> || this->allows_headless_application() || !RhinoApp().IsHeadless() ? std::optional<Event>{encode(parameters, *Identity...)} : std::nullopt;
+            },
+            Kind == rasm_rhino_event_kind_before_post_read_view_update ? Delivery::opening : Delivery::posted);
     }
 
-protected:
-    auto enable(const ON_UUID& subject) -> std::expected<void, Refusal> override {
-        return require(ON_UuidIsNil(subject), Refusal::invalid).and_then([this] -> std::expected<void, Refusal> {
-            if (!this->Register()) {
-                return std::unexpected{Refusal::declined};
-            }
-            this->Enable(true);
-            return require(this->IsEnabled(), Refusal::declined);
-        });
+    auto enable() -> std::expected<void, Refusal> override {
+        return require(this->Register(), Refusal::declined).and_then([this] { return Sdk_watcher<Notification>::enable(); });
     }
 
     auto disable() -> void override {
@@ -102,37 +89,42 @@ protected:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Notification, const ON_UUID*... Identity>
-auto start_notification_watcher(const Watch& watch) -> std::expected<std::shared_ptr<Watcher>, Refusal> {
-    if constexpr (sizeof...(Identity) > 0) {
-        return std::make_shared<Notification_watcher<Notification>>(watch, watch.product, *Identity...);
-    } else if constexpr (std::constructible_from<Notification, ON_UUID, bool, bool>) {
-        return std::make_shared<Notification_watcher<Notification>>(watch, watch.product, watch.headless_documents, watch.headless_application);
-    } else {
-        return std::make_shared<Notification_watcher<Notification>>(watch, watch.product);
-    }
+template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
+    requires(sizeof...(Identity) != 0U || !sdk_headless<Notification>)
+auto start_notification_watcher(const Watch& watch) -> std::shared_ptr<Watcher> {
+    return std::make_shared<Notification_watcher<Notification, Kind, Identity...>>(watch, watch.product, *Identity...);
+}
+
+template <typename Notification, rasm_rhino_event_kind Kind>
+    requires sdk_headless<Notification>
+auto start_notification_watcher(const Watch& watch) -> std::shared_ptr<Watcher> {
+    return std::make_shared<Notification_watcher<Notification, Kind>>(
+        watch, watch.product, (watch.headless & rasm_rhino_headless_flags_documents) != 0U, (watch.headless & rasm_rhino_headless_flags_application) != 0U);
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
 
 constexpr auto notification_sources = Correspondence{
-    Row{.encoded = rasm_rhino_event_kind_change_object_select_state, .decoded = start_notification_watcher<CRhinoOnChangeObjectSelectState>},
-    Row{.encoded = rasm_rhino_event_kind_display_mode_settings_changed, .decoded = start_notification_watcher<CRhinoDisplayModeSettingsChanged>},
-    Row{.encoded = rasm_rhino_event_kind_before_post_read_view_update, .decoded = start_notification_watcher<CRhinoOnBeforePostReadViewUpdate>},
-    Row{.encoded = rasm_rhino_event_kind_modeless_user_interface_doc_changed, .decoded = start_notification_watcher<CRhinoModelessUserInterfaceDocChanged>},
-    Row{.encoded = rasm_rhino_event_kind_target_doc_changed, .decoded = start_notification_watcher<CRhinoTargetDocChanged>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_open, .decoded = start_notification_watcher<CRhinoUiFileEvent, &file_open_event>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_closed, .decoded = start_notification_watcher<CRhinoUiFileEvent, &file_closed_event>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_new, .decoded = start_notification_watcher<CRhinoUiFileEvent, &file_macro_new_event>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_delete, .decoded = start_notification_watcher<CRhinoUiFileEvent, &file_macro_delete_event>},
-    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_modified, .decoded = start_notification_watcher<CRhinoUiFileEvent, &file_macro_modified_event>},
+    Row{.encoded = rasm_rhino_event_kind_change_object_select_state, .decoded = start_notification_watcher<CRhinoOnChangeObjectSelectState, rasm_rhino_event_kind_change_object_select_state>},
+    Row{.encoded = rasm_rhino_event_kind_display_mode_written, .decoded = start_notification_watcher<CRhinoDisplayModeSettingsChanged, rasm_rhino_event_kind_display_mode_written>},
+    Row{.encoded = rasm_rhino_event_kind_before_post_read_view_update, .decoded = start_notification_watcher<CRhinoOnBeforePostReadViewUpdate, rasm_rhino_event_kind_before_post_read_view_update>},
+    Row{
+        .encoded = rasm_rhino_event_kind_modeless_user_interface_doc_changed,
+        .decoded = start_notification_watcher<CRhinoModelessUserInterfaceDocChanged, rasm_rhino_event_kind_modeless_user_interface_doc_changed>,
+    },
+    Row{.encoded = rasm_rhino_event_kind_target_doc_changed, .decoded = start_notification_watcher<CRhinoTargetDocChanged, rasm_rhino_event_kind_target_doc_changed>},
+    Row{.encoded = rasm_rhino_event_kind_ui_file_open, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_open, &file_open_event>},
+    Row{.encoded = rasm_rhino_event_kind_ui_file_closed, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_closed, &file_closed_event>},
+    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_new, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_new, &file_macro_new_event>},
+    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_delete, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>},
+    Row{.encoded = rasm_rhino_event_kind_ui_file_macro_modified, .decoded = start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>},
 };
 
 }
 
 auto notification_factory(rasm_rhino_event_kind kind) -> std::optional<Watcher_factory> {
-    const std::expected<Watcher_factory, Refusal> found = notification_sources.decode(kind);
-    return found ? std::optional{*found} : std::nullopt;
+    const auto found = notification_sources.decode(kind);
+    return found ? std::optional{Watcher_factory{.kinds = bit_for(kind), .make = *found}} : std::nullopt;
 }
 
 }

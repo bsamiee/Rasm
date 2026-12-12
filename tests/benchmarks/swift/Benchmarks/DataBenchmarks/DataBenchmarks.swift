@@ -1,7 +1,6 @@
 internal import Benchmark
 internal import BenchmarkSupport
 internal import Encoding
-internal import Errors
 internal import Foundation
 internal import Search
 
@@ -68,13 +67,13 @@ private func makeJSONTree(for regime: Regime) throws -> Data {
     var prng = DeterministicPRNG(seed: 0xDA7A_0002)
     let entries: [JSONValue] = (0..<count).map { index in
         .object([
-            "id": .integer(Int64(index)), "name": .string("node-\(index)"), "weight": .number(Double.random(in: 0.01...99.9, using: &prng)), "enabled": .bool(index.isMultiple(of: 2)),
+            "id": .integer(Int128(index)), "name": .string("node-\(index)"), "weight": .number(Double.random(in: 0.01...99.9, using: &prng)), "enabled": .bool(index.isMultiple(of: 2)),
             "tags": .array([.string("alpha"), .string("tier-\(index % 8)")]),
-            "nested": .object(["x": .integer(Int64(index * 3)), "y": .unsignedInteger(UInt64(index * 7)), "note": index.isMultiple(of: 4) ? .null : .string("leaf-\(index)")])
+            "nested": .object(["x": .integer(Int128(index * 3)), "y": .unsignedInteger(UInt128(index * 7)), "note": index.isMultiple(of: 4) ? .null : .string("leaf-\(index)")])
         ])
     }
     let root = JSONValue.object(["version": .integer(2), "entries": .array(entries)])
-    return try JSONLines.encoder(keyOrder: .sorted).encode(root)
+    return try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(root)
 }
 
 private func makeHexBytes(for regime: Regime) -> [UInt8] {
@@ -120,7 +119,7 @@ private func makeSearchFixture(for regime: Regime) -> SearchFixture {
 // --- [WORKLOADS]
 
 private func measureTaggedJSONLines(_ records: [WireRecord]) throws -> Int {
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     let decoder = JSONDecoder()
     var digest = Hasher()
     for record in records {
@@ -135,7 +134,7 @@ private func measureTaggedJSONLines(_ records: [WireRecord]) throws -> Int {
 
 private func measureJSONValueRoundTrip(_ payload: Data) throws -> Int {
     let decoder = JSONDecoder()
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     let value = try decoder.decode(JSONValue.self, from: payload)
     let reencoded = try encoder.encode(value)
     var digest = Hasher()
@@ -157,9 +156,9 @@ private func measureHexRoundTrip(_ bytes: [UInt8]) -> Int {
 }
 
 private func measureErrorEncodingAndTraversal(_ fixture: ErrorChainFixture) throws -> Int {
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
-    let walker = ErrorCauseWalker(fixture.deepError)
-    let wire = try encoder.encode(EncodedError(error: fixture.deepError, search: .nest))
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
+    let walker = EncodedError(error: fixture.deepError).causes()
+    let wire = try encoder.encode(EncodedError(error: fixture.deepError, causes: .nest))
     let traversed: Result<[Int], AggregateError<DomainError<BenchFailureReason>>> = AggregateError.traverse(fixture.inputs) { value in
         value.isMultiple(of: 16) ? .failure(AggregateError(first: DomainError<BenchFailureReason>(subject: "item-\(value)", reason: .invalidField("slot")))) : .success(value &* 3)
     }
@@ -169,7 +168,7 @@ private func measureErrorEncodingAndTraversal(_ fixture: ErrorChainFixture) thro
         case .failure(let aggregate): (0, aggregate.errors.count)
         }
     var digest = Hasher()
-    digest.combine(walker.nodes.count)
+    digest.combine(walker.count)
     digest.combine(wire.count)
     digest.combine(summary.succeeded)
     digest.combine(summary.failed)
@@ -181,7 +180,7 @@ private func measureSearchRanking(_ fixture: SearchFixture) -> Int {
     var digest = Hasher()
     for query in fixture.queries {
         let matcher = SearchMatcher(query, locale: locale)
-        let top = matcher.ranked(fixture.items, limit: fixture.limit) { item in (title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
+        let top = matcher.ranked(fixture.items, limit: fixture.limit) { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
         digest.combine(top.count)
         for item in top.prefix(5) {
             digest.combine(item.id)

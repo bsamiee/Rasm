@@ -6,8 +6,9 @@ import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
+from rasm.imaging.geometry.frames import Region
 from rasm.testing import settled
-from rasm_imaging import Lighting, LightingMood, LightingReading, PaletteEntry, Region
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

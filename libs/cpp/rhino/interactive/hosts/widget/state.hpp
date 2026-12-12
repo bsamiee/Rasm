@@ -10,7 +10,7 @@
 
 #include "rhino/core/runtime.h"
 #include "rhino/core/status.hpp"
-#include "rhino/interactive/widgets.h"
+#include "rhino/interactive/hosts.h"
 
 namespace rasm::rhino::grips {
 
@@ -29,11 +29,6 @@ namespace rasm::rhino::widgets {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Object_binding;
-
-struct Pending_edit {
-    std::shared_ptr<Object_binding> binding;
-    std::uint32_t part;
-};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -54,16 +49,12 @@ public:
 
     auto edit(std::shared_ptr<Object_binding> binding, std::uint32_t part) -> ON_wString;
 
-    auto take() noexcept -> std::optional<Pending_edit> { return std::exchange(pending_edit_, std::nullopt); }
-
 private:
     ON_UUID product_;
     std::reference_wrapper<const ON_ClassId> widget_;
     std::reference_wrapper<const ON_ClassId> geometry_;
     std::reference_wrapper<const ON_ClassId> phantom_;
     std::deque<ON_wString> names_;
-    std::optional<ON_wString> macro_;
-    std::optional<Pending_edit> pending_edit_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

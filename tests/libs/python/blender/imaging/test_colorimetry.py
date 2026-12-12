@@ -10,9 +10,10 @@ import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.color import colorimetry
+from rasm.imaging.color.colorimetry import WhitePoint
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import colorimetry, WhitePoint
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

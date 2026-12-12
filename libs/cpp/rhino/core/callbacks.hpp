@@ -1,10 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
 
+#include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/main_thread.hpp"
 #include "rhino/core/runtime.h"
@@ -15,7 +19,9 @@ namespace rasm::rhino {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Callbacks>
-concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Callbacks& callbacks) { callbacks.released(callbacks.context); };
+concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Callbacks& callbacks) {
+    { callbacks.released(callbacks.context) } -> std::same_as<void>;
+};
 
 template <typename Callbacks, typename Event>
 concept Answering = Releasing<Callbacks> && requires(const Callbacks& callbacks, const Event& event) {
@@ -30,7 +36,7 @@ public:
     explicit Registration(Callbacks callbacks)
         : guard_{std::make_shared<Guard>(callbacks)} {}
 
-    auto adopt() noexcept -> void { guard_->adopted = true; }
+    auto adopt() noexcept -> void { guard_->release = guard_->callbacks.released; }
 
     template <typename Event>
         requires Answering<Callbacks, Event>
@@ -51,7 +57,7 @@ public:
 private:
     struct Guard {
         Callbacks callbacks;
-        bool adopted{false};
+        decltype(Callbacks::released) release{nullptr};
 
         explicit Guard(Callbacks held) noexcept
             : callbacks{held} {}
@@ -62,9 +68,8 @@ private:
         auto operator=(Guard&&) -> Guard& = delete("guard owns callback release uniqueness");
 
         ~Guard() noexcept {
-            if (adopted && callbacks.released != nullptr) {
-                callbacks.released(callbacks.context);
-            }
+            const auto pending = release == nullptr ? std::nullopt : std::optional{release};
+            std::ranges::for_each(pending, [this](auto perform) { contain(std::bind_front(perform, callbacks.context)); });
         }
     };
 

@@ -7,6 +7,35 @@ using Rhino.PlugIns;
 
 namespace Rasm.Rhino.Persistence;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record ApplicationSetting<T>(string Section, string Key) where T : notnull {
+
+    private SettingsNode Node => SettingsNode.Options.Child(Section);
+
+    public IO<Option<T>> Read =>
+        from supported in IO.lift(SettingOverloads<T>.Supported)
+        let node = Node
+        from source in node.Existing
+        select source.Bind(settings => SettingOverloads<T>.Read(settings, Key) || SettingOverloads<T>.Default(settings, Key));
+
+    public IO<Unit> Write(T value) => Preference.WriteSettings([Change(value)]);
+
+    public ApplicationSettingChange Change(T value) =>
+        new(from supported in IO.lift(SettingOverloads<T>.Supported)
+            let node = Node
+            from source in node.Created
+            from writable in IO.lift(Fault.Unless(!(source.TryGetSettingIsReadOnly(Key, out bool locked) && locked), RhinoReason.Unwritable, Key))
+            select Conversions.Present(SettingOverloads<T>.Read(source, Key).ForAll(held => !Conversions.Same(held, value)),
+                IO.lift(() => SettingOverloads<T>.Write(source, Key, value))));
+}
+
+public sealed class ApplicationSettingChange {
+    internal ApplicationSettingChange(IO<Option<IO<Unit>>> prepare) => Prepare = prepare;
+
+    internal IO<Option<IO<Unit>>> Prepare { get; }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Preference<T> {
@@ -93,6 +122,13 @@ public static class Preference {
         from registered in IO.lift(() => SettingOverloads<T>.Register(settings, key, fallback, rule))
         from concealed in when(hidden, IO.lift(() => settings.HideSettingFromUserInterface(key))).As()
         select settings;
+
+    public static IO<Unit> WriteSettings(Seq<ApplicationSettingChange> changes) =>
+        (from writes in Products.Each(changes.Map(static change => change.Prepare))
+         let pending = writes.Somes()
+         from committed in when(!pending.IsEmpty, Products.Each(pending).Map(unit)
+             .Finally(IO.lift(static () => PlugIn.FlushSettingsSavedQueue()))).As()
+         select unit).OnUiThread();
 
     // --- [DOCUMENTS]
 

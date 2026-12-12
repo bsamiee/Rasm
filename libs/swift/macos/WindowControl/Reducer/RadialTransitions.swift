@@ -1,7 +1,8 @@
 internal import CasePathsCore
 internal import CoreGraphics
-internal import KeyLayout
-internal import WindowLayout
+internal import Desktop
+internal import Keyboard
+internal import Interface
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,8 +21,10 @@ extension DesktopState {
     mutating func steerRadial(_ gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         switch (gesture.kind, gesture.phase) {
         case (.swipe(let direction, _), .began), (.swipe(let direction, _), .changed): stepRadial(by: direction.displacement(policy.radialMetrics.swipeStepThreshold))
-        case (.pinch, .began) where gesture.pinchSteps != 0, (.pinch, .changed) where gesture.pinchSteps != 0: stepRadial(rings: gesture.pinchSteps)
-        case (.pinch, .began), (.pinch, .changed), (.rotation, .began), (.rotation, .changed): []
+        case (.pinch(let scale, _), .began), (.pinch(let scale, _), .changed):
+            interactionMode[case: \.radial].map { (radial: RadialState) in showRadial(radial.magnifying(to: scale, maxRings: settings.input.multitouch.maximumPinchRing, metrics: policy.radialMetrics))
+            } ?? []
+        case (.rotation, .began), (.rotation, .changed): []
         case (_, .ended): commitRadial()
         case (_, .cancelled): cancelRadial()
         }
@@ -31,7 +34,8 @@ extension DesktopState {
 
     private mutating func beginRadial(at cursor: CGPoint) -> [DesktopEffect] {
         display(containing: cursor).map { (display: DisplayFrame) -> [DesktopEffect] in
-            let origin = policy.lockRadialMenuToCenter ? display.center : policy.radialMetrics.origin(for: cursor, in: display.bounds)
+            let size = settings.overlays.radial.canvasSize(for: policy.radialMetrics, pixelScale: display.scale)
+            let origin = policy.lockRadialMenuToCenter ? display.center : policy.radialMetrics.origin(for: cursor, in: display.bounds, fitting: size)
             return exitInteractionMode() + showRadial(RadialState(origin: origin, slotCount: policy.radialSlotCount, pointer: cursor))
         } ?? []
     }
@@ -76,16 +80,28 @@ extension DesktopState {
         interactionMode[case: \.radial].map { radial in showRadial(radial.steering(by: delta, rings: rings, metrics: policy.radialMetrics)) } ?? []
     }
 
-    private mutating func showRadial(_ radial: RadialState) -> [DesktopEffect] {
+    mutating func showRadial(_ radial: RadialState) -> [DesktopEffect] {
         interactionMode = .radial(radial)
-        let selection = radialCommand(radial)
-        let preview = locate(.focused).flatMap { window, display in
-            selection.flatMap { command in frame(of: Self.radialStep(command, ring: radial.ringIndex), for: window, on: display) }.map { rect in
-                DesktopEffect.presentZonePreview(snapshot: ZonePreviewSnapshot(displayID: display.id, canvasBounds: display.bounds, zoneRects: [rect], activeIndices: [0]), cursor: nil)
+        let target = locate(.focused)
+        let command = radialCommand(radial)
+        let selection = command.map { command in
+            let selected = Self.radialStep(command, ring: radial.ringIndex)
+            let cycling = Self.radialCycle(selected).flatMap { id, steps in
+                target.flatMap { window, _ in cycles.stepping(CycleKey(windowID: window.id, cycleID: id), through: steps, transition: .resumeCurrent).step }
+            }
+            return cycling ?? selected
+        }
+        let preview = target.flatMap { window, display in
+            selection.flatMap { command in frame(of: command, for: window, on: display) }.map { rect in
+                DesktopEffect.presentZonePreview(
+                    snapshot: ZonePreviewSnapshot(
+                        displayID: display.id, canvasBounds: display.bounds, zoneRects: [rect], activeIndices: [0], windowFrame: window.frame, windowCornerRadii: window.cornerRadii, displays: displays
+                    ), cursor: radial.virtualPointer)
             }
         }
+        let canAdvance = target != nil && command.flatMap(Self.radialCycle) != nil
         return selection == nil && (radial.cancelled || policy.hideOnNoSelection)
-            ? [.hideRadialMenu, .hideZonePreview] : [.presentRadialMenu(state: radial, selection: selection), preview ?? .hideZonePreview]
+            ? [.hideRadialMenu, .hideZonePreview] : [.presentRadialMenu(state: radial, selection: selection, canAdvance: canAdvance), preview ?? .hideZonePreview]
     }
 
     private func radialCommand(_ radial: RadialState) -> WindowCommand? {
@@ -102,8 +118,8 @@ extension DesktopState {
         switch command {
         case .cycle(let id, let steps, _) where !steps.isEmpty: (id, steps)
         case .cycle, .place, .custom, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll,
-            .stripMove, .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .display, .space, .system, .stash, .unstash, .undo, .initial,
-            .paired:
+            .stripMove, .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .display, .space,
+            .system, .stash, .unstash, .undo, .initial, .paired:
             nil
         }
     }

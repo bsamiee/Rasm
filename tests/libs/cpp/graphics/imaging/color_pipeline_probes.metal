@@ -90,10 +90,8 @@ template [[host_name("gamut_inverse")]] [[kernel]] void gamut_probe<true>(const 
     output[i] = float4(clip_color(value.rgb, value.a), value.a);
 }
 
-[[kernel]] void associate_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    output[i] = premultiply(input[i], Alpha_association::stored);
-}
+[[kernel]] void associate_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) { output[i] = premultiply_translucent(input[i]); }
 
 [[kernel]] void unassociate_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    output[i] = unpremultiply(input[i], Alpha_association::stored);
+    output[i] = unpremultiply_translucent(input[i]);
 }

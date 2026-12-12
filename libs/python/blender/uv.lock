@@ -1,6 +1,7 @@
 version = 1
 revision = 5
 requires-python = "==3.13.*"
+requires-preview-features = ["lock-without-metadata"]
 resolution-markers = [
     "platform_machine == 'arm64' and sys_platform == 'darwin'",
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -38,11 +39,6 @@ members = [
     "rasm-imaging-tests",
     "rasm-rendering",
     "rasm-rendering-tests",
-]
-build-constraints = [
-    { name = "numpy", specifier = "==2.3.4" },
-    { name = "opencolorio", specifier = "==2.5.0" },
-    { name = "pybind11-stubgen", specifier = "==3.0.0" },
 ]
 
 [[package]]
@@ -117,7 +113,7 @@ wheels = [
 
 [[package]]
 name = "bpy"
-version = "5.3.0"
+version = "5.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cattrs" },
@@ -127,9 +123,9 @@ dependencies = [
     { name = "zstandard" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/6d/4ebf0e7c2630232ffe8a6cb5eca6377858b6e65c3861a1169bf44a8a61b4/bpy-5.3.0-cp313-cp313-macosx_13_0_arm64.whl", hash = "sha256:75f306ce22e7f020021bee53810343bd21d8fbd8e48c060bcbf3b7dfb61caac5", size = 254501590, upload-time = "2026-11-10T16:37:08.201Z" },
-    { url = "https://files.pythonhosted.org/packages/a1/15/b54ab677660ca4bf957de2787f6ea394d3e1f275bb3587accffefadb7fe8/bpy-5.3.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:5850cd39369e4cd8c67ed067d39ec1e57426103ddc709436e13209b56665c6a0", size = 427524100, upload-time = "2026-11-10T16:34:39.39Z" },
-    { url = "https://files.pythonhosted.org/packages/61/4f/2864babf5d1535d18dfce52fef02774e6d6de901cbdfb2acc46c2ba69fc3/bpy-5.3.0-cp313-cp313-win_amd64.whl", hash = "sha256:9501b722e49b61ac9dcc8b2fded7a0de4e9dc05852d75abe10b76baf4cc5fb5e", size = 356260532, upload-time = "2026-11-10T16:22:55.63Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/ab/a0a2c3da682ef057bf88ea27b4000b61bf0005492a4a1238b164b7843be7/bpy-5.3.1-cp313-cp313-macosx_13_0_arm64.whl", hash = "sha256:d25e7d51d617d671bd759c62e28df5457beef92b0d250ed2d18aa900906983dd", size = 254521250, upload-time = "2026-12-08T14:21:35.998Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/ab/b8de75a117ccd13cb5affb61276cbd9bb80bc7009bec7d30ea810f2bc34e/bpy-5.3.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:840909a6f9295f38a9316372300cf2c98aa27831e1a75bf9e94d41c786c01177", size = 427585086, upload-time = "2026-12-08T14:27:37.573Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/37/64cc987f07bec2914803d0302b4db16498dae05670dd09c64373d86c4df6/bpy-5.3.1-cp313-cp313-win_amd64.whl", hash = "sha256:2e6678180c48331e46e6b588ad939d14e50f3a0f79781582a2c7f9ac9af77354", size = 356293029, upload-time = "2026-12-08T14:23:58.021Z" },
 ]
 
 [[package]]
@@ -281,11 +277,11 @@ wheels = [
 
 [[package]]
 name = "fake-bpy-module-latest"
-version = "20261031"
+version = "20261211"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/56/1c/6e400bf88f11b53e32207073269724e7c2671f8d3d832f10df091fffb6e6/fake_bpy_module_latest-20261031.tar.gz", hash = "sha256:65609900920ace03f7a54cbfdf1852b43dc6522cb994edffaca4d780dcb5c4ac", size = 973840, upload-time = "2026-10-31T11:24:55.397Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/fc/6cc48c5b77f70342c676dcc31c75be50fbf597d6eca45f69e3e5b8f016e9/fake_bpy_module_latest-20261211.tar.gz", hash = "sha256:41de90d930dd6affe7f1d21836526e75f279eb7cac36834d289219c0e0030da0", size = 981930, upload-time = "2026-12-11T22:37:52.567Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/bd/3a1b73b4445baa05557dfe318a3257f0ed79d34007b954bcbf1cffce44f4/fake_bpy_module_latest-20261031-py3-none-any.whl", hash = "sha256:85142b1b6f6b58b2757b0606fb29f9657ec68b3e04afbdd6884abdd37167cc36", size = 1122162, upload-time = "2026-10-31T11:24:52.082Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/0e/180b41a5e3cf8f4ab59855d3b55f67e0f816baa7232f6c7cf411d02ad7eb/fake_bpy_module_latest-20261211-py3-none-any.whl", hash = "sha256:b4b1003de06cf219d41505223620c1e43563706281f8cedb13cfcbd72f9821a4", size = 1131037, upload-time = "2026-12-11T22:37:50.292Z" },
 ]
 
 [[package]]
@@ -441,25 +437,25 @@ wheels = [
 
 [[package]]
 name = "hypothesis"
-version = "6.170.29"
+version = "6.173.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "sortedcontainers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/ba/cf2d41c745b08dfb5c5af21ff8bb4544f4ad0e8cf9f834007e41c2e92421/hypothesis-6.170.29.tar.gz", hash = "sha256:de2a7f3c1f2a58321b7ae9a283b256b7e9fc2c4719133bbf437114d6cd7f1d9b", size = 523777, upload-time = "2026-12-05T17:07:25.411Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/e8/7ac28050ed07a8ad1c077781b46cbb932b7ddb898af12067e9eb6f36d9b1/hypothesis-6.173.2.tar.gz", hash = "sha256:f95f6baa14a1d9aa20bb639963361980450c55e73c80a4288423c88180b5975a", size = 832933, upload-time = "2026-12-11T22:47:36.233Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/3a/54967de6aec614edef96b766c76ed41a907848c05a3401de149dbbc81666/hypothesis-6.170.29-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:827ba846d45efcce8534cc80941e75b01c17cc91d6032a92c77c62da5d1a81a1", size = 799082, upload-time = "2026-12-05T17:06:05.282Z" },
-    { url = "https://files.pythonhosted.org/packages/d7/ec/9d06ee34b6dcc56c835f19ae7e027baf79e67198782553dbabb6fd017842/hypothesis-6.170.29-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:75b822ae463cd3e4b121b1336ea7109e9da6b3bbfb0b0609bf356455fcad5ff6", size = 1172185, upload-time = "2026-12-05T17:07:14.366Z" },
-    { url = "https://files.pythonhosted.org/packages/a2/b8/2d2da1fd0bf4a6252ae10bee919cab3b46cb10cf4c5d1d93eca5b2be850b/hypothesis-6.170.29-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:dca59dc441b9d640dc63cad1567a567418bc3a04c7bc15cb13636e77708942c3", size = 1338561, upload-time = "2026-12-05T17:05:58.667Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/f7/91a2d9f263536a6c667b4c8b16b5e7d985d21681665fc732539a45f99bd0/hypothesis-6.170.29-cp311-abi3-win_amd64.whl", hash = "sha256:c83fd2cba2ef115a748504523ae1d0099d8895c79c6eff47066f120600848a43", size = 697092, upload-time = "2026-12-05T17:07:17.528Z" },
-    { url = "https://files.pythonhosted.org/packages/76/a9/99df4e42b564cd5d443d19714e8245edfbf51d8032bc8423cbf5517a3f5f/hypothesis-6.170.29-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:978943aafa07fc95eaf445486ecf03c2808b5c4022244fd7280f2e60d6217da1", size = 797858, upload-time = "2026-12-05T17:06:48.216Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/dc/7d24715ed91b6c67884396d3e9e8e3d8d6987807a8667bec47e55142421d/hypothesis-6.170.29-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:73bfa538b3f8e01507dd7a7877a272dc1fd65197bb759df663d74c3bdc6f5875", size = 1171645, upload-time = "2026-12-05T17:06:36.16Z" },
-    { url = "https://files.pythonhosted.org/packages/84/31/6bf204b5f15b7cf3a21cca5de9e0ac8db8b813d4d00c28b29192b312fc73/hypothesis-6.170.29-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:b7907c1381081d28c885f2e87c92cd09bbe98427d9af5c48a867f71918db992b", size = 1337968, upload-time = "2026-12-05T17:06:40.73Z" },
-    { url = "https://files.pythonhosted.org/packages/ae/b7/a78e3f830af89ee966caa7a9d40fb01f269fdd4dc4dc4c668da743f53b84/hypothesis-6.170.29-cp313-cp313-win_amd64.whl", hash = "sha256:7cc640c8dbb10f1275cd2b5e1dea8071481511b7b03662a27a7cc66e0a5fda16", size = 694517, upload-time = "2026-12-05T17:07:10.24Z" },
-    { url = "https://files.pythonhosted.org/packages/80/b8/5043356c83d8414db88138254c51a6c7fae7b5399136dc9f635067666622/hypothesis-6.170.29-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:d0c387cefc75c9b24ed29a603839c625b3e0f57ca35bc4f6529c26400a85faea", size = 795759, upload-time = "2026-12-05T17:07:19.664Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/fd/05e97beb33c342ecaa4a06373dbd61c61cc9403c677c1a333549b50ca65a/hypothesis-6.170.29-cp315-abi3.abi3t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7e4d7cf89f2139e2868ef483d1a98c8103703d2f200ecc9c87d895214a08e42f", size = 1170581, upload-time = "2026-12-05T17:06:50.324Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/95/eb0e75bc0009b1031c20ce1912c962231bafdf2b12c6485466fe3a71a65c/hypothesis-6.170.29-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:ff4289b3bfc209e7449799bf837ae9d37f5d8da10779ec6073275d227ced6e04", size = 1335970, upload-time = "2026-12-05T17:06:12.687Z" },
-    { url = "https://files.pythonhosted.org/packages/97/1c/78353697f90376a22ae77f6cad4b1f55d50042814fbac5b4e48a399916ad/hypothesis-6.170.29-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:3a042872b6903c644fe25d176c12162ebeaa8eae7ee847c163d79114fd228dd5", size = 694233, upload-time = "2026-12-05T17:06:09.841Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/b9/a3a93c6311a16def8e43e2307aae3e9c6bc679a29236a5de10bcbdbdb41b/hypothesis-6.173.2-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:b28f965ea778e70aefa547b62da947874e660ca4a5e00a4b7307a64f86a39b84", size = 1125845, upload-time = "2026-12-11T22:47:00.446Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/29/bdc4353debe9b97ee0232d1bb7d50223ca54fae747fd66acaa8b2f2dda51/hypothesis-6.173.2-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:8330ea612c68fd3df6fb942713ca4dbee8b7168d8dee2e6f7f1005b96ffe5fa6", size = 1498904, upload-time = "2026-12-11T22:46:27.579Z" },
+    { url = "https://files.pythonhosted.org/packages/07/b3/8560f473913f311afa2b99f85ea2f478add5deb2e40adbf7c1f20606ae41/hypothesis-6.173.2-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8b72231565659cd9af14d61210e672d5d690ed36e858717249f55fffcca6e043", size = 1665308, upload-time = "2026-12-11T22:47:34.155Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/9f/f209a72023161b3a8cec1e0715634d9c928e472908775f4e808e41060842/hypothesis-6.173.2-cp311-abi3-win_amd64.whl", hash = "sha256:1904b0ce4f273c5a7edbe86464c37710e3666e8a7ff35d4ac0248630915d8ff5", size = 1023843, upload-time = "2026-12-11T22:47:29.849Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/42/fccc44f8d9c67b331bb61df77ed059f76d9237fa3bbbe9aa501f5106b7d8/hypothesis-6.173.2-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:561c708455957604b7a7b293a036fb1e073d38feff3f2cdb083a1a1db08abe35", size = 1124600, upload-time = "2026-12-11T22:46:40.706Z" },
+    { url = "https://files.pythonhosted.org/packages/10/4a/c85ae5852db700891e231424b2c8f8f3fd164d4f602f226f45240de74604/hypothesis-6.173.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f2850511383e2fc4c4f1b4e28cce02b172d16638fa1194823d85273ec8f0a898", size = 1498437, upload-time = "2026-12-11T22:46:56.957Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/73/3eab77d181fd98cb832308ae728d6c1d26dbec7a20ac9ee58d4293dc1062/hypothesis-6.173.2-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:46c2c400acc11b6ef0e5149df53e5a20f6920f6a56ef00bd84d9c8bc70f9c784", size = 1664702, upload-time = "2026-12-11T22:47:16.815Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/18/9a9dd3edb22d56250036602f4124de189243def90aede9a4eb9a15f11fa4/hypothesis-6.173.2-cp313-cp313-win_amd64.whl", hash = "sha256:b6b73b707cc54c9ecd7b91c4b6a49a41b47e2e58686816249228045f1b92d7dd", size = 1021267, upload-time = "2026-12-11T22:46:02.72Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/fb/39546215914f702a934301c03037b6522e9b16111f7f334e5308f0e8489c/hypothesis-6.173.2-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:4d013b53283b7e22cc325d5b1bb33e48fb72de82a30124106424345953bed509", size = 1122409, upload-time = "2026-12-11T22:47:09.085Z" },
+    { url = "https://files.pythonhosted.org/packages/85/c9/7ed756bdc8619a5098973997c03a7ed6c54abbd32a462c262462802db737/hypothesis-6.173.2-cp315-abi3.abi3t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5b55b3b1056e5ee3f6e77ae157247017a4fdfb55ff237ef745d98bab36c37a86", size = 1497406, upload-time = "2026-12-11T22:46:22.879Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/9d/f83c70e1c2c5a1c7aa8fa07776714a8f9f4740bdb495a435943ead629520/hypothesis-6.173.2-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:14dd4d53c9b3f66da10992246d2d4f7e59883ea48a87cf68e16090277ec01234", size = 1662737, upload-time = "2026-12-11T22:47:22.201Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/d9/7385fb2cca2fd5d350ad8f6c4d0d6544a6aaf5375bc3013c4fb68537d95c/hypothesis-6.173.2-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:5b52fd307f49ac139167a05f7e4f2bb4c3af939bbf98e8de90d04aa869957048", size = 1020974, upload-time = "2026-12-11T22:47:11.2Z" },
 ]
 
 [[package]]
@@ -1086,14 +1082,14 @@ wheels = [
 
 [[package]]
 name = "protobuf"
-version = "7.37.0rc3"
+version = "7.37.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/18/88/2bfb1fab1b95da803b20c4435b7c10d42f8eaf84d4701a34c998ad809920/protobuf-7.37.0rc3.tar.gz", hash = "sha256:213fb9d0692cd967519fc5c125275382f7d7d9136a0a8c6706d9077159a966a8", size = 542510, upload-time = "2026-11-13T07:25:13.292Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/27/0a/5c3fb7b817c1ff3be1813a36ffc22cfdd92777109d6e630b7eead6a26eb8/protobuf-7.37.0.tar.gz", hash = "sha256:0d80590cc4d9a7b0ef96537fe9e4dcb5abc9219eea11c8f1db59156940a8ea68", size = 542334, upload-time = "2026-12-09T16:24:09.148Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/15/38/0e2822d523a1bf4e139c1ea6d0a5cde999b1efae42dd2af8433cd70c1213/protobuf-7.37.0rc3-cp310-abi3-macosx_10_9_universal2.whl", hash = "sha256:e4f07716fb26c8225135454c2f7a969744b77a622ca21d25c7d956e0b931a8d2", size = 486593, upload-time = "2026-11-13T07:25:03.603Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/1c/88b1e97ff1af9e017da703d615da52aa376f87d4e5469e19b03e86202ead/protobuf-7.37.0rc3-cp310-abi3-manylinux2014_x86_64.whl", hash = "sha256:40d4457b40f73f62b0dd822b74408002d3bb358a780a948798ab82783ace7ef9", size = 360772, upload-time = "2026-11-13T07:25:08.198Z" },
-    { url = "https://files.pythonhosted.org/packages/77/8f/5ca3bd253ec472520c6a1e419aabbe6f4a05e755a4acb88461c1234ca624/protobuf-7.37.0rc3-cp310-abi3-win_amd64.whl", hash = "sha256:27519367930f60882852dce5ee5543fa319a42b29dad759b9904ed711f006946", size = 473822, upload-time = "2026-11-13T07:25:10.74Z" },
-    { url = "https://files.pythonhosted.org/packages/6b/b4/4091dd97a95886e7e2e27fe5ad91455e1586cf427e759e5cc07d30e61e3e/protobuf-7.37.0rc3-py3-none-any.whl", hash = "sha256:d2cf0886eda14c9f1d2e24493a35890d793543c54b4ba38f6817141bbcf6d8a8", size = 181565, upload-time = "2026-11-13T07:25:12.011Z" },
+    { url = "https://files.pythonhosted.org/packages/53/e5/f82eb3a0ea14f7894eaa586320f3b62765365c2b49de1669836f2bc1f697/protobuf-7.37.0-cp310-abi3-macosx_10_9_universal2.whl", hash = "sha256:707d3e47a92fa0756dba406fef964afd19b43983dbeb95fda408c9915b78cd18", size = 486514, upload-time = "2026-12-09T16:24:01.444Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/dd/0bc7e56284e996545738a7b59fd96c41ace162f6f542aa6a9ddf6e55f670/protobuf-7.37.0-cp310-abi3-manylinux2014_x86_64.whl", hash = "sha256:b711b8fea9ed92527a2239b1fc22b6f70a05ef1d58ff602d4698e35f10b271c7", size = 360692, upload-time = "2026-12-09T16:24:05.171Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/4f/8f5e5c666de369b3eb8d4db6419425c7bbc7dd1ff8cddad21b0030960772/protobuf-7.37.0-cp310-abi3-win_amd64.whl", hash = "sha256:ede61b5c93df06bbb412067ea5b07cd150e1eddafe368a4434186947a4ae4522", size = 473735, upload-time = "2026-12-09T16:24:07.239Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/b9/9420b2bd42654b864959f81a62da48d3ec5504698a42d929a53167144640/protobuf-7.37.0-py3-none-any.whl", hash = "sha256:34913c332e903b77d163aa93648243d050ad93687dae8fdd4ea88a0a88911e6f", size = 181459, upload-time = "2026-12-09T16:24:08.163Z" },
 ]
 
 [[package]]
@@ -1227,16 +1223,8 @@ name = "pyopencolorio-stubs"
 version = "0.1.0"
 source = { editable = "opencolorio-stubs" }
 
-[package.dev-dependencies]
-dev = [
-    { name = "hatchling" },
-    { name = "pybind11-stubgen" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [
+[package.optional-dependencies]
+generator = [
     { name = "hatchling" },
     { name = "pybind11-stubgen" },
 ]
@@ -1246,14 +1234,6 @@ name = "pyopencolorio-stubs-tests"
 version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/opencolorio-stubs" }
 dependencies = [
-    { name = "hatchling" },
-    { name = "opencolorio" },
-    { name = "pybind11-stubgen" },
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
     { name = "hatchling" },
     { name = "opencolorio" },
     { name = "pybind11-stubgen" },
@@ -1403,21 +1383,10 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-extension" },
-    { name = "rasm-records" },
-    { name = "rasm-testing", extras = ["arrays"] },
-]
-
 [[package]]
 name = "rasm-blender-host"
 version = "0.1.0"
-source = { editable = "../../../tests/support/python/blender-host" }
+source = { editable = "../../../tests/support/python/blender_host" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
@@ -1430,23 +1399,11 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "openimageio" },
-    { name = "psutil" },
-    { name = "pytest" },
-    { name = "rasm-extension" },
-    { name = "rasm-records" },
-    { name = "rasm-testing", extras = ["arrays", "ocio"] },
-]
-
 [[package]]
 name = "rasm-blender-workspace"
 version = "0.1.0"
 source = { virtual = "." }
+default-groups = ["dev", "test"]
 
 [package.dev-dependencies]
 bench = [
@@ -1486,7 +1443,7 @@ dev = [
     { name = "fake-bpy-module-latest" },
     { name = "mypy" },
     { name = "pydantic" },
-    { name = "pyopencolorio-stubs" },
+    { name = "pyopencolorio-stubs", extra = ["generator"] },
     { name = "rasm-refurb" },
     { name = "refurb" },
     { name = "scipy-stubs" },
@@ -1504,85 +1461,11 @@ test = [
     { name = "rasm-testing" },
 ]
 
-[package.metadata]
-
-[package.metadata.requires-dev]
-bench = [
-    { name = "hypothesis" },
-    { name = "pytest" },
-    { name = "pytest-benchmark", specifier = "==5.3.1" },
-    { name = "pytest-memray", marker = "sys_platform != 'win32'" },
-    { name = "pytest-randomly" },
-    { name = "pytest-socket" },
-    { name = "pytest-timeout" },
-    { name = "rasm-testing", editable = "../../../tests/support/python/testing" },
-]
-blender = [
-    { name = "attrs", specifier = "==25.3.0" },
-    { name = "autopep8", specifier = "==2.3.1" },
-    { name = "cattrs", specifier = "==25.1.1" },
-    { name = "certifi", specifier = "==2026.10.19" },
-    { name = "charset-normalizer", specifier = "==3.4.1" },
-    { name = "cython", specifier = "==3.0.11" },
-    { name = "docutils", specifier = "==0.22.4" },
-    { name = "idna", specifier = "==3.10" },
-    { name = "numpy", specifier = "==2.3.4" },
-    { name = "opencolorio", specifier = "==2.5.0" },
-    { name = "openimageio", specifier = "==3.1.16.0" },
-    { name = "packaging", specifier = "==25.0" },
-    { name = "pip", specifier = "==26.2.2" },
-    { name = "pycodestyle", specifier = "==2.13.0" },
-    { name = "pyproject-metadata", specifier = "==0.9.1" },
-    { name = "requests", specifier = "==2.32.3" },
-    { name = "setuptools", specifier = "==80.9.0" },
-    { name = "tomli-w", specifier = "==1.2.0" },
-    { name = "typing-extensions", specifier = "==4.14.1" },
-    { name = "urllib3", specifier = "==2.4.0" },
-    { name = "zstandard", specifier = "==0.25.0" },
-]
-dev = [
-    { name = "fake-bpy-module-latest" },
-    { name = "mypy" },
-    { name = "pydantic" },
-    { name = "pyopencolorio-stubs", editable = "opencolorio-stubs" },
-    { name = "rasm-refurb", editable = "../../../tools/refurb" },
-    { name = "refurb" },
-    { name = "scipy-stubs" },
-    { name = "ty" },
-    { name = "types-networkx" },
-    { name = "types-psutil" },
-    { name = "vulture" },
-]
-test = [
-    { name = "hypothesis" },
-    { name = "pytest" },
-    { name = "pytest-randomly" },
-    { name = "pytest-socket" },
-    { name = "pytest-timeout" },
-    { name = "rasm-testing", editable = "../../../tests/support/python/testing" },
-]
-
 [[package]]
 name = "rasm-darkroom"
 version = "0.0.0"
 source = { virtual = "../../../products/apps/blender/darkroom" }
 dependencies = [
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "httpx2" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "rasm-extension" },
-    { name = "rasm-imaging" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "scipy" },
-]
-
-[package.metadata]
-requires-dist = [
     { name = "colour-science" },
     { name = "expression" },
     { name = "httpx2" },
@@ -1612,18 +1495,6 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-extension" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["arrays"] },
-]
-
 [[package]]
 name = "rasm-darkroom-tests"
 version = "0.1.0"
@@ -1643,24 +1514,6 @@ dependencies = [
     { name = "rasm-records" },
     { name = "rasm-rendering" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "anyio" },
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "hypothesis" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "pytest" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-extension" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["arrays", "ocio"] },
 ]
 
 [[package]]
@@ -1698,35 +1551,6 @@ host = [
     { name = "bpy" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "blender-asset-tracer" },
-    { name = "bpy", marker = "extra == 'host'" },
-    { name = "coloraide" },
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "makefun" },
-    { name = "msgspec" },
-    { name = "networkx" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "opentelemetry-semantic-conventions" },
-    { name = "portalocker" },
-    { name = "psdtags" },
-    { name = "rasm-imaging", editable = "imaging" },
-    { name = "rasm-records", editable = "../data/records" },
-    { name = "rasm-rendering", editable = "rendering" },
-    { name = "rasm-telemetry", extras = ["otlp-http", "process"], editable = "../runtime/telemetry" },
-    { name = "structlog" },
-    { name = "typing-extensions" },
-    { name = "typing-inspection" },
-    { name = "tzdata" },
-]
-provides-extras = ["host"]
-
 [[package]]
 name = "rasm-extension-tests"
 version = "0.1.0"
@@ -1748,24 +1572,6 @@ dependencies = [
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "coloraide" },
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "pytest" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-extension" },
-    { name = "rasm-imaging" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["arrays", "ocio"] },
-]
-
 [[package]]
 name = "rasm-imaging"
 version = "0.1.0"
@@ -1783,24 +1589,6 @@ dependencies = [
     { name = "psdtags" },
     { name = "rasm-records" },
     { name = "scikit-image" },
-    { name = "scipy" },
-    { name = "tifffile" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "imagecodecs" },
-    { name = "matplotlib" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "optype" },
-    { name = "psdtags" },
-    { name = "rasm-records", editable = "../data/records" },
-    { name = "scikit-image", specifier = "<0.27.0rc1" },
     { name = "scipy" },
     { name = "tifffile" },
 ]
@@ -1825,23 +1613,6 @@ dependencies = [
     { name = "tifffile" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "psdtags" },
-    { name = "pytest" },
-    { name = "rasm-imaging" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["arrays", "ocio"] },
-    { name = "tifffile" },
-]
-
 [[package]]
 name = "rasm-imaging-tests"
 version = "0.1.0"
@@ -1853,18 +1624,8 @@ dependencies = [
     { name = "opencolorio" },
     { name = "pytest" },
     { name = "rasm-imaging" },
+    { name = "rasm-records" },
     { name = "rasm-testing", extra = ["ocio"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "flip-evaluator" },
-    { name = "hypothesis" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "pytest" },
-    { name = "rasm-imaging" },
-    { name = "rasm-testing", extras = ["ocio"] },
 ]
 
 [[package]]
@@ -1878,14 +1639,6 @@ dependencies = [
     { name = "numpy" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "cbor2", specifier = ">=6.3.0" },
-    { name = "expression", specifier = ">=6.0.1" },
-    { name = "msgspec", extras = ["toml"], specifier = ">=0.22.0" },
-    { name = "numpy", specifier = ">=2.3.4" },
-]
-
 [[package]]
 name = "rasm-refurb"
 version = "0.1.0"
@@ -1895,16 +1648,6 @@ dependencies = [
     { name = "msgspec" },
     { name = "mypy" },
     { name = "rasm-records" },
-    { name = "refurb" },
-    { name = "structlog" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "mypy" },
-    { name = "rasm-records", editable = "../data/records" },
     { name = "refurb" },
     { name = "structlog" },
 ]
@@ -1933,27 +1676,6 @@ dependencies = [
     { name = "wakepy" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "httpx2" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-instrumentation-httpx" },
-    { name = "opentelemetry-semantic-conventions" },
-    { name = "portalocker" },
-    { name = "pvlib" },
-    { name = "rasm-imaging", editable = "imaging" },
-    { name = "rasm-records", editable = "../data/records" },
-    { name = "rasm-telemetry", editable = "../runtime/telemetry" },
-    { name = "scipy" },
-    { name = "tenacity" },
-    { name = "tzdata" },
-    { name = "wakepy" },
-]
-
 [[package]]
 name = "rasm-rendering-tests"
 version = "0.1.0"
@@ -1973,22 +1695,6 @@ dependencies = [
     { name = "rasm-testing", extra = ["hosting", "ocio"] },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "httpx2" },
-    { name = "hypothesis" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "opentelemetry-sdk" },
-    { name = "pytest" },
-    { name = "rasm-imaging" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["hosting", "ocio"] },
-]
-
 [[package]]
 name = "rasm-telemetry"
 version = "0.1.0"
@@ -2004,6 +1710,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+configuration = []
+export = []
+metrics = []
+otlp-grpc = []
 otlp-http = [
     { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -2015,29 +1725,6 @@ process = [
     { name = "opentelemetry-sdk" },
     { name = "portalocker" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "concurrent-log-handler" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-configuration", marker = "extra == 'configuration'" },
-    { name = "opentelemetry-distro", marker = "extra == 'process'" },
-    { name = "opentelemetry-exporter-otlp-common", marker = "extra == 'otlp-http'" },
-    { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'otlp-grpc'" },
-    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otlp-http'" },
-    { name = "opentelemetry-instrumentation" },
-    { name = "opentelemetry-instrumentation-structlog", marker = "extra == 'process'" },
-    { name = "opentelemetry-instrumentation-system-metrics", marker = "extra == 'metrics'" },
-    { name = "opentelemetry-sdk", marker = "extra == 'export'" },
-    { name = "opentelemetry-semantic-conventions" },
-    { name = "portalocker", marker = "extra == 'process'" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "rasm-telemetry", extras = ["export"], marker = "extra == 'otlp-http'", editable = "../runtime/telemetry" },
-    { name = "rasm-telemetry", extras = ["export"], marker = "extra == 'process'", editable = "../runtime/telemetry" },
-    { name = "structlog" },
-]
-provides-extras = ["export", "process", "otlp-http", "otlp-grpc", "configuration", "metrics"]
 
 [[package]]
 name = "rasm-testing"
@@ -2055,6 +1742,7 @@ dependencies = [
 arrays = [
     { name = "numpy" },
 ]
+fonts = []
 hosting = [
     { name = "anyio" },
     { name = "hypercorn" },
@@ -2063,24 +1751,7 @@ hosting = [
 ocio = [
     { name = "opencolorio" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "anyio", marker = "extra == 'hosting'" },
-    { name = "expression" },
-    { name = "fonttools", marker = "extra == 'fonts'" },
-    { name = "hypercorn", marker = "extra == 'hosting'" },
-    { name = "hypothesis" },
-    { name = "msgspec" },
-    { name = "numpy", marker = "extra == 'arrays'" },
-    { name = "opencolorio", marker = "python_full_version == '3.13.*' and extra == 'ocio'" },
-    { name = "opentelemetry-test-utils", marker = "extra == 'telemetry'" },
-    { name = "pytest" },
-    { name = "pytest-socket", marker = "extra == 'hosting'" },
-    { name = "rasm-records", editable = "../data/records" },
-    { name = "structlog", marker = "extra == 'telemetry'" },
-]
-provides-extras = ["arrays", "fonts", "hosting", "ocio", "telemetry"]
+telemetry = []
 
 [[package]]
 name = "refurb"
@@ -2279,14 +1950,14 @@ wheels = [
 
 [[package]]
 name = "ty"
-version = "1.2.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/71/9e/a903fa1846395c643f101398bdb73b4efbee5f7480c3333c45f8f2236de9/ty-1.2.0.tar.gz", hash = "sha256:d61897ac30eb93be3e5bf70a3f51f96a07e0fedfd500a39eae50d578e8a92b16", size = 8559697, upload-time = "2026-12-05T03:04:39.71Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3a/3f/e5348491139b71df5383b220ab11980edecd9c833cd81c65bc964f46f5b7/ty-1.4.0.tar.gz", hash = "sha256:7e738ecdbb2de185d18b42d3ee615d8d9d3b2df321d2339d6f701516cc593731", size = 8626368, upload-time = "2026-12-10T21:26:22.35Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0f/61/753408a07dd9d2a59bdada65e021cfb2c85f14256898638e33a8a772eb54/ty-1.2.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:5e189cb66c4d19051f77e8a1968c20c0f0bd1cababa85195e6a8ee259d898840", size = 14865003, upload-time = "2026-12-05T03:03:48.431Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/55/6582d5b92c421bf479222fbc5cb16a163c745eedd4262188f604a6ff2ccc/ty-1.2.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:338c38a9a5a1d67f58d218ffdb1befde846de879379a0904761924dc70459219", size = 18257751, upload-time = "2026-12-05T03:04:09.097Z" },
-    { url = "https://files.pythonhosted.org/packages/71/16/65ef310f0a8af0342fae09b2e8335207d214313aff84819761a8394645e5/ty-1.2.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:608d3c45ef772a201286752446e5123d82c0480acf750beab248470cad36f91a", size = 16311347, upload-time = "2026-12-05T03:04:26.718Z" },
-    { url = "https://files.pythonhosted.org/packages/5b/40/3a55c8c008e434a52b12714e50da95703b5f28660a08f32f0fb51e419a73/ty-1.2.0-py3-none-win_amd64.whl", hash = "sha256:1b419b704d3cecec92759ec1ea29d6dddd34e55dfbf4a7fa366493e3fa5d22f2", size = 15620468, upload-time = "2026-12-05T03:04:33.215Z" },
+    { url = "https://files.pythonhosted.org/packages/18/be/461b4c7dec5061c2f05537c3436d6236d226b2071aa56d4b37800e916615/ty-1.4.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:549a23a7d8cb51d2fb373f620b1b12ac0233553b087e1edd346e43aae614cc1c", size = 15044406, upload-time = "2026-12-10T21:25:38.281Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/34/7539377e40d94c225b8214840656b85ac8070fa05e477024458cfff14037/ty-1.4.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d5db51b0ca23f689e58617cdbe1fda5676208eb974f329f6bdc19e3a4fce9bef", size = 18807095, upload-time = "2026-12-10T21:25:56.072Z" },
+    { url = "https://files.pythonhosted.org/packages/90/8e/bac94799c8551acd5260f81f664382d88db82d75e0244063ed10152013f3/ty-1.4.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:e5425d9fbe91924ad26e54269abc999dc0d5845261eeeba55f2bccaa1a7817b1", size = 16565218, upload-time = "2026-12-10T21:26:10.988Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/a6/9d8b3fd5e527deea38899a7bb829572cabe7913adc2e862191ce8a34706c/ty-1.4.0-py3-none-win_amd64.whl", hash = "sha256:9b76220237baf5e2b34034488838e41be98a8d4adce0471307aa891a9105fc57", size = 15936380, upload-time = "2026-12-10T21:26:16.855Z" },
 ]
 
 [[package]]
@@ -2300,11 +1971,11 @@ wheels = [
 
 [[package]]
 name = "types-psutil"
-version = "7.2.2.20261122"
+version = "7.2.2.20261206"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/af/c3/f2b13b3a78628887c407bee49eed3e8bfb5e23e2e8407c31146269226215/types_psutil-7.2.2.20261122.tar.gz", hash = "sha256:30879c88d871c99f4a632cb17826ce8ec55de2c4884ed84e4f8f293b91c6439e", size = 27671, upload-time = "2026-11-22T09:00:03.397Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a5/8f/0c4152199af64069de1d2ff8d45f7b5833190216535a20136ce31265e72d/types_psutil-7.2.2.20261206.tar.gz", hash = "sha256:a65f97235ac33751c85cee0c5679f6aa4e70fb874b2913f6ded27e44a8b0c6b7", size = 27694, upload-time = "2026-12-06T09:35:58.279Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/da/cc4e00f377450ebc69075f10eea90dce14a534e789426367347e1a1a64b2/types_psutil-7.2.2.20261122-py3-none-any.whl", hash = "sha256:ee60d47cddb6ecace68aeb5326bce47fef706a00f728df7ec27dae31d4ed8472", size = 33505, upload-time = "2026-11-22T09:00:02.507Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/cd/e16fe171243bc3b1a6dbbeb9feb1ad841ce56a8ed07cf6fb28d0a0e57ca2/types_psutil-7.2.2.20261206-py3-none-any.whl", hash = "sha256:fbcc8aae1e196d4c46d6f71d65af7a43b457be92fe51fb5360d72794c648c4e5", size = 33478, upload-time = "2026-12-06T09:35:57.358Z" },
 ]
 
 [[package]]

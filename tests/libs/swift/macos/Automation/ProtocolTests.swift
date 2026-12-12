@@ -5,7 +5,6 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
-internal import Errors
 internal import Foundation
 internal import Host
 internal import Processes
@@ -15,12 +14,11 @@ internal import TestSupport
 internal import Testing
 internal import UniformTypeIdentifiers
 internal import WindowServer
-
-@testable internal import AppleEvents
+import Search
 @testable internal import Applications
 @testable internal import Automation
 @testable internal import Desktop
-@testable internal import Diagnostics
+@testable internal import Hosting
 @testable internal import RPC
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -44,7 +42,7 @@ private enum WireFixture {
         #"{"jsonrpc":"2.0","id":"req-09","method":"intern","params":{"instance":"42@1700000000","locators":["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]","[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"]}}"#,
         #"{"jsonrpc":"2.0","id":"req-10","method":"installationsOpening","params":{"document":"file:///tmp/notes.txt"}}"#,
         #"{"jsonrpc":"2.0","id":"req-11","method":"launch","params":{"url":"file:///System/Applications/TextEdit.app","documents":["file:///tmp/notes.txt"],"arguments":["--clean"],"environment":{"LANG":"en_US.UTF-8"},"new":true,"opening":{"mode":"readOnly"}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4},"observe":["files","pixels"],"through":"window","batch":"independent"}}"#,
         #"{"jsonrpc":"2.0","id":"req-13","method":"activate","params":{"instance":"42@1700000000"}}"#,
         #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding"}}"#,
         #"{"jsonrpc":"2.0","id":"req-15","method":"dictionary","params":{"url":"file:///System/Applications/Finder.app"}}"#,
@@ -66,7 +64,7 @@ private enum WireFixture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func written(_ value: some Encodable) throws -> String? {
-    let encoder = JSONLines.encoder(keyOrder: .sorted)
+    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     return String(data: try encoder.encode(value), encoding: .utf8)
 }
 
@@ -84,7 +82,9 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
     case ("intern", .intern(_, locators: let locators)): expectNoDifference(locators.count, 2)
     case ("installationsOpening", .installationsOpening): break
     case ("launch", .launch(_, documents: let documents, _, _, new: true, _)): expectNoDifference(documents.count, 1)
-    case ("act", .act(_, steps: let steps, record: .some)): expectNoDifference(steps.count, 4)
+    case ("act", .act(_, steps: let steps, record: .some, observe: let observe?, through: .window, batch: .independent)):
+        expectNoDifference(steps.count, 4)
+        expectNoDifference(observe, [.files, .pixels])
     case ("activate", .activate): break
     case ("quit", .quit(_, mode: .discarding)): break
     case ("dictionary", .dictionary): break
@@ -257,7 +257,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     @Test func formatsUndeliveredRouteFailuresWithoutInvalidUnderlyingErrors() throws {
         let error = DomainError<AutomationReason>(subject: "click", reason: .undelivered(routes: [.window: .covered(by: "Dock"), .system: .frontElsewhere("Finder")]))
         expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AnyHashable], nil)
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(keyOrder: .sorted).encode(EncodedError(error: error)))
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: error)))
         expectNoDifference(
             encoded,
             .object([
@@ -330,7 +330,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
         let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
         expectNoDifference(pushedCount, 16)
-        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
         let encoded: [JSONValue] = try changes.map { change in try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change))) }
         let encodedCount: Int = encoded.count
@@ -343,7 +343,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     }
 
     @Test func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {
-        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
         let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
         let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
@@ -363,7 +363,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         }
         for reason in reasons {
             let error = DomainError<AutomationReason>(subject: "s", reason: reason)
-            let nested = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error, search: .nest)))
+            let nested = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error, causes: .nest)))
             guard case .object(let fields) = nested else {
                 Issue.record("Expected stated error object")
                 return
@@ -393,7 +393,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
             DomainError<ApplicationReason>(subject: "h", reason: .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)))
         ]
         for failure in appFailures {
-            let encoded = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: failure, search: .nest)))
+            let encoded = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: failure, causes: .nest)))
             guard case .object(let fields) = encoded else {
                 Issue.record("Expected object for ApplicationError")
                 return
@@ -403,7 +403,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     }
 
     @Test func capsCauseChainAtDepthTwoTruncatesAtSixtyFourAndPreservesScalars() throws {
-        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
 
         let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
@@ -445,7 +445,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let isSingleErrorBox: Bool = errBox.keys.count == 1 && errBox["$error"] != nil
         expectNoDifference(isSingleErrorBox, true)
 
-        let parsedDate = try Date(iso8601: WireFixture.appleEventDate)
+        let parsedDate = try Date(WireFixture.appleEventDate, strategy: .iso8601)
         let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(parsedDate)))
         let expectedAE: JSONValue = .object(["_tag": .string("date"), "date": .string(WireFixture.appleEventDate)])
         expectNoDifference(encodedAE, expectedAE)

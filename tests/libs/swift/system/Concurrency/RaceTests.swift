@@ -42,7 +42,7 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
     @Test func expiresACallbackThatNeverAnswersAtTheTimeout() async {
         let clock = ImmediateClock<Duration>()
         let outcome = await Result { () async throws(Refusal) -> Int in
-            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: clock) { _ in }
+            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: clock) { _ in nil }
         }
         expectNoDifference(outcome, .failure(Refusal(field: "timeout")))
         expectNoDifference(clock.now, ImmediateClock<Duration>.Instant(offset: .seconds(5)))
@@ -53,6 +53,7 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
             try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { answer in
                 answer(answered)
                 answer(.failure(Refusal(field: "duplicate")))
+                return nil
             }
         }
         expectNoDifference(outcome, answered)
@@ -66,7 +67,10 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
             markReady.finish()
             _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
             return await Result { () async throws(Refusal) -> Int in
-                try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { _ in started.yield() }
+                try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { _ in
+                    started.yield()
+                    return nil
+                }
             }
         }
         _ = await ready.first { _ in true }

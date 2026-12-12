@@ -3,12 +3,12 @@
 import bpy
 from expression import NOTHING, Ok, Some
 
+from rasm.blender import render
+from rasm.blender.data import Snapshot
+from rasm.blender.nodes import Interface, Socket
 from rasm.blender_host.plugin import Registered
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_extension import render
-from rasm_extension.data import Snapshot
-from rasm_extension.nodes import Interface, Socket
-from rasm_records import Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

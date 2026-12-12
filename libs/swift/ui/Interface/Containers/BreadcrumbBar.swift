@@ -1,17 +1,17 @@
 internal import Algorithms
-internal import Appearance
 internal import Darwin
+public import Foundation
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
-    public let title: String
+    public let title: LocalizedStringResource
     public let systemImage: String?
     public let siblings: [BreadcrumbOption<ID>]
 
-    public init(id: ID, title: String, systemImage: String? = nil, siblings: [BreadcrumbOption<ID>] = []) {
+    public init(id: ID, title: LocalizedStringResource, systemImage: String? = nil, siblings: [BreadcrumbOption<ID>] = []) {
         self.id = id
         self.title = title
         self.systemImage = systemImage
@@ -21,10 +21,10 @@ public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, 
 
 public struct BreadcrumbOption<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
-    public let title: String
+    public let title: LocalizedStringResource
     public let systemImage: String?
 
-    public init(id: ID, title: String, systemImage: String? = nil) {
+    public init(id: ID, title: LocalizedStringResource, systemImage: String? = nil) {
         self.id = id
         self.title = title
         self.systemImage = systemImage
@@ -54,17 +54,30 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
         let siblings = item.siblings.contains { sibling in sibling.id == item.id } ? item.siblings : [BreadcrumbOption(id: item.id, title: item.title, systemImage: item.systemImage)] + item.siblings
 
         return HStack(spacing: theme.spacing.xs) {
-            if siblings.count > 1 {
+            switch siblings.count {
+            case 2...:
                 Menu {
                     Picker(selection: Binding(get: { item.id }, set: onSelect)) {
-                        ForEach(siblings) { option in Group { if let symbol = option.systemImage { Label(option.title, systemImage: symbol) } else { Text(option.title) } }.tag(option.id) }
+                        ForEach(siblings) { option in
+                            Group {
+                                switch option.systemImage {
+                                case let symbol?:
+                                    Label {
+                                        Text(option.title)
+                                    } icon: {
+                                        Image(systemName: symbol)
+                                    }
+                                case nil: Text(option.title)
+                                }
+                            }.tag(option.id)
+                        }
                     } label: {
                         Text(item.title)
                     }
                 } label: {
                     crumbLabel(item)
                 }.menuStyle(.borderlessButton)
-            } else {
+            default:
                 Button {
                     onSelect(item.id)
                 } label: {
@@ -72,14 +85,14 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
                 }.buttonStyle(.plain)
             }
 
-            if !isCurrent { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(theme.colors.muted).accessibilityHidden(true) }
+            isCurrent ? nil : Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(theme.colors.muted).accessibilityHidden(true)
         }.font(isCurrent ? theme.typography.headline : theme.typography.callout).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(
             isCurrent ? .isSelected : [])
     }
 
     private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {
         HStack(spacing: theme.spacing.xxs) {
-            if let systemImage = item.systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
+            item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
             Text(item.title).lineLimit(1).truncationMode(.middle)
         }
     }
@@ -100,31 +113,35 @@ private struct BreadcrumbCompressionLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
         let (widths, gap) = allocation(availableWidth: bounds.width, idealWidths: cache.map(\.width))
         let xPositions = widths.reductions(bounds.minX) { x, width in x + width + gap }
-        for ((subview, width), x) in zip(zip(subviews, widths), xPositions) {
-            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
+        zip(zip(subviews, widths), xPositions).forEach { child, x in
+            child.0.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: child.1, height: bounds.height))
         }
     }
 
     private func allocation(availableWidth: CGFloat?, idealWidths: [CGFloat]) -> (widths: [CGFloat], gap: CGFloat) {
-        guard let availableWidth, availableWidth.isFinite, !idealWidths.isEmpty else { return (idealWidths, spacing) }
-        let gaps = CGFloat(max(0, idealWidths.count - 1))
-        let gap = gaps > 0 ? min(spacing, max(0, availableWidth) / gaps) : 0
-        let budget = max(0, availableWidth - gaps * gap)
-        let idealTotal = idealWidths.reduce(0, +)
-        guard idealTotal > budget, idealTotal > 0 else { return (idealWidths, gap) }
+        switch (availableWidth, idealWidths.count) {
+        case (let width?, 1...) where width.isFinite:
+            let gaps = CGFloat(max(0, idealWidths.count - 1))
+            let gap = gaps > 0 ? min(spacing, max(0, width) / gaps) : 0
+            let budget = max(0, width - gaps * gap)
+            let idealTotal = idealWidths.reduce(0, +)
+            let widths = idealTotal > budget ? compress(idealWidths, budget: budget, idealTotal: idealTotal) : idealWidths
+            return (widths, gap)
+        default: return (idealWidths, spacing)
+        }
+    }
 
-        let count = idealWidths.count
-        let scale = min(1, max(0, budget / idealTotal))
-        let compressed: [CGFloat] = idealWidths.enumerated().map { index, width in
-            let progress = count > 1 ? Double(index) / Double(count - 1) : 1.0
-            let weight = pow(Double(scale), 5.0 * (1.0 - progress))
+    private func compress(_ ideal: [CGFloat], budget: CGFloat, idealTotal: CGFloat) -> [CGFloat] {
+        let scale = budget / idealTotal
+        let compressed = ideal.enumerated().map { index, width in
+            let progress = ideal.count > 1 ? Double(index) / Double(ideal.count - 1) : 1
+            let weight = pow(Double(scale), 5 * (1 - progress))
             return max(min(24, width), width * CGFloat(weight))
         }
-        let compressedTotal = compressed.reduce(0, +)
-        let widths =
-            if compressedTotal > budget { compressed.map { $0 * budget / compressedTotal } } else {
-                zip(compressed, idealWidths).map { width, ideal in width + (ideal - width) * (budget - compressedTotal) / (idealTotal - compressedTotal) }
-            }
-        return (widths, gap)
+        let total = compressed.reduce(0, +)
+        switch total {
+        case ...budget: return zip(compressed, ideal).map { width, ideal in width + (ideal - width) * (budget - total) / (idealTotal - total) }
+        default: return compressed.map { $0 * budget / total }
+        }
     }
 }

@@ -1,18 +1,19 @@
 internal import AsyncAlgorithms
-package import Errors
-package import Foundation
-package import IOKit.ps
+public import Encoding
+public import Foundation
+public import IOKit.ps
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct PowerSources: Equatable, Sendable {
-    package struct Source: Equatable, Identifiable, Sendable {
-        package enum Kind: Equatable, Sendable {
+public struct PowerSources: Equatable, Sendable {
+    public struct Source: Equatable, Identifiable, Sendable {
+        public enum Kind: Equatable, Sendable {
             case internalBattery
             case ups
+            case other(String)
         }
 
-        package enum State: Equatable, Sendable {
+        public enum State: Equatable, Sendable {
             case offLine
             case batteryPower(timeToEmpty: Duration?)
             case charging(timeToFullCharge: Duration?, finishing: Bool?)
@@ -20,99 +21,149 @@ package struct PowerSources: Equatable, Sendable {
             case acPower
         }
 
-        package let id: Int
-        package let name: String
-        package let type: Kind
-        package let state: State
-        package let capacity: Double
+        public let id: Int
+        public let name: String
+        public let type: Kind
+        public let state: State
+        public let currentCapacity: Int
+        public let maximumCapacity: Int
+        public let designCapacity: Int?
+
+        public var capacity: Double? { maximumCapacity > 0 ? Double(currentCapacity) / Double(maximumCapacity) : nil }
     }
 
-    package enum Provider: Equatable, Sendable {
+    public enum Provider: Equatable, Sendable {
         case acPower
-        case batteryPower(timeRemaining: Duration?)
-        case upsPower(timeRemaining: Duration?)
+        case batteryPower
+        case upsPower
     }
 
-    package let sources: [Source]
-    package let provider: Provider
-    package let batteryWarningLevel: IOPSLowBatteryWarningLevel
-    package let powerAdapter: Measurement<UnitPower>?
+    public enum TimeRemaining: Equatable, Sendable {
+        case unlimited
+        case unknown
+        case estimate(Duration)
+    }
+
+    public enum Trigger: CaseIterable, Hashable, Sendable {
+        case sourceDetails
+        case connectedSources
+        case provider
+        case timeRemaining
+        case lowBattery
+
+        var notificationName: String {
+            switch self {
+            case .sourceDetails: kIOPSNotifyAnyPowerSource
+            case .connectedSources: kIOPSNotifyAttach
+            case .provider: kIOPSNotifyPowerSource
+            case .timeRemaining: kIOPSNotifyTimeRemaining
+            case .lowBattery: kIOPSNotifyLowBattery
+            }
+        }
+    }
+
+    public let sources: [Source]
+    public let provider: Provider
+    public let timeRemaining: TimeRemaining
+    public let batteryWarningLevel: IOPSLowBatteryWarningLevel
+    public let powerAdapter: Measurement<UnitPower>?
 }
 
 extension PowerSources.Source {
     init?(description: [String: Any]) throws(DomainError<HostReason>) {
-        func field<Value>(_ key: String) throws(DomainError<HostReason>) -> Value {
-            guard let value = description[key] as? Value else { throw .init(subject: key, reason: .absent) }
-            return value
+        switch description[kIOPSIsPresentKey] as? Bool {
+        case .some(let present) where present: try self.init(present: description)
+        default: return nil
         }
-        guard description[kIOPSIsPresentKey] as? Bool == true else { return nil }
+    }
+
+    private init(present description: [String: Any]) throws(DomainError<HostReason>) {
+        func field<Value>(_ key: String) throws(DomainError<HostReason>) -> Value {
+            switch description[key] as? Value {
+            case let value?: value
+            case nil: throw .init(subject: key, reason: description[key].map { value in .malformed(String(describing: value)) } ?? .absent)
+            }
+        }
         let named: String = try field(kIOPSTypeKey)
         let type: Kind =
             switch named {
             case kIOPSInternalBatteryType: .internalBattery
             case kIOPSUPSType: .ups
-            default: throw .init(subject: kIOPSTypeKey, reason: .malformed(named))
+            default: .other(named)
             }
         let reported: String = try field(kIOPSPowerSourceStateKey)
-        let charging: Bool = description[kIOPSIsChargingKey] as? Bool ?? false
-        let charged: Bool = description[kIOPSIsChargedKey] as? Bool ?? false
+        let charging = description[kIOPSIsChargingKey] as? Bool == true
+        let charged = description[kIOPSIsChargedKey] as? Bool == true
         let state: State =
-            switch (reported, charging, charged) {
-            case (kIOPSOffLineValue, _, _): .offLine
-            case (kIOPSBatteryPowerValue, false, _): .batteryPower(timeToEmpty: Self.time(kIOPSTimeToEmptyKey, in: description))
-            case (_, true, _): .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description), finishing: description[kIOPSIsFinishingChargeKey] as? Bool)
-            case (kIOPSACPowerValue, false, true): .charged
-            case (kIOPSACPowerValue, false, false): .acPower
+            switch reported {
+            case kIOPSOffLineValue: .offLine
+            case kIOPSBatteryPowerValue where !charging: .batteryPower(timeToEmpty: Self.time(kIOPSTimeToEmptyKey, in: description))
+            case kIOPSBatteryPowerValue where charging, kIOPSACPowerValue where charging:
+                .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description), finishing: description[kIOPSIsFinishingChargeKey] as? Bool)
+            case kIOPSACPowerValue: charged ? .charged : .acPower
             default: throw .init(subject: kIOPSPowerSourceStateKey, reason: .malformed(reported))
             }
-        let maximum: Int = try field(kIOPSMaxCapacityKey)
-        guard maximum > 0 else { throw .init(subject: kIOPSMaxCapacityKey, reason: .malformed(String(maximum))) }
-        try self.init(id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), type: type, state: state, capacity: Double(field(kIOPSCurrentCapacityKey) as Int) / Double(maximum))
+        try self.init(
+            id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), type: type, state: state, currentCapacity: field(kIOPSCurrentCapacityKey), maximumCapacity: field(kIOPSMaxCapacityKey),
+            designCapacity: description[kIOPSDesignCapacityKey] as? Int)
     }
 
-    private static func time(_ key: String, in description: [String: Any]) -> Duration? { (description[key] as? Int).flatMap { minutes in minutes < 0 ? nil : .seconds(60 * minutes) } }
+    private static func time(_ key: String, in description: [String: Any]) -> Duration? {
+        (description[key] as? Int).flatMap { minutes in (0...Int.max / 60).contains(minutes) ? .seconds(60 * minutes) : nil }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PowerSources {
-    package init() throws(DomainError<HostReason>) {
-        guard let info: CFTypeRef = unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { throw .init(subject: "IOPSCopyPowerSourcesInfo", reason: .absent) }
-        guard let list = unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] else { throw .init(subject: "IOPSCopyPowerSourcesList", reason: .absent) }
-        let descriptions: [[String: Any]] = try list.map { source throws(DomainError<HostReason>) in
-            guard let description = unsafe IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] else {
-                throw .init(subject: "IOPSGetPowerSourceDescription", reason: .absent)
+    public init() throws(DomainError<HostReason>) {
+        switch unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() {
+        case nil: throw .init(subject: "IOPSCopyPowerSourcesInfo", reason: .absent)
+        case let info?:
+            switch unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] {
+            case nil: throw .init(subject: "IOPSCopyPowerSourcesList", reason: .absent)
+            case let list?:
+                let descriptions = try list.map { source throws(DomainError<HostReason>) in
+                    switch unsafe IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] {
+                    case let description?: description
+                    case nil: throw .init(subject: "IOPSGetPowerSourceDescription", reason: .absent)
+                    }
+                }
+                let adapter = unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
+                try self.init(
+                    descriptions: descriptions, providing: unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, remainingSeconds: IOPSGetTimeRemainingEstimate(),
+                    batteryWarningLevel: IOPSGetBatteryWarningLevel(), adapterWatts: adapter?[kIOPSPowerAdapterWattsKey] as? Int)
             }
-            return description
         }
-        let adapter: [String: Any]? = unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
-        try self.init(
-            descriptions: descriptions, providing: unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, remainingSeconds: IOPSGetTimeRemainingEstimate(),
-            batteryWarningLevel: IOPSGetBatteryWarningLevel(), adapterWatts: adapter?[kIOPSPowerAdapterWattsKey] as? Int)
     }
 
     init(descriptions: [[String: Any]], providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel, adapterWatts: Int?) throws(DomainError<HostReason>) {
-        let remaining: Duration? =
+        let remaining: TimeRemaining =
             switch remainingSeconds {
-            case let seconds where seconds.isFinite && seconds >= 0: .seconds(seconds)
-            default: nil
+            case kIOPSTimeRemainingUnlimited: .unlimited
+            case kIOPSTimeRemainingUnknown: .unknown
+            case 0..<Double(Int64.max): .estimate(.seconds(remainingSeconds))
+            default: throw .init(subject: "IOPSGetTimeRemainingEstimate", reason: .malformed(String(remainingSeconds)))
             }
         let provider: Provider =
             switch providing {
             case .some(kIOPMACPowerKey): .acPower
-            case .some(kIOPMBatteryPowerKey): .batteryPower(timeRemaining: remaining)
-            case .some(kIOPMUPSPowerKey): .upsPower(timeRemaining: remaining)
+            case .some(kIOPMBatteryPowerKey): .batteryPower
+            case .some(kIOPMUPSPowerKey): .upsPower
             case let other?: throw .init(subject: "IOPSGetProvidingPowerSourceType", reason: .malformed(other))
             case nil: throw .init(subject: "IOPSGetProvidingPowerSourceType", reason: .absent)
             }
         let sources: [Source] = try descriptions.map(Source.init(description:)).compactMap(\.self)
-        self.init(sources: sources, provider: provider, batteryWarningLevel: batteryWarningLevel, powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
+        self.init(
+            sources: sources.sorted { $0.id < $1.id }, provider: provider, timeRemaining: remaining, batteryWarningLevel: batteryWarningLevel,
+            powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
     }
 
-    package static func changes() throws(DomainError<HostReason>) -> some AsyncSequence<Result<Self, DomainError<HostReason>>, Never> & Sendable {
-        let wakes: AsyncStream<Void> = try DomainError<HostReason>.catching(subject: String(describing: Self.self), as: HostReason.notify) { () throws(NotifyStatus) in
-            try DarwinNotification.observe([kIOPSNotifyAnyPowerSource, kIOPSNotifyAttach, kIOPSNotifyLowBattery])
-        }
+    public static func changes(
+        triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]
+    ) throws(DomainError<HostReason>) -> some AsyncSequence<Result<Self, DomainError<HostReason>>, Never> & Sendable {
+        let names = Trigger.allCases.filter { triggers.contains($0) }.map(\.notificationName)
+        let wakes = try DomainError<HostReason>.catching(subject: names.joined(separator: ", "), as: HostReason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
         return chain([()].async, wakes).map { _ in Result { () throws(DomainError<HostReason>) in try Self() } }.removeDuplicates()
     }
 }

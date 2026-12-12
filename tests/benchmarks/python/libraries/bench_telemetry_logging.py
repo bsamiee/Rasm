@@ -12,9 +12,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import NoOpTracerProvider
 import pytest
 
+import rasm.telemetry
+from rasm.telemetry.export import ManualSpanProcessor, provider
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
-import rasm_telemetry
-from rasm_telemetry.export import ManualSpanProcessor, provider
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ _NESTED_PAYLOAD: dict[str, object] = {
 def test_bench_telemetry_disabled_level_fast_path(benchmark: BenchmarkFixture, calls: int) -> None:
     """Measures the Rasm logger's DEBUG fast path under a WARNING threshold."""
     stream = io.StringIO()
-    bound = rasm_telemetry.logger("bench.disabled")
+    bound = rasm.telemetry.logger("bench.disabled")
     previous = bound.level
     bound.setLevel(logging.WARNING)
 
@@ -41,7 +41,7 @@ def test_bench_telemetry_disabled_level_fast_path(benchmark: BenchmarkFixture, c
         for index in range(calls):
             bound.debug("skipped", step=index)
 
-    with closing(rasm_telemetry.LogSettings(level="warning").handler(stream, service="bench", version="0.1.0")) as handler:
+    with closing(rasm.telemetry.LogSettings(level="warning").handler(stream, service="bench", version="0.1.0")) as handler:
         bound.addHandler(handler)
         try:
             benchmark(run)
@@ -86,7 +86,7 @@ def test_bench_telemetry_json_encoding_and_redaction(benchmark: BenchmarkFixture
         stream.seek(0)
         stream.truncate()
 
-    with closing(rasm_telemetry.LogSettings().handler(stream, service="bench", version="0.1.0")) as handler, tracer.start_as_current_span("bench-emit") as span:
+    with closing(rasm.telemetry.LogSettings().handler(stream, service="bench", version="0.1.0")) as handler, tracer.start_as_current_span("bench-emit") as span:
 
         def run() -> None:
             for record in log_records:

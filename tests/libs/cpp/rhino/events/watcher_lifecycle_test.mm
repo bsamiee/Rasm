@@ -10,6 +10,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <expected>
@@ -29,11 +30,13 @@
 namespace {
 
 using rasm::rhino::Refusal;
+using rasm::rhino::events::bit_for;
 using rasm::rhino::events::classic_factory;
 using rasm::rhino::events::Event;
 using rasm::rhino::events::notification_factory;
 using rasm::rhino::events::rdk_factory;
 using rasm::rhino::events::State;
+using rasm::rhino::events::Subscription;
 using rasm::rhino::events::Watch;
 using rasm::rhino::events::Watcher;
 using rasm::test::expected_refusal;
@@ -42,11 +45,11 @@ using rasm::test::expected_refusal;
 
 constexpr Watch subscription{
     .product = ON_UUID{.Data1 = 0x18327BA4U, .Data2 = 0x765U, .Data3 = 0x891U, .Data4 = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}},
-    .kind = rasm_rhino_event_kind_delete_layer_check,
-    .headless_documents = true,
-    .headless_application = false,
+    .subject = {},
+    .headless = rasm_rhino_headless_flags_documents,
 };
 
+constexpr auto watched = rasm_rhino_event_kind_delete_layer_check;
 constexpr auto invalid_kind = std::bit_cast<rasm_rhino_event_kind>(std::numeric_limits<std::uint32_t>::max());
 constexpr auto invalid_headless = std::bit_cast<rasm_rhino_headless_flags>(std::uint32_t{1} << 31U);
 
@@ -55,14 +58,17 @@ constexpr auto invalid_headless = std::bit_cast<rasm_rhino_headless_flags>(std::
 class Stub_watcher final : public Watcher {
 public:
     using Watcher::ask;
-    using Watcher::deliver;
+    using Watcher::interested;
     using Watcher::Watcher;
 
     std::expected<void, Refusal> permission{};
     unsigned disabled{};
 
-protected:
-    auto enable(const ON_UUID&) -> std::expected<void, Refusal> override { return permission; }
+    auto emit(rasm_rhino_event_kind kind, Event event) const -> void {
+        deliver(kind, [payload = std::move(event)] { return payload; });
+    }
+
+    auto enable() -> std::expected<void, Refusal> override { return permission; }
 
     auto disable() -> void override { ++disabled; }
 };
@@ -80,6 +86,8 @@ struct Observed_events {
                 },
             .released = [](void* context) static { ++static_cast<Observed_events*>(context)->releases; },
             .context = this,
+            .observe_inline = false,
+            .reserved = {},
         };
     }
 };
@@ -91,7 +99,7 @@ enum class Callback_step : std::uint8_t {
 };
 
 struct Reentrant_callback {
-    Stub_watcher* watcher{};
+    Subscription* registration{};
     std::vector<Callback_step> steps{};
 
     auto callbacks() -> rasm_rhino_event_watcher_callbacks {
@@ -100,17 +108,26 @@ struct Reentrant_callback {
                 [](void* context, const rasm_rhino_event*) static {
                     auto& held = *static_cast<Reentrant_callback*>(context);
                     held.steps.push_back(Callback_step::entered);
-                    held.watcher->detach();
+                    held.registration->release();
                     held.steps.push_back(Callback_step::returning);
                     return rasm_rhino_status_done;
                 },
             .released = [](void* context) static { static_cast<Reentrant_callback*>(context)->steps.push_back(Callback_step::released); },
             .context = this,
+            .observe_inline = false,
+            .reserved = {},
         };
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto attach(Stub_watcher& watcher, rasm_rhino_event_watcher_callbacks callbacks) -> std::shared_ptr<Subscription> {
+    auto registration = std::make_shared<Subscription>(bit_for(watched), callbacks, std::make_shared<const std::atomic<bool>>(true));
+    watcher.subscribe(registration);
+    registration->adopt();
+    return registration;
+}
 
 auto drain_notifications() -> void {
     const auto settled = std::make_shared<bool>(false);
@@ -148,37 +165,43 @@ TEST_CASE("Every declared event maps to exactly its SDK watcher family and unkno
 TEST_CASE("Invalid event kinds or headless bits do not acquire callback ownership", "[unit]") {
     const auto [kind, headless] = GENERATE(Catch::Generators::table<rasm_rhino_event_kind, rasm_rhino_headless_flags>({
         {invalid_kind, rasm_rhino_headless_flags_none},
-        {subscription.kind, invalid_headless},
-        {subscription.kind, static_cast<rasm_rhino_headless_flags>(std::to_underlying(invalid_headless) | std::to_underlying(rasm_rhino_headless_flags_documents))},
+        {watched, invalid_headless},
+        {watched, static_cast<rasm_rhino_headless_flags>(std::to_underlying(invalid_headless) | std::to_underlying(rasm_rhino_headless_flags_documents))},
     }));
     CAPTURE(std::to_underlying(kind), std::to_underlying(headless));
     Observed_events observed;
     {
         State state{subscription.product, 73U};
-        CHECK_THAT(state.watch(kind, headless, ON_nil_uuid, observed.callbacks()), expected_refusal(Refusal::invalid));
+        CHECK_THAT(state.watch(bit_for(kind), headless, ON_nil_uuid, observed.callbacks()), expected_refusal(Refusal::invalid));
     }
     CHECK(observed.releases == 0U);
 }
 
-TEST_CASE("A failed enable never publishes or releases a callback and permits a later attachment", "[unit]") {
+TEST_CASE("A staged registration cannot deliver and acquires callback ownership only on adoption", "[unit]") {
     const auto refusal = GENERATE(Refusal::declined, Refusal::invalid);
     CAPTURE(refusal);
     Observed_events refused;
     Observed_events accepted;
     auto watcher = std::make_shared<Stub_watcher>(subscription);
     watcher->permission = std::unexpected{refusal};
-    CHECK_THAT(watcher->attach(refused.callbacks(), ON_nil_uuid), expected_refusal(refusal));
-    CHECK(watcher->idle_for(subscription));
-    watcher->deliver(subscription.kind, {.value = 29U});
+    auto provisional = std::make_shared<Subscription>(bit_for(watched), refused.callbacks(), std::make_shared<const std::atomic<bool>>(true));
+    watcher->subscribe(provisional);
+    CHECK_THAT(watcher->enable(), expected_refusal(refusal));
+    CHECK_FALSE(watcher->interested(watched));
+    watcher->emit(watched, {.value = 29U});
+    provisional.reset();
+
     watcher->permission = {};
-    REQUIRE(watcher->attach(accepted.callbacks(), ON_nil_uuid));
-    CHECK_FALSE(watcher->idle_for(subscription));
-    watcher->deliver(subscription.kind, {.value = 71U});
+    REQUIRE(watcher->enable());
+    const auto registered = attach(*watcher, accepted.callbacks());
+    CHECK(watcher->interested(watched));
+    watcher->emit(watched, {.value = 71U});
     drain_notifications();
     CHECK(refused.values.empty());
     CHECK(refused.releases == 0U);
     CHECK(accepted.values == std::vector{71U});
-    watcher->detach();
+    registered->release();
+    watcher->disable();
     watcher.reset();
     CHECK(refused.releases == 0U);
     CHECK(accepted.releases == 1U);
@@ -187,41 +210,43 @@ TEST_CASE("A failed enable never publishes or releases a callback and permits a 
 TEST_CASE("An idle watcher cannot deliver until attached and ignores unrelated event kinds", "[unit]") {
     Observed_events observed;
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
-    watcher->deliver(subscription.kind, {.value = 11U});
-    REQUIRE(watcher->attach(observed.callbacks(), ON_nil_uuid));
-    watcher->deliver(rasm_rhino_event_kind_update_object_mesh, {.value = 23U});
-    watcher->deliver(subscription.kind, {.value = 59U});
+    watcher->emit(watched, {.value = 11U});
+    const auto registered = attach(*watcher, observed.callbacks());
+    watcher->emit(rasm_rhino_event_kind_update_object_mesh, {.value = 23U});
+    watcher->emit(watched, {.value = 59U});
     drain_notifications();
     CHECK(observed.values == std::vector{59U});
-    watcher->detach();
-    watcher->deliver(subscription.kind, {.value = 83U});
+    registered->release();
+    watcher->emit(watched, {.value = 83U});
     drain_notifications();
     CHECK(observed.values == std::vector{59U});
     CHECK(observed.releases == 1U);
-    CHECK(watcher->disabled == 1U);
-    CHECK(watcher->idle_for(subscription));
+    CHECK(watcher->disabled == 0U);
+    CHECK_FALSE(watcher->interested(watched));
 }
 
 TEST_CASE("Reattachment invalidates queued events from the former owner", "[unit]") {
     Observed_events former;
     Observed_events current;
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
-    REQUIRE(watcher->attach(former.callbacks(), ON_nil_uuid));
-    watcher->deliver(subscription.kind, {.value = 17U});
-    watcher->detach();
+    const auto first = attach(*watcher, former.callbacks());
+    watcher->emit(watched, {.value = 17U});
+    first->release();
 
-    CHECK(watcher->idle_for(subscription));
-    REQUIRE(watcher->attach(current.callbacks(), ON_nil_uuid));
-    watcher->deliver(subscription.kind, {.value = 83U});
+    CHECK_FALSE(watcher->interested(watched));
+    const auto second = attach(*watcher, current.callbacks());
+    watcher->emit(watched, {.value = 83U});
     drain_notifications();
     CHECK(former.values.empty());
     CHECK(former.releases == 1U);
     CHECK(current.values == std::vector{83U});
     CHECK(current.releases == 0U);
 
-    watcher->detach();
+    second->release();
     CHECK(current.releases == 1U);
-    CHECK(watcher->disabled == 2U);
+    CHECK(watcher->disabled == 0U);
+    watcher->disable();
+    CHECK(watcher->disabled == 1U);
 }
 
 TEST_CASE("Queued delivery does not retain a detached watcher after its last owner exits", "[unit]") {
@@ -229,10 +254,10 @@ TEST_CASE("Queued delivery does not retain a detached watcher after its last own
     std::weak_ptr<Watcher> weak;
     {
         const auto watcher = std::make_shared<Stub_watcher>(subscription);
-        REQUIRE(watcher->attach(observed.callbacks(), ON_nil_uuid));
-        watcher->deliver(subscription.kind, {.value = 109U});
+        const auto registered = attach(*watcher, observed.callbacks());
+        watcher->emit(watched, {.value = 109U});
         weak = watcher;
-        watcher->detach();
+        registered->release();
     }
     CHECK(weak.expired());
     drain_notifications();
@@ -243,25 +268,25 @@ TEST_CASE("Queued delivery does not retain a detached watcher after its last own
 TEST_CASE("A reentrant detach releases the callback after ask returns from it and invalidates the answer", "[unit]") {
     Reentrant_callback observed;
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
-    observed.watcher = watcher.get();
-    REQUIRE(watcher->attach(observed.callbacks(), ON_nil_uuid));
-    CHECK_THAT(watcher->ask(subscription.kind, {}, {.value = 53U}), expected_refusal(Refusal::missing));
+    const auto registered = attach(*watcher, observed.callbacks());
+    observed.registration = registered.get();
+    CHECK_FALSE(watcher->ask(watched, {}, {.value = 53U}));
     CHECK(observed.steps == std::vector{Callback_step::entered, Callback_step::returning, Callback_step::released});
-    CHECK(watcher->idle_for(subscription));
+    CHECK_FALSE(watcher->interested(watched));
 }
 
 TEST_CASE("An attached watcher answers only on the main thread", "[unit][concurrency]") {
     Observed_events observed;
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
-    REQUIRE(watcher->attach(observed.callbacks(), ON_nil_uuid));
-    REQUIRE(watcher->ask(subscription.kind, {}, {.value = 79U}).has_value());
+    const auto registered = attach(*watcher, observed.callbacks());
+    REQUIRE(watcher->ask(watched, {}, {.value = 79U}));
     CHECK(observed.values == std::vector{79U});
-    std::expected<void, Refusal> off_main;
-    std::jthread worker{[&] { off_main = watcher->ask(subscription.kind, {}, {.value = 13U}); }};
+    bool off_main{};
+    std::jthread worker{[&] { off_main = watcher->ask(watched, {}, {.value = 13U}); }};
     worker.join();
-    CHECK_THAT(off_main, expected_refusal(Refusal::missing));
+    CHECK_FALSE(off_main);
     CHECK(observed.values == std::vector{79U});
-    watcher->detach();
+    registered->release();
 }
 
 TEST_CASE("A State releases subscriptions once, reuses idle watchers, and rejects non-nil classic subjects without releasing", "[sdk]") {
@@ -272,18 +297,18 @@ TEST_CASE("A State releases subscriptions once, reuses idle watchers, and reject
     Observed_events second;
     {
         State state{subscription.product, 71U};
-        const auto handle = state.watch(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_headless_flags_documents, ON_nil_uuid, released.callbacks());
-        const auto one = state.watch(rasm_rhino_event_kind_object_replaced, rasm_rhino_headless_flags_documents, ON_nil_uuid, first.callbacks());
-        const auto two = state.watch(rasm_rhino_event_kind_delete_layer_check, rasm_rhino_headless_flags_documents, ON_nil_uuid, second.callbacks());
+        const auto handle = state.watch(bit_for(rasm_rhino_event_kind_update_object_mesh), rasm_rhino_headless_flags_documents, ON_nil_uuid, released.callbacks());
+        const auto one = state.watch(bit_for(rasm_rhino_event_kind_object_replaced), rasm_rhino_headless_flags_documents, ON_nil_uuid, first.callbacks());
+        const auto two = state.watch(bit_for(rasm_rhino_event_kind_delete_layer_check), rasm_rhino_headless_flags_documents, ON_nil_uuid, second.callbacks());
         REQUIRE(handle.has_value());
         REQUIRE(one.has_value());
         REQUIRE(two.has_value());
         REQUIRE(state.release(*handle));
         CHECK_THAT(state.release(*handle), expected_refusal(Refusal::missing));
         CHECK(released.releases == 1U);
-        CHECK_THAT(state.watch(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_headless_flags_documents, subscription.product, rejected.callbacks()), expected_refusal(Refusal::invalid));
+        CHECK_THAT(state.watch(bit_for(rasm_rhino_event_kind_update_object_mesh), rasm_rhino_headless_flags_documents, subscription.product, rejected.callbacks()), expected_refusal(Refusal::invalid));
         CHECK(rejected.releases == 0U);
-        const auto reattached = state.watch(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_headless_flags_documents, ON_nil_uuid, reused.callbacks());
+        const auto reattached = state.watch(bit_for(rasm_rhino_event_kind_update_object_mesh), rasm_rhino_headless_flags_documents, ON_nil_uuid, reused.callbacks());
         REQUIRE(reattached.has_value());
         CHECK(reused.releases == 0U);
         CHECK(first.releases == 0U);
@@ -315,7 +340,7 @@ TEST_CASE("Event encoding preserves each borrowed span, scalar and mutable layer
     };
     std::array<std::int32_t, 6> layers{123, 5, 11, 19, 23, 456};
     const auto selected = std::span{layers}.subspan(1U, 4U);
-    const auto encoded = event.encode(selected);
+    const auto encoded = event.encode(watched, selected);
     CHECK(encoded.id_count == 2U);
     CHECK(encoded.number_count == 3U);
     CHECK(encoded.text_count == 5U);
@@ -340,29 +365,27 @@ TEST_CASE("Concurrent delivery and main-thread detach cannot dispatch into a rep
     Observed_events former;
     Observed_events current;
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
-    REQUIRE(watcher->attach(former.callbacks(), ON_nil_uuid));
+    const auto first = attach(*watcher, former.callbacks());
     std::latch queued{1};
     std::latch start{1};
     constexpr auto deliveries = 256U;
     std::jthread worker{[&] {
-        watcher->deliver(subscription.kind, {.value = deliveries + 1U});
+        watcher->emit(watched, {.value = deliveries + 1U});
         queued.count_down();
         start.wait();
-        for (const auto value : std::views::iota(0U, deliveries)) {
-            watcher->deliver(subscription.kind, {.value = value});
-        }
+        std::ranges::for_each(std::views::iota(0U, deliveries), [&](auto value) { watcher->emit(watched, {.value = value}); });
     }};
     queued.wait();
     start.count_down();
-    watcher->detach();
+    first->release();
     worker.join();
-    REQUIRE(watcher->attach(current.callbacks(), ON_nil_uuid));
-    watcher->deliver(subscription.kind, {.value = deliveries});
+    const auto second = attach(*watcher, current.callbacks());
+    watcher->emit(watched, {.value = deliveries});
     drain_notifications();
     CHECK(former.values.empty());
     CHECK(former.releases == 1U);
     CHECK(current.values == std::vector{deliveries});
-    watcher->detach();
+    second->release();
     CHECK(current.releases == 1U);
 }
 

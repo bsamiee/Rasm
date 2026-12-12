@@ -15,7 +15,7 @@ typedef enum rasm_rhino_event_kind : uint32_t {
     rasm_rhino_event_kind_alias_table,
     rasm_rhino_event_kind_object_replaced,
     rasm_rhino_event_kind_change_object_select_state,
-    rasm_rhino_event_kind_display_mode_settings_changed,
+    rasm_rhino_event_kind_display_mode_written,
     rasm_rhino_event_kind_before_post_read_view_update,
     rasm_rhino_event_kind_modeless_user_interface_doc_changed,
     rasm_rhino_event_kind_target_doc_changed,
@@ -29,11 +29,7 @@ typedef enum rasm_rhino_event_kind : uint32_t {
     rasm_rhino_event_kind_display_update_begin,
     rasm_rhino_event_kind_display_update_ended,
     rasm_rhino_event_kind_user_data_transformed,
-    rasm_rhino_event_kind_content_renaming,
-    rasm_rhino_event_kind_content_notes_changing,
-    rasm_rhino_event_kind_content_notes_changed,
-    rasm_rhino_event_kind_content_tags_changing,
-    rasm_rhino_event_kind_content_tags_changed,
+    rasm_rhino_event_kind_content_text_changed,
     rasm_rhino_event_kind_content_selection,
     rasm_rhino_event_kind_content_auto_deletion,
     rasm_rhino_event_kind_content_added_by_user,
@@ -52,6 +48,9 @@ typedef enum rasm_rhino_event_kind : uint32_t {
     rasm_rhino_event_kind_decal_changed,
     rasm_rhino_event_kind_asynchronous_baking_completed,
     rasm_rhino_event_kind_post_effect_param_changed,
+    rasm_rhino_event_kind_post_effect_settings_changed,
+    rasm_rhino_event_kind_object_texture_mapping_changed,
+    rasm_rhino_event_kind_texture_mapping_table_changed,
     rasm_rhino_event_kind_render_window_channel,
     rasm_rhino_event_kind_render_window_session_state,
     rasm_rhino_event_kind_render_window_post_effect_progress,
@@ -74,10 +73,21 @@ typedef enum rasm_rhino_alias_event : uint32_t {
     rasm_rhino_alias_event_current,
 } rasm_rhino_alias_event;
 
+typedef enum rasm_rhino_content_text : uint32_t {
+    rasm_rhino_content_text_name,
+    rasm_rhino_content_text_notes,
+    rasm_rhino_content_text_tags,
+} rasm_rhino_content_text;
+
 typedef enum rasm_rhino_rendering_info : uint32_t {
     rasm_rhino_rendering_info_dithering,
     rasm_rhino_rendering_info_custom_reflective_environment,
     rasm_rhino_rendering_info_rhino_settings,
+    rasm_rhino_rendering_info_render_channels,
+    rasm_rhino_rendering_info_safe_frame,
+    rasm_rhino_rendering_info_ground_plane,
+    rasm_rhino_rendering_info_skylight,
+    rasm_rhino_rendering_info_sun,
     rasm_rhino_rendering_info_background_environment,
     rasm_rhino_rendering_info_custom_skylight_environment,
     rasm_rhino_rendering_info_gamma_linear_workflow,
@@ -110,24 +120,27 @@ typedef struct rasm_rhino_event {
     size_t layer_count;
     size_t split;
     rasm_rhino_uuid id;
+    rasm_rhino_event_kind kind;
     uint32_t document;
     uint32_t serial;
     uint32_t value;
     uint32_t previous;
     int32_t index;
     bool flag;
-    uint8_t reserved[3];
+    uint8_t reserved[7];
 } rasm_rhino_event;
 
 typedef struct rasm_rhino_event_watcher_callbacks {
     rasm_rhino_status (*on)(void* context, const rasm_rhino_event* event);
     void (*released)(void* context);
     void* context;
+    bool observe_inline;
+    uint8_t reserved[7];
 } rasm_rhino_event_watcher_callbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_events_watcher_register(
-    rasm_rhino_session* session, rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, rasm_rhino_uuid subject, rasm_rhino_event_watcher_callbacks callbacks, rasm_rhino_handle* handle);
+    rasm_rhino_session* session, uint64_t kinds, rasm_rhino_headless_flags headless, rasm_rhino_uuid subject, rasm_rhino_event_watcher_callbacks callbacks, rasm_rhino_handle* handle);
 
 RASM_RHINO_END

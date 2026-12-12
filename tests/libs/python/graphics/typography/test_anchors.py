@@ -6,7 +6,12 @@ from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 import msgspec
 
 from rasm.testing import settled
-from rasm_typography import Anchors, Binary, Component, Contextual, Corpus, Face, Joining, Lifts, Single, Source, TextNaskh
+from rasm.typography.faces.declaration import Face, TextNaskh
+from rasm.typography.faces.glyphs import Component, Joining, Source
+from rasm.typography.faces.layout import Contextual, Lifts, Single
+from rasm.typography.rules.anchors import Anchors
+from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

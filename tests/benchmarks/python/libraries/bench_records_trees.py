@@ -1,12 +1,12 @@
-"""Benchmarks for `rasm_records` keyed owner trees: multi-regime diff/merge, transfer/revert, and DAG reachability."""
+"""Benchmarks for `rasm.records` keyed owner trees: multi-regime diff/merge, transfer/revert, and DAG reachability."""
 
 from collections.abc import Hashable
 
 import msgspec
 import pytest
 
+from rasm.records import diff, merge, Owner, reached, revert, transfer, Tree
 from rasm.testing.bench import BenchmarkFixture, clear_type_lookup_cache, digest_bytes, fixture_cache_filter, fixture_word, memory_footprint, memory_footprint_budget
-from rasm_records import diff, merge, Owner, reached, revert, transfer, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

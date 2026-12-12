@@ -1,6 +1,5 @@
 package import AppKit
-internal import AsyncAlgorithms
-package import Errors
+package import Encoding
 package import Foundation
 package import Processes
 internal import System
@@ -51,12 +50,14 @@ extension RunningApplication {
     }
 
     package func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
-        let (outcomes, outcome) = AsyncStream<Bool?>.makeStream()
+        let (outcomes, outcome) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let observations = [
-            application.observe(property, options: [.initial, .new]) { _, change in outcome.yield(change.newValue == target ? true : nil) },
-            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in outcome.yield(change.newValue == true ? false : nil) }
+            application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } },
+            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in
+                _ = change.newValue.flatMap { terminated in terminated ? false : nil }.map { matched in outcome.yield(matched) }
+            }
         ]
         defer { observations.forEach { observation in observation.invalidate() } }
-        return await outcomes.compacted().first { _ in true } ?? false
+        return await outcomes.first { _ in true } ?? false
     }
 }

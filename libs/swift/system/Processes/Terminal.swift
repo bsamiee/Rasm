@@ -1,18 +1,19 @@
-internal import Darwin
-package import System
+public import Darwin
+internal import Files
+public import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct Terminal: ~Copyable, Sendable {
+public struct Terminal: ~Copyable, Sendable {
     // --- [MODELS]
 
-    package struct Size: Equatable, Sendable {
-        package let rows: UInt16
-        package let columns: UInt16
-        package let pixelWidth: UInt16
-        package let pixelHeight: UInt16
+    public struct Size: Equatable, Sendable {
+        public let rows: UInt16
+        public let columns: UInt16
+        public let pixelWidth: UInt16
+        public let pixelHeight: UInt16
 
-        package init(rows: UInt16, columns: UInt16, pixelWidth: UInt16 = 0, pixelHeight: UInt16 = 0) {
+        public init(rows: UInt16, columns: UInt16, pixelWidth: UInt16 = 0, pixelHeight: UInt16 = 0) {
             self.rows = rows
             self.columns = columns
             self.pixelWidth = pixelWidth
@@ -24,31 +25,38 @@ package struct Terminal: ~Copyable, Sendable {
 
     // --- [LIFECYCLE]
 
-    package let primary: FileDescriptor
-    package private(set) var secondary: FileDescriptor?
-    package let name: FilePath
+    public let primary: FileDescriptor
+    public private(set) var secondary: FileDescriptor?
+    public let name: FilePath
 
-    package init(size: Size? = nil) throws(Errno) {
-        var primaryFD: Int32 = -1
-        var secondaryFD: Int32 = -1
-        var windowSize = size?.winsize ?? Darwin.winsize()
+    public init(size: Size? = nil, attributes: termios? = nil) throws(Errno) {
+        let descriptor = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC)
+        let first =
+            switch descriptor {
+            case 0...: OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
+            default: throw Errno(rawValue: errno)
+            }
+        try Self.check(grantpt(descriptor))
+        try Self.check(unlockpt(descriptor))
         let path: FilePath = try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) in
-            guard let base = buffer.baseAddress else { throw .ioError }
-            unsafe buffer.initialize(repeating: 0)
-            let status =
-                switch size {
-                case .some: unsafe openpty(&primaryFD, &secondaryFD, base, nil, &windowSize)
-                case .none: unsafe openpty(&primaryFD, &secondaryFD, base, nil, nil)
-                }
-            guard status == 0 else { throw Errno(rawValue: errno) }
-            return unsafe FilePath(platformString: base)
+            switch buffer.baseAddress {
+            case nil: throw .ioError
+            case let base?:
+                try Self.check(unsafe ptsname_r(descriptor, base, buffer.count))
+                return unsafe FilePath(platformString: base)
+            }
         }
-        let first = OwnedDescriptor(primaryFD)
-        let second = OwnedDescriptor(secondaryFD)
-        try first.setCloseOnExec()
-        try second.setCloseOnExec()
-        primary = first.take()
-        secondary = second.take()
+        let second = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: FileDescriptor(rawValue: AT_FDCWD), .readWrite, options: [.init(rawValue: O_NOCTTY), .closeOnExec]))
+        try attributes.map { attributes throws(Errno) in
+            var value = attributes
+            try Self.check(unsafe tcsetattr(second.descriptor.rawValue, TCSANOW, &value))
+        }
+        try size.map { size throws(Errno) in
+            var value = size.winsize
+            try Self.check(unsafe ioctl(second.descriptor.rawValue, TIOCSWINSZ, &value))
+        }
+        primary = first.intoRaw()
+        secondary = second.intoRaw()
         name = path
     }
 
@@ -57,13 +65,25 @@ package struct Terminal: ~Copyable, Sendable {
         _ = secondary.map { descriptor in Darwin.close(descriptor.rawValue) }
     }
 
-    package func setSize(_ size: Size) throws(Errno) {
-        var windowSize = size.winsize
-        guard unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize) == 0 else { throw Errno(rawValue: errno) }
+    public var size: Size {
+        get throws(Errno) {
+            var value = Darwin.winsize()
+            try Self.check(unsafe ioctl(primary.rawValue, TIOCGWINSZ, &value))
+            return Size(rows: value.ws_row, columns: value.ws_col, pixelWidth: value.ws_xpixel, pixelHeight: value.ws_ypixel)
+        }
     }
 
-    package mutating func closeSecondary() throws(Errno) {
-        guard let descriptor = secondary.take() else { return }
-        guard Darwin.close(descriptor.rawValue) == 0 else { throw Errno(rawValue: errno) }
+    public func setSize(_ size: Size) throws(Errno) {
+        var windowSize = size.winsize
+        try Self.check(unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize))
+    }
+
+    public mutating func closeSecondary() throws(Errno) { _ = try secondary.take().map { descriptor throws(Errno) in try descriptor.closeTyped() } }
+
+    private static func check(_ status: Int32) throws(Errno) {
+        switch status {
+        case 0: break
+        default: throw Errno(rawValue: errno)
+        }
     }
 }

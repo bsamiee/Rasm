@@ -1,0 +1,253 @@
+public import Encoding
+@unsafe @preconcurrency public import Metal
+public import Rendering
+public import simd
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct VisualizationRamp: Sendable {
+    public let stops: [SIMD4<Float>]
+
+    public init(_ stops: [SIMD4<Float>]) {
+        precondition(!stops.isEmpty && stops.count <= Int(UInt32.max) && stops.allSatisfy { color in color.indices.allSatisfy { color[$0].isFinite } && 0...1 ~= color.w })
+        self.stops = stops
+    }
+
+    internal var count: UInt32 { UInt32(stops.count) }
+}
+
+public enum RasterVisualization: Sendable {
+    public enum Axis: UInt32, Sendable {
+        case horizontal
+        case vertical
+    }
+
+    public enum Comparison: Equatable, Sendable {
+        case split(location: Float, along: Axis)
+        case blink(showSecond: Bool)
+        case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
+        case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
+
+        internal var traits: (mode: UInt32, axis: UInt32, radius: UInt32, style: SIMD4<Float>) {
+            switch self {
+            case .split(let divider, let axis): (0, axis.rawValue, 0, SIMD4(VisualizationStorage.unit(divider), 0, 0, 0))
+            case .blink(let second): (1, 0, 0, SIMD4(0, second ? 1 : 0, 0, 0))
+            case .perceptual(let tolerance, let gain, let radius): (2, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
+            case .signedLightness(let tolerance, let gain, let radius): (3, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
+            }
+        }
+    }
+
+    public struct TerrainLight: Sendable {
+        public let toward: SIMD3<Float>
+        public let weight: Float
+
+        public init(toward: SIMD3<Float>, weight: Float = 1) {
+            precondition(toward.indices.allSatisfy { toward[$0].isFinite } && simd_length_squared(toward) > 0 && weight.isFinite && weight >= 0)
+            self.toward = simd_precise_normalize(toward)
+            self.weight = weight
+        }
+
+        internal var packed: SIMD4<Float> { SIMD4(toward, weight) }
+    }
+
+    public enum Direction: Sendable {
+        case vectors
+        case axes
+    }
+
+    // --- [IMAGES]
+
+    public static func compare(
+        _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
+    ) throws(DomainError<MetalPipelineReason>) -> Pass {
+        try VisualizationStorage.check(target, reading: [reference, candidate])
+        let traits = mode.traits
+        let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
+        let shift = SIMD4(alignment[2], 0)
+        let setup = try VisualizationStorage.shared([linear, traits.style, shift], on: target.device, label: "ImageCompare")
+        let stops = try VisualizationStorage.shared(ramp.stops, on: target.device, label: "ComparisonRamp")
+        return Pass(
+            "image_compare",
+            [
+                "output": .texture(target), "first": .texture(reference), "second": .texture(candidate), "configuration": .buffer(setup), "ramp": .buffer(stops),
+                "options": .value(SIMD4(traits.mode, ramp.count, traits.radius, traits.axis))
+            ], grid: .threads(VisualizationStorage.grid(target)))
+    }
+
+    // --- [SCALAR_FIELDS]
+
+    public static func heatCells(
+        _ values: any MTLTexture, into target: any MTLTexture, domain: ClosedRange<Float>, ramp: VisualizationRamp, gap: Float = 0, cornerRadius: Float = 0, smoothing: Float = 0, levels: UInt16 = 0,
+        missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8
+    ) throws(DomainError<MetalPipelineReason>) -> Pass {
+        try VisualizationStorage.check(target, reading: [values])
+        let scale = try VisualizationStorage.scale(domain)
+        let config = [SIMD4(scale.x, scale.y, max(0, gap), max(0, cornerRadius)), SIMD4(VisualizationStorage.unit(smoothing), max(1, hatchPitch), Float(levels), 0), missing, hatch]
+        return Pass(
+            "heat_cells",
+            [
+                "output": .texture(target), "field": .texture(values), "configuration": .buffer(try VisualizationStorage.shared(config, on: target.device, label: "HeatCells")),
+                "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "HeatRamp")), "count": .value(ramp.count)
+            ], grid: .threads(VisualizationStorage.grid(target)))
+    }
+
+    public static func hillshade(
+        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25
+    ) throws(DomainError<MetalPipelineReason>) -> Pass {
+        try VisualizationStorage.check(target, reading: [terrain])
+        try VisualizationStorage.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, "Invalid terrain units")
+        let sources = try VisualizationStorage.shared(lights.map(\.packed), on: target.device, label: "TerrainLights")
+        return Pass(
+            "hillshade",
+            [
+                "output": .texture(target), "heights": .texture(terrain), "options": .value(SIMD4(cellSize.x, cellSize.y, exaggeration, VisualizationStorage.unit(ambient))),
+                "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "SlopeRamp")), "lights": .buffer(sources),
+                "counts": .value(SIMD2(ramp.count, UInt32(lights.count)))
+            ], grid: .threads(VisualizationStorage.grid(target)))
+    }
+
+    // --- [VECTOR_FIELDS]
+
+    public static func lineConvolution(
+        _ vectors: any MTLTexture, into target: any MTLTexture, direction: Direction, ramp: VisualizationRamp, magnitude: ClosedRange<Float>, length: Float, noiseScale: Float, steps: UInt8 = 16,
+        phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, seed: UInt32 = 0
+    ) throws(DomainError<MetalPipelineReason>) -> Pass {
+        try VisualizationStorage.check(target, reading: [vectors])
+        let scale = try VisualizationStorage.scale(magnitude)
+        let settings = [
+            SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
+            SIMD4(scale.x, scale.y, VisualizationStorage.unit(tintVariation), 0)
+        ]
+        return Pass(
+            "line_convolution",
+            [
+                "output": .texture(target), "vectors": .texture(vectors), "options": .buffer(try VisualizationStorage.shared(settings, on: target.device, label: "Convolution")),
+                "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "VelocityRamp")),
+                "counts": .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))
+            ], grid: .threads(VisualizationStorage.grid(target)))
+    }
+}
+
+public struct SpectrogramRing: Sendable {
+    public enum Input: UInt32, Sendable {
+        case amplitude
+        case decibels
+    }
+
+    public enum FrequencyAxis: Sendable {
+        case linear(ClosedRange<Float>)
+        case logarithmic(ClosedRange<Float>)
+    }
+
+    public let texture: any MTLTexture
+    public let head: Int
+    public let populatedColumns: Int
+
+    public init(device: any MTLDevice, timeColumns: Int, frequencyBins: Int) throws(DomainError<MetalPipelineReason>) {
+        try VisualizationStorage.require(timeColumns > 0 && frequencyBins > 0, "A spectrogram needs a positive time and frequency extent")
+        let ring = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: timeColumns, height: frequencyBins, mipmapped: false)
+        ring.storageMode = .private
+        ring.usage = [.shaderRead, .shaderWrite]
+        texture = try VisualizationStorage.texture(ring, on: device, label: "Spectrogram")
+        head = 0
+        populatedColumns = 0
+    }
+
+    private init(texture: any MTLTexture, head: Int, populatedColumns: Int) {
+        self.texture = texture
+        self.head = head
+        self.populatedColumns = populatedColumns
+    }
+
+    public func appending(_ levels: any MTLBuffer, encoding: Input, offset: Int = 0) throws(DomainError<MetalPipelineReason>) -> (next: Self, pass: Pass) {
+        let bins = texture.height
+        try VisualizationStorage.require(
+            levels.device === texture.device && offset >= 0 && offset.isMultiple(of: MemoryLayout<Float>.alignment) && offset <= levels.length - bins * MemoryLayout<Float>.stride,
+            "The spectrum buffer must hold one complete column")
+        let pass = Pass(
+            "spectrogram_append", ["levels": .buffer(levels, offset: offset), "column": .value(SIMD2(UInt32(head), encoding.rawValue)), "ring": .texture(texture)],
+            grid: .threads(VisualizationStorage.grid(bins)))
+        return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width)), pass)
+    }
+
+    public func resolve(into target: any MTLTexture, decibels domain: ClosedRange<Float>, frequencies: FrequencyAxis, ramp: VisualizationRamp) throws(DomainError<MetalPipelineReason>) -> Pass {
+        try VisualizationStorage.check(target, reading: [texture])
+        let scale = try VisualizationStorage.scale(domain)
+        let (low, high, logarithmic): (Float, Float, UInt32) =
+            switch frequencies {
+            case .linear(let bins): (max(0, bins.lowerBound), max(0, bins.upperBound), 0)
+            case .logarithmic(let bins): (log2(max(1, bins.lowerBound)), log2(max(1, bins.upperBound)), 1)
+            }
+        try VisualizationStorage.require(low.isFinite && high.isFinite, "Frequency bins must be finite")
+        return Pass(
+            "spectrogram_resolve",
+            [
+                "output": .texture(target), "ring": .texture(texture), "mapping": .value(SIMD4(scale.x, scale.y, low, high)),
+                "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "SpectrogramRamp")),
+                "history": .value(SIMD4(UInt32(head), UInt32(populatedColumns), ramp.count, logarithmic))
+            ], grid: .threads(VisualizationStorage.grid(target)))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal enum VisualizationStorage {
+    static func grid(_ width: Int, _ height: Int = 1, _ depth: Int = 1) -> MTLSize { MTLSize(width: width, height: height, depth: depth) }
+
+    static func grid(_ texture: any MTLTexture) -> MTLSize { grid(texture.width, texture.height) }
+
+    static func extent(_ texture: any MTLTexture) -> SIMD2<Float> { SIMD2(Float(texture.width), Float(texture.height)) }
+
+    static func unit(_ value: Float) -> Float { value.isFinite ? min(max(value, 0), 1) : 0 }
+
+    static func scale(_ domain: ClosedRange<Float>) throws(DomainError<MetalPipelineReason>) -> SIMD2<Float> {
+        let width = domain.upperBound - domain.lowerBound
+        try require(width.isFinite && width > 0, "An ordered finite data range with nonzero span is required")
+        return SIMD2(domain.lowerBound, width)
+    }
+
+    static func require(_ condition: Bool, _ reason: String) throws(DomainError<MetalPipelineReason>) {
+        switch condition {
+        case true: ()
+        case false: throw .init(subject: "Visualization", reason: .invalidPassUsage(reason))
+        }
+    }
+
+    static func check(_ target: any MTLTexture, reading inputs: [any MTLTexture], usage: MTLTextureUsage = .shaderWrite) throws(DomainError<MetalPipelineReason>) {
+        try require(target.textureType == .type2D && target.usage.contains(usage), "The target must be a 2D texture with the requested GPU usage")
+        try require(
+            inputs.allSatisfy { input in input.device === target.device && input !== target && input.textureType == .type2D && input.usage.contains(.shaderRead) },
+            "Inputs must be readable 2D textures on the target device and cannot alias the target")
+    }
+
+    static func texture(_ descriptor: MTLTextureDescriptor, on device: any MTLDevice, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
+        switch device.makeTexture(descriptor: descriptor) {
+        case let texture?: texture
+        case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLTexture"))
+        }
+    }
+
+    static func buffer(on device: any MTLDevice, length: Int, label: String, options: MTLResourceOptions = .storageModePrivate) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
+        let buffer: any MTLBuffer =
+            switch length <= device.maxBufferLength ? device.makeBuffer(length: length, options: options) : nil {
+            case let buffer?: buffer
+            case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
+            }
+        buffer.label = label
+        return buffer
+    }
+
+    static func shared<Value: BitwiseCopyable>(_ values: [Value], on device: any MTLDevice, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
+        let stride = MemoryLayout<Value>.stride
+        try require(values.count <= device.maxBufferLength / stride, "Input data exceeds maximum buffer length")
+        let output = try buffer(on: device, length: max(1, values.count) * stride, label: label, options: .storageModeShared)
+        values.span.withUnsafeBytes { source in
+            switch source.baseAddress {
+            case let base?: unsafe output.contents().copyMemory(from: base, byteCount: source.count)
+            case nil: ()
+            }
+        }
+        return output
+    }
+}

@@ -1,20 +1,19 @@
 internal import Algorithms
 internal import AppKit
-internal import AppleEvents
 internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreServices.AE
-package import Errors
+public import Encoding
 internal import Files
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -111,19 +110,26 @@ extension ApplicationSession {
         }
         let inside = { (container: Int) -> Bool in windowed(self.open[container]?.window ?? target.placed[container]) }
         let owned = { (control: Int) -> Bool in self.handleStore.controls[control].map { held in inside(held.container) } == true }
-        let aimed = { (control: Int) -> Bool in target.control == control || owned(control) }
-        let shown = { (container: Int, kind: Container.Kind) -> Bool in kind == .menu || inside(container) }
+        let aimed = { (control: Int) -> Bool in target.control.map { expected in expected == control } ?? owned(control) }
+        let shown = { (container: Int, kind: Container.Kind) -> Bool in
+            switch (kind, target.control) {
+            case (.menu, let opener?): self.openedBy[container]?.control.ref == opener
+            case (.menu, nil): inside(container) && target.window != nil
+            case (_, _): inside(container)
+            }
+        }
         return switch change {
         case .value(let control, _, _) where aimed(control): .init(ref: control, change: .value)
         case .selection(let control, _, _) where aimed(control): .init(ref: control, change: .selection)
         case .title(let control) where aimed(control): .init(ref: control, change: .title)
         case .expanded(let control) where aimed(control): .init(ref: control, change: .expanded)
-        case .focused(let control, _) where owned(control): .init(ref: control, change: .focused)
+        case .focused(let control, _) where aimed(control): .init(ref: control, change: .focused)
         case .opened(let container, let kind, _, _, _) where shown(container, kind), .prompting(let container, let kind, _, _, _, _, _, _, _, _) where shown(container, kind):
             .init(ref: container, change: .opened)
         case .closed(let container, let kind, _, _) where shown(container, kind): .init(ref: container, change: .closed)
-        case .moved(let container, let kind, _) where shown(container, kind): .init(ref: container, change: .window)
-        case .window(.shown, let window) where windowed(window.number), .window(.created, let window) where windowed(window.number), .window(.destroyed, let window) where windowed(window.number):
+        case .moved(let container, let kind, _) where target.control == nil && shown(container, kind): .init(ref: container, change: .window)
+        case .window(.shown, let window) where target.control == nil && windowed(window.number), .window(.created, let window) where target.control == nil && windowed(window.number),
+            .window(.destroyed, let window) where target.control == nil && windowed(window.number):
             .init(ref: nil, change: .window)
         case .started, .opened, .closed, .prompting, .consenting, .focused, .value, .selection, .title, .expanded, .moved, .window, .frontmost, .hidden, .status, .announced, .reported, .sampled,
             .exited:
@@ -151,6 +157,8 @@ extension ApplicationSession {
 
     package func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
 
+    var pasteboardReference: Int? { handleStore.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
+
     func reference(of element: AXUIElement) -> Int? { handleStore.table[element].flatMap { id in handleStore.owners[id] } }
 
     func root(of locator: Locator) -> AccessibilityElement.ID? { handleStore.locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in handleStore.located[ref] } }
@@ -173,7 +181,8 @@ extension ApplicationSession {
     func pruneHandles() {
         let live: Set<AccessibilityElement.ID>? =
             handleStore.table.count > policy.handleLimit
-            ? Set(handleStore.located.values).union(([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.table[element] }) : nil
+            ? Set(handleStore.located.values).union(handleStore.liveReferences.keys).union(
+                ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.table[element] }) : nil
         live.map { live in handleStore.table.compactMap { element, id in live.contains(id) ? nil : element } }?.forEach { element in handleStore.forget(element) }
     }
 
@@ -262,13 +271,15 @@ extension ApplicationSession {
 
     func forgetArrangement(of number: CGWindowID) {
         arrangement.windowLedger = arrangement.windowLedger.removing(number)
+        arrangement.cycleStore = arrangement.cycleStore.removing(number)
         arrangement.stashLedger = arrangement.stashLedger.unstashing(number).ledger
         arrangement.arrangementWindows[number] = nil
     }
 
     // --- [ACTIVATION]
 
-    package func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(DomainError<AutomationReason>) -> ActivationState {
+    public func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(DomainError<AutomationReason>) -> ActivationState {
+        try requireOpen()
         let subject = "activating \(instance.displayName)"
         let activations: AsyncStream<Message>? = instance.isActive ? nil : messages()
         let behind: RunningApplication? = try RunningApplication.front.flatMap { application in application == instance ? nil : application }
@@ -277,7 +288,7 @@ extension ApplicationSession {
         case (_?, nil): throw DomainError<AutomationReason>(subject: subject, reason: .refused)
         case (_?, let raised?):
             switch try await next({ change in change[case: \.frontmost] == true ? ActivationState.foreground : nil }, in: raised, clock: clock) {
-            case .some: .restored(back: behind.map { running in running.application.activate() } != nil)
+            case .some: .restored(back: behind?.application.activate() ?? false)
             case nil: throw DomainError<AutomationReason>(subject: subject, reason: .unanswered)
             }
         }
@@ -291,34 +302,28 @@ extension ApplicationSession {
 
     // --- [EXECUTION]
 
-    @concurrent nonisolated static func press(_ element: AXUIElement, action: NSAccessibility.Action, within timeout: Duration) async throws(DomainError<AutomationReason>) -> AXError {
-        let subject = { "messaging timeout on \(element.diagnosticName)" }
-        let answer: AXError =
-            switch AXUIElementSetMessagingTimeout(element, Float(timeout / 2 / .seconds(1))) {
-            case .success: element.performAction(action)
-            case let refused: throw DomainError<AutomationReason>(refused, subject: subject(), process: element.process)
-            }
-        return switch (AXUIElementSetMessagingTimeout(element, 0), answer) {
-        case (.success, _): answer
-        case (let refused, .success): throw DomainError<AutomationReason>(refused, subject: subject(), process: element.process)
-        case (let refused, _):
-            throw DomainError<AutomationReason>(
-                subject: subject(),
-                reason: .attempts([
-                    DomainError<AutomationReason>(answer, subject: "\(action.rawValue) on \(element.diagnosticName)", process: element.process, call: .action),
-                    DomainError<AutomationReason>(refused, subject: subject(), process: element.process)
-                ]))
-        }
+    func press(_ element: AXUIElement, action: NSAccessibility.Action) async throws(DomainError<AutomationReason>) -> AXError {
+        let worker = try worker(for: element)
+        let result = await worker.access(element) { target in target.performAction(action) }
+        return try DomainError<AutomationReason>.catching { try result.value(for: instance.process.pid) }
     }
 
-    func step<Value: Sendable, Failure: Error>(_ body: @concurrent @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value {
+    func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(DomainError<AutomationReason>) -> Value) async throws(DomainError<AutomationReason>) -> Value {
+        try requireOpen()
         steps += 1
         reconciliation.stepWindows = []
-        let outcome: Result<Value, Failure> = await Self.$stepping.withValue(true) { await Result { () async throws(Failure) -> Value in try await body() } }
-        steps -= 1
         register()
-        stepped.yield(())
-        return try outcome.get()
+        updates.continuation.yield()
+        defer {
+            steps -= 1
+            switch closed {
+            case false: watch(mode)
+            case true: break
+            }
+            stepped.yield(())
+        }
+        let result = await Self.$stepping.withValue(true) { await Result(catching: body) }
+        return try result.get()
     }
 
     func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElement?) throws(DomainError<AutomationReason>) -> Value) async throws(DomainError<AutomationReason>) -> Value {
@@ -347,22 +352,23 @@ extension ApplicationSession {
             case let url?: url
             case nil: throw DomainError<AutomationReason>(subject: subject, reason: .absent)
             }
-        await [false, true].async.map { asking in
-            (asking: asking, status: await NSAppleEventDescriptor(processIdentifier: pid).consent(to: AEEventClass(kAECoreSuite), AEEventID(kAEGetData), asking: asking))
-        }.prefix { answer in answer.asking || answer.status == OSStatus(errAEEventWouldRequireUserConsent) }.reduce(into: ()) { _, answer in
-            await emit(.consenting(granted: answer.asking ? answer.status == OSStatus(noErr) : nil))
-        }
         let dictionary = try await dictionaries.dictionary(of: DomainError<AutomationReason>.catching { try Installation(at: url) })
-        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(DomainError<AutomationReason>) in
-            try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AggregateError<DomainError<AppleEventReason>>) in
-                try await dictionary.send(.script, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid))
-            }
-        }
-        let reply = hold.value.mapError { failures in
+        let lift = { (failures: AggregateError<DomainError<AppleEventReason>>) in
             DomainError<AutomationReason>(
                 subject: subject,
                 reason: failures.remaining.isEmpty ? .event(failures.first) : .attempts(failures.errors.map { error in DomainError<AutomationReason>(subject: subject, reason: .event(error)) }))
         }
+        let command = try dictionary.command(.script, taking: Set(arguments.keys)).mapError(lift).get()
+        await [false, true].async.map { asking in (asking: asking, status: await NSAppleEventDescriptor(processIdentifier: pid).consent(to: command.eventClass, command.eventID, asking: asking)) }
+            .prefix { answer in answer.asking || answer.status == OSStatus(errAEEventWouldRequireUserConsent) }.forEach { answer in
+                await emit(.consenting(granted: answer.asking ? answer.status == OSStatus(noErr) : nil))
+            }
+        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(DomainError<AutomationReason>) in
+            try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AggregateError<DomainError<AppleEventReason>>) in
+                try await dictionary.send(command, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid))
+            }
+        }
+        let reply = hold.value.mapError(lift)
         return (try reply.get(), written.mapError { error in DomainError<AutomationReason>(subject: subject, error) }, hold.released)
     }
 }

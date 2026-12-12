@@ -57,12 +57,16 @@ public sealed class NamedChange {
     private readonly Func<RhinoDoc, IO<NamedWrite>> _run;
 
     private NamedChange(
-        NamedTable table, string subject, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run, bool redraws = false, [CallerMemberName] string action = "") =>
-        (Table, Label, _projected, _run, _redraws) = (table, $"{action} {subject}", projected, run, redraws);
+        NamedTable table, string subject, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run, bool redraws = false, bool import = false, [CallerMemberName] string action = "") =>
+        (Table, Label, _projected, _run, _redraws, Imports) = (table, $"{action} {subject}", projected, run, redraws, import);
 
     public NamedTable Table { get; }
 
     public string Label { get; }
+
+    private bool Imports { get; }
+
+    private bool Batches => Imports ? Table.ImportBatches : Table.Batches();
 
     public static NamedChange Save(NamedState state) =>
         new(state.Table, state.Name, entries => state.Table.Accepted(state.Name).Map(_ => state.Table.Including(entries, state.Name)), state.Save);
@@ -87,7 +91,7 @@ public sealed class NamedChange {
         new(
             table, table.ToString(),
             entries => table.Supported(table.Import).Map(_ => names.IfNone([]).Fold(entries, (held, name) => table.Including(held, name))),
-            doc => IO.lift(() => table.Supported(table.Import)).Bind(write => write(doc, path, names)));
+            doc => IO.lift(() => table.Supported(table.Import)).Bind(write => write(doc, path, names)), import: true);
 
     // --- [PLANNING]
 
@@ -107,7 +111,7 @@ public sealed class NamedChange {
         from held in NamedTable.Read(doc, tables)
         from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change._projected)))
         from journal in atomIO(new NamedJournal([], []))
-        from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Table.Batches || !previous.Table.Batches))
+        from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Batches || !previous.Batches))
             .TraverseM(segment => Applied(doc, tables, toSeq(segment), journal)).As()
             .Catch(error => Reverted(doc, journal) >> IO.fail<Seq<Committed<Seq<NamedEvent>>>>(error))
             .Finally(IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Release))
@@ -116,7 +120,7 @@ public sealed class NamedChange {
     private static IO<Committed<Seq<NamedEvent>>> Applied(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> segment, Atom<NamedJournal> journal) =>
         from before in NamedTable.Read(doc, tables)
         let ran = segment.TraverseM(change => change._run(doc).Bind(write => IO.lift(() => journal.Swap(held => held with { Writes = held.Writes.Add(write) })))).As()
-        from record in segment.ForAll(static change => change.Table.Batches)
+        from record in segment.ForAll(static change => change.Batches)
             ? Commits.Commit(
                     doc,
                     string.Join(", ", segment.Map(static change => change.Label)),
@@ -165,7 +169,9 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
 
     public IEqualityComparer<string> Comparer => comparer;
 
-    public bool Batches { get; init; } = true;
+    internal Func<bool> Batches { get; init; } = static () => true;
+
+    internal bool ImportBatches { get; init; } = true;
 
     public Seq<HostEvent<Option<uint>>> Marks { get; init; } = [DocumentProperties];
 

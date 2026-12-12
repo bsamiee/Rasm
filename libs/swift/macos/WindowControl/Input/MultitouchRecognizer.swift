@@ -1,17 +1,16 @@
 public import AppKit
 internal import Algorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import Synchronization
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum GestureActivationRegion: Hashable, Sendable {
+public enum GestureActivationRegion: Codable, Hashable, Sendable {
     case anywhere
     case titlebar(height: Double = 50)
 }
@@ -32,10 +31,14 @@ public struct HapticActuation: Hashable, Codable, Sendable {
     public var fallback = NSHapticFeedbackManager.FeedbackPattern.alignment
 }
 
-public struct MultitouchPolicy: Equatable, Sendable {
+public struct MultitouchPolicy: Codable, Equatable, Sendable {
+    public enum Gesture: String, CaseIterable, Codable, Sendable { case pinch, rotation, swipe }
+
     public static let `default` = Self()
 
     public var supportedFingerCounts: Set<Int> = [2, 3, 4, 5]
+    /// The first eligible gesture wins. An omitted order uses pinch, rotation, then swipe.
+    public var recognitionOrder: [Gesture]?
     public var swipeThreshold = 0.06
     public var pinchThreshold = 0.08
     public var maximumPinchRing = 32
@@ -48,21 +51,52 @@ public struct MultitouchPolicy: Equatable, Sendable {
     public var requiredStabilityFrames = 1
     public var activationRegion = GestureActivationRegion.anywhere
     public var deviceRefreshInterval: Duration = .seconds(2)
+
+    mutating func clamp() {
+        supportedFingerCounts = supportedFingerCounts.filter { count in count >= 2 }
+        recognitionOrder = recognitionOrder.map { Array($0.uniqued()) }
+        swipeThreshold = max(0.005, swipeThreshold)
+        pinchThreshold = max(0.01, pinchThreshold)
+        maximumPinchRing = min(max(1, maximumPinchRing), Int.max / 4)
+        rotationThresholdRadians = max(0.02, rotationThresholdRadians)
+        maxContactMajorAxis = max(1, maxContactMajorAxis)
+        edgeExclusionMargin = min(max(0, edgeExclusionMargin), 0.25)
+        axisLockThreshold = max(0.005, axisLockThreshold)
+        requiredStabilityFrames = max(1, requiredStabilityFrames)
+        deviceRefreshInterval = max(.zero, deviceRefreshInterval)
+    }
+
+    fileprivate func differsInRecognition(from previous: Self) -> Bool {
+        var previous = previous
+        previous.haptic = haptic
+        previous.builtInTrackpadOnly = builtInTrackpadOnly
+        previous.deviceRefreshInterval = deviceRefreshInterval
+        return previous != self
+    }
 }
 
 struct MultitouchFrame: Equatable, Sendable {
     let deviceID: UInt64
     let contacts: [MultitouchContact]
     let timestamp: Duration
-    var frameNumber: Int32 = 0
+    var frameNumber: UInt64?
     var cursorDistanceFromWindowTop: Double?
 }
 
 struct MultitouchStateMachine: Sendable {
     // --- [TRACK]
 
+    private struct Identity: Hashable, Comparable, Sendable {
+        let path: Int32
+        let finger: Int32
+
+        init(_ contact: MultitouchContact) { (path, finger) = (contact.pathID, contact.fingerID) }
+
+        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.path, lhs.finger) < (rhs.path, rhs.finger) }
+    }
+
     private struct Track: Sendable {
-        let pathIDs: [Int32]
+        let identities: [Identity]
         let anchor: (centroid: CGPoint, span: Double, angle: Double?)
         var last: (centroid: CGPoint, timestamp: Duration)
         var frames = 1
@@ -71,7 +105,7 @@ struct MultitouchStateMachine: Sendable {
 
         static func begin(_ contacts: [MultitouchContact], at timestamp: Duration) -> Self {
             let shape = Self.shape(of: contacts)
-            return Self(pathIDs: contacts.map(\.pathID), anchor: shape, last: (shape.centroid, timestamp))
+            return Self(identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, timestamp))
         }
 
         private static func shape(of contacts: [MultitouchContact]) -> (centroid: CGPoint, span: Double, angle: Double?) {
@@ -82,16 +116,18 @@ struct MultitouchStateMachine: Sendable {
             return (centroid, span, contacts.adjacentPairs().first.map { first, second in atan2(second.y - first.y, second.x - first.x) })
         }
 
-        func advance(to contacts: [MultitouchContact], at frame: MultitouchFrame, gesture: TrackpadGestureEvent.Kind?, policy: MultitouchPolicy) -> (Phase, TrackpadGestureEvent?) {
+        func advance(
+            to contacts: [MultitouchContact], at frame: MultitouchFrame, gesture: TrackpadGestureEvent.Kind?, policy: MultitouchPolicy, admitting: (TrackpadGestureEvent.Kind) -> Bool
+        ) -> (Phase, TrackpadGestureEvent?) {
             let shape = Self.shape(of: contacts)
             let (dx, dy) = (shape.centroid.x - anchor.centroid.x, shape.centroid.y - anchor.centroid.y)
             let displacement = hypot(dx, dy)
-            let stable = frames + 1 >= max(1, policy.requiredStabilityFrames)
+            let stable = frames >= policy.requiredStabilityFrames - 1
             let dominant: LayoutAxis = abs(dx) >= abs(dy) ? .horizontal : .vertical
-            let locked: LayoutAxis? = axis ?? (stable && displacement >= max(0.005, policy.axisLockThreshold) ? dominant : nil)
+            let locked: LayoutAxis? = axis ?? (stable && displacement >= policy.axisLockThreshold ? dominant : nil)
             let scale = anchor.span > 1e-4 ? shape.span / anchor.span : 1
             let rotation: Double? = anchor.angle.flatMap { anchor in shape.angle.map { angle in atan2(sin(angle - anchor), cos(angle - anchor)) } }
-            let pinchThreshold = max(0.01, policy.pinchThreshold)
+            let pinchThreshold = policy.pinchThreshold
             let direction: DisplayDirection =
                 switch locked ?? dominant {
                 case .horizontal: dx >= 0 ? .right : .left
@@ -103,12 +139,19 @@ struct MultitouchStateMachine: Sendable {
                 case .rotation: .rotation(radians: rotation ?? 0, fingerCount: contacts.count)
                 case .swipe: .swipe(direction: direction, fingerCount: contacts.count)
                 case nil where !stable: nil
-                case nil where abs(scale - 1) >= pinchThreshold: .pinch(scale: scale, fingerCount: contacts.count)
-                case nil where abs(rotation ?? 0) >= max(0.02, policy.rotationThresholdRadians): .rotation(radians: rotation ?? 0, fingerCount: contacts.count)
-                case nil where displacement >= max(0.005, policy.swipeThreshold): .swipe(direction: direction, fingerCount: contacts.count)
-                case nil: nil
+                case nil:
+                    (policy.recognitionOrder ?? MultitouchPolicy.Gesture.allCases).firstNonNil { candidate in
+                        let eligible: TrackpadGestureEvent.Kind? =
+                            switch candidate {
+                            case .pinch where abs(scale - 1) >= pinchThreshold: .pinch(scale: scale, fingerCount: contacts.count)
+                            case .rotation where abs(rotation ?? 0) >= policy.rotationThresholdRadians: .rotation(radians: rotation ?? 0, fingerCount: contacts.count)
+                            case .swipe where displacement >= policy.swipeThreshold: .swipe(direction: direction, fingerCount: contacts.count)
+                            case .pinch, .rotation, .swipe: nil
+                            }
+                        return eligible.flatMap { admitting($0) ? $0 : nil }
+                    }
                 }
-            let bound = Double(min(max(1, policy.maximumPinchRing), Int.max / 4))
+            let bound = Double(policy.maximumPinchRing)
             let ring: Int =
                 switch kind {
                 case .pinch: Int(exactly: min(max((scale - 1) / pinchThreshold, -bound), bound).rounded(.towardZero)) ?? pinchRing
@@ -120,8 +163,13 @@ struct MultitouchStateMachine: Sendable {
                     deviceID: frame.deviceID, kind: kind, phase: gesture == nil ? .began : .changed, velocity: velocity, centroid: shape.centroid, timestamp: frame.timestamp,
                     pinchSteps: ring - pinchRing)
             }
-            let next = Self(pathIDs: pathIDs, anchor: anchor, last: (shape.centroid, frame.timestamp), frames: frames + 1, pinchRing: ring, axis: locked)
+            let next = Self(
+                identities: identities, anchor: anchor, last: (shape.centroid, frame.timestamp), frames: stable ? policy.requiredStabilityFrames : frames + 1, pinchRing: ring, axis: locked)
             return (.tracking(next, gesture: kind ?? gesture), event)
+        }
+
+        func terminal(_ phase: InputTriggerPhase, deviceID: UInt64, kind: TrackpadGestureEvent.Kind, timestamp: Duration) -> TrackpadGestureEvent {
+            TrackpadGestureEvent(deviceID: deviceID, kind: kind, phase: phase, centroid: last.centroid, timestamp: timestamp)
         }
     }
 
@@ -130,67 +178,80 @@ struct MultitouchStateMachine: Sendable {
     private enum Phase: Sendable {
         case idle
         case tracking(Track, gesture: TrackpadGestureEvent.Kind?)
+        case rejected([Identity])
         case lockedOut
     }
 
     private var phase = Phase.idle
-    private var edgeContacts: Set<Int32> = []
+    private var excludedContacts: Set<Identity> = []
+    private var lastFrame: (timestamp: Duration, sequence: UInt64?)?
 
     // --- [PROCESSING]
 
-    mutating func process(_ frame: MultitouchFrame, policy: MultitouchPolicy) -> TrackpadGestureEvent? {
-        let touching = frame.contacts.filter(\.state.isTouching)
-        let margin = min(max(0, policy.edgeExclusionMargin), 0.25)
-        let edges = touching.filter { contact in edgeContacts.contains(contact.pathID) || contact.state == .makeTouch && margin > 0 && min(contact.x, contact.y, 1 - contact.x, 1 - contact.y) <= margin
+    mutating func process(_ frame: MultitouchFrame, policy: MultitouchPolicy, titlebarDistance: () -> Double?, admitting: (TrackpadGestureEvent.Kind) -> Bool) -> TrackpadGestureEvent? {
+        switch lastFrame {
+        case let previous? where frame.timestamp < previous.timestamp: return nil
+        case let (timestamp, sequence?)? where frame.timestamp == timestamp && frame.frameNumber.map({ $0 <= sequence }) == true: return nil
+        case .some, nil: lastFrame = (frame.timestamp, frame.frameNumber)
         }
-        edgeContacts = Set(edges.map(\.pathID))
-        let contacts = touching.filter { contact in !edgeContacts.contains(contact.pathID) && contact.majorAxis <= max(1, policy.maxContactMajorAxis) }.sorted { first, second in
-            first.pathID < second.pathID
+        let touching = frame.contacts.lazy.filter(\.state.isTouching)
+        let margin = policy.edgeExclusionMargin
+        let excluded = excludedContacts
+        let (admitted, ignored) = touching.partitioned { contact in
+            excluded.contains(Identity(contact)) || contact.majorAxis > policy.maxContactMajorAxis
+                || contact.state == .makeTouch && margin > 0 && min(contact.x, contact.y, 1 - contact.x, 1 - contact.y) <= margin
         }
-        let accepted = !contacts.isEmpty && policy.supportedFingerCounts.contains(contacts.count)
-        let activates =
-            switch policy.activationRegion {
-            case .anywhere: true
-            case .titlebar(let height): contacts.count != 2 || frame.cursorDistanceFromWindowTop.map { distance in (0...max(0, height)).contains(distance) } ?? false
+        excludedContacts = Set(ignored.map(Identity.init))
+        let contacts = admitted.filter { $0.x.isFinite && $0.y.isFinite && $0.majorAxis.isFinite }.sorted { first, second in Identity(first) < Identity(second) }
+        let accepted = policy.supportedFingerCounts.contains(contacts.count)
+        func begin() -> Phase {
+            let track = Track.begin(contacts, at: frame.timestamp)
+            return switch (policy.activationRegion, contacts.count) {
+            case (.titlebar(let height), 2):
+                (frame.cursorDistanceFromWindowTop ?? titlebarDistance()).map { (0...max(0, height)).contains($0) } == true ? .tracking(track, gesture: nil) : .rejected(track.identities)
+            case (.anywhere, _), (.titlebar, _): .tracking(track, gesture: nil)
             }
-        let released = touching.isEmpty ? Phase.idle : .lockedOut
+        }
+        let released = contacts.isEmpty ? Phase.idle : .lockedOut
+        let identities = contacts.lazy.map(Identity.init)
         let (next, event): (Phase, TrackpadGestureEvent?) =
             switch phase {
             case .lockedOut: (released, nil)
-            case .tracking(let track, let gesture) where accepted && track.pathIDs == contacts.map(\.pathID): track.advance(to: contacts, at: frame, gesture: gesture, policy: policy)
-            case .tracking(let track, let gesture?): (released, TrackpadGestureEvent(deviceID: frame.deviceID, kind: gesture, phase: .ended, centroid: track.last.centroid, timestamp: frame.timestamp))
-            case .idle, .tracking: (accepted && activates ? .tracking(.begin(contacts, at: frame.timestamp), gesture: nil) : .idle, nil)
+            case .tracking(let track, let gesture) where accepted && track.identities.elementsEqual(identities):
+                track.advance(to: contacts, at: frame, gesture: gesture, policy: policy, admitting: admitting)
+            case .tracking(let track, let gesture?): (released, track.terminal(.ended, deviceID: frame.deviceID, kind: gesture, timestamp: frame.timestamp))
+            case .rejected(let rejected) where rejected.elementsEqual(identities): (phase, nil)
+            case .idle, .tracking, .rejected: (accepted ? begin() : .idle, nil)
             }
         phase = next
         return event
+    }
+
+    mutating func cancel(deviceID: UInt64) -> TrackpadGestureEvent? {
+        switch phase {
+        case .tracking(let track, let gesture):
+            phase = .lockedOut
+            return gesture.map { track.terminal(.cancelled, deviceID: deviceID, kind: $0, timestamp: track.last.timestamp) }
+        case .idle, .rejected, .lockedOut: return nil
+        }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct MultitouchClient: Sendable {
-    var deviceIDs: @Sendable () -> [UInt64]? = { nil }
-    var startDevice: @Sendable (UInt64, @escaping @Sendable (MultitouchFrame) -> Void) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void = { _, _ in {} }
+    var attachedDevices: @Sendable (_ builtInOnly: Bool) -> [MultitouchDevice.Attachment]? = { _ in nil }
+    var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void = { _, _ in {} }
     var actuateHaptic: @Sendable (HapticActuation, UInt64) -> Void = { _, _ in }
+    var windowDistanceAtCursor: @Sendable () -> Double? = { nil }
 
-    static func live(connection: ServerConnection, policy: MultitouchPolicy) -> Self {
-        let cursor = CursorController(connection: connection)
-        return Self(
-            deviceIDs: { MultitouchDevice.deviceIDs(builtInOnly: policy.builtInTrackpadOnly) },
-            startDevice: { deviceID, handler throws(DomainError<DesktopInputReason>) in
-                let touched = Mutex(Set<Int32>())
-                return try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.windowServer) { () throws(DomainError<WindowServerReason>) in
-                    try MultitouchDevice.startStream(deviceID: deviceID) { contacts, timestamp, frameNumber in
-                        let distance: Double? =
-                            switch policy.activationRegion {
-                            case .anywhere: nil
-                            case .titlebar:
-                                touched.withLock { touched in
-                                    let paths = Set(contacts.filter(\.state.isTouching).map(\.pathID))
-                                    return exchange(&touched, with: paths) != paths && paths.count >= 2 ? cursor.cursorLocation() : nil
-                                }.flatMap { point in connection.window(at: point).map { window in Double(point.y - window.bounds.minY) } }
-                            }
-                        handler(MultitouchFrame(deviceID: deviceID, contacts: contacts, timestamp: timestamp, frameNumber: frameNumber, cursorDistanceFromWindowTop: distance))
+    static func live(connection: ServerConnection) -> Self {
+        Self(
+            attachedDevices: MultitouchDevice.attachedDevices,
+            startDevice: { attachment, handler throws(DomainError<DesktopInputReason>) in
+                try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.windowServer) { () throws(DomainError<WindowServerReason>) in
+                    try MultitouchDevice.startStream(for: attachment) { contacts, timestamp, frameNumber in
+                        handler(MultitouchFrame(deviceID: attachment.id, contacts: contacts, timestamp: timestamp, frameNumber: frameNumber))
                     }
                 }
             },
@@ -198,64 +259,148 @@ struct MultitouchClient: Sendable {
                 let actuated = MultitouchDevice.actuateHaptic(
                     deviceID: deviceID, actuationID: actuation.actuationID, flags: actuation.flags, intensity: actuation.intensity, duration: actuation.duration)
                 _ = (actuated ? nil : actuation.fallback).map { pattern in Task { @MainActor in NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) } }
-            })
+            }, windowDistanceAtCursor: { (CGEvent(source: nil)?.location).flatMap { point in connection.window(at: point).map { window in Double(point.y - window.bounds.minY) } } })
     }
 }
 
 final class MultitouchRecognizer: Sendable {
-    // --- [STATE]
+    // --- [DEVICES]
 
-    private let policy: MultitouchPolicy
-    private let client: MultitouchClient
-    private let broadcast: Broadcast<InputEvent>
-    private let streams = Mutex<[UInt64: @Sendable () -> Void]>([:])
-    private let machines = Mutex<[UInt64: MultitouchStateMachine]>([:])
+    private final class DeviceSession: Sendable {
+        private struct Active {
+            var policy: MultitouchPolicy
+            var machine = MultitouchStateMachine()
+        }
 
-    convenience init(connection: ServerConnection, policy: MultitouchPolicy = .default, broadcast: Broadcast<InputEvent> = Broadcast()) {
-        self.init(client: .live(connection: connection, policy: policy), policy: policy, broadcast: broadcast)
+        private let deviceID: UInt64
+        private let client: MultitouchClient
+        private let broadcast: Broadcast<InputEvent>
+        private let admitting: @Sendable (TrackpadGestureEvent.Kind) -> Bool
+        private let active = Mutex<Active?>(nil)
+
+        init(deviceID: UInt64, client: MultitouchClient, broadcast: Broadcast<InputEvent>, admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool) {
+            self.deviceID = deviceID
+            self.client = client
+            self.broadcast = broadcast
+            self.admitting = admitting
+        }
+
+        func update(_ policy: MultitouchPolicy?) {
+            active.withLock { active in
+                switch (active?.policy, policy) {
+                case (let previous?, let next?) where next.differsInRecognition(from: previous):
+                    active?.machine.cancel(deviceID: deviceID).map { broadcast.yield(.trackpadGesture($0)) }
+                    active?.policy = next
+                case (_?, let next?): active?.policy = next
+                case (nil, let next?): active = Active(policy: next)
+                case (_, nil):
+                    active?.machine.cancel(deviceID: deviceID).map { broadcast.yield(.trackpadGesture($0)) }
+                    active = nil
+                }
+            }
+        }
+
+        @discardableResult func process(_ frame: MultitouchFrame) -> TrackpadGestureEvent? {
+            let (event, haptic): (TrackpadGestureEvent?, HapticActuation?) = active.withLock { active in
+                let policy = frame.deviceID == deviceID ? active?.policy : nil
+                let event = policy.flatMap { policy in active?.machine.process(frame, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting) }
+                event.map { broadcast.yield(.trackpadGesture($0)) }
+                return (event, event?.phase == .began ? policy?.haptic : nil)
+            }
+            haptic.map { client.actuateHaptic($0, deviceID) }
+            return event
+        }
     }
 
-    init(client: MultitouchClient, policy: MultitouchPolicy = .default, broadcast: Broadcast<InputEvent> = Broadcast()) {
-        self.policy = policy
+    private struct Stream {
+        let session: DeviceSession
+        let close: @Sendable () -> Void
+    }
+
+    // --- [STATE]
+
+    private struct State {
+        var policy: MultitouchPolicy
+        var streams: [MultitouchDevice.Attachment: Stream] = [:]
+    }
+
+    private let client: MultitouchClient
+    private let broadcast: Broadcast<InputEvent>
+    private let admitting: @Sendable (TrackpadGestureEvent.Kind) -> Bool
+    private let state: Mutex<State>
+
+    convenience init(
+        connection: ServerConnection, policy: MultitouchPolicy = .default, broadcast: Broadcast<InputEvent> = Broadcast(), admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool
+    ) { self.init(client: .live(connection: connection), policy: policy, broadcast: broadcast, admitting: admitting) }
+
+    init(
+        client: MultitouchClient, policy: MultitouchPolicy = .default, broadcast: Broadcast<InputEvent> = Broadcast(),
+        admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool = { _ in true }
+    ) {
+        var policy = policy
+        policy.clamp()
         self.client = client
         self.broadcast = broadcast
+        self.admitting = admitting
+        self.state = Mutex(State(policy: policy))
     }
 
     deinit { stop() }
 
     // --- [LIFECYCLE]
 
-    func start() throws(DomainError<DesktopInputReason>) {
-        let devices: [UInt64] =
-            switch client.deviceIDs() {
-            case let devices?: devices
-            case nil: throw .init(subject: "MultitouchSupport", reason: .multitouchUnavailable)
-            }
-        try reconcile(Set(devices)).get()
+    func start() throws(DomainError<DesktopInputReason>) { try refresh() }
+
+    func configure(_ policy: MultitouchPolicy) throws(DomainError<DesktopInputReason>) {
+        var policy = policy
+        policy.clamp()
+        try refresh(with: policy)
     }
 
-    func stop() { _ = reconcile([]) }
+    func stop() { state.withLock { state in retire(Set(state.streams.keys), from: &state) } }
 
-    private func reconcile(_ devices: Set<UInt64>) -> Result<Void, DomainError<DesktopInputReason>> {
-        streams.withLock { streams -> Result<Void, DomainError<DesktopInputReason>> in
-            let attempts = devices.subtracting(streams.keys).sorted().map { deviceID in
-                (deviceID: deviceID, attempt: Result { () throws(DomainError<DesktopInputReason>) in try client.startDevice(deviceID) { [weak self] frame in self?.process(frame) } })
+    private func refresh(with configured: MultitouchPolicy? = nil) throws(DomainError<DesktopInputReason>) {
+        try state.withLock { state throws(DomainError<DesktopInputReason>) in
+            let previous = state.policy
+            state.policy = configured ?? previous
+            let builtInOnly = state.policy.builtInTrackpadOnly
+            let devices: Set<MultitouchDevice.Attachment>
+            switch client.attachedDevices(builtInOnly) {
+            case let current?:
+                let ordered = current.sorted { lhs, rhs in (lhs.registryID == nil ? 1 : 0, lhs.registryID ?? 0) < (rhs.registryID == nil ? 1 : 0, rhs.registryID ?? 0) }
+                devices = Set(ordered.uniqued(on: \.id))
+            case nil where builtInOnly && !previous.builtInTrackpadOnly:
+                retire(Set(state.streams.keys), from: &state)
+                throw .init(subject: "MultitouchSupport", reason: .multitouchUnavailable)
+            case nil:
+                state.streams.values.forEach { $0.session.update(state.policy) }
+                throw .init(subject: "MultitouchSupport", reason: .multitouchUnavailable)
             }
-            streams.filter { device, _ in !devices.contains(device) }.values.forEach { stop in stop() }
-            machines.withLock { machines in machines = machines.filter { device, _ in devices.contains(device) } }
-            streams = streams.filter { device, _ in devices.contains(device) }.merging(attempts.compactMap { deviceID, attempt in attempt[case: \.success].map { stop in (deviceID, stop) } }) {
-                _, started in started
+            retire(Set(state.streams.keys).subtracting(devices), from: &state)
+            switch configured {
+            case let policy? where policy != previous: state.streams.values.forEach { $0.session.update(policy) }
+            case .some, nil: break
             }
-            return attempts.lazy.compactMap { started in started.attempt[case: \.failure] }.first.map { failure in .failure(failure) } ?? .success(())
+            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> DomainError<DesktopInputReason>? in
+                let session = DeviceSession(deviceID: attachment.id, client: client, broadcast: broadcast, admitting: admitting)
+                do throws(DomainError<DesktopInputReason>) {
+                    let close = try client.startDevice(attachment) { frame in session.process(frame) }
+                    state.streams[attachment] = Stream(session: session, close: close)
+                    session.update(state.policy)
+                    return nil
+                } catch { return error }
+            }
+            try failures.first.map(Result<Void, DomainError<DesktopInputReason>>.failure)?.get()
         }
+    }
+
+    private func retire(_ devices: Set<MultitouchDevice.Attachment>, from state: inout State) {
+        let retired = devices.sorted(using: KeyPathComparator(\.id)).compactMap { state.streams.removeValue(forKey: $0) }
+        retired.forEach { $0.session.update(nil) }
+        retired.forEach { $0.close() }
     }
 
     // --- [PROCESSING]
 
-    @discardableResult func process(_ frame: MultitouchFrame) -> TrackpadGestureEvent? {
-        let event = machines.withLock { machines in machines[frame.deviceID, default: MultitouchStateMachine()].process(frame, policy: policy) }
-        _ = event.flatMap { event in event.phase == .began ? policy.haptic : nil }.map { actuation in client.actuateHaptic(actuation, frame.deviceID) }
-        _ = event.map(InputEvent.trackpadGesture).map(broadcast.yield)
-        return event
-    }
+    @discardableResult func process(_ frame: MultitouchFrame) -> TrackpadGestureEvent? { state.withLock { $0.streams.first { $0.key.id == frame.deviceID }?.value.session }?.process(frame) }
 }

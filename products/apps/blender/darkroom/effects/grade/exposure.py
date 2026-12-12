@@ -8,9 +8,9 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm_extension.data import Animation, id_path, Identity, Keys, sampled
-from rasm_extension.nodes import Expr, Interface, InterfacePanel, math, mixed, Noise, rgba, Socket, Term, where, xyz
-from rasm_extension.render import (
+from rasm.blender.data import Animation, id_path, Identity, Keys, sampled
+from rasm.blender.nodes import Expr, Interface, InterfacePanel, math, mixed, Noise, rgba, Socket, Term, where, xyz
+from rasm.blender.render import (
     bilateral,
     BLEND,
     CLOCK,
@@ -32,8 +32,11 @@ from rasm_extension.render import (
     SEED,
     timing,
 )
-from rasm_imaging import GRAY, ImageFile, Samples, stream
-from rasm_records import accumulated, Fault, Outcome, paired, Reason
+from rasm.imaging.analysis.metering import Samples
+from rasm.imaging.color.processors import GRAY
+from rasm.imaging.files.images import ImageFile
+from rasm.imaging.sampling.tiles import stream
+from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

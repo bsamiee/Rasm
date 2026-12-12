@@ -5,20 +5,20 @@ private import Synchronization
 package final class CallbackRegistry<Handler: Sendable>: Sendable {
     // --- [STATE]
 
-    private let entries = Mutex<(next: UInt, live: [UInt: (handler: Handler, release: @Sendable (Registration) -> Void)])>((1, [:]))
+    private let entries = Mutex<(next: UInt, live: [UInt: Handler])>((1, [:]))
 
     package init() {}
 
-    package subscript(context: UnsafeRawPointer?) -> Handler? { entries.withLock { entries in entries.live[unsafe UInt(bitPattern: context)]?.handler } }
+    package subscript(context: UnsafeRawPointer?) -> Handler? { entries.withLock { entries in entries.live[UInt(bitPattern: context)] } }
 
     // --- [OPERATIONS]
 
-    package func register(_ handler: Handler, releasing release: @escaping @Sendable (Registration) -> Void = { _ in }) -> Registration {
+    package func register(_ handler: Handler) -> Registration {
         Registration(
             registry: self,
             token: entries.withLock { entries in
                 let token = entries.next
-                (entries.next, entries.live[token]) = (token &+ 1, (handler, release))
+                (entries.next, entries.live[token]) = (token + 1, handler)
                 return token
             })
     }
@@ -35,6 +35,6 @@ package final class CallbackRegistry<Handler: Sendable>: Sendable {
 
         deinit { cancel() }
 
-        package func cancel() { _ = registry.entries.withLock { entries in entries.live.removeValue(forKey: token) }.map { entry in entry.release(self) } }
+        package func cancel() { _ = registry.entries.withLock { entries in entries.live.removeValue(forKey: token) } }
     }
 }

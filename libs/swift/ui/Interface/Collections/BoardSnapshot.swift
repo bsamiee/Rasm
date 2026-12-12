@@ -1,4 +1,4 @@
-public import Foundation
+internal import Foundation
 public import IdentifiedCollections
 public import SwiftUI
 
@@ -10,7 +10,7 @@ public enum BoardDirection: Hashable, CaseIterable, Sendable {
     case previous
     case next
 
-    public var label: LocalizedStringResource {
+    var label: LocalizedStringResource {
         switch self {
         case .up: .moveUp
         case .down: .moveDown
@@ -27,12 +27,14 @@ public struct BoardColumn<ID: Hashable & Sendable, Card: Identifiable>: Identifi
     public var title: Text
     public var cards: [Card]
     public var capacity: Int?
+    public var tint: SwiftUI.Color?
 
-    public init(id: ID, title: Text, cards: [Card], capacity: Int? = nil) {
+    public init(id: ID, title: Text, cards: [Card], capacity: Int? = nil, tint: SwiftUI.Color? = nil) {
         self.id = id
         self.title = title
         self.cards = cards
         self.capacity = capacity.flatMap { value in value >= 0 ? value : nil }
+        self.tint = tint
     }
 }
 
@@ -52,8 +54,11 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
     }
 
     public struct Move: Equatable, Sendable {
-        public let sources: [Location]
-        public let destination: Location
+        fileprivate let cards: [Card.ID]
+        fileprivate let target: ReorderDifference<Card.ID, ID>.Destination
+        let sourceColumns: [ID]
+        let sources: [Location]
+        let destination: Location
 
         public var changesOrder: Bool { sources.enumerated().contains { offset, source in source.column != destination.column || source.row != destination.row + offset } }
     }
@@ -64,14 +69,15 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
     public private(set) var cardLocations: [Card.ID: Location]
 
     public init?(_ columns: [BoardColumn<ID, Card>]) {
-        var identified: IdentifiedArrayOf<BoardColumn<ID, Card>> = []
-        var locations: [Card.ID: Location] = [:]
-        for (columnOffset, column) in columns.enumerated() {
-            guard identified.append(column).inserted else { return nil }
-            for (rowOffset, card) in column.cards.enumerated() { guard locations.updateValue(Location(column: columnOffset, row: rowOffset), forKey: card.id) == nil else { return nil } }
+        let identified = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
+        let pairs = columns.enumerated().flatMap { column, entry in entry.cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
+        let locations = Dictionary(pairs, uniquingKeysWith: { first, _ in first })
+        switch (identified.count == columns.count, locations.count == pairs.count) {
+        case (true, true):
+            self.columns = identified
+            self.cardLocations = locations
+        default: return nil
         }
-        self.columns = identified
-        cardLocations = locations
     }
 
     // --- [QUERIES]
@@ -81,59 +87,64 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
     public func isEmptyColumn(_ id: ID) -> Bool { columns[id: id]?.cards.isEmpty == true }
 
     public func destination(_ direction: BoardDirection, for cardID: Card.ID) -> ReorderDifference<Card.ID, ID>.Destination? {
-        guard let source = cardLocations[cardID] else { return nil }
-        let sourceColumn = columns[source.column]
-        let target: (column: Int, row: Int)? =
-            switch direction {
-            case .up: source.row > 0 ? (source.column, source.row - 1) : nil
-            case .down: source.row < sourceColumn.cards.count - 1 ? (source.column, source.row + 2) : nil
-            case .previous: (source.column - 1, source.row)
-            case .next: (source.column + 1, source.row)
+        cardLocations[cardID].flatMap { source in
+            let sourceCount = columns[source.column].cards.count
+            let target: (column: Int, row: Int)? =
+                switch direction {
+                case .up: source.row > 0 ? (source.column, source.row - 1) : nil
+                case .down: source.row < sourceCount - 1 ? (source.column, source.row + 2) : nil
+                case .previous: (source.column - 1, source.row)
+                case .next: (source.column + 1, source.row)
+                }
+            return target.flatMap { entry in columns.indices.contains(entry.column) ? columns[entry.column] : nil }.map { column in
+                let position: ReorderDifference<Card.ID, ID>.Destination.Position =
+                    target.flatMap { entry in column.cards.indices.contains(entry.row) ? column.cards[entry.row].id : nil }.map { .before($0) } ?? .end
+                return ReorderDifference<Card.ID, ID>.Destination(position: position, collectionID: column.id)
             }
-        guard let target, columns.indices.contains(target.column) else { return nil }
-        let destinationColumn = columns[target.column]
-        let position: ReorderDifference<Card.ID, ID>.Destination.Position = destinationColumn.cards.indices.contains(target.row) ? .before(destinationColumn.cards[target.row].id) : .end
-        return ReorderDifference<Card.ID, ID>.Destination(position: position, collectionID: destinationColumn.id)
+        }
     }
 
     // --- [TRANSITIONS]
 
     public func plan(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Move? {
-        guard !ids.isEmpty, let targetIndex = columns.index(id: destination.collectionID) else { return nil }
         let moving = Set(ids)
-        guard moving.count == ids.count else { return nil }
-
-        let targetRow: Int? =
+        let sources = ids.compactMap { cardLocations[$0] }
+        let target = columns.index(id: destination.collectionID)
+        let row = target.flatMap { target in
             switch destination.position {
-            case .before(let anchorID): !moving.contains(anchorID) ? cardLocations[anchorID].flatMap { anchor in anchor.column == targetIndex ? anchor.row : nil } : nil
-            case .end: columns[targetIndex].cards.endIndex
+            case .before(let anchorID): moving.contains(anchorID) ? nil : cardLocations[anchorID].flatMap { anchor in anchor.column == target ? anchor.row : nil }
+            case .end: columns[target].cards.endIndex
             }
-        guard let targetRow else { return nil }
-
-        let sources = ids.compactMap { id in cardLocations[id] }
-        guard sources.count == ids.count else { return nil }
-        let permitted = sources.allSatisfy { source in
-            guard source.column != targetIndex else { return true }
-            let sourceColumn = columns[source.column]
-            return allows(sourceColumn.cards[source.row], sourceColumn.id, destination.collectionID)
         }
-        guard permitted else { return nil }
-        let removedBeforeTarget = sources.count { source in source.column == targetIndex && source.row < targetRow }
-        return Move(sources: sources, destination: Location(column: targetIndex, row: targetRow - removedBeforeTarget))
+        switch (ids.isEmpty || moving.count != ids.count || sources.count != ids.count, target, row) {
+        case (false, let target?, let row?):
+            let permitted = sources.allSatisfy { source in
+                let column = columns[source.column]
+                return source.column == target || allows(column.cards[source.row], column.id, destination.collectionID)
+            }
+            return permitted
+                ? Move(
+                    cards: ids, target: destination, sourceColumns: sources.map { source in columns[source.column].id }, sources: sources,
+                    destination: Location(column: target, row: row - sources.count { source in source.column == target && source.row < row })) : nil
+        default: return nil
+        }
     }
 
     public func applying(_ move: Move) -> Self {
-        var updated = self
-        let removals = Dictionary(grouping: move.sources, by: \.column)
-        let incoming = move.sources.map { source in columns[source.column].cards[source.row] }
+        switch (move.changesOrder, plan(move.cards, to: move.target) == move) {
+        case (true, true):
+            var updated = self
+            let removals = Dictionary(grouping: move.sources, by: \.column)
+            let incoming = move.sources.map { source in columns[source.column].cards[source.row] }
+            removals.forEach { column, sources in updated.columns[column].cards.remove(atOffsets: IndexSet(sources.map(\.row))) }
+            updated.columns[move.destination.column].cards.insert(contentsOf: incoming, at: move.destination.row)
 
-        for (columnIndex, sources) in removals { updated.columns[columnIndex].cards.remove(atOffsets: IndexSet(sources.map(\.row))) }
-        updated.columns[move.destination.column].cards.insert(contentsOf: incoming, at: move.destination.row)
-
-        for columnIndex in Set(removals.keys).union([move.destination.column]) {
-            for (rowIndex, card) in updated.columns[columnIndex].cards.enumerated() { updated.cardLocations[card.id] = Location(column: columnIndex, row: rowIndex) }
+            let affected = Set(removals.keys).union([move.destination.column])
+            let locations = affected.flatMap { column in updated.columns[column].cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
+            updated.cardLocations.merge(locations) { _, new in new }
+            return updated
+        default: return self
         }
-        return updated
     }
 }
 

@@ -11,10 +11,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -30,10 +28,12 @@ namespace {
 
 using rasm::test::approx_vec;
 using rasm::test::expected_value;
+using rasm::test::metal::assert_pixels;
 using rasm::test::metal::Buffer_binding;
-using rasm::test::metal::Compute_error;
+using rasm::test::metal::checked;
 using rasm::test::metal::Compute_harness;
-using rasm::test::metal::Texture_binding;
+using rasm::test::metal::rgba32f_pass;
+using rasm::test::metal::upload_buffer;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -42,38 +42,6 @@ constexpr std::array<float, 4> red_over_blue{0.5F, 0.0F, 0.125F, 0.625F};
 constexpr double half_tolerance = 0.0005;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline constexpr auto checked = [](auto result) {
-    INFO(result.error_or(Compute_error{}).detail);
-    REQUIRE(result.has_value());
-    return *std::move(result);
-};
-
-inline constexpr auto buffer_for = [](const Compute_harness& harness, const auto& values) { return checked(harness.buffer(std::as_bytes(std::span{values}))); };
-
-inline constexpr auto texture_pass =
-    [](const Compute_harness& harness, std::string_view entry, MTLSize extent, std::span<const Buffer_binding> buffers, std::span<const std::array<float, 4>> input_pixels = {}) {
-        const id<MTLTexture> output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
-        const std::vector<Texture_binding> textures =
-            input_pixels.empty() ? std::vector<Texture_binding>{Texture_binding{.index = 0, .texture = output}}
-                                 : std::vector<Texture_binding>{
-                                       Texture_binding{.index = 0, .texture = output},
-                                       Texture_binding{.index = 1, .texture = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(input_pixels)))},
-                                   };
-        const auto dispatched = harness.dispatch(entry, extent, buffers, std::nullopt, textures);
-        INFO(dispatched.error_or(Compute_error{}).detail);
-        REQUIRE_THAT(dispatched, expected_value());
-        return checked(harness.read_texture<std::array<float, 4>>(output));
-    };
-
-inline constexpr auto assert_pixels = [](std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, double tolerance) {
-    REQUIRE(actual.size() == expected.size());
-    std::ranges::for_each(std::views::zip(std::views::iota(std::size_t{0}, actual.size()), actual, expected), [&](const auto& pair) {
-        const auto& [index, received, wanted] = pair;
-        CAPTURE(index);
-        CHECK_THAT(received, approx_vec(wanted, tolerance, 0.0));
-    });
-};
 
 inline constexpr auto pack_point16 = [](const simd_float2 point, const simd_float4 bounds, bool curve) {
     const auto quantize = [](float coordinate, float origin, float extent) {
@@ -107,13 +75,13 @@ inline constexpr auto compact = [](const Compute_harness& harness,
     const std::vector<rasm_vector_clip_span> unclipped(primitives.size());
     const std::array empty_clips{rasm_vector_clip{}};
     const std::array bindings{
-        Buffer_binding{.index = 0, .buffer = buffer_for(harness, std::array{uniforms})},
-        Buffer_binding{.index = 1, .buffer = buffer_for(harness, primitives)},
-        Buffer_binding{.index = 2, .buffer = buffer_for(harness, molecules)},
-        Buffer_binding{.index = 3, .buffer = buffer_for(harness, bins)},
-        Buffer_binding{.index = 4, .buffer = buffer_for(harness, initial)},
-        Buffer_binding{.index = 5, .buffer = buffer_for(harness, clip_spans.empty() ? std::span<const rasm_vector_clip_span>(unclipped) : clip_spans)},
-        Buffer_binding{.index = 6, .buffer = buffer_for(harness, clips.empty() ? std::span<const rasm_vector_clip>(empty_clips) : clips)},
+        Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::array{uniforms})},
+        Buffer_binding{.index = 1, .buffer = upload_buffer(harness, primitives)},
+        Buffer_binding{.index = 2, .buffer = upload_buffer(harness, molecules)},
+        Buffer_binding{.index = 3, .buffer = upload_buffer(harness, bins)},
+        Buffer_binding{.index = 4, .buffer = upload_buffer(harness, initial)},
+        Buffer_binding{.index = 5, .buffer = upload_buffer(harness, clip_spans.empty() ? std::span<const rasm_vector_clip_span>(unclipped) : clip_spans)},
+        Buffer_binding{.index = 6, .buffer = upload_buffer(harness, clips.empty() ? std::span<const rasm_vector_clip>(empty_clips) : clips)},
     };
     const MTLSize group = MTLSizeMake(32, 1, 1);
     REQUIRE_THAT(harness.dispatch("vector_tile_count", MTLSizeMake(tiles * group.width, 1, 1), bindings, group), expected_value());
@@ -126,7 +94,7 @@ inline constexpr auto rasterize_chain = [](const Compute_harness& harness, const
     const auto molecules = pack_chain(chain, primitive.bounds);
     const std::vector<std::uint32_t> initial(tile_count_of(uniforms));
     const auto bindings = compact(harness, uniforms, std::array{primitive}, molecules, initial);
-    return texture_pass(harness, "vector_resolve_compute", MTLSizeMake(uniforms.viewport_width, uniforms.viewport_height, 1), bindings);
+    return rgba32f_pass(harness, "vector_resolve_compute", MTLSizeMake(uniforms.viewport_width, uniforms.viewport_height, 1), bindings);
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -241,11 +209,11 @@ TEST_CASE("Vector coverage distinguishes winding parity and stroke-width boundar
                 .blend_mode = mode,
             },
         };
-        const auto output = buffer_for(harness, std::array{std::array<float, 4>{-1, -1, -1, -1}});
+        const auto output = upload_buffer(harness, std::array{std::array<float, 4>{-1, -1, -1, -1}});
         const std::array bindings{
-            Buffer_binding{.index = 0, .buffer = buffer_for(harness, primitive)},
-            Buffer_binding{.index = 1, .buffer = buffer_for(harness, std::array{field})},
-            Buffer_binding{.index = 2, .buffer = buffer_for(harness, std::array{backdrop})},
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, primitive)},
+            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{field})},
+            Buffer_binding{.index = 2, .buffer = upload_buffer(harness, std::array{backdrop})},
             Buffer_binding{.index = 3, .buffer = output},
         };
         REQUIRE_THAT(harness.dispatch("vector_composite_probe", MTLSizeMake(1, 1, 1), bindings), expected_value());
@@ -280,7 +248,7 @@ TEST_CASE("Compute resolve applies parity to repeated and disconnected contours 
         const rasm_vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = width, .viewport_height = height, .tile_size = tile_size, .primitive_count = 1};
         const auto bindings =
             compact(harness, uniforms, primitives, molecules, std::array<std::uint32_t, std::size_t(((width - 1U) / tile_size) + 1U) * std::size_t(((height - 1U) / tile_size) + 1U)>{});
-        const auto pixels = texture_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
+        const auto pixels = rgba32f_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
         const auto expected = std::views::iota(0U, width * height)
                               | std::views::transform([=](std::uint32_t index) {
                                     const auto col = index % width;
@@ -426,7 +394,7 @@ TEST_CASE("Nested vector clips multiply antialiased masks without changing paint
         const rasm_vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = width, .viewport_height = height, .tile_size = tile_size, .primitive_count = 1};
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const auto bindings = compact(harness, uniforms, primitives, molecules, std::array<std::uint32_t, std::size_t{width / tile_size} * std::size_t{height / tile_size}>{}, clip_spans, clips);
-        const auto pixels = texture_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
+        const auto pixels = rgba32f_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
         const auto expected = std::views::indices(std::size_t(width) * height)
                               | std::views::transform([](std::size_t index) {
                                     const std::size_t col = index % width;

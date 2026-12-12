@@ -60,21 +60,22 @@ auto raster_of(Svg& svg, unsigned int viewport, const rasm_rhino_viewport_rectan
         svg.rasters | std::views::filter([viewport, frame](const Raster& raster) { return raster.viewport == viewport && raster.frame < frame; }) | std::views::transform(&Raster::frame),
         0U,
         std::ranges::max);
-    std::erase_if(svg.rasters, [viewport, previous](const Raster& raster) {
-        return CRhinoViewport::FromRuntimeSerialNumber(raster.viewport) == nullptr || (raster.viewport == viewport && raster.frame < previous);
-    });
+    std::erase_if(svg.rasters,
+        [viewport, previous](const Raster& raster) { return CRhinoViewport::FromRuntimeSerialNumber(raster.viewport) == nullptr || (raster.viewport == viewport && raster.frame < previous); });
     const auto held = std::ranges::find_if(svg.rasters, [viewport, &destination](const Raster& raster) {
         return raster.viewport == viewport && std::cmp_equal(raster.dib->Width(), destination.width) && std::cmp_equal(raster.dib->Height(), destination.height);
     });
-    if (held != svg.rasters.end()) {
-        held->frame = frame;
-        return std::cref(*held->dib);
-    }
-    auto dib = std::make_unique<CRhinoDib>();
-    if (!dib->ReadFromSvgData(svg.text, destination.width, destination.height)) {
-        return std::unexpected{Refusal::declined};
-    }
-    return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
+    return present(held == svg.rasters.end() ? nullptr : &*held, Refusal::missing)
+        .transform([frame](Raster& cached) {
+            cached.frame = frame;
+            return std::cref(*cached.dib);
+        })
+        .or_else([&](Refusal) {
+            auto dib = std::make_unique<CRhinoDib>();
+            return require(dib->ReadFromSvgData(svg.text, destination.width, destination.height), Refusal::declined).transform([&] {
+                return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
+            });
+        });
 }
 
 }
@@ -93,29 +94,35 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewpo
                 .and_then([&] { return present(pipeline.Engine(), Refusal::declined); })
                 .and_then([&](CRhinoDisplayEngine& engine) {
                     return require(engine.DrawBitmap(bitmap.pixels.data(),
-                                                     bitmap.width,
-                                                     bitmap.height,
-                                                     bitmap.format,
-                                                     destination.left,
-                                                     destination.top,
-                                                     destination.width,
-                                                     destination.height,
-                                                     bitmap.row_stride,
-                                                     bitmap.bottom_up,
-                                                     &bitmap.cache),
-                                   Refusal::declined);
+                                       bitmap.width,
+                                       bitmap.height,
+                                       bitmap.format,
+                                       destination.left,
+                                       destination.top,
+                                       destination.width,
+                                       destination.height,
+                                       bitmap.row_stride,
+                                       bitmap.bottom_up,
+                                       &bitmap.cache),
+                        Refusal::declined);
                 });
         },
         [&](Svg& svg) { return draw(svg, pipeline, destination); },
     });
 }
 
-auto define_bitmap(State& state, const rasm_rhino_bitmap& bitmap) -> std::expected<rasm_rhino_handle, Refusal> {
-    return state.images.add([&bitmap](rasm_rhino_handle) { return bitmap_of(bitmap); });
-}
-
-auto define_svg(State& state, const ON_wString& text) -> std::expected<rasm_rhino_handle, Refusal> {
-    return state.images.add([&text](rasm_rhino_handle) { return svg_of(text); });
+auto define_image(State& state, const rasm_rhino_image_definition& spec) -> std::expected<rasm_rhino_handle, Refusal> {
+    return state.images.add([&spec](rasm_rhino_handle) {
+        return enumerator_of(spec.kind).and_then([&spec](rasm_rhino_image_kind kind) {
+            switch (kind) {
+            case rasm_rhino_image_kind_svg:
+                return present(static_cast<const ON_wString*>(spec.content.svg), Refusal::invalid).and_then(svg_of);
+            case rasm_rhino_image_kind_bitmap:
+                return bitmap_of(spec.content.bitmap);
+            }
+            unreachable_enumerator();
+        });
+    });
 }
 
 auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle image, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal> {

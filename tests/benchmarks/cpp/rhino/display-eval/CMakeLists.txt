@@ -6,13 +6,10 @@ project(rasm-rhino-display-eval-bench LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(benchmark CONFIG REQUIRED)
+find_package(rhino_sdk_cpp REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_executable(rasm-rhino-display-eval-bench main.mm)
 target_link_libraries(rasm-rhino-display-eval-bench PRIVATE rasm-rhino-bench rasm-bench)
-set_target_properties(
-    rasm-rhino-display-eval-bench
-    PROPERTIES BUILD_RPATH "/Applications/Rhino 9.app/Contents/Frameworks;/Applications/Rhino 9.app/Contents/MacOS;$<TARGET_FILE_DIR:rasm-bench-interposer>"
-)
+set_property(TARGET rasm-rhino-display-eval-bench APPEND PROPERTY BUILD_RPATH ${rhino_sdk_cpp_RUNTIME_PATHS})

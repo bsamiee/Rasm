@@ -12,32 +12,15 @@ import PyOpenColorIO
 import pytest
 import tifffile
 
+from rasm.imaging.color.processors import basis, REC709_SCENE
+from rasm.imaging.files import images
+from rasm.imaging.files.buffers import Coding, Depth
+from rasm.imaging.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
+from rasm.imaging.files.images import Codec, Deflate, Format, ImageFile, Plain, read_codes, read_file, Storage
+from rasm.imaging.files.multilayer import Matte, Multilayer, Pass, PassRole
+from rasm.imaging.geometry.lenses import Optics
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import (
-    basis,
-    Codec,
-    Coding,
-    Deflate,
-    Depth,
-    Document,
-    Format,
-    ImageFile,
-    images,
-    LayerGroup,
-    LinearRaw,
-    Matte,
-    Multilayer,
-    Optics,
-    Pass,
-    PassRole,
-    PixelLayer,
-    Plain,
-    read_codes,
-    read_file,
-    REC709_SCENE,
-    Storage,
-)
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

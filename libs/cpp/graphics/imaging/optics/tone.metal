@@ -2,10 +2,6 @@
 
 #include "graphics/imaging/optics/tone.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Sampled = metal::texture2d<float, metal::access::sample>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 namespace {
@@ -16,25 +12,25 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void tone_stops(Write output [[texture(0)]],
-                           Read source [[texture(1)]],
-                           Read levels [[texture(2)]],
-                           Read range [[texture(3)]],
-                           constant Tone_stops& parameters [[buffer(0)]],
-                           const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void tone_stops(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> levels [[texture(2)]],
+    metal::texture2d<float, metal::access::read> range [[texture(3)]],
+    constant Tone_stops& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float raw_level = levels.read(position).r;
     const float level = metal::isfinite(raw_level) ? raw_level : 0.0F;
     const float stop = parameters.density > 0.0F ? metal::clamp((level - range.read(uint2(0, 0)).r) * parameters.density, 0.0F, float(parameters.slices - 2)) : 0.0F;
     output.write(float4(level, metal::max(source.read(position).a, 0.0F), stop, 0.0F), position);
 }
 
-[[kernel]] void local_tone(Write output [[texture(0)]],
-                           Read source [[texture(1)]],
-                           Read stops [[texture(2)]],
-                           metal::texture2d_array<float, metal::access::sample> slabs [[texture(3)]],
-                           Sampled cells [[texture(4)]],
-                           constant Local_tone_parameters& parameters [[buffer(0)]],
-                           const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void local_tone(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> stops [[texture(2)]],
+    metal::texture2d_array<float, metal::access::sample> slabs [[texture(3)]],
+    metal::texture2d<float, metal::access::sample> cells [[texture(4)]],
+    constant Local_tone_parameters& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float4 color = source.read(position);
     const auto gain = [&] {
         const float4 placed = stops.read(position);
@@ -54,4 +50,7 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
     output.write(color.a > 0.0F ? float4(color.rgb * gain(), color.a) : color, position);
 }
 
-[[kernel]] void exposure_half(Write output [[texture(0)]], Read source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) { output.write(float4(source.read(uint2(0, 0)).r), position); }
+[[kernel]] void exposure_half(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+    output.write(float4(source.read(uint2(0, 0)).r), position);
+}

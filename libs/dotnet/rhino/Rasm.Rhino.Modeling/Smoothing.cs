@@ -33,14 +33,21 @@ public sealed record SmoothOptions(double Factor, bool X, bool Y, bool Z, bool F
 public static class Smoothing {
 
     [SupportedOSPlatform("macos")]
-    public static unsafe Step<T> Straighten<T>(Tolerances tolerances) where T : GeometryBase =>
-        Step.Derived<T>(target => ((GeometryBase)target switch {
-            Brep brep => Native.Made<T>(brep, (source, made) => NativeMethods.rasm_rhino_modeling_brep_straighten(source, tolerances.Absolute, made)),
-            Surface surface => Native.Made<T>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_straighten(source, tolerances.Absolute, made)),
-            var other => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, other.ObjectType)),
-        }) | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Declined, _ => IO.pure(target)));
+    public static Step<T> Straighten<T>(Tolerances tolerances) where T : GeometryBase =>
+        Step.Derived<T>(target => (target is Brep or Surface
+            ? Fitted(target, rasm_rhino_fit_kind.straighten, tolerances)
+            : IO.fail<T>(Fault.Of(RhinoReason.Unsupported, target.ObjectType)))
+            | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Declined, _ => IO.pure(target)));
 
     [SupportedOSPlatform("macos")]
-    public static unsafe Step<NurbsSurface> Linearize(Tolerances tolerances) =>
-        Step.Derived<NurbsSurface>(surface => Native.Made<NurbsSurface>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_linearize(source, tolerances.Absolute, made)));
+    public static Step<NurbsSurface> Linearize(Tolerances tolerances) =>
+        Step.Derived<NurbsSurface>(surface => Fitted(surface, rasm_rhino_fit_kind.linearize, tolerances));
+
+    [SupportedOSPlatform("macos")]
+    public static Step<NurbsCurve> PiecewiseLinear(Tolerances tolerances) =>
+        Step.Derived<NurbsCurve>(curve => Fitted(curve, rasm_rhino_fit_kind.polyline, tolerances));
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<T> Fitted<T>(T geometry, rasm_rhino_fit_kind kind, Tolerances tolerances) where T : GeometryBase =>
+        Native.Made<T>(geometry, (source, made) => NativeMethods.rasm_rhino_modeling_geometry_fit(source, kind, tolerances.Absolute, made));
 }

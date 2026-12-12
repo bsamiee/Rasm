@@ -23,9 +23,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 import structlog
 
+from rasm.telemetry import LogSettings
+from rasm.telemetry.process import instrumented
 from rasm.testing.telemetry import QUIET_OTEL_ENV
-from rasm_telemetry import LogSettings
-from rasm_telemetry.process import instrumented
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -190,8 +190,8 @@ def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path
     entered = (
         "import faulthandler, os, sys\n"
         "from pathlib import Path\n"
-        "from rasm_telemetry import LogSettings\n"
-        "from rasm_telemetry.process import instrumented\n"
+        "from rasm.telemetry import LogSettings\n"
+        "from rasm.telemetry.process import instrumented\n"
         "root = Path(sys.argv[1])\n"
         "scope = instrumented(root, service='suite', version='1.2.3', settings=LogSettings(), scopes=())\n"
         "scope.__enter__()\n"

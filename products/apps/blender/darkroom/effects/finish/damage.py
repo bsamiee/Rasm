@@ -11,11 +11,15 @@ import numpy as np
 import numpy.typing as npt
 import OpenImageIO
 
-from rasm_extension.data import Identity
-from rasm_extension.nodes import column, decoded, Interface, InterfacePanel, Noise, POSITION, sampled, Voronoi, W
-from rasm_extension.render import CLOCK, Clock, CompositorEffect, CompositorRecord, Mix, precise, Prepared, SEED, Stage, toggled, value
-from rasm_imaging import checked, Estimate, footprint, located, pixels, Population, Precision, Raster, Seed, smoothstep, stream, uniforms
-from rasm_records import accumulated, AtLeastOne, NonNegative, Outcome, paired, Positive, Unit
+from rasm.blender.data import Identity
+from rasm.blender.nodes import column, decoded, Interface, InterfacePanel, Noise, POSITION, sampled, Voronoi, W
+from rasm.blender.render import CLOCK, Clock, CompositorEffect, CompositorRecord, Mix, precise, Prepared, SEED, Stage, toggled, value
+from rasm.imaging.files.buffers import checked, located, pixels
+from rasm.imaging.geometry.arithmetic import smoothstep
+from rasm.imaging.geometry.frames import Raster
+from rasm.imaging.sampling.integration import Estimate, footprint, Population, Precision
+from rasm.imaging.sampling.tiles import Seed, stream, uniforms
+from rasm.records import accumulated, AtLeastOne, NonNegative, Outcome, paired, Positive, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

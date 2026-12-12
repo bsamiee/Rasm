@@ -1,6 +1,7 @@
-using Eto.Forms;
 using Rasm.Rhino.Document;
+using Rasm.Rhino.UI;
 using Rhino;
+using Rhino.UI;
 
 namespace Rasm.Rhino.Viewport;
 
@@ -10,31 +11,31 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, Duration S
 
     // --- [SOURCES]
 
-    public static Func<Sink<Duration>, IO<Unit>> Timer(Duration period, TimeProvider time) =>
-        ticks => use(() => new UITimer((_, _) => Session.Run(ticks.Post(time.GetElapsedTime(0L).ToDuration()))) { Interval = period.TotalSeconds }, static timer => {
-            timer.Stop();
-            timer.Dispose();
-        })
-            .Bind(static timer => IO.lift(timer.Start));
-
     internal Reduced<double> Sample(Duration elapsed) =>
         elapsed < Span ? Reduced.Continue(Progress(elapsed / Span)) : Reduced.Done(Progress(1d));
 
     // --- [DRIVING]
 
-    public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<Duration>, IO<Unit>> frames) =>
+    public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<Duration>, IO<Unit>>? frames = null) =>
         from rows in Viewport.Viewports.Resolve(document, Viewports)
         from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
         from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
         from ticks in use(IO.lift(static () => Conduit.make(Buffer<Duration>.New)), static open => open.Complete())
         from motion in use(IO.lift(() => new Motion(
-            document, this, frames, ticks, Ref(new MotionState(motions, To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
+            document, this, frames ?? (sink => ScreenFrames(document, sink)), ticks,
+            Ref(new MotionState(motions, To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
         from consumer in use(
-            motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt().OnUiThread()).Fork(),
+            motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt()).Fork(),
             static fork => fork.Cancel)
         let handle = new MotionHandle(motion, consumer)
         from resumed in handle.Resume()
         select handle;
+
+    private static IO<Unit> ScreenFrames(RhinoDoc document, Sink<Duration> sink) =>
+        (from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(document)))
+         from linked in IHostPlatform.Current.FrameLink(window, tick => Session.Run(sink.Post(tick).Map(static _ => true), failed: false))
+         from started in linked(true)
+         select unit).OnUiThread();
 }
 
 internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening) {
@@ -65,20 +66,20 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
             (Motion: this, moved.Next),
             running: static (state, running) => Products.Each(Seq(IO.lift(running.Source.Dispose), state.Motion.Finished(state.Next))).Map(unit),
             paused: static (state, _) => state.Motion.Finished(state.Next),
-            stopped: static (_, _) => IO.pure(unit))).Uninterruptible();
+            stopped: static (_, _) => IO.pure(unit))).OnUiThread().Uninterruptible();
 
     public IO<T> Uncommitted<T>(IO<T> body) =>
         Products.Changed(() => Document.UndoRecordingEnabled, value => Document.UndoRecordingEnabled = value, value: false).Bind(_ => body).Bracket();
 
-    private IO<Unit> Finished(MotionState state) =>
-        state.Viewports.Filter(static motion => motion.Row.Pending.IsSome) switch {
-            var details => Products.Each(Seq(
-                Ticks.Complete(),
-                when(!details.IsEmpty,
-                    Uncommitted(Products.Each(details.Map(static motion => Written(motion.Row, motion.Opening)))).Map(static _ => unit)
-                    >> Commits.Commit(Document, nameof(CameraMove), Move.Redraw, Products.Each(details.Map(static motion => Written(motion.Row, motion.Shown)))).Map(unit)).As()))
-                .Map(unit),
-        };
+    private IO<Unit> Finished(MotionState state) {
+        Seq<ViewportMotion> details = state.Viewports.Filter(static motion => motion.Row.Pending.IsSome);
+        return Products.Each(Seq(
+            Ticks.Complete(),
+            when(!details.IsEmpty,
+                Uncommitted(Products.Each(details.Map(static motion => Written(motion.Row, motion.Opening)))).Map(static _ => unit)
+                >> Commits.Commit(Document, nameof(CameraMove), Move.Redraw, Products.Each(details.Map(static motion => Written(motion.Row, motion.Shown)))).Map(unit)).As()))
+            .Map(unit);
+    }
 
     internal static IO<Unit> Written(ViewportRef row, CameraPose pose) =>
         IO.lift(() => Cameras.Write(row.Viewport, pose)) >> row.Commit;
@@ -114,7 +115,7 @@ public sealed class MotionHandle {
 
     public IO<Unit> Pause() =>
         _motion.Transition(static state => state.Phase is Phase.Running ? state with { Phase = new Phase.Paused(), Last = None } : state)
-            .Bind(static moved => IO.lift(() => (moved.Prior.Phase as Phase.Running)?.Source.Dispose())).Uninterruptible();
+            .Bind(static moved => IO.lift(() => (moved.Prior.Phase as Phase.Running)?.Source.Dispose())).OnUiThread().Uninterruptible();
 
     public IO<Unit> Resume() =>
         from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))

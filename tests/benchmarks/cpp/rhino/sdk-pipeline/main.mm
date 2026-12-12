@@ -86,35 +86,33 @@ auto primitive_builds_bench(benchmark::State& state) -> void {
     Rows rows{};
     rows.parts.resize(1U);
     rows.parts.front().primitives.count = count;
-    rows.primitives = std::views::iota(0U, count)
-                      | std::views::transform([&](std::uint32_t index) {
-                            const auto origin = place(ON_3dPoint{lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
-                            const double angle = lcg.next_unit() * ON_2PI;
-                            const double outer = 2.5 + (lcg.next_unit() * 4.0);
-                            const double extent = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
-                            const rasm_rhino_plane plane{
-                                .origin = {},
-                                .xaxis = {.x = std::cos(angle), .y = std::sin(angle), .z = 0.0},
-                                .yaxis = {.x = -std::sin(angle), .y = std::cos(angle), .z = 0.0},
-                                .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-                                .equation = {0.0, 0.0, 1.0, 0.0},
-                            };
-                            const std::array inner{outer, 0.5 * outer, 0.0};
-                            return Primitive{
-                                .shape =
-                                    rasm_rhino_sector{
-                                        .plane = plane,
-                                        .origin = origin,
-                                        .inner = {.constant = inner[index % inner.size()], .program = {}},
-                                        .outer = {.constant = outer, .program = {}},
-                                        .from = {},
-                                        .to = {.constant = extent, .program = {}},
-                                        .start_arrow = 0,
-                                        .end_arrow = 0,
-                                    },
-                            };
-                        })
-                      | std::ranges::to<std::vector>();
+    rows.primitives = std::views::iota(0U, count) | std::views::transform([&](std::uint32_t index) {
+        const auto origin = place(ON_3dPoint{lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
+        const double angle = lcg.next_unit() * ON_2PI;
+        const double outer = 2.5 + (lcg.next_unit() * 4.0);
+        const double extent = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
+        const rasm_rhino_plane plane{
+            .origin = {},
+            .xaxis = {.x = std::cos(angle), .y = std::sin(angle), .z = 0.0},
+            .yaxis = {.x = -std::sin(angle), .y = std::cos(angle), .z = 0.0},
+            .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
+            .equation = {0.0, 0.0, 1.0, 0.0},
+        };
+        const std::array inner{outer, 0.5 * outer, 0.0};
+        return Primitive{
+            .shape =
+                rasm_rhino_sector{
+                    .plane = plane,
+                    .origin = origin,
+                    .inner = {.constant = inner[index % inner.size()], .program = {}},
+                    .outer = {.constant = outer, .program = {}},
+                    .from = {},
+                    .to = {.constant = extent, .program = {}},
+                    .start_arrow = 0,
+                    .end_arrow = 0,
+                },
+        };
+    }) | std::ranges::to<std::vector>();
     const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     Evaluation evaluation{};
     evaluation.built.resize(count);
@@ -122,9 +120,8 @@ auto primitive_builds_bench(benchmark::State& state) -> void {
     const auto build_all = [&] { std::ranges::for_each(std::views::iota(0U, count), [&](std::uint32_t primitive) { build(reader, primitive); }); };
     build_all();
     const auto valid = [&] {
-        return std::ranges::all_of(evaluation.built, [](const Primitive_cache& cache) {
-            return !cache.strokes.empty() && std::ranges::all_of(cache.strokes, [](const auto& stroke) { return stroke.curve && stroke.curve->IsValid(); });
-        });
+        return std::ranges::all_of(evaluation.built,
+            [](const Primitive_cache& cache) { return !cache.strokes.empty() && std::ranges::all_of(cache.strokes, [](const auto& stroke) { return stroke.curve && stroke.curve->IsValid(); }); });
     };
     if (!valid()) {
         state.SkipWithError("Production primitive fixture did not build all curves");
@@ -183,19 +180,15 @@ auto hit_testing_bench(benchmark::State& state) -> void {
     evaluation.dpi = 1.0;
     evaluation.viewport = viewport.RuntimeSerialNumber();
     evaluation.built.resize(count);
-    evaluation.placements = std::views::iota(0U, count)
-                            | std::views::transform([&lcg](std::uint32_t) {
-                                  const ON_3dPoint origin{lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 18.0};
-                                  const ON_Xform xform = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
-                                  return Placement{.xform = xform, .sized = xform, .inverse = xform.Inverse(), .origin = origin, .shown = 1.0, .opacity = 1.0, .copies = 1U, .visible = true};
-                              })
-                            | std::ranges::to<std::vector>();
-    const auto pointers = std::views::indices(pick_pointer_count)
-                          | std::views::transform([&](std::size_t index) {
-                                const ON_3dPoint projected = world_to_screen * evaluation.placements[index % count].origin;
-                                return ON_2dPoint{projected.x, projected.y};
-                            })
-                          | std::ranges::to<std::vector>();
+    evaluation.placements = std::views::iota(0U, count) | std::views::transform([&lcg](std::uint32_t) {
+        const ON_3dPoint origin{lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 18.0};
+        const ON_Xform xform = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
+        return Placement{.xform = xform, .sized = xform, .inverse = xform.Inverse(), .origin = origin, .shown = 1.0, .opacity = 1.0, .copies = 1U, .visible = true};
+    }) | std::ranges::to<std::vector>();
+    const auto pointers = std::views::indices(pick_pointer_count) | std::views::transform([&](std::size_t index) {
+        const ON_3dPoint projected = world_to_screen * evaluation.placements[index % count].origin;
+        return ON_2dPoint{projected.x, projected.y};
+    }) | std::ranges::to<std::vector>();
     const auto run = [&] {
         return std::ranges::fold_left(pointers, std::pair{digest_seed, std::size_t{}}, [&](auto held, ON_2dPoint pointer) {
             const auto hit = pick(list, viewport, pointer, Selection{});
@@ -207,15 +200,7 @@ auto hit_testing_bench(benchmark::State& state) -> void {
         state.SkipWithError("Rhino hit test missed a projected fixture point");
         return;
     }
-    std::pair<std::uint64_t, std::size_t> last{};
-    {
-        const Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            last = run();
-            benchmark::DoNotOptimize(last);
-            benchmark::ClobberMemory();
-        }
-    }
+    const auto last = rasm::bench::measure(state, run);
     verify_oracle(state, last == expected, "Production Rhino hit testing oracle mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count * pick_pointer_count));
     state.SetComplexityN(state.range(0));

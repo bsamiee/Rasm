@@ -1,8 +1,8 @@
 internal import Darwin
-package import Errors
-package import Foundation
+public import Encoding
+public import Foundation
 internal import Synchronization
-package import System
+public import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -10,15 +10,16 @@ private final class Copying: Sendable {
     // --- [STATE]
 
     private struct Totals {
-        var bytes: UInt64 = 0
-        var files: Int = 0
+        let bytes: UInt64
+        let files: Int
 
-        mutating func addFile(size: Int64) throws(Errno) {
-            guard let size = UInt64(exactly: size) else { throw .overflow }
-            let bytes = self.bytes.addingReportingOverflow(size)
-            let files = self.files.addingReportingOverflow(1)
-            guard !bytes.overflow, !files.overflow else { throw .overflow }
-            (self.bytes, self.files) = (bytes.partialValue, files.partialValue)
+        func including(size: Int64) throws(Errno) -> Self {
+            let addedBytes = bytes.addingReportingOverflow(UInt64(clamping: size))
+            let addedFile = files.addingReportingOverflow(1)
+            return switch (addedBytes.overflow || addedFile.overflow ? -1 : size) {
+            case ..<0: throw .overflow
+            default: Self(bytes: addedBytes.partialValue, files: addedFile.partialValue)
+            }
         }
     }
 
@@ -55,10 +56,11 @@ private final class Copying: Sendable {
     private var totals: Totals {
         get throws(DomainError<FileReason>) {
             let root = try statSource()
-            if root.type == .directory { return options.contains(.recursive) ? try treeTotals() : Totals() }
-            let size = measuresData && root.type == .regular ? root.size : 0
-            guard let bytes = UInt64(exactly: size) else { throw .init(file: source.url, Errno.overflow) }
-            return Totals(bytes: bytes, files: 1)
+            return switch root.type {
+            case .directory where options.contains(.recursive): try treeTotals()
+            case .directory: Totals(bytes: 0, files: 0)
+            default: try DomainError<FileReason>.catching(subject: source.string) { try Totals(bytes: 0, files: 0).including(size: measuresData && root.type == .regular ? root.size : 0) }
+            }
         }
     }
 
@@ -72,40 +74,52 @@ private final class Copying: Sendable {
             let opened = unsafe fts_open([UnsafeMutablePointer(mutating: path), nil], flags, nil)
             return unsafe (opened, Errno(rawValue: errno))
         }
-        guard let tree = unsafe opened else { throw .init(file: source.url, openError) }
-        return try AggregateError.withCleanup(
-            { () throws(DomainError<FileReason>) -> Totals in try unsafe readTotals(tree) },
-            cleanup: { () throws(DomainError<FileReason>) in guard unsafe fts_close(tree) == 0 else { throw .init(file: source.url, Errno(rawValue: errno)) } },
-            combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+        switch unsafe opened {
+        case nil: throw .init(file: source.url, openError)
+        case let tree?:
+            return try AggregateError.withCleanup(
+                { () throws(DomainError<FileReason>) -> Totals in try unsafe readTotals(tree) },
+                cleanup: { () throws(DomainError<FileReason>) in try DomainError<FileReason>.catching(subject: source.string) { _ = try fileCall { unsafe fts_close(tree) } } },
+                combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+        }
     }
 
     private func readTotals(_ tree: UnsafeMutablePointer<FTS>) throws(DomainError<FileReason>) -> Totals {
         let entries = sequence(state: ()) { [self] _ -> Result<(size: Int64, file: URL)?, DomainError<FileReason>>? in
-            do throws(DomainError<FileReason>) { try checkCancellation() } catch { return .failure(error) }
-            errno = 0
-            guard let node = unsafe fts_read(tree) else {
-                let status = errno
-                return status == 0 ? nil : .failure(DomainError<FileReason>(file: source.url, Errno(rawValue: status)))
+            do throws(DomainError<FileReason>) {
+                try checkCancellation()
+                errno = 0
+                return switch (unsafe fts_read(tree), errno) {
+                case (nil, 0): nil
+                case (nil, let status): .failure(.init(file: source.url, Errno(rawValue: status)))
+                case (let node?, _):
+                    switch (Int32(unsafe node.pointee.fts_info), unsafe node.pointee.fts_path) {
+                    case (FTS_D, _), (FTS_DP, _): .success(nil)
+                    case (_, nil): .failure(.init(file: source.url, Errno.ioError))
+                    case let (kind, path?):
+                        Result { () throws(DomainError<FileReason>) in
+                            let file = unsafe FilePath(platformString: path).url
+                            let size = try DomainError<FileReason>.catching(subject: file.path(percentEncoded: false)) { try unsafe entrySize(node: node, kind: kind, path: path) }
+                            return (size, file)
+                        }
+                    }
+                }
+            } catch { return .failure(error) }
+        }
+        return try DomainError<FileReason>.catching(subject: source.string) {
+            try entries.reduce(Totals(bytes: 0, files: 0)) { totals, entry in
+                try entry.get().map { item in try DomainError<FileReason>.catching(subject: item.file.path(percentEncoded: false)) { try totals.including(size: item.size) } } ?? totals
             }
-            let kind = Int32(unsafe node.pointee.fts_info)
-            if kind == FTS_D || kind == FTS_DP { return .success(nil) }
-            guard let path = unsafe node.pointee.fts_path else { return .failure(DomainError<FileReason>(file: source.url, Errno.ioError)) }
-            let file = unsafe FilePath(platformString: path).url
-            do throws(Errno) { return .success((size: try unsafe entrySize(node: node, kind: kind, path: path), file: file)) } catch { return .failure(DomainError<FileReason>(file: file, error)) }
         }
-        var totals = Totals()
-        for entry in entries {
-            guard let item = try entry.get() else { continue }
-            try DomainError<FileReason>.catching(subject: item.file.path(percentEncoded: false)) { try totals.addFile(size: item.size) }
-        }
-        return totals
     }
 
     private func entrySize(node: UnsafeMutablePointer<FTSENT>, kind: Int32, path: UnsafeMutablePointer<CChar>) throws(Errno) -> Int64 {
         switch kind {
         case FTS_F:
-            guard let metadata = unsafe node.pointee.fts_statp else { throw .ioError }
-            return measuresData ? unsafe metadata.pointee.st_size : 0
+            switch unsafe node.pointee.fts_statp {
+            case let metadata?: return measuresData ? unsafe metadata.pointee.st_size : 0
+            case nil: throw .ioError
+            }
         case FTS_SL, FTS_SLNONE:
             let target: Stat? = followsSourceLinks ? try unsafe Stat(path) : nil
             return target.flatMap { target in measuresData && target.type == .regular ? target.size : nil } ?? 0
@@ -121,14 +135,17 @@ private final class Copying: Sendable {
     private static func byteUnits(_ bytes: UInt64) -> Int? { bytes > 0 ? Int(exactly: bytes) : nil }
 
     private func advance(_ copied: off_t, stage: Int32) {
-        guard let progress else { return }
-        let previous = finished.load(ordering: .relaxed)
-        let bytes = previous + min(UInt64(clamping: copied), progress.totalByteCount - previous)
-        if stage == COPYFILE_FINISH {
-            finished.store(bytes, ordering: .relaxed)
-            if progress.completedFileCount < progress.totalFileCount { progress.completedFileCount += 1 }
+        _ = progress.map { progress in
+            let previous = finished.load(ordering: .relaxed)
+            let bytes = previous + min(UInt64(clamping: copied), progress.totalByteCount - previous)
+            switch stage {
+            case COPYFILE_FINISH:
+                finished.store(bytes, ordering: .relaxed)
+                progress.completedFileCount = min(progress.completedFileCount + 1, progress.totalFileCount)
+            default: break
+            }
+            advance(to: bytes, through: progress)
         }
-        advance(to: bytes, through: progress)
     }
 
     private func advance(to bytes: UInt64, through progress: ProgressManager) {
@@ -137,14 +154,18 @@ private final class Copying: Sendable {
         let fileCount = progress.completedFileCount
         progress.completedByteCount = bytes
         progress.setCounts { completed, _ in completed = Self.byteUnits(byteTotal) == nil ? fileCount : Int(clamping: bytes) }
-        guard bytes > 0, let throughput = UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero)) else { return }
-        progress.throughput = throughput
-        progress.estimatedTimeRemaining = spent * (Double(byteTotal - bytes) / Double(bytes))
+        (bytes == 0 ? nil : UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero))).map { throughput in
+            progress.throughput = throughput
+            progress.estimatedTimeRemaining = spent * (Double(byteTotal - bytes) / Double(bytes))
+        }
     }
 
     // --- [TRANSFER]
 
-    private func checkCancellation() throws(DomainError<FileReason>) { guard !cancelled.load(ordering: .relaxed) else { throw .init(file: source.url, reason: .cancelled) } }
+    private func checkCancellation() throws(DomainError<FileReason>) {
+        let result: Result<Void, DomainError<FileReason>> = cancelled.load(ordering: .relaxed) ? .failure(.init(file: source.url, reason: .cancelled)) : .success(())
+        try result.get()
+    }
 
     func copy() throws(DomainError<FileReason>) {
         try checkCancellation()
@@ -156,58 +177,89 @@ private final class Copying: Sendable {
             return measured
         }
         try checkCancellation()
-        guard let state = unsafe copyfile_state_alloc() else { throw .init(file: source.url, Errno(rawValue: errno)) }
-        try AggregateError.withCleanup(
-            { () throws(DomainError<FileReason>) in
-                let copyError = unsafe executeCopy(state: state)
-                let recorded: DomainError<FileReason>? = failure.withLock { recorded in recorded }
-                let failed: DomainError<FileReason>? =
-                    switch (copyError, cancelled.load(ordering: .relaxed), recorded) {
-                    case (nil, _, _): nil
-                    case (_, true, _): DomainError<FileReason>(file: source.url, reason: .cancelled)
-                    case (_, false, let recorded?): recorded
-                    case (let error?, false, nil): DomainError<FileReason>(file: source.url, reason: .copyFailed(to: destination, cause: error as NSError))
-                    }
-                if let failed { throw failed }
-            }, cleanup: { () throws(DomainError<FileReason>) in guard unsafe copyfile_state_free(state) == 0 else { throw .init(file: destination.url, Errno(rawValue: errno)) } },
-            combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
-        guard let progress, let expected else { return }
-        progress.completedFileCount = expected.files
-        advance(to: expected.bytes, through: progress)
-        if expected.files == 0 { progress.complete(count: 1) }
+        let allocated = unsafe copyfile_state_alloc()
+        switch unsafe allocated {
+        case nil: throw .init(file: source.url, Errno(rawValue: errno))
+        case let state?:
+            try AggregateError.withCleanup(
+                { () throws(DomainError<FileReason>) in try unsafe executeCopy(state: state) },
+                cleanup: { () throws(DomainError<FileReason>) in try DomainError<FileReason>.catching(subject: destination.string) { _ = try fileCall { unsafe copyfile_state_free(state) } } },
+                combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+        }
+        switch (progress, expected) {
+        case let (progress?, expected?):
+            progress.completedFileCount = expected.files
+            advance(to: expected.bytes, through: progress)
+            switch expected.files {
+            case 0: progress.complete(count: 1)
+            default: break
+            }
+        default: break
+        }
     }
 
-    private func executeCopy(state: copyfile_state_t) -> Errno? {
+    private func executeCopy(state: copyfile_state_t) throws(DomainError<FileReason>) {
         let callback: copyfile_callback_t = { what, stage, state, from, to, context in
             let error = Errno(rawValue: errno)
-            guard let context = unsafe context else { return COPYFILE_QUIT }
-            let copying: Copying = unsafe Unmanaged<Copying>.fromOpaque(context).takeUnretainedValue()
-            var copied: off_t = 0
-            var attribute: UnsafePointer<CChar>?
-            _ = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
-            _ = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_XATTRNAME), &attribute)
-            let ignored: Bool = unsafe attribute.map { name in copying.ignoreExtendedAttribute?(unsafe String(cString: name)) == true } == true
-            switch (copying.cancelled.load(ordering: .relaxed), what, stage) {
-            case (true, _, _): return COPYFILE_QUIT
-            case (false, COPYFILE_COPY_XATTR, COPYFILE_ERR) where ignored && !copying.options.contains(.unpack): return COPYFILE_CONTINUE
-            case (false, _, COPYFILE_ERR):
-                let failed = DomainError<FileReason>(
-                    file: unsafe from.map { path in URL(filePath: unsafe String(cString: path)) } ?? copying.source.url,
-                    reason: .copyFailed(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? copying.destination, cause: error as NSError))
-                copying.failure.withLock { failure in failure = failure ?? failed }
-                return COPYFILE_QUIT
-            case (false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS), (false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
-                copying.advance(copied, stage: stage)
-                return COPYFILE_CONTINUE
-            case (false, _, _): return COPYFILE_CONTINUE
-            }
+            let owner = unsafe context.map { address in unsafe Unmanaged<Copying>.fromOpaque(address).takeUnretainedValue() }
+            return owner.map { copying in unsafe copying.receiveCopyEvent(what, stage: stage, state: state, from: from, to: to, error: error) } ?? COPYFILE_QUIT
         }
         let callbackPointer = withUnsafeBytes(of: callback) { bytes in unsafe bytes.loadUnaligned(as: UnsafeRawPointer.self) }
-        let callbackStatus: Int32 = unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), callbackPointer)
-        let contextStatus: Int32 = callbackStatus == 0 ? unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) : -1
-        return switch (callbackStatus, contextStatus) {
-        case (0, 0): unsafe source.withPlatformString { from in unsafe destination.withPlatformString { to in unsafe copyfile(from, to, state, options.rawValue) == 0 ? nil : Errno(rawValue: errno) } }
-        default: Errno(rawValue: errno)
+        try DomainError<FileReason>.catching(subject: source.string) {
+            _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), callbackPointer) }
+            _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) }
+        }
+        try checkCancellation()
+        let (status, code) = unsafe source.withPlatformString { from in
+            unsafe destination.withPlatformString { to in
+                errno = 0
+                let status = unsafe copyfile(from, to, state, options.rawValue)
+                return (status, errno)
+            }
+        }
+        switch (failure.withLock({ $0 }), status) {
+        case (let failure?, _): throw failure
+        case (nil, ..<0): throw .init(file: source.url, reason: .copyFailed(to: destination, cause: (code == 0 ? Errno.ioError : Errno(rawValue: code)) as NSError))
+        default: break
+        }
+    }
+
+    private func receiveCopyEvent(_ what: Int32, stage: Int32, state: copyfile_state_t?, from: UnsafePointer<CChar>?, to: UnsafePointer<CChar>?, error: Errno) -> Int32 {
+        let action = Result { () throws(Errno) -> Int32 in
+            switch (what, stage, ignoreExtendedAttribute) {
+            case (COPYFILE_COPY_XATTR, let phase, let ignore?) where phase == COPYFILE_START || phase == COPYFILE_ERR && !options.contains(.unpack):
+                var attribute: UnsafePointer<CChar>?
+                let status = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_XATTRNAME), &attribute)
+                let ignored = status == 0 && (unsafe attribute.map { name in ignore(unsafe String(cString: name)) }) == true
+                switch (stage, ignored, status) {
+                case (COPYFILE_START, true, _): return COPYFILE_SKIP
+                case (COPYFILE_START, false, 0), (COPYFILE_ERR, true, _): return COPYFILE_CONTINUE
+                case (COPYFILE_START, false, _): throw Errno(rawValue: errno)
+                default: throw error
+                }
+            case (_, COPYFILE_ERR, _): throw error
+            default: return COPYFILE_CONTINUE
+            }
+        }
+        switch (action, cancelled.load(ordering: .relaxed), what, stage) {
+        case (.failure(let error), _, _, _):
+            let failed = DomainError<FileReason>(
+                file: unsafe from.map { path in unsafe FilePath(platformString: path).url } ?? source.url,
+                reason: .copyFailed(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? destination, cause: (error.rawValue == 0 ? Errno.ioError : error) as NSError))
+            failure.withLock { $0 = $0 ?? failed }
+            return COPYFILE_QUIT
+        case (.success, true, _, _):
+            failure.withLock { $0 = $0 ?? .init(file: source.url, reason: .copyInterrupted(to: destination)) }
+            return COPYFILE_QUIT
+        case (.success(let action), false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS), (.success(let action), false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
+            var copied: off_t = 0
+            let status = unsafe copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
+            switch status {
+            case 0: advance(copied, stage: stage)
+            default: break
+            }
+            return action
+        case (.success(let action), false, _, _): return action
         }
     }
 }
@@ -217,87 +269,89 @@ private final class Copying: Sendable {
 extension FilePath {
     // --- [OPTIONS]
 
-    package struct CopyOptions: OptionSet, Sendable {
-        package static let acl = Self(rawValue: copyfile_flags_t(COPYFILE_ACL))
-        package static let stat = Self(rawValue: copyfile_flags_t(COPYFILE_STAT))
-        package static let extendedAttributes = Self(rawValue: copyfile_flags_t(COPYFILE_XATTR))
-        package static let data = Self(rawValue: copyfile_flags_t(COPYFILE_DATA))
-        package static let security = Self(rawValue: copyfile_flags_t(COPYFILE_SECURITY))
-        package static let metadata = Self(rawValue: copyfile_flags_t(COPYFILE_METADATA))
-        package static let all = Self(rawValue: copyfile_flags_t(COPYFILE_ALL))
-        package static let recursive = Self(rawValue: copyfile_flags_t(COPYFILE_RECURSIVE))
-        package static let exclusive = Self(rawValue: copyfile_flags_t(COPYFILE_EXCL))
-        package static let noFollowSource = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW_SRC))
-        package static let noFollowDestination = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW_DST))
-        package static let noFollow = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW))
-        package static let move = Self(rawValue: copyfile_flags_t(COPYFILE_MOVE))
-        package static let unlink = Self(rawValue: copyfile_flags_t(COPYFILE_UNLINK))
-        package static let pack = Self(rawValue: copyfile_flags_t(COPYFILE_PACK))
-        package static let unpack = Self(rawValue: copyfile_flags_t(COPYFILE_UNPACK))
-        package static let clone = Self(rawValue: copyfile_flags_t(COPYFILE_CLONE))
-        package static let cloneForce = Self(rawValue: copyfile_flags_t(COPYFILE_CLONE_FORCE))
-        package static let runInPlace = Self(rawValue: copyfile_flags_t(COPYFILE_RUN_IN_PLACE))
-        package static let dataSparse = Self(rawValue: copyfile_flags_t(COPYFILE_DATA_SPARSE))
-        package static let preserveDestinationTracked = Self(rawValue: copyfile_flags_t(COPYFILE_PRESERVE_DST_TRACKED))
-        package static let verbose = Self(rawValue: copyfile_flags_t(COPYFILE_VERBOSE))
+    public struct CopyOptions: OptionSet, Sendable {
+        public static let acl = Self(rawValue: copyfile_flags_t(COPYFILE_ACL))
+        public static let stat = Self(rawValue: copyfile_flags_t(COPYFILE_STAT))
+        public static let extendedAttributes = Self(rawValue: copyfile_flags_t(COPYFILE_XATTR))
+        public static let data = Self(rawValue: copyfile_flags_t(COPYFILE_DATA))
+        public static let security = Self(rawValue: copyfile_flags_t(COPYFILE_SECURITY))
+        public static let metadata = Self(rawValue: copyfile_flags_t(COPYFILE_METADATA))
+        public static let all = Self(rawValue: copyfile_flags_t(COPYFILE_ALL))
+        public static let recursive = Self(rawValue: copyfile_flags_t(COPYFILE_RECURSIVE))
+        public static let exclusive = Self(rawValue: copyfile_flags_t(COPYFILE_EXCL))
+        public static let noFollowSource = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW_SRC))
+        public static let noFollowDestination = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW_DST))
+        public static let noFollow = Self(rawValue: copyfile_flags_t(COPYFILE_NOFOLLOW))
+        public static let move = Self(rawValue: copyfile_flags_t(COPYFILE_MOVE))
+        public static let unlink = Self(rawValue: copyfile_flags_t(COPYFILE_UNLINK))
+        public static let pack = Self(rawValue: copyfile_flags_t(COPYFILE_PACK))
+        public static let unpack = Self(rawValue: copyfile_flags_t(COPYFILE_UNPACK))
+        public static let clone = Self(rawValue: copyfile_flags_t(COPYFILE_CLONE))
+        public static let cloneForce = Self(rawValue: copyfile_flags_t(COPYFILE_CLONE_FORCE))
+        public static let runInPlace = Self(rawValue: copyfile_flags_t(COPYFILE_RUN_IN_PLACE))
+        public static let dataSparse = Self(rawValue: copyfile_flags_t(COPYFILE_DATA_SPARSE))
+        public static let preserveDestinationTracked = Self(rawValue: copyfile_flags_t(COPYFILE_PRESERVE_DST_TRACKED))
+        public static let verbose = Self(rawValue: copyfile_flags_t(COPYFILE_VERBOSE))
 
-        package let rawValue: copyfile_flags_t
+        public let rawValue: copyfile_flags_t
 
-        package init(rawValue: copyfile_flags_t) { self.rawValue = rawValue }
+        public init(rawValue: copyfile_flags_t) { self.rawValue = rawValue }
     }
 
-    package struct RenameOptions: OptionSet, Sendable {
-        package static let seclude = Self(rawValue: UInt32(RENAME_SECLUDE))
-        package static let swap = Self(rawValue: UInt32(RENAME_SWAP))
-        package static let exclusive = Self(rawValue: UInt32(RENAME_EXCL))
-        package static let noFollowAny = Self(rawValue: UInt32(RENAME_NOFOLLOW_ANY))
-        package static let resolveBeneath = Self(rawValue: UInt32(RENAME_RESOLVE_BENEATH))
+    public struct RenameOptions: OptionSet, Sendable {
+        public static let seclude = Self(rawValue: UInt32(RENAME_SECLUDE))
+        public static let swap = Self(rawValue: UInt32(RENAME_SWAP))
+        public static let exclusive = Self(rawValue: UInt32(RENAME_EXCL))
+        public static let noFollowAny = Self(rawValue: UInt32(RENAME_NOFOLLOW_ANY))
+        public static let resolveBeneath = Self(rawValue: UInt32(RENAME_RESOLVE_BENEATH))
 
-        package let rawValue: UInt32
+        public let rawValue: UInt32
 
-        package init(rawValue: UInt32) { self.rawValue = rawValue }
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
     }
 
     // --- [IDENTITY]
 
-    package var url: URL { URL(filePath: self) ?? URL(filePath: string) }
+    package var url: URL { unsafe withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil) } }
 
-    package init(inode: Inode, fileSystemOf path: FilePath) throws(Errno) {
+    public init(inode: Inode, fileSystemOf path: FilePath) throws(Errno) {
         var fileSystem = statfs()
-        let stated: Int32 = unsafe path.withPlatformString { path in unsafe statfs(path, &fileSystem) }
-        guard stated == 0 else { throw Errno(rawValue: errno) }
+        _ = try fileCall { unsafe path.withPlatformString { path in unsafe statfs(path, &fileSystem) } }
         let capacity = Int(MAXPATHLEN)
         self = try withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) { buffer throws(Errno) -> FilePath in
-            guard let base = buffer.baseAddress else { throw .ioError }
-            unsafe buffer.initialize(repeating: 0)
-            defer { unsafe buffer.deinitialize() }
-            guard unsafe fsgetpath(base, capacity, &fileSystem.f_fsid, inode.rawValue) != -1 else { throw Errno(rawValue: errno) }
-            return unsafe FilePath(platformString: base)
+            switch buffer.baseAddress {
+            case nil: throw .ioError
+            case let base?:
+                _ = try fileCall { unsafe fsgetpath(base, capacity, &fileSystem.f_fsid, inode.rawValue) }
+                return unsafe FilePath(platformString: base)
+            }
         }
     }
 
-    package func setFlags(_ flags: UInt32) throws(Errno) {
-        let status: Int32 = unsafe withPlatformString { path in unsafe chflags(path, flags) }
-        guard status == 0 else { throw Errno(rawValue: errno) }
-    }
+    public func setFlags(_ flags: UInt32) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags) } } }
 
     // --- [TRANSFER]
 
-    package func rename(
+    public func rename(
         to destination: FilePath, relativeTo directory: FileDescriptor? = nil, destinationRelativeTo destinationDirectory: FileDescriptor? = nil, options: RenameOptions = []
     ) throws(Errno) {
-        let renamed: Int32 = unsafe withPlatformString { source in
-            unsafe destination.withPlatformString { target in
-                unsafe renameatx_np(directory?.rawValue ?? AT_FDCWD, source, (destinationDirectory ?? directory)?.rawValue ?? AT_FDCWD, target, options.rawValue)
+        _ = try fileCall {
+            unsafe withPlatformString { source in
+                unsafe destination.withPlatformString { target in
+                    unsafe renameatx_np(directory?.rawValue ?? AT_FDCWD, source, (destinationDirectory ?? directory)?.rawValue ?? AT_FDCWD, target, options.rawValue)
+                }
             }
         }
-        guard renamed == 0 else { throw Errno(rawValue: errno) }
     }
 
-    @concurrent package func copy(
+    @concurrent public func copy(
         to destination: FilePath, options: CopyOptions, ignoreExtendedAttribute: (@Sendable (String) -> Bool)? = nil, subprogress: consuming Subprogress? = nil,
         clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(DomainError<FileReason>) {
+        switch (ignoreExtendedAttribute, options.isDisjoint(with: [.clone, .cloneForce])) {
+        case (.some, false): throw .init(file: self.url, reason: .system(.invalidArgument))
+        default: break
+        }
         let progress: ProgressManager? =
             switch consume subprogress {
             case .some(let subprogress): subprogress.start(totalCount: nil)

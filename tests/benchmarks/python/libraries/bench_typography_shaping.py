@@ -11,7 +11,8 @@ from uharfbuzz import Buffer, Face, Font, shape
 
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, fixture_cache_filter, memory_footprint, memory_footprint_budget
 from rasm.testing.fonts import probe_font
-from rasm_typography import Binary, Shaped, TextNaskh
+from rasm.typography.faces.declaration import TextNaskh
+from rasm.typography.shaping.runs import Binary, Shaped
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

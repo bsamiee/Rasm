@@ -5,7 +5,7 @@ import minio from '@pulumi/minio';
 import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, type Output, output, secret } from '@pulumi/pulumi';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
-import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Duration, Effect, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,14 +30,15 @@ class Machine extends Data.Class<{
     readonly builder: dockerBuild.Provider;
     readonly network: Input<string>;
 }> {
-    // --- [FLEET]
+    // --- [IDENTITY]
 
     static readonly local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
     static readonly Storage = Storage;
 
     // --- [CONSTRUCTION]
 
-    static readonly on = (host: string, { network, hub }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined } = {}) => {
+    static readonly connect = ({ network, hub }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined }) => {
+        const { host } = Machine.local;
         const [name, ...labels] = String.split(host, '.');
         const zone = labels.join('.');
         const pulling = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }]);
@@ -49,7 +50,6 @@ class Machine extends Data.Class<{
 
     static readonly entrypoint = 'websecure' satisfies keyof typeof ENTRYPOINTS;
     static readonly guard = 'auth';
-    static readonly base = /^(?<lead>FROM\s+(?:--\S+\s+)*)(?<named>[^\s@$]+)(?=\s|$)/gmu;
     static readonly forwarded = { id: 'Remote-User', email: 'Remote-Email' } as const;
 
     route(service: string, port: number, extra: Readonly<Record<string, string>> = {}) {
@@ -60,6 +60,8 @@ class Machine extends Data.Class<{
 
     // --- [CONTAINERS]
 
+    static readonly #from = /^(?<lead>[\t ]*FROM[\t ]+(?:--\S+[\t ]+)*)(?<image>\S+)(?:[\t ]+AS[\t ]+(?<stage>\S+))?/gimu;
+
     digest(image: string) {
         return interpolate`${image}@${getRegistryImageOutput({ name: image }, { provider: this.provider }).sha256Digest}`;
     }
@@ -68,24 +70,15 @@ class Machine extends Data.Class<{
         return new RemoteImage(`${this.name}-${image}`, { name: digest === undefined ? this.digest(image) : interpolate`${image}@${digest}` }, { provider: this.provider, ...options }).repoDigest;
     }
 
-    buildImage(image: string, inline: Input<string>, { cache, ...args }: Pick<dockerBuild.ImageArgs, 'context' | 'labels' | 'registries'> & { readonly cache?: string } = {}) {
+    buildImage(name: string, inline: Input<string>, { cache, ...args }: Pick<dockerBuild.ImageArgs, 'context' | 'labels' | 'registries'> & { readonly cache?: string } = {}) {
         const stored = cache === undefined ? { load: true } : { exports: [{ registry: { annotations: args.labels } }], ...Struct.Record(['cacheFrom', 'cacheTo'], [{ registry: { ref: cache } }]) };
         const based = output(inline).apply((text) => {
-            const stages = new Set(
-                text
-                    .matchAll(/^FROM\s.*\sAS\s+(?<stage>\S+)/gimu)
-                    .map(({ groups }) => groups?.['stage'])
-                    .filter(Predicate.isString),
-            );
-            const bases = new Set(
-                text
-                    .matchAll(Machine.base)
-                    .map(({ groups }) => groups?.['named'])
-                    .filter(Predicate.isString),
-            ).difference(stages.union(new Set(['scratch'])));
-            return all(Record.fromIterableWith(bases, (named) => [named, this.digest(named)])).apply((pinned) => text.replaceAll(Machine.base, (line: string, lead: string, named: string) => (named in pinned ? `${lead}${pinned[named]}` : line)));
+            const declarations = Array.fromIterable(text.matchAll(Machine.#from));
+            const local = new Set(['scratch', ...declarations.flatMap(({ groups }) => Array.fromNullishOr(groups?.['stage']?.toLowerCase()))]);
+            const bases = new Set(declarations.flatMap(({ groups }) => Array.fromNullishOr(groups?.['image'])).filter((image) => !local.has(image.toLowerCase()) && !/[@$]/u.test(image)));
+            return all(Record.fromIterableWith(bases, (image) => [image, this.digest(image)])).apply((pinned) => text.replaceAll(Machine.#from, (line: string, lead: string, image: string) => `${lead}${pinned[image] ?? image}${line.slice(lead.length + image.length)}`));
         });
-        return new dockerBuild.Image(`${this.name}-${image}`, { dockerfile: { inline: based }, context: { location: '-' }, tags: [image], push: false, buildOnPreview: false, ...stored, buildArgs: { BUILDKIT_DOCKERFILE_CHECK: 'error=true' }, ...args }, { provider: this.builder }).digest;
+        return new dockerBuild.Image(`${this.name}-${name}`, { dockerfile: { inline: based }, context: { location: '-' }, tags: [name], push: false, buildOnPreview: false, ...stored, buildArgs: { BUILDKIT_DOCKERFILE_CHECK: 'error=true' }, ...args }, { provider: this.builder }).digest;
     }
 
     createVolume(volume: string, options: CustomResourceOptions = {}) {
@@ -114,7 +107,7 @@ class Machine extends Data.Class<{
 
     // --- [PROVISIONING]
 
-    static readonly #proxy = Function.memoize((machine: Machine) => {
+    static readonly #proxy = (machine: Machine) => {
         const secure = Machine.entrypoint.toUpperCase();
         return machine.runContainer('traefik', {
             tests: ['CMD', 'traefik', 'healthcheck'],
@@ -135,39 +128,38 @@ class Machine extends Data.Class<{
                 { type: 'volume', source: machine.createVolume('traefik'), target: '/var/lib/traefik' },
             ],
         });
-    });
-    static readonly #storages = new WeakMap<Machine, Output<Storage>>();
-    static readonly #createStorage = (machine: Machine, rows: Secrets<'installed'>) =>
-        Machine.#storages.getOrInsertComputed(machine, () => {
-            const user = secret(rows.RUSTFS_ACCESS_KEY);
-            const key = secret(rows.RUSTFS_SECRET_KEY);
-            const ports = { internal: 9000, external: 7412, health: '/health/ready' } as const;
-            const hostIp = '127.0.0.1';
-            const { address, labels } = machine.route('storage', ports.internal);
-            const serving = machine.runContainer(
-                'storage',
-                {
-                    tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${ports.internal}${ports.health}`],
-                    image: machine.pull(images.rustfs),
-                    envs: [interpolate`RUSTFS_ACCESS_KEY=${user}`, interpolate`RUSTFS_SECRET_KEY=${key}`, 'RUSTFS_CONSOLE_ENABLE=false', 'RUSTFS_OBS_LOG_DIRECTORY='],
-                    ports: [{ internal: ports.internal, external: ports.external, ip: hostIp }],
-                    ulimits: [{ name: 'nofile', soft: 1_048_576, hard: 1_048_576 }],
-                    mounts: [{ type: 'volume', source: machine.createVolume('storage'), target: '/data' }],
-                    labels,
-                },
-                { dependsOn: [Machine.#proxy(machine)] },
-            );
-            return output({ server: serving.urn.apply(() => `${hostIp}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
-        });
-    static readonly #office = (machine: Machine) => {
+    };
+    static readonly #createStorage = (machine: Machine, rows: Secrets<'installed'>, options: CustomResourceOptions) => {
+        const user = secret(rows.RUSTFS_ACCESS_KEY);
+        const key = secret(rows.RUSTFS_SECRET_KEY);
+        const ports = { internal: 9000, external: 7412, health: '/health/ready' } as const;
+        const hostIp = '127.0.0.1';
+        const { address, labels } = machine.route('storage', ports.internal);
+        const serving = machine.runContainer(
+            'storage',
+            {
+                tests: ['CMD', 'curl', '--fail', '--silent', `http://${hostIp}:${ports.internal}${ports.health}`],
+                image: machine.pull(images.rustfs),
+                envs: [interpolate`RUSTFS_ACCESS_KEY=${user}`, interpolate`RUSTFS_SECRET_KEY=${key}`, 'RUSTFS_CONSOLE_ENABLE=false', 'RUSTFS_OBS_LOG_DIRECTORY='],
+                ports: [{ internal: ports.internal, external: ports.external, ip: hostIp }],
+                ulimits: [{ name: 'nofile', soft: 1_048_576, hard: 1_048_576 }],
+                mounts: [{ type: 'volume', source: machine.createVolume('storage'), target: '/data' }],
+                labels,
+            },
+            options,
+        );
+        return output({ server: serving.urn.apply(() => `${hostIp}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
+    };
+    static readonly #office = (machine: Machine, options: CustomResourceOptions) => {
         const name = 'office';
         const port = 3000;
         const { address, labels } = machine.route(name, port);
-        const serving = machine.runContainer(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pull(images.gotenberg), labels }, { dependsOn: [Machine.#proxy(machine)] });
+        const serving = machine.runContainer(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pull(images.gotenberg), labels }, options);
         return serving.urn.apply(() => `https://${address}`);
     };
     static readonly #hostApps = (machine: Machine, owner: string, rows: Secrets<'installed'>) => {
-        const storage = Machine.#createStorage(machine, rows);
+        const routed = { dependsOn: [Machine.#proxy(machine)] };
+        const storage = Machine.#createStorage(machine, rows, routed);
         const { guard, forwarded } = Machine;
         const port = 9091;
         const { address, labels } = machine.route(guard, port, {
@@ -196,9 +188,9 @@ class Machine extends Data.Class<{
                 mounts: [{ type: 'volume', source: machine.createVolume(guard), target: '/var/lib/authelia' }],
                 labels,
             },
-            { dependsOn: [Machine.#proxy(machine)] },
+            routed,
         );
-        return { network: output(machine.network), storage, office: Machine.#office(machine) };
+        return { network: output(machine.network), storage, office: Machine.#office(machine, routed) };
     };
 
     static readonly createBuckets = (name: string, storage: Output<Storage>, buckets: Effect.Success<ReturnType<typeof planContainer>>['buckets']) => {
@@ -235,7 +227,7 @@ class Machine extends Data.Class<{
     static readonly secrets = {
         installed: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME', 'RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY'],
     } as const;
-    static readonly install = (rows: Secrets<'installed'>) => Effect.sync(() => Machine.#hostApps(Machine.on(Machine.local.host, { hub: rows }), Machine.local.owner, rows));
+    static readonly install = (rows: Secrets<'installed'>) => Effect.sync(() => Machine.#hostApps(Machine.connect({ hub: rows }), Machine.local.owner, rows));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

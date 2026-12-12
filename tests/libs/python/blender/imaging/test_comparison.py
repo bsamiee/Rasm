@@ -9,9 +9,10 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.analysis.comparison import Comparison, Metric, Severity, Threshold
+from rasm.imaging.color.processors import DisplayView
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import Comparison, DisplayView, Metric, Severity, Threshold
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

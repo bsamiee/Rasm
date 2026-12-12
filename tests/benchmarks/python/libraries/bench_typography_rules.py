@@ -1,4 +1,4 @@
-"""Benchmarks for `rasm_typography` OpenType rule compilation: face import, `Anchors`, `Spacing`, and vertical `Metrics`."""
+"""Benchmarks for `rasm.typography` OpenType rule compilation: face import, `Anchors`, `Spacing`, and vertical `Metrics`."""
 
 from io import BytesIO
 
@@ -6,11 +6,21 @@ from fontTools.ttLib import TTFont
 import msgspec
 import pytest
 
+from rasm.records import content_hash
 from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, fixture_cache_filter, memory_footprint, memory_footprint_budget
 from rasm.testing.fonts import probe_font
-from rasm_records import content_hash
-from rasm_typography import Anchors, Binary, Corpus, Face, imported, Joining, Joins, Letter, Ligature, Marks, Metrics, planned, Source, Spacing, TextNaskh
+from rasm.typography.faces.declaration import Face, TextNaskh
+from rasm.typography.faces.glyphs import Joining, Letter, Ligature, Source
+from rasm.typography.faces.importing import imported
+from rasm.typography.rules.anchors import Anchors
+from rasm.typography.rules.joins import Joins
+from rasm.typography.rules.marks import Marks
+from rasm.typography.rules.metrics import Metrics
+from rasm.typography.rules.plans import planned
+from rasm.typography.rules.spacing import Spacing
+from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

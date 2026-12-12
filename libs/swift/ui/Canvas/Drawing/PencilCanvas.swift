@@ -1,69 +1,222 @@
 internal import Algorithms
 internal import AppKit
 internal import CoreGraphics
-internal import Effects
-internal import Errors
-internal import Foundation
-public import Interaction
-@unsafe @preconcurrency internal import Metal
-internal import MetalPipeline
-internal import Motion
+internal import Desktop
+public import Foundation
+public import Interface
 public import PencilKit
 internal import QuartzCore
 public import SwiftUI
-internal import Tagged
-internal import Windowing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct DrawingContact<ID: Hashable>: ~Copyable {
-    let source: TabletPointerSource
-    let drawing: EditableField<ID, PKDrawing>
-    let original: PKDrawing
-    let undoManager: UndoManager?
-    private let startedAt: TimeInterval
-    private var lastTimestamp: TimeInterval
-    private let widthRange: ClosedRange<CGFloat>
-    private let baseAzimuth: CGFloat
-    private var stroke: InProgressInkStroke
+private enum DrawingTool: Sendable {
+    case ink(PKInkingTool)
+    case erase(PKEraserTool)
 
-    init?(source: TabletPointerSource, drawing: EditableField<ID, PKDrawing>, original: PKDrawing, undoManager: UndoManager?, tool: PKInkingTool, first: TabletSample, creationDate: Date) {
-        let diameter = tool.width
-        let allowed = tool.inkType.validWidthRange
-        let toolAzimuth = tool.azimuth
-        guard diameter.isFinite, allowed.contains(diameter), toolAzimuth.isFinite, var stroke = InProgressInkStroke(ink: tool.ink, creationDate: creationDate) else { return nil }
-        let widthRange = allowed.lowerBound...diameter
-        let baseAzimuth = toolAzimuth.truncatingRemainder(dividingBy: 2 * .pi)
-        guard let point = Self.makeStrokePoint(from: first, since: first.timestamp, width: widthRange, baseAzimuth: baseAzimuth), stroke.append(actual: CollectionOfOne(point)) else { return nil }
-        self.source = source
-        self.drawing = drawing
-        self.original = original
-        self.undoManager = undoManager
-        startedAt = first.timestamp
-        lastTimestamp = first.timestamp
-        self.widthRange = widthRange
-        self.baseAzimuth = baseAzimuth
-        self.stroke = stroke
+    struct Profile {
+        let ink: PKInk
+        let widths: ClosedRange<CGFloat>
+        let azimuth: CGFloat
+
+        @MainActor func point(from sample: TabletSample, startedAt: TimeInterval, pressure: (@MainActor (TabletSample) -> CGFloat)?) -> ValidatedStrokePoint? {
+            let force =
+                switch sample.source {
+                case .primaryMouse: CGFloat(1)
+                case .tablet, .forceTouch: pressure?(sample) ?? sample.pressure
+                }
+            let normalized = force.isFinite ? min(max(force, 0), 1) : sample.pressure
+            let diameter = widths.lowerBound.addingProduct(widths.upperBound - widths.lowerBound, normalized)
+            let angle = ((sample.azimuth ?? azimuth) + sample.rotation * .pi / 180).truncatingRemainder(dividingBy: 2 * .pi)
+            return FinitePoint(sample.location).flatMap { location in
+                ValidatedStrokePoint(
+                    location: location, timeOffset: sample.timestamp - startedAt, size: CGSize(width: diameter, height: diameter), force: UnitInterval(rawValue: normalized) ?? .one,
+                    azimuth: angle < 0 ? angle + 2 * .pi : angle, altitude: sample.altitude)
+            }
+        }
     }
 
-    mutating func append(_ sample: TabletSample) -> Bool {
-        guard sample.timestamp >= lastTimestamp, let point = Self.makeStrokePoint(from: sample, since: startedAt, width: widthRange, baseAzimuth: baseAzimuth) else { return false }
-        let changed = stroke.append(actual: CollectionOfOne(point))
-        if changed { lastTimestamp = sample.timestamp }
-        return changed
+    init?(_ tool: any PKTool) {
+        switch tool {
+        case let ink as PKInkingTool: self = .ink(ink)
+        case let eraser as PKEraserTool: self = .erase(eraser)
+        default: return nil
+        }
+    }
+
+    var profile: Profile? {
+        switch self {
+        case .ink(let tool) where tool.inkType.validWidthRange.contains(tool.width) && tool.azimuth.isFinite:
+            return Profile(ink: tool.ink, widths: tool.inkType.validWidthRange.lowerBound...tool.width, azimuth: tool.azimuth)
+        case .erase(let tool):
+            let nativeWidth = PKEraserTool.EraserType.fixedWidthBitmap
+            let width = nativeWidth.validWidthRange.contains(tool.width) ? tool.width : nativeWidth.defaultWidth
+            let lower = tool.eraserType == .bitmap ? min(width, PKInkingTool.InkType.monoline.validWidthRange.lowerBound) : width
+            return Profile(ink: PKInk(.monoline), widths: lower...width, azimuth: 0)
+        case .ink: return nil
+        }
+    }
+
+    func applying(_ stroke: PKStroke, to original: PKDrawing) -> (drawing: PKDrawing, damage: CGRect) {
+        let area = stroke.renderBounds.insetBy(dx: -4, dy: -4)
+        switch self {
+        case .ink: return (original.appending(PKDrawing(strokes: CollectionOfOne(stroke))), area)
+        case .erase(let eraser):
+            switch eraser.eraserType {
+            case .vector:
+                let (kept, removed) = original.strokes.partitioned { candidate in
+                    switch candidate.renderBounds.intersection(area) {
+                    case .null: return false
+                    default:
+                        let single = PKDrawing(strokes: CollectionOfOne(candidate))
+                        return single.erasingPath(stroke.path) != single
+                    }
+                }
+                let damage = removed.reduce(CGRect.null) { area, stroke in area.union(stroke.renderBounds.insetBy(dx: -4, dy: -4)) }
+                return (removed.isEmpty ? original : PKDrawing(strokes: kept), damage)
+            case .bitmap, .fixedWidthBitmap: return (original.erasingPath(stroke.path), area)
+            @unknown default: return (original, .null)
+            }
+        }
+    }
+}
+
+@MainActor private struct DrawingContact<ID: Hashable>: ~Copyable {
+    let source: TabletPointerSource
+    let fieldID: ID
+    let original: PKDrawing
+    let undoManager: UndoManager?
+    let tool: DrawingTool
+    private let startedAt: TimeInterval
+    private let profile: DrawingTool.Profile
+    private let pressure: (@MainActor (TabletSample) -> CGFloat)?
+    private var stroke: InProgressInkStroke
+
+    var id: UUID { stroke.id }
+
+    init?(fieldID: ID, original: PKDrawing, undoManager: UndoManager?, tool: DrawingTool, first: TabletSample, creationDate: Date, pressure: (@MainActor (TabletSample) -> CGFloat)?) {
+        let origin = tool.profile.flatMap { profile in profile.point(from: first, startedAt: first.timestamp, pressure: pressure).map { (profile, $0) } }
+        switch origin {
+        case let (profile, point)?:
+            switch InProgressInkStroke(ink: profile.ink, creationDate: creationDate, startingWith: point) {
+            case let stroke?:
+                source = first.source
+                self.fieldID = fieldID
+                self.original = original
+                self.undoManager = undoManager
+                self.tool = tool
+                startedAt = first.timestamp
+                self.profile = profile
+                self.pressure = pressure
+                self.stroke = stroke
+            case nil: return nil
+            }
+        case nil: return nil
+        }
+    }
+
+    @discardableResult mutating func append(_ sample: TabletSample) -> Bool {
+        let owns = sample.source == source || source == .primaryMouse && sample.source == .forceTouch
+        return switch owns ? profile.point(from: sample, startedAt: startedAt, pressure: pressure) : nil {
+        case let point?: stroke.append(point)
+        case nil: false
+        }
     }
 
     var preview: PKStroke? { stroke.preview }
 
     consuming func finish() -> PKStroke? { stroke.finish() }
+}
 
-    private static func makeStrokePoint(from sample: TabletSample, since start: TimeInterval, width: ClosedRange<CGFloat>, baseAzimuth: CGFloat) -> ValidatedStrokePoint? {
-        guard let location = FinitePoint(sample.location), let force = UnitInterval(rawValue: sample.pressure) else { return nil }
-        let diameter = width.lowerBound.addingProduct(width.upperBound - width.lowerBound, sample.pressure)
-        let angle = sample.azimuth ?? baseAzimuth
-        return ValidatedStrokePoint(
-            location: location, timeOffset: max(0, sample.timestamp - start), size: CGSize(width: diameter, height: diameter), opacity: .one, force: force,
-            azimuth: angle < 0 ? angle + 2 * .pi : angle, altitude: sample.altitude)
+private struct InkRaster: Equatable, Sendable {
+    struct Patch: Sendable {
+        let damage: CGRect
+        let images: [(key: SIMD2<Int>, image: CGImage?)]
+    }
+
+    static let tilePixels = 512
+    private static let maxEdge = 4096.0
+    private static let maxPixels = maxEdge * maxEdge / 4
+
+    let bounds: CGRect
+    let scale: CGFloat
+    let isDark: Bool
+
+    init?(bounds: CGRect, backingScale: CGFloat, isDark: Bool) {
+        let width = bounds.width
+        let height = bounds.height
+        let longest = max(width, height)
+        let scale = min(backingScale, Self.maxEdge / longest, (Self.maxPixels / (width * height)).squareRoot())
+        switch scale {
+        case let scale where !bounds.isEmpty && bounds.origin.isFinite && bounds.size.isFinite && scale.isFinite && scale > 0:
+            self.bounds = CGRect(origin: bounds.origin, size: CGSize(width: (width * scale).rounded(.up) / scale, height: (height * scale).rounded(.up) / scale))
+            self.scale = scale
+            self.isDark = isDark
+        default: return nil
+        }
+    }
+
+    private var tileLength: CGFloat { CGFloat(Self.tilePixels) / scale }
+
+    func tiles(in damage: CGRect) -> [SIMD2<Int>] {
+        let area = damage.intersection(bounds).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        let length = tileLength
+        return
+            switch (
+                Int(exactly: (area.minX / length).rounded(.down)), Int(exactly: (area.minY / length).rounded(.down)), Int(exactly: (area.maxX / length).rounded(.up)),
+                Int(exactly: (area.maxY / length).rounded(.up))
+            )
+        {
+        case let (left?, top?, right?, bottom?) where left < right && top < bottom: (top..<bottom).flatMap { row in (left..<right).map { column in SIMD2(column, row) } }
+        default: []
+        }
+    }
+
+    func frame(of tile: SIMD2<Int>) -> CGRect {
+        let length = tileLength
+        return CGRect(x: bounds.minX + CGFloat(tile.x) * length, y: bounds.minY + CGFloat(tile.y) * length, width: length, height: length).intersection(bounds)
+    }
+
+    @concurrent func render(_ drawing: PKDrawing, damage: CGRect, preview: (tool: DrawingTool, stroke: PKStroke)?) async -> Patch? {
+        let edit = preview.map { $0.tool.applying($0.stroke, to: drawing) }
+        let drawing = edit?.drawing ?? drawing
+        let damage = damage.union(edit?.damage ?? .null)
+        let keys = tiles(in: damage)
+        let drawingBounds = drawing.bounds
+        let drawn = await withTaskGroup(of: (key: SIMD2<Int>, image: CGImage?)?.self) { group in
+            keys.forEach { key in
+                _ = group.addTaskUnlessCancelled {
+                    let region = frame(of: key)
+                    switch drawingBounds.intersection(region) {
+                    case .null: return (key, nil)
+                    default: return await image(for: drawing, in: region).map { (key, $0) }
+                    }
+                }
+            }
+            return await group.reduce(into: [(key: SIMD2<Int>, image: CGImage?)]()) { results, tile in
+                switch tile {
+                case let tile?: results.append(tile)
+                case nil: break
+                }
+            }
+        }
+        return Task.isCancelled || drawn.count != keys.count ? nil : Patch(damage: damage, images: drawn)
+    }
+
+    private func image(for drawing: PKDrawing, in region: CGRect) async -> CGImage? {
+        let width = Int(exactly: (region.width * scale).rounded())
+        let height = Int(exactly: (region.height * scale).rounded())
+        switch (width, height, CGColorSpace(name: CGColorSpace.sRGB)) {
+        case (let width?, let height?, let colorSpace?) where width > 0 && height > 0:
+            let format = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            switch unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: format) {
+            case let context?:
+                await drawing.draw(in: context, frame: CGRect(x: 0, y: 0, width: width, height: height), from: region, darkUserInterfaceStyle: isDark)
+                return context.makeImage()
+            case nil: return nil
+            }
+        default: return nil
+        }
     }
 }
 
@@ -72,25 +225,36 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
 @MainActor private final class PencilCanvasHostView<ID: Hashable>: NSView {
     // --- [STATE]
 
-    private let tabletInputView = TabletInputView()
-    private let metalSurface: MetalSurfaceView<EmptySurfaceState>
-    private let livePreviewLayer = CALayer()
-    private var backingTexture: (any MTLTexture)?
-    private var bakeTask: Task<Void, Never>?
-    private var bakeGeneration: UInt64 = 0
+    private struct Tile {
+        let layer: CALayer
+        var accepted: CGImage?
+    }
 
-    private var source: EditableField<ID, PKDrawing>?
-    private var tool = PKInkingTool(.pen)
+    private struct Draft {
+        let id: UUID
+        let damage: CGRect
+    }
+
+    private let tablet = TabletInputView()
+    private let drawingLayer = CALayer()
+    private lazy var pacer = FramePacer(isPaused: true) { [weak self] _ in self?.drawFrame() }
+
+    private var raster: InkRaster?
+    private var tiles: [SIMD2<Int>: Tile] = [:]
+    private var rasterTask: Task<Void, Never>?
+    private var committedDamage = CGRect.null
+    private var shownDraft: Draft?
+    private var newSample = false
+    private var revision: UInt64 = 0
+
+    private var source: PencilCanvas<ID>?
     private weak var documentUndo: UndoManager?
-    private weak var observedWindow: NSWindow?
-    private var windowObserverToken: Tagged<WindowObserver, UUID>?
-
+    private var clippingObservation: NotificationCenter.ObservationToken?
     private var committed = PKDrawing()
     private var contact: DrawingContact<ID>?
-    private var previewPacer: FramePacer?
+    private var committing = false
     private var renderActivity: RenderActivity = .active
-    private var isDarkAppearance = false
-    private var backingScale: CGFloat = 2.0
+    private var isDark = false
 
     override var acceptsFirstResponder: Bool { source != nil }
     override var isFlipped: Bool { true }
@@ -99,372 +263,336 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
 
     // --- [LIFECYCLE]
 
-    init() {
-        let surfaceConfig = MetalSurfaceConfiguration(pixelFormat: .bgra8Unorm, colorSpace: .sRGB, wantsExtendedDynamicRangeContent: false, presentsWithTransaction: true)
-        weak var weakSelf: PencilCanvasHostView<ID>?
-        self.metalSurface = MetalSurfaceView(
-            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(DomainError<MetalPipelineReason>) in
-                guard let host = weakSelf, let texture = host.backingTexture else { return }
-                guard texture.width == drawable.texture.width, texture.height == drawable.texture.height else { return }
-                graph.residency.retain(texture)
-                graph.residency.retain(drawable.texture)
-                try graph.computePass(label: "Graphics.PencilCanvas.Blit") { scope in scope.copy(from: texture, to: drawable.texture) }
-            }, configuration: surfaceConfig)
-        super.init(frame: .zero)
-        weakSelf = self
+    override init(frame: CGRect) {
+        super.init(frame: frame)
         wantsLayer = true
-        layerContentsRedrawPolicy = .duringViewResize
-        configureSubviews()
+        drawingLayer.isGeometryFlipped = true
+        drawingLayer.masksToBounds = true
+        layer?.addSublayer(drawingLayer)
+        tablet.isTransparentToHitTesting = false
+        addSubview(tablet)
+        tablet.onSample = { [weak self] phase, sample in self?.handle(phase, sample: sample) }
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
-        bakeTask?.cancel()
-        detachWindowObserver()
-        previewPacer?.stop()
-        metalSurface.tearDown()
-    }
-
-    private func configureSubviews() {
-        addSubview(metalSurface)
-        livePreviewLayer.isGeometryFlipped = true
-        livePreviewLayer.contentsGravity = .topLeft
-        layer?.addSublayer(livePreviewLayer)
-
-        tabletInputView.isTransparentToHitTesting = false
-        addSubview(tabletInputView)
-        tabletInputView.onSample = { [weak self] phase, sample in self?.handleTabletSample(phase: phase, sample: sample) }
-        tabletInputView.onProximity = { [weak self] proximity in if !proximity.isInkingDevice, self?.contact?.source == .tablet(deviceID: proximity.deviceID) { self?.discardContact() } }
+        rasterTask?.cancel()
+        clippingObservation.take().map(NotificationCenter.default.removeObserver)
     }
 
     override func layout() {
         super.layout()
-        metalSurface.frame = bounds
-        tabletInputView.frame = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        livePreviewLayer.frame = bounds
-        CATransaction.commit()
-        ensureBackingTexture(rebake: true)
+        tablet.frame = bounds
+        withoutLayerActions { drawingLayer.frame = bounds }
+        updateRaster()
     }
 
-    func update(drawing: EditableField<ID, PKDrawing>, current: PKDrawing?, tool: PKInkingTool, environment: EnvironmentValues) {
-        let isInputActive = environment.isEnabled && current != nil
-        source = isInputActive ? drawing : nil
-        tabletInputView.isInputEnabled = isInputActive
-        self.tool = tool
+    func update(_ configuration: PencilCanvas<ID>, current: PKDrawing?, environment: EnvironmentValues) {
+        source = environment.isEnabled && current != nil ? configuration : nil
+        tablet.isInputEnabled = source != nil
         documentUndo = environment.undoManager
         renderActivity = environment.renderActivity
-        let dark = environment.colorScheme == .dark
-        let appearanceChanged = dark != isDarkAppearance
-        isDarkAppearance = dark
-        if source == nil || (contact != nil && (contact?.drawing.id != drawing.id || contact?.undoManager !== editingUndo)) { discardContact() }
-        previewPacer?.updateActivity(renderActivity)
-        let resolvedDrawing = current ?? PKDrawing()
-        if resolvedDrawing != committed || appearanceChanged { synchronize(resolvedDrawing) }
+        pacer.updateActivity(renderActivity)
+        switch renderActivity {
+        case .paused: rasterTask?.cancel()
+        default: break
+        }
+        isDark = environment.colorScheme == .dark
+        switch contact {
+        case let active? where source == nil || active.fieldID != configuration.drawing.id || active.undoManager !== editingUndo || active.original != current: tablet.cancelActiveStroke()
+        default: break
+        }
+        if !committing { synchronize(current ?? PKDrawing()) }
+        updateRaster()
+        scheduleFrame()
     }
 
     func detach() {
-        bakeTask?.cancel()
-        bakeTask = nil
-        discardContact()
-        detachWindowObserver()
-        tabletInputView.cancelActiveStroke()
-        tabletInputView.onSample = nil
-        tabletInputView.onProximity = nil
-        metalSurface.tearDown()
+        cancelContact()
+        rasterTask?.cancel()
+        renderActivity = .paused
+        pacer.stop()
+        clippingObservation.take().map(NotificationCenter.default.removeObserver)
+        tablet.cancelActiveStroke()
+        tablet.onSample = nil
         source = nil
         documentUndo = nil
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if unsafe window !== newWindow {
-            detachWindowObserver()
-            discardContact()
+        switch newWindow {
+        case let replacement where unsafe window !== replacement:
+            clippingObservation.take().map(NotificationCenter.default.removeObserver)
+            pacer.stop()
+        default: break
         }
         super.viewWillMove(toWindow: newWindow)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        attachWindowObserver()
-        updateContentsScale()
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        discardContact()
+        switch unsafe window {
+        case .some: pacer.attach(to: self)
+        case nil: break
+        }
+        clippingObservation.take().map(NotificationCenter.default.removeObserver)
+        clippingObservation = enclosingScrollView.map { scroll in
+            let clip = scroll.contentView
+            clip.postsBoundsChangedNotifications = true
+            return NotificationCenter.default.addObserver(of: clip, for: NSView.BoundsDidChangeMessage.self) { [weak self] _ in self?.updateRaster() }
+        }
+        updateRaster()
+        scheduleFrame()
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { discardContact() }
+        if resigned { tablet.cancelActiveStroke() }
         return resigned
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        updateContentsScale()
+        updateRaster()
     }
 
-    override func cancelOperation(_ sender: Any?) { if contact != nil { discardContact() } else { super.cancelOperation(sender) } }
+    override func cancelOperation(_ sender: Any?) {
+        switch contact {
+        case .some: tablet.cancelActiveStroke()
+        case nil: super.cancelOperation(sender)
+        }
+    }
 
-    // --- [WINDOW_OBSERVER]
+    // --- [INPUT]
 
-    private func attachWindowObserver() {
-        detachWindowObserver()
-        guard let window = unsafe self.window else { return }
-        observedWindow = window
-        let observer = WindowObserver.for(window)
-        windowObserverToken = observer.addHandler { [weak self] event, state in
-            switch event {
-            case .changedBackingProperties, .changedScreen: self?.applyBackingScale(state.backingScaleFactor)
-            case .willClose, .miniaturized, .applicationDeactivated: self?.discardContact()
+    private func handle(_ phase: TabletSample.Phase, sample: TabletSample?) {
+        switch (phase, sample) {
+        case (.began, let sample?):
+            switch (unsafe window, source, source?.drawing.value) {
+            case let (window?, configuration?, original?) where visibleRect.contains(sample.location) && window.makeFirstResponder(self):
+                cancelContact()
+                synchronize(original)
+                switch configuration.toolForContact(sample).flatMap(DrawingTool.init) {
+                case let tool?:
+                    contact = DrawingContact(
+                        fieldID: configuration.drawing.id, original: original, undoManager: editingUndo, tool: tool, first: sample, creationDate: .now, pressure: configuration.mapPressure)
+                case nil: break
+                }
+                newSample = contact != nil
+                scheduleFrame()
             default: break
             }
+        case (.changed, let sample?) where contact?.append(sample) == true:
+            newSample = true
+            scheduleFrame()
+        case (.ended, let sample): finishContact(at: sample)
+        case (.cancelled, _): cancelContact()
+        case (.began, nil), (.changed, _): break
         }
     }
 
-    private func detachWindowObserver() {
-        if let observedWindow, let windowObserverToken, let observer = WindowObserver.existing(for: observedWindow) { observer.removeHandler(windowObserverToken) }
-        windowObserverToken = nil
-        observedWindow = nil
-    }
-
-    private func updateContentsScale() { applyBackingScale(unsafe window?.backingScaleFactor ?? 2.0) }
-
-    private func applyBackingScale(_ scale: CGFloat) {
-        guard scale.isFinite, scale > 0 else { return }
-        backingScale = scale
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.contentsScale = scale
-        livePreviewLayer.contentsScale = scale
-        CATransaction.commit()
-        ensureBackingTexture(rebake: true)
-    }
-
-    // --- [TABLET_INPUT]
-
-    private func handleTabletSample(phase: TabletSample.Phase, sample: TabletSample?) {
-        switch (phase, sample) {
-        case (.began, let sample?): beginStroke(with: sample)
-        case (.changed, let sample?): appendSample(sample)
-        case (.ended, let sample): finishStroke(at: sample)
-        case (.cancelled, _): discardContact()
-        case (.began, nil), (.changed, nil): break
-        }
-    }
-
-    private func beginStroke(with sample: TabletSample) {
-        guard let window = unsafe self.window, bounds.contains(sample.location), window.makeFirstResponder(self), unsafe self.window === window, let source, let drawing = source.value else { return }
-        if drawing != committed { synchronize(drawing) }
-        discardContact()
-        contact = DrawingContact(source: sample.source, drawing: source, original: drawing, undoManager: editingUndo, tool: tool, first: sample, creationDate: Date())
-        if contact != nil { schedulePreview() }
-    }
-
-    private func appendSample(_ sample: TabletSample) {
-        guard contact?.append(sample) == true else { return }
-        schedulePreview()
-    }
-
-    private func finishStroke(at terminal: TabletSample?) {
-        guard var active = contact.take() else { return }
-        discardContact()
-        let before = active.original
-        let drawing = active.drawing
-        guard active.undoManager === editingUndo, let source, let visible = source.value else { return }
-        guard source.id == drawing.id, visible == before else {
-            synchronize(visible)
-            return
-        }
-        if let terminal { _ = active.append(terminal) }
-        let undo = active.undoManager
-        guard let stroke = active.finish() else { return }
-        let after = before.appending(PKDrawing(strokes: CollectionOfOne(stroke)))
-        Self.replaceDrawing(after, replacing: before, in: drawing, undo: undo)
-        guard let latest = self.source, let displayed = latest.value else { return }
-        if latest.id == drawing.id, displayed == after, committed == before {
-            committed = after
-            scheduleDirtyBake(drawing: after, dirtyRect: stroke.renderBounds.insetBy(dx: -4, dy: -4))
-        } else {
-            synchronize(displayed)
-        }
-    }
-
-    private func discardContact() {
-        contact = nil
-        previewPacer?.stop()
-        previewPacer = nil
-        clearLivePreview()
-    }
-
-    // --- [METAL_BACKING_AND_LIVE_PREVIEW]
-
-    private func schedulePreview() {
-        guard !renderActivity.isPaused else {
-            renderLivePreview(contact?.preview)
-            return
-        }
-        if let previewPacer, previewPacer.isAttached {
-            previewPacer.updateActivity(renderActivity)
-            previewPacer.isPaused = false
-        } else {
-            let preferredRange: CAFrameRateRange =
-                switch renderActivity {
-                case .throttled(let hz): CAFrameRateRange(minimum: Float(max(1, min(hz, 60))), maximum: Float(max(1, hz)), preferred: Float(max(1, hz)))
-                case .active, .paused: CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    private func finishContact(at terminal: TabletSample?) {
+        newSample = false
+        committing = true
+        defer { committing = false }
+        switch contact.take() {
+        case var active?:
+            let id = active.id
+            let tool = active.tool
+            switch (source?.drawing, source?.drawing.value) {
+            case let (field?, current?) where field.id == active.fieldID && active.undoManager === editingUndo && current == active.original:
+                terminal.map { _ = active.append($0) }
+                switch active.finish() {
+                case let stroke?:
+                    let edit = tool.applying(stroke, to: current)
+                    switch edit.drawing {
+                    case current: restoreDraft(id)
+                    default:
+                        Self.replaceDrawing(edit.drawing, replacing: current, in: field, undo: editingUndo)
+                        switch source?.drawing.value {
+                        case let value? where value == edit.drawing && committed == current:
+                            committed = value
+                            revision &+= 1
+                            committedDamage = committedDamage.union(edit.damage).union(shownDraft?.damage ?? .null)
+                        default:
+                            restoreDraft(id)
+                            synchronize(source?.drawing.value ?? PKDrawing())
+                        }
+                    }
+                case nil: restoreDraft(id)
                 }
-            let pacer = FramePacer(activity: renderActivity, preferredFrameRateRange: preferredRange) { [weak self] _ in self?.refreshPreview() }
-            previewPacer = pacer
-            pacer.attach(to: self)
+            default:
+                restoreDraft(id)
+                synchronize(source?.drawing.value ?? PKDrawing())
+            }
+        case nil: break
+        }
+        scheduleFrame()
+    }
+
+    private func cancelContact() {
+        let id = contact?.id
+        contact = nil
+        newSample = false
+        id.map(restoreDraft)
+    }
+
+    private func restoreDraft(_ id: UUID) {
+        switch (shownDraft, raster) {
+        case let (draft?, raster?) where draft.id == id:
+            withoutLayerActions { raster.tiles(in: draft.damage).forEach { key in tiles[key]?.layer.contents = tiles[key]?.accepted } }
+            shownDraft = nil
+        default: break
         }
     }
 
-    private func refreshPreview() {
-        previewPacer?.isPaused = true
-        renderLivePreview(contact?.preview)
-    }
+    // --- [RASTER]
 
-    private func clearLivePreview() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        livePreviewLayer.contents = nil
-        livePreviewLayer.isHidden = true
-        CATransaction.commit()
-    }
-
-    private func renderLivePreview(_ stroke: PKStroke?) {
-        guard let stroke, bounds.width > 0, bounds.height > 0 else {
-            clearLivePreview()
-            return
+    private func updateRaster() {
+        let next = InkRaster(bounds: bounds.intersection(visibleRect), backingScale: unsafe window?.backingScaleFactor ?? 1, isDark: isDark)
+        switch raster {
+        case next: break
+        default:
+            revision &+= 1
+            raster = next
+            withoutLayerActions { tiles.values.forEach { $0.layer.removeFromSuperlayer() } }
+            tiles.removeAll(keepingCapacity: true)
+            shownDraft = nil
+            committedDamage = committed.bounds
+            newSample = contact != nil
+            scheduleFrame()
         }
-        let pixelWidth = max(1, Int((bounds.width * backingScale).rounded()))
-        let pixelHeight = max(1, Int((bounds.height * backingScale).rounded()))
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-            let cgContext = unsafe CGContext(
-                data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: pixelWidth * 4, space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return }
-        cgContext.scaleBy(x: backingScale, y: backingScale)
-        cgContext.concatenate(stroke.transform)
-        cgContext.setLineCap(.round)
-        cgContext.setLineJoin(.round)
-        let baseColor = stroke.ink.color.cgColor
-        let points = Array(stroke.path)
-        if points.count == 1, let dot = points.first {
-            let radius = max(0.5, dot.size.width * 0.5)
-            cgContext.setFillColor(baseColor.copy(alpha: min(1, max(0, dot.opacity))) ?? baseColor)
-            cgContext.fillEllipse(in: CGRect(x: dot.location.x - radius, y: dot.location.y - radius, width: radius * 2, height: radius * 2))
-        } else {
-            for (start, end) in points.adjacentPairs() {
-                let width = max(0.5, (start.size.width + end.size.width) * 0.5)
-                let opacity = min(1, max(0, (start.opacity + end.opacity) * 0.5))
-                cgContext.setStrokeColor(baseColor.copy(alpha: opacity) ?? baseColor)
-                cgContext.setLineWidth(width)
-                cgContext.beginPath()
-                cgContext.move(to: start.location)
-                cgContext.addLine(to: end.location)
-                cgContext.strokePath()
+    }
+
+    private func synchronize(_ drawing: PKDrawing) {
+        switch drawing {
+        case committed: break
+        default:
+            cancelContact()
+            shownDraft.map { restoreDraft($0.id) }
+            committedDamage = committedDamage.union(committed.bounds).union(drawing.bounds).insetBy(dx: -4, dy: -4)
+            committed = drawing
+            revision &+= 1
+            scheduleFrame()
+        }
+    }
+
+    private func scheduleFrame() { pacer.isPaused = rasterTask != nil || raster == nil || (committedDamage.isNull && !newSample) }
+
+    private func drawFrame() {
+        pacer.isPaused = true
+        switch (!renderActivity.isPaused && rasterTask == nil, raster, committedDamage.isNull) {
+        case (true, let raster?, false): render(in: raster, draft: nil, damage: committedDamage)
+        case (true, let raster?, true) where newSample:
+            newSample = false
+            switch (contact?.id, contact?.preview, contact?.tool) {
+            case let (id?, stroke?, tool?): render(in: raster, draft: (id, tool, stroke), damage: shownDraft?.damage ?? .null)
+            default: break
+            }
+        default: break
+        }
+    }
+
+    private func render(in raster: InkRaster, draft: (id: UUID, tool: DrawingTool, stroke: PKStroke)?, damage: CGRect) {
+        let revision = revision
+        let drawing = committed
+        rasterTask = Task { @MainActor [weak self] in
+            let rendered = await raster.render(drawing, damage: damage, preview: draft.map { ($0.tool, $0.stroke) })
+            switch self {
+            case let owner?:
+                owner.rasterTask = nil
+                switch (rendered, Task.isCancelled || owner.renderActivity.isPaused, owner.revision == revision) {
+                case (let patch?, false, true) where draft?.id == owner.contact?.id || draft == nil: owner.install(patch.images, from: raster, draft: draft?.id, damage: patch.damage)
+                case (_, _, true): owner.newSample = owner.contact != nil
+                default: break
+                }
+                switch (rendered, Task.isCancelled || owner.revision != revision) {
+                case (.some, _), (_, true): owner.scheduleFrame()
+                default: break
+                }
+            case nil: break
             }
         }
+    }
+
+    private func install(_ images: [(key: SIMD2<Int>, image: CGImage?)], from raster: InkRaster, draft: UUID?, damage: CGRect) {
+        withoutLayerActions {
+            images.forEach { key, image in
+                switch (tiles[key], image) {
+                case (nil, nil): break
+                case (let existing, let image):
+                    let layer = existing?.layer ?? CALayer()
+                    switch layer.superlayer {
+                    case nil: drawingLayer.addSublayer(layer)
+                    case .some: break
+                    }
+                    layer.frame = raster.frame(of: key)
+                    layer.contentsScale = raster.scale
+                    layer.contents = image
+                    tiles[key] = Tile(layer: layer, accepted: draft == nil ? image : existing?.accepted)
+                }
+            }
+        }
+        shownDraft = draft.map { Draft(id: $0, damage: damage) }
+        switch draft {
+        case nil: committedDamage = .null
+        case .some: break
+        }
+    }
+
+    private func withoutLayerActions(_ update: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        livePreviewLayer.contents = cgContext.makeImage()
-        livePreviewLayer.isHidden = false
+        update()
         CATransaction.commit()
-    }
-
-    private func ensureBackingTexture(rebake: Bool) {
-        let pixelWidth = max(1, Int((bounds.width * backingScale).rounded()))
-        let pixelHeight = max(1, Int((bounds.height * backingScale).rounded()))
-        guard bounds.width > 0, bounds.height > 0, let device = metalSurface.metalLayer?.device ?? MTLCreateSystemDefaultDevice() else { return }
-        if let existing = backingTexture, existing.width == pixelWidth, existing.height == pixelHeight {
-            if rebake { scheduleFullBake(drawing: committed) }
-            return
-        }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pixelWidth, height: pixelHeight, mipmapped: false)
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .shared
-        backingTexture = device.makeTexture(descriptor: descriptor)
-        scheduleFullBake(drawing: committed)
-    }
-
-    private func synchronize(_ edited: PKDrawing) {
-        discardContact()
-        committed = edited
-        scheduleFullBake(drawing: edited)
-    }
-
-    private func scheduleFullBake(drawing: PKDrawing) {
-        guard !bounds.isEmpty else { return }
-        scheduleDirtyBake(drawing: drawing, dirtyRect: bounds)
-    }
-
-    private func scheduleDirtyBake(drawing: PKDrawing, dirtyRect: CGRect) {
-        guard let texture = backingTexture, bounds.width > 0, bounds.height > 0 else { return }
-        let clipped = dirtyRect.intersection(bounds)
-        guard !clipped.isEmpty else { return }
-        let scale = backingScale
-        let originX = max(0, Int(floor(clipped.minX * scale)))
-        let originY = max(0, Int(floor(clipped.minY * scale)))
-        let maxX = min(texture.width, Int(ceil(clipped.maxX * scale)))
-        let maxY = min(texture.height, Int(ceil(clipped.maxY * scale)))
-        let regionWidth = maxX - originX
-        let regionHeight = maxY - originY
-        guard regionWidth > 0, regionHeight > 0 else { return }
-
-        let sourceRect = CGRect(x: CGFloat(originX) / scale, y: CGFloat(originY) / scale, width: CGFloat(regionWidth) / scale, height: CGFloat(regionHeight) / scale)
-        let dark = isDarkAppearance
-        bakeGeneration &+= 1
-        let targetGeneration = bakeGeneration
-        bakeTask?.cancel()
-        bakeTask = Task { @MainActor [weak self] in
-            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-                let cgContext = unsafe CGContext(
-                    data: nil, width: regionWidth, height: regionHeight, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            else { return }
-            let frame = CGRect(x: 0, y: 0, width: regionWidth, height: regionHeight)
-            await drawing.draw(in: cgContext, frame: frame, from: sourceRect, darkUserInterfaceStyle: dark)
-            guard !Task.isCancelled, let self, bakeGeneration == targetGeneration, backingTexture === texture, let base = unsafe cgContext.data else { return }
-            unsafe texture.replace(region: MTLRegionMake2D(originX, originY, regionWidth, regionHeight), mipmapLevel: 0, withBytes: base, bytesPerRow: cgContext.bytesPerRow)
-            metalSurface.requestRedraw()
-        }
     }
 
     // --- [HISTORY]
 
     private static func replaceDrawing(_ next: PKDrawing, replacing previous: PKDrawing, in drawing: EditableField<ID, PKDrawing>, undo: UndoManager?) {
-        guard let applied = drawing.commit(next, replacing: previous), applied != previous, let undo else { return }
-        undo.registerUndo(withTarget: undo) { manager in Self.replaceDrawing(previous, replacing: applied, in: drawing, undo: manager) }
+        switch (drawing.commit(next, replacing: previous), undo) {
+        case let (applied?, manager?) where applied != previous && drawing.value == applied:
+            manager.registerUndo(withTarget: manager) { manager in Self.replaceDrawing(previous, replacing: applied, in: drawing, undo: manager) }
+        default: break
+        }
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct PencilCanvas<ID: Hashable>: View {
-    private let drawing: EditableField<ID, PKDrawing>
-    private let tool: PKInkingTool
+    fileprivate let drawing: EditableField<ID, PKDrawing>
+    fileprivate let mapPressure: (@MainActor (TabletSample) -> CGFloat)?
+    fileprivate let toolForContact: @MainActor (TabletSample) -> (any PKTool)?
+    private let label: LocalizedStringResource?
 
-    public init(drawing: EditableField<ID, PKDrawing>, tool: PKInkingTool = .init(.pen)) {
+    public init(
+        drawing: EditableField<ID, PKDrawing>, tool: PKInkingTool = .init(.pen), eraser: PKEraserTool = .init(.bitmap), toolForContact: (@MainActor (TabletSample) -> (any PKTool)?)? = nil,
+        mapPressure: (@MainActor (TabletSample) -> CGFloat)? = nil, accessibilityLabel: LocalizedStringResource? = nil
+    ) {
         self.drawing = drawing
-        self.tool = tool
+        self.mapPressure = mapPressure
+        self.toolForContact =
+            toolForContact ?? { sample in
+                switch sample.deviceType {
+                case .eraser: eraser
+                default: tool
+                }
+            }
+        label = accessibilityLabel
     }
 
-    public var body: some View { PencilCanvasSurface(drawing: drawing, current: drawing.value, tool: tool).id(drawing.id) }
+    public var body: some View { PencilCanvasSurface(configuration: self, current: drawing.value).id(drawing.id).accessibilityLabel(label.map(Text.init) ?? Text("Drawing", bundle: .module)) }
 }
 
 private struct PencilCanvasSurface<ID: Hashable>: NSViewRepresentable {
-    let drawing: EditableField<ID, PKDrawing>
+    let configuration: PencilCanvas<ID>
     let current: PKDrawing?
-    let tool: PKInkingTool
 
-    func makeNSView(context _: Context) -> PencilCanvasHostView<ID> { PencilCanvasHostView<ID>() }
+    func makeNSView(context _: Context) -> PencilCanvasHostView<ID> { PencilCanvasHostView<ID>(frame: .zero) }
 
-    func updateNSView(_ view: PencilCanvasHostView<ID>, context: Context) { view.update(drawing: drawing, current: current, tool: tool, environment: context.environment) }
+    func updateNSView(_ view: PencilCanvasHostView<ID>, context: Context) { view.update(configuration, current: current, environment: context.environment) }
 
     static func dismantleNSView(_ view: PencilCanvasHostView<ID>, coordinator _: Void) { view.detach() }
 }

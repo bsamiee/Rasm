@@ -8,11 +8,11 @@ from expression import Some
 import numpy as np
 import pytest
 
+from rasm.blender.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Job, Keys, Modifier, Present, sampled, Setting
+from rasm.blender.settings import Attachment
 from rasm.blender_host.plugin import Registered
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_extension.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Job, Keys, Modifier, Present, sampled, Setting
-from rasm_extension.settings import Attachment
-from rasm_records import Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

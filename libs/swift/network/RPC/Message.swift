@@ -1,12 +1,13 @@
 internal import Encoding
-internal import Errors
 internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum ControlMessage: String {
+enum ControlMessage: String {
     case interrupt = "@effect/rpc/Interrupt"
     case ack = "@effect/rpc/Ack"
+
+    struct Parameters: Codable, Sendable { let requestId: JSONValue? }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,35 +22,25 @@ struct Message<Payload: Sendable, Fault: Sendable>: Sendable {
     }
 
     let body: Body
-    private(set) var version: EnvelopeVersion? = .two
-    private(set) var traceId: String?
-    private(set) var spanId: String?
-    private(set) var sampled: Bool?
 
     init(_ body: Body) { self.body = body }
 }
 
-enum EnvelopeVersion: String, Codable, Sendable { case two = "2.0" }
+private enum EnvelopeVersion: String, Codable { case two = "2.0" }
 
 private enum EnvelopeCodingKeys: CodingKey { case jsonrpc, id, method, params, chunk, result, error, traceId, spanId, sampled }
 
-private struct EnvelopeHeader {
-    enum Kind {
-        case call(id: JSONValue?, method: String)
-        case result(id: JSONValue, chunk: Bool)
-        case failure(id: JSONValue?)
-    }
+enum EnvelopeKind: Decodable {
+    case call(id: JSONValue?, method: String)
+    case result(id: JSONValue, chunk: Bool)
+    case failure(id: JSONValue?)
 
+    init(from decoder: any Decoder) throws { self = try EnvelopeHeader(from: decoder).kind }
+}
+
+private struct EnvelopeHeader {
+    let kind: EnvelopeKind
     let version: EnvelopeVersion?
-    let traceId: String?
-    let spanId: String?
-    let sampled: Bool?
-    let id: JSONValue?
-    let method: String?
-    let chunk: Bool?
-    let hasParams: Bool
-    let hasResult: Bool
-    let hasError: Bool
     let fields: KeyedDecodingContainer<EnvelopeCodingKeys>
     let codingPath: [any CodingKey]
     let userInfo: [CodingUserInfoKey: Any]
@@ -59,36 +50,27 @@ private struct EnvelopeHeader {
         codingPath = decoder.codingPath
         userInfo = decoder.userInfo
         version = fields.contains(.jsonrpc) ? try fields.decode(EnvelopeVersion.self, forKey: .jsonrpc) : nil
-        traceId = try fields.decodeIfPresent(String.self, forKey: .traceId)
-        spanId = try fields.decodeIfPresent(String.self, forKey: .spanId)
-        sampled = try fields.decodeIfPresent(Bool.self, forKey: .sampled)
-        id = try fields.decodeIfPresent(JSONValue.self, forKey: .id)
-        method = fields.contains(.method) ? try fields.decode(String.self, forKey: .method) : nil
-        chunk = fields.contains(.chunk) ? try fields.decode(Bool.self, forKey: .chunk) : nil
-        (hasParams, hasResult, hasError) = (fields.contains(.params), fields.contains(.result), fields.contains(.error))
+        let id = fields.contains(.id) ? try fields.decode(JSONValue.self, forKey: .id) : nil
+        let method = fields.contains(.method) ? try fields.decode(String.self, forKey: .method) : nil
+        let chunk = fields.contains(.chunk) ? try fields.decode(Bool.self, forKey: .chunk) : nil
+        kind =
+            switch (id, method, fields.contains(.params), chunk, fields.contains(.result), fields.contains(.error)) {
+            case (.bool, _, _, _, _, _), (.array, _, _, _, _, _), (.object, _, _, _, _, _): throw Self.invalidEnvelope(at: codingPath)
+            case (_, let method?, _, nil, false, false): .call(id: id, method: method)
+            case (let id?, nil, false, _, true, false): .result(id: id, chunk: chunk == true)
+            case (_, nil, false, nil, false, true), (_, nil, false, false?, false, true): .failure(id: id)
+            default: throw Self.invalidEnvelope(at: codingPath)
+            }
     }
 
-    func classify() throws -> Kind {
-        switch (id, method, hasParams, chunk, hasResult, hasError) {
-        case (.bool, _, _, _, _, _), (.array, _, _, _, _, _), (.object, _, _, _, _, _):
-            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "Invalid JSON-RPC message envelope"))
-        case (_, let method?, _, nil, false, false): .call(id: id, method: method)
-        case (let id?, nil, false, _, true, false): .result(id: id, chunk: chunk == true)
-        case (_, nil, false, nil, false, true), (_, nil, false, false?, false, true): .failure(id: id)
-        default: throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "Invalid JSON-RPC message envelope"))
-        }
-    }
+    private static func invalidEnvelope(at path: [any CodingKey]) -> DecodingError { .dataCorrupted(.init(codingPath: path, debugDescription: "Invalid JSON-RPC message envelope")) }
 }
 
 extension Message: Decodable where Payload: Decodable, Fault: Decodable {
     init(from decoder: any Decoder) throws {
         let header = try EnvelopeHeader(from: decoder)
-        version = header.version
-        traceId = header.traceId
-        spanId = header.spanId
-        sampled = header.sampled
         body =
-            switch try header.classify() {
+            switch header.kind {
             case .call(let id, let method): try .call(id: id, method: method, params: header.fields.decodeIfPresent(Payload.self, forKey: .params))
             case .result(let id, let chunk): try .result(id: id, value: header.fields.decode(Payload.self, forKey: .result), chunk: chunk)
             case .failure(let id): try .failure(id: id, error: header.fields.decode(Fault.self, forKey: .error))
@@ -99,10 +81,7 @@ extension Message: Decodable where Payload: Decodable, Fault: Decodable {
 extension Message: Encodable where Payload: Encodable, Fault: Encodable {
     func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: EnvelopeCodingKeys.self)
-        try fields.encodeIfPresent(version, forKey: .jsonrpc)
-        try fields.encodeIfPresent(traceId, forKey: .traceId)
-        try fields.encodeIfPresent(spanId, forKey: .spanId)
-        try fields.encodeIfPresent(sampled, forKey: .sampled)
+        try fields.encode(EnvelopeVersion.two, forKey: .jsonrpc)
         switch body {
         case .call(let id, let method, let params):
             try fields.encodeIfPresent(id, forKey: .id)
@@ -111,7 +90,7 @@ extension Message: Encodable where Payload: Encodable, Fault: Encodable {
         case .result(let id, let value, let chunk):
             try fields.encode(id, forKey: .id)
             try fields.encode(value, forKey: .result)
-            if chunk { try fields.encode(chunk, forKey: .chunk) }
+            try fields.encodeIfPresent(chunk ? true : nil, forKey: .chunk)
         case .failure(let id, let error):
             try fields.encode(id, forKey: .id)
             try fields.encode(error, forKey: .error)
@@ -127,8 +106,6 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
         let sampled: Bool?
     }
 
-    private struct ControlParams: Decodable { let requestId: JSONValue? }
-
     case call(id: JSONValue, method: String, trace: Trace, request: Result<Request, AggregateError<Reason>>)
     case interrupt(target: JSONValue)
     case ack(target: JSONValue)
@@ -137,14 +114,17 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
     init(from decoder: any Decoder) throws {
         let header = try EnvelopeHeader(from: decoder)
         self =
-            switch try header.classify() {
+            switch header.kind {
             case .call(let id, let method):
                 switch (id, ControlMessage(rawValue: method)) {
-                case (nil, .interrupt): (try header.fields.decodeIfPresent(ControlParams.self, forKey: .params)?.requestId).map(Self.interrupt) ?? .ignored
-                case (nil, .ack): (try header.fields.decodeIfPresent(ControlParams.self, forKey: .params)?.requestId).map(Self.ack) ?? .ignored
+                case (nil, .interrupt), (.null, .interrupt): (try header.fields.decodeIfPresent(ControlMessage.Parameters.self, forKey: .params)?.requestId).map(Self.interrupt) ?? .ignored
+                case (nil, .ack), (.null, .ack): (try header.fields.decodeIfPresent(ControlMessage.Parameters.self, forKey: .params)?.requestId).map(Self.ack) ?? .ignored
                 case (let id?, nil):
-                    .call(
-                        id: id, method: method, trace: Trace(version: header.version?.rawValue, traceId: header.traceId, spanId: header.spanId, sampled: header.sampled),
+                    try .call(
+                        id: id, method: method,
+                        trace: Trace(
+                            version: header.version?.rawValue, traceId: header.fields.decodeIfPresent(String.self, forKey: .traceId),
+                            spanId: header.fields.decodeIfPresent(String.self, forKey: .spanId), sampled: header.fields.decodeIfPresent(Bool.self, forKey: .sampled)),
                         request: Self.decodeRequest(method: method, from: header))
                 default: .ignored
                 }
@@ -186,7 +166,7 @@ private struct MethodDecoder: Decoder {
     }
 }
 
-private struct MethodContainer<Key: CodingKey>: KeyedDecodingProxy {
+private struct MethodContainer<Key: CodingKey>: KeyedDecodingAdapter {
     let method: String
     let base: KeyedDecodingContainer<EnvelopeCodingKeys>
     let codingPath: [any CodingKey]
@@ -197,8 +177,10 @@ private struct MethodContainer<Key: CodingKey>: KeyedDecodingProxy {
     func contains(_ key: Key) -> Bool { key.stringValue == method }
 
     func prepareKey(_ key: Key) throws -> EnvelopeCodingKeys {
-        guard contains(key) else { throw DecodingError.keyNotFound(key, DecodingError.Context(codingPath: codingPath, debugDescription: "Key \(key.stringValue) does not match method \(method)")) }
-        return .params
+        switch key.stringValue {
+        case method: .params
+        case _: throw DecodingError.keyNotFound(key, DecodingError.Context(codingPath: codingPath, debugDescription: "Key \(key.stringValue) does not match method \(method)"))
+        }
     }
 
     private func isAbsentOrNil() throws -> Bool { try !base.contains(.params) || base.decodeNil(forKey: .params) }
@@ -210,21 +192,23 @@ private struct MethodContainer<Key: CodingKey>: KeyedDecodingProxy {
         return try isAbsentOrNil()
     }
 
-    func decode<Value>(_ type: Value.Type, forKey key: Key) throws -> Value where Value: Decodable {
-        let key = try prepareKey(key)
-        return try isAbsentOrNil() ? Value(from: emptyObject) : base.decode(type, forKey: key)
-    }
+    func decode(_ type: Int128.Type, forKey key: Key) throws -> Int128 { try params(for: key, decodeEmpty: Int128.init(from:)) { try base.decode(type, forKey: $0) } }
+
+    func decode(_ type: UInt128.Type, forKey key: Key) throws -> UInt128 { try params(for: key, decodeEmpty: UInt128.init(from:)) { try base.decode(type, forKey: $0) } }
+
+    func decode<Value: Decodable>(_ type: Value.Type, forKey key: Key) throws -> Value { try params(for: key, decodeEmpty: Value.init(from:)) { try base.decode(type, forKey: $0) } }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> {
-        let key = try prepareKey(key)
-        return try isAbsentOrNil() ? emptyObject.container(keyedBy: type) : base.nestedContainer(keyedBy: type, forKey: key)
+        try params(for: key, decodeEmpty: { (empty: EmptyObjectDecoder) in empty.container(keyedBy: type) }) { try base.nestedContainer(keyedBy: type, forKey: $0) }
     }
 
     func superDecoder() throws -> any Decoder { MethodDecoder(method: method, fields: base, codingPath: codingPath, userInfo: userInfo) }
 
-    func superDecoder(forKey key: Key) throws -> any Decoder {
+    func superDecoder(forKey key: Key) throws -> any Decoder { try params(for: key, decodeEmpty: { $0 }) { try base.superDecoder(forKey: $0) } }
+
+    private func params<Value>(for key: Key, decodeEmpty: (EmptyObjectDecoder) throws -> Value, _ decode: (EnvelopeCodingKeys) throws -> Value) throws -> Value {
         let key = try prepareKey(key)
-        return try isAbsentOrNil() ? emptyObject : base.superDecoder(forKey: key)
+        return try isAbsentOrNil() ? decodeEmpty(emptyObject) : decode(key)
     }
 }
 
@@ -232,7 +216,7 @@ private struct EmptyObjectDecoder: Decoder {
     let codingPath: [any CodingKey]
     let userInfo: [CodingUserInfoKey: Any]
 
-    func container<Key: CodingKey>(keyedBy _: Key.Type) throws -> KeyedDecodingContainer<Key> { KeyedDecodingContainer(EmptyKeyedContainer<Key>(codingPath: codingPath, userInfo: userInfo)) }
+    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedDecodingContainer<Key> { KeyedDecodingContainer(EmptyKeyedContainer<Key>(codingPath: codingPath, userInfo: userInfo)) }
 
     func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
         throw DecodingError.typeMismatch([Any].self, DecodingError.Context(codingPath: codingPath, debugDescription: "Expected array but found empty object"))
@@ -243,7 +227,7 @@ private struct EmptyObjectDecoder: Decoder {
     }
 }
 
-private struct EmptyKeyedContainer<Key: CodingKey>: UniformKeyedDecodingContainer {
+private struct EmptyKeyedContainer<Key: CodingKey>: KeyedDecodingContainerProtocol {
     let codingPath: [any CodingKey]
     let userInfo: [CodingUserInfoKey: Any]
 
@@ -256,7 +240,7 @@ private struct EmptyKeyedContainer<Key: CodingKey>: UniformKeyedDecodingContaine
     }
 
     func decodeNil(forKey key: Key) throws -> Bool { throw missing(key) }
-    func decodeValue<Value: Decodable>(_: Value.Type, forKey key: Key) throws -> Value { throw missing(key) }
+    func decode<Value: Decodable>(_: Value.Type, forKey key: Key) throws -> Value { throw missing(key) }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy _: NestedKey.Type, forKey key: Key) throws -> KeyedDecodingContainer<NestedKey> { throw missing(key) }
     func nestedUnkeyedContainer(forKey key: Key) throws -> any UnkeyedDecodingContainer { throw missing(key) }

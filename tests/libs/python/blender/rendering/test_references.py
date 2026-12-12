@@ -5,9 +5,9 @@ import math
 import numpy as np
 import pytest
 
+from rasm.records import Reason
+from rasm.rendering.lighting.references import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
 from rasm.testing import refused, settled
-from rasm_records import Reason
-from rasm_rendering import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

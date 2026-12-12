@@ -1,5 +1,4 @@
 internal import Encoding
-internal import Errors
 internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,7 +45,7 @@ nonisolated struct AntigravityReading: Sendable {
         static let positions = Dictionary(uniqueKeysWithValues: allCases.enumerated().map { offset, bucket in (bucket.rawValue, offset) })
     }
 
-    private static let decoder = JSONLines.decoder(dates: .iso8601, keys: .convertFromSnakeCase)
+    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
     // --- [READING]
 

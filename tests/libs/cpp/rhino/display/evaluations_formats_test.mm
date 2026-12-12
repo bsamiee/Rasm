@@ -45,7 +45,6 @@ using rasm::rhino::scene::evaluate;
 using rasm::rhino::scene::Evaluation;
 using rasm::rhino::scene::evaluation_for;
 using rasm::rhino::scene::format;
-using rasm::rhino::scene::fraction_of;
 using rasm::rhino::scene::graduation_digits;
 using rasm::rhino::scene::Interaction;
 using rasm::rhino::scene::key_of;
@@ -61,12 +60,12 @@ using rasm::rhino::scene::Reader;
 using rasm::rhino::scene::refresh;
 using rasm::rhino::scene::resolve_candidates;
 using rasm::rhino::scene::Rows;
+using rasm::rhino::scene::Scale;
 using rasm::rhino::scene::Source;
 using rasm::rhino::scene::state_of;
 using rasm::rhino::scene::style_look_of;
 using rasm::rhino::scene::tick_label_of;
 using rasm::rhino::scene::track;
-using rasm::rhino::scene::value_at;
 using rasm::rhino::scene::Verdict;
 using rasm::rhino::scene::view_of;
 using rasm::rhino::scene::viewless;
@@ -110,12 +109,10 @@ const auto binary = [](rasm_rhino_operation_kind kind, double left, double right
 
 const auto split_list = [](std::vector<double> radices, const wchar_t* first, const wchar_t* second, const wchar_t* tail) {
     Rows rows{};
-    rows.pieces = std::views::zip(radices, std::array{separator, minute_separator})
-                  | std::views::transform([](const auto& row) {
-                        const auto [radix, mark] = row;
-                        return rasm_rhino_piece{.radix = radix, .separator = mark, .padding = 2, .reserved = 0U};
-                    })
-                  | std::ranges::to<std::vector>();
+    rows.pieces = std::views::zip(radices, std::array{separator, minute_separator}) | std::views::transform([](const auto& row) {
+        const auto [radix, mark] = row;
+        return rasm_rhino_piece{.radix = radix, .separator = mark, .padding = 2, .reserved = 0U};
+    }) | std::ranges::to<std::vector>();
     rows.strings = {
         {key_of({}), ON_wString{}},
         {key_of(separator), ON_wString{first}},
@@ -445,9 +442,9 @@ TEST_CASE("Linear and logarithmic ranges map physical landmarks to fractions and
         {64.0, 4.0, true, 0.25, 32.0},
     }));
     CAPTURE(start, end, logarithmic, fraction);
-    const ON_Interval range{start, end};
-    REQUIRE_THAT(fraction_of(range, logarithmic, expected), WithinAbs(fraction, 1e-12));
-    const auto value = value_at(range, logarithmic, fraction);
+    const Scale scale{.range = {start, end}, .logarithmic = logarithmic};
+    REQUIRE_THAT(scale.fraction_of(expected), WithinAbs(fraction, 1e-12));
+    const auto value = scale.value_at(fraction);
     REQUIRE(value.has_value());
     REQUIRE_THAT(*value, WithinRel(expected, 1e-12));
 }
@@ -455,7 +452,8 @@ TEST_CASE("Linear and logarithmic ranges map physical landmarks to fractions and
 TEST_CASE("Zero-width and nonfinite logarithmic ranges cannot yield a mapped value", "[unit][evaluation]") {
     const auto [start, end, logarithmic] = GENERATE(table<double, double, bool>({{3.0, 3.0, false}, {4.0, 4.0, true}, {0.0, 10.0, true}, {-3.0, 10.0, true}}));
     CAPTURE(start, end, logarithmic);
-    REQUIRE_FALSE(value_at(ON_Interval{start, end}, logarithmic, 0.25).has_value());
+    const Scale scale{.range = {start, end}, .logarithmic = logarithmic};
+    REQUIRE_FALSE(scale.value_at(0.25).has_value());
 }
 
 TEST_CASE("Viewport background classification uses WCAG relative luminance across sRGB transfer and contrast boundaries", "[host][evaluation]") {
@@ -544,14 +542,14 @@ TEST_CASE("Split formatting rounds before splitting, preserves signs and respect
     }));
     const auto list = split_list(radices, delimiter, inner, tail);
     CAPTURE(radices, value, digits);
-    CHECK(text(format(list, split_format(static_cast<std::uint32_t>(radices.size()), digits), value, std::nullopt)) == expected);
+    CHECK(text(format(*list.rows, split_format(static_cast<std::uint32_t>(radices.size()), digits), value, std::nullopt)) == expected);
 }
 
 TEST_CASE("Invalid split measurements display the designated unset value", "[unit][format]") {
     const auto value = GENERATE(nan, infinity, -infinity, ON_UNSET_VALUE, 1e308);
     const auto list = split_list({60.0}, L":", L"", L"");
     CAPTURE(value);
-    CHECK(text(format(list, split_format(1U, 1), value, std::nullopt)) == L"unset");
+    CHECK(text(format(*list.rows, split_format(1U, 1), value, std::nullopt)) == L"unset");
 }
 
 TEST_CASE("Split parsing reconstructs signed physical measures from independent written examples", "[host][format]") {
@@ -567,7 +565,7 @@ TEST_CASE("Split parsing reconstructs signed physical measures from independent 
     }));
     const auto list = split_list(radices, delimiter, inner, tail);
     CAPTURE(radices, written);
-    const auto parsed = parse(list, split_format(static_cast<std::uint32_t>(radices.size()), 1), ON_wString{written}, std::nullopt);
+    const auto parsed = parse(*list.rows, split_format(static_cast<std::uint32_t>(radices.size()), 1), ON_wString{written}, std::nullopt);
     REQUIRE(parsed.has_value());
     CHECK_THAT(*parsed, WithinAbs(expected, 1e-10));
 }
@@ -582,7 +580,7 @@ TEST_CASE("Split parsing refuses negative subparts, malformed numbers and overfl
     }));
     const auto list = split_list({radix}, L":", L"", L"");
     CAPTURE(radix, written);
-    CHECK_THAT(parse(list, split_format(1U, 1), ON_wString{written}, std::nullopt), expected_refusal(Parse_error::invalid));
+    CHECK_THAT(parse(*list.rows, split_format(1U, 1), ON_wString{written}, std::nullopt), expected_refusal(Parse_error::invalid));
 }
 
 TEST_CASE("Number parsing reverses display factor and rejects overflow and division by zero", "[host][format]") {
@@ -599,15 +597,15 @@ TEST_CASE("Number parsing reverses display factor and rejects overflow and divis
         .angle = static_cast<rasm_rhino_angle_format>(0),
         .reserved = {},
     };
-    const auto rendered = format(list, shown, 0.125, std::nullopt);
+    const auto rendered = format(*list.rows, shown, 0.125, std::nullopt);
     REQUIRE(text(rendered) == L"12.5%");
-    const auto parsed = parse(list, shown, ON_wString{L"12.5%"}, std::nullopt);
+    const auto parsed = parse(*list.rows, shown, ON_wString{L"12.5%"}, std::nullopt);
     REQUIRE(parsed.has_value());
     REQUIRE_THAT(*parsed, WithinAbs(0.125, 1e-12));
-    CHECK_THAT(parse(list, shown, ON_wString{L"7/0%"}, std::nullopt), expected_refusal(Parse_error::divide_by_zero));
+    CHECK_THAT(parse(*list.rows, shown, ON_wString{L"7/0%"}, std::nullopt), expected_refusal(Parse_error::divide_by_zero));
     auto tiny = shown;
     tiny.factor = 1e-300;
-    CHECK_THAT(parse(list, tiny, ON_wString{L"10000000000%"}, std::nullopt), expected_refusal(Parse_error::invalid));
+    CHECK_THAT(parse(*list.rows, tiny, ON_wString{L"10000000000%"}, std::nullopt), expected_refusal(Parse_error::invalid));
 }
 
 TEST_CASE("Regular graduations derive decimal precision from their physical step", "[unit][format]") {
@@ -628,9 +626,8 @@ TEST_CASE("Regular graduations derive decimal precision from their physical step
         },
     };
     rows.strings = {{key_of({}), ON_wString{}}};
-    const auto list = make_list(std::move(rows));
     CAPTURE(step, value);
-    REQUIRE(text(tick_label_of(list, {step, {}, 0U, 0U}, value, 0.0, std::nullopt)) == expected);
+    REQUIRE(text(tick_label_of(rows, {step, {}, 0U, 0U}, value, 0.0, std::nullopt)) == expected);
 }
 
 TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduations", "[unit][format]") {
@@ -656,14 +653,13 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
         },
     };
     rows.strings = {{key_of({}), ON_wString{}}};
-    const auto list = make_list(std::move(rows));
     ON_DimStyle dimstyle{ON_DimStyle::Default};
     dimstyle.SetAngleFormat(ON_DimStyle::angle_format::DegMinSec);
     dimstyle.SetAngleResolution(resolution);
     ON_wString expected;
     REQUIRE(ON_TextContent::FormatAngleMeasurement(value * pi / 180.0, &dimstyle, nullptr, expected));
     CAPTURE(units, value, resolution);
-    REQUIRE(text(tick_label_of(list, {units * pi / 180.0, {}, 0U, 0U}, value * pi / 180.0, 0.0, std::nullopt)) == text(expected));
+    REQUIRE(text(tick_label_of(rows, {units * pi / 180.0, {}, 0U, 0U}, value * pi / 180.0, 0.0, std::nullopt)) == text(expected));
 }
 
 TEST_CASE("Fractional-inch graduations select binary rather than decimal precision", "[unit][format]") {
@@ -714,9 +710,8 @@ TEST_CASE("Regular item graduations wrap negative and positive indices; explicit
     rows.scalars = {{.constant = 1.0, .program = {}}};
     rows.texts = {red, green, blue};
     rows.strings = {{key_of({}), ON_wString{}}, {key_of(red), ON_wString{L"red"}}, {key_of(green), ON_wString{L"green"}}, {key_of(blue), ON_wString{L"blue"}}, {key_of(unset), ON_wString{L"unset"}}};
-    const auto list = make_list(std::move(rows));
     CAPTURE(index, marks.count);
-    REQUIRE(text(tick_label_of(list, {1.0, marks, 0U, 0U}, 912.0, index, std::nullopt)) == expected);
+    REQUIRE(text(tick_label_of(rows, {1.0, marks, 0U, 0U}, 912.0, index, std::nullopt)) == expected);
 }
 
 TEST_CASE("Item formats round-trip labels case-insensitively rather than interpreting them as numeric indices", "[host][format]") {
@@ -738,12 +733,12 @@ TEST_CASE("Item formats round-trip labels case-insensitively rather than interpr
     rows.texts = {brass, copper};
     rows.strings = {{key_of({}), ON_wString{}}, {key_of(brass), ON_wString{L"Brass"}}, {key_of(copper), ON_wString{L"Copper"}}, {key_of(unset), ON_wString{L"unset"}}};
     const auto list = make_list(std::move(rows));
-    REQUIRE(text(format(list, shown, 1.0, std::nullopt)) == L"Copper");
-    REQUIRE(text(format(list, shown, 2.0, std::nullopt)) == L"unset");
-    const auto parsed = parse(list, shown, ON_wString{L"cOpPeR"}, std::nullopt);
+    REQUIRE(text(format(*list.rows, shown, 1.0, std::nullopt)) == L"Copper");
+    REQUIRE(text(format(*list.rows, shown, 2.0, std::nullopt)) == L"unset");
+    const auto parsed = parse(*list.rows, shown, ON_wString{L"cOpPeR"}, std::nullopt);
     REQUIRE(parsed.has_value());
     REQUIRE_THAT(*parsed, WithinAbs(1.0, 0.0));
-    CHECK_THAT(parse(list, shown, ON_wString{L"1"}, std::nullopt), expected_refusal(Parse_error::invalid));
+    CHECK_THAT(parse(*list.rows, shown, ON_wString{L"1"}, std::nullopt), expected_refusal(Parse_error::invalid));
 }
 
 TEST_CASE("A drag retains its authored rows and press-time values across live redefinition", "[unit][evaluation]") {
@@ -794,13 +789,12 @@ TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle", "[un
     auto expected = original;
     auto ordered = std::views::indices(expected.size()) | std::ranges::to<std::vector>();
     std::ranges::stable_sort(ordered, {}, [&](std::size_t index) { return -static_cast<std::int64_t>(expected[index].priority); });
-    for (const std::size_t index : ordered) {
-        Candidate& current = expected[index];
-        if (current.verdict == Verdict::pending) {
-            const bool overlaps = std::ranges::any_of(expected, [&](const Candidate& other) { return other.verdict == Verdict::accepted && !other.anchor.box.IsDisjoint(current.anchor.box); });
-            current.verdict = overlaps ? Verdict::refused : Verdict::accepted;
-        }
-    }
+    auto pending =
+        ordered | std::views::transform([&](std::size_t index) -> Candidate& { return expected[index]; }) | std::views::filter([](const Candidate& row) { return row.verdict == Verdict::pending; });
+    std::ranges::for_each(pending, [&](Candidate& current) {
+        const bool overlaps = std::ranges::any_of(expected, [&](const Candidate& other) { return other.verdict == Verdict::accepted && !other.anchor.box.IsDisjoint(current.anchor.box); });
+        current.verdict = overlaps ? Verdict::refused : Verdict::accepted;
+    });
     auto actual = original;
     std::vector<std::reference_wrapper<Candidate>> board{actual.begin(), actual.end()};
     resolve_candidates(board);

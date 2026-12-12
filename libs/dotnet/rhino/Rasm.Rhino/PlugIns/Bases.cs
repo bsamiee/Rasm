@@ -129,8 +129,13 @@ internal sealed class PlugInBody {
         from licensed in _definition.License.TraverseM(held => Licensing.Request(held, _license)).As()
         from dependencies in PlugInRegistry.LoadPlugIns(_definition.Dependencies)
         from views in ViewCatalog.Load(_catalog)
-        from rewrites in Subscriptions.On<DocumentSaveEventArgs>(static h => RhinoDoc.BeginSaveDocument += h, static h => RhinoDoc.BeginSaveDocument -= h).Documents()
-            .Attach(static args => Optional(args.Document).Traverse(ArchivableDictionaries.Rewrite).As().Map(unit))
+        from rewrites in Documents.Saving
+            .Choose(static save => Conversions.Present(!save.Automatic && !save.Selected
+                && (save.Destination is SaveDestination.Document
+                    || (!OperatingSystem.IsMacOSVersionAtLeast(27) && save.Destination is SaveDestination.Reported reported
+                        && string.Equals(Path.GetExtension(reported.Path), ".3dm", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(reported.Path, save.Document.Path, StringComparison.OrdinalIgnoreCase))), save.Document))
+            .Attach(ArchivableDictionaries.Rewrite)
         from following in EffectList.Following
         from endpoints in IO.lift(() => _definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
         from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
@@ -257,8 +262,8 @@ public static partial class PlugInShell {
             inherited => [.. definition.Engine.OutputTypes(toSeq(inherited))],
             () => definition.Engine.Serializers.Map(static row => (RenderContentSerializer)new DefinedContentSerializer(row)),
             [.. definition.Engine.SupportedChannels],
-            definition.Engine.InitialChannel.Map<Guid?>(static channel => RenderWindow.ChannelId(channel)).ValueUnsafe(),
-            id => Conversions.Unset(definition.Engine.CustomChannels.Find(id).Map(static english => LocalText.Of(english).Local)),
+            definition.Engine.InitialChannel.Map<Guid?>(static channel => channel.Id).ValueUnsafe(),
+            id => Conversions.Unset(definition.Engine.Channels.Choose(static channel => Optional(channel as RenderChannel.Custom)).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local)),
             definition.Engine.EditDecal.IsSome,
             properties => Session.Run(
                 definition.Engine.EditDecal.Map(edit => edit(toSeq(properties)).Map(edited => {

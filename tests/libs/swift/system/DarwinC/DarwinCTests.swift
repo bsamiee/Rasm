@@ -11,7 +11,7 @@ import TestSupport
     @Test func ioSystemPowerMessageCasesAreDistinctAndRoundTrip() {
         let messages: [IOSystemPowerMessage] = [.canSleep, .willNotSleep, .willSleep, .willPowerOn, .hasPoweredOn]
         expectNoDifference(Set(messages.map(\.rawValue)).count, messages.count)
-        for message in messages { expectNoDifference(IOSystemPowerMessage(rawValue: message.rawValue), message) }
+        messages.forEach { message in expectNoDifference(IOSystemPowerMessage(rawValue: message.rawValue), message) }
     }
 
     @Test func quarantineExtendedAttributeNameMatchesAppleQuarantine() throws {
@@ -40,11 +40,11 @@ import TestSupport
     }
 
     @Test func responsibilityPIDResolvesCurrentProcessAndRejectsInvalidPID() {
-        let responsible = responsiblePID(for: getpid())
+        let responsible = responsibility_get_pid_responsible_for_pid(getpid())
         #expect(responsible > 0)
 
         errno = 0
-        let invalid = responsiblePID(for: -1)
+        let invalid = responsibility_get_pid_responsible_for_pid(-1)
         let failureErrno = errno
         #expect(invalid <= 0)
         #expect(failureErrno > 0)
@@ -57,10 +57,10 @@ import TestSupport
         defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
 
         expectNoDifference(unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)), 0)
-        expectNoDifference(unsafe setSpawnAttributesDisclaim(&attributes, disclaim: true), 0)
+        expectNoDifference(unsafe responsibility_spawnattrs_setdisclaim(&attributes, 1), 0)
         var flags: Int16 = 0
         expectNoDifference(unsafe posix_spawnattr_getflags(&attributes, &flags), 0)
         #expect(flags & Int16(POSIX_SPAWN_CLOEXEC_DEFAULT) != 0)
-        expectNoDifference(unsafe setSpawnAttributesDisclaim(&attributes, disclaim: false), 0)
+        expectNoDifference(unsafe responsibility_spawnattrs_setdisclaim(&attributes, 0), 0)
     }
 }

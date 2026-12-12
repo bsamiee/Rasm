@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "tests/benchmarks/cpp/graphics/denoising/main.mm requires Objective-C ARC (-fobjc-arc)"
-#endif
-
 #import <Foundation/NSObject.h>
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLCommandBuffer.h>
@@ -37,6 +33,7 @@
 #include "bench/pmu_counters.hpp"
 #include "bench/runner.hpp"
 #include "graphics/denoising/denoiser.h"
+#include "metal/buffer.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,6 +108,8 @@ using Command_buffers = std::vector<id<MTLCommandBuffer> _Nonnull>;
 @end
 
 namespace {
+
+using rasm::test::metal::buffer_span;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -208,18 +207,6 @@ auto make_request(const Frame_buffers& scene, rasm_metal_denoise_quality quality
     };
 }
 
-auto buffer_floats(id<MTLBuffer> _Nonnull buffer, std::size_t count) noexcept -> std::span<float> {
-#pragma clang unsafe_buffer_usage begin
-    return std::span<float>{static_cast<float*>([buffer contents]), count};
-#pragma clang unsafe_buffer_usage end
-}
-
-auto buffer_const_floats(id<MTLBuffer> _Nonnull buffer, std::size_t count) noexcept -> std::span<const float> {
-#pragma clang unsafe_buffer_usage begin
-    return std::span<const float>{static_cast<const float*>([buffer contents]), count};
-#pragma clang unsafe_buffer_usage end
-}
-
 auto make_metal_host() -> std::expected<RASMDenoiseTimingQueue* _Nonnull, std::string> {
     const id<MTLDevice> _Nullable device = MTLCreateSystemDefaultDevice();
     const id<MTLCommandQueue> _Nullable queue = [device newCommandQueue];
@@ -276,9 +263,9 @@ auto make_scene_buffers(id<MTLDevice> _Nonnull device, std::uint32_t width, std:
     const auto active_albedo = static_cast<id<MTLBuffer> _Nonnull>(albedo);
     const auto active_normal = static_cast<id<MTLBuffer> _Nonnull>(normal);
     std::vector<float> clean_hdr(float_count);
-    const std::span<float> color_out = buffer_floats(active_color, float_count);
-    const std::span<float> albedo_out = buffer_floats(active_albedo, float_count);
-    const std::span<float> normal_out = buffer_floats(active_normal, float_count);
+    const std::span<float> color_out = buffer_span<float>(active_color).first(float_count);
+    const std::span<float> albedo_out = buffer_span<float>(active_albedo).first(float_count);
+    const std::span<float> normal_out = buffer_span<float>(active_normal).first(float_count);
     rasm::bench::Deterministic_lcg lcg{seed ^ ((width * 31U) + height)};
     const float inv_w = width > 1U ? 1.0F / static_cast<float>(width - 1U) : 1.0F;
     const float inv_h = height > 1U ? 1.0F / static_cast<float>(height - 1U) : 1.0F;
@@ -375,7 +362,7 @@ auto make_warm_filters(oidn::DeviceRef& device, std::span<const Frame_buffers> f
 
 auto evaluate_output_oracle(const Frame_buffers& scene) noexcept -> Oracle_summary {
     const std::size_t pixel_count = scene.clean_hdr.size() / channels_per_pixel;
-    const std::span<const float> output = buffer_const_floats(scene.output, scene.clean_hdr.size());
+    const std::span<const float> output = buffer_span<const float>(scene.output).first(scene.clean_hdr.size());
 
     struct Acc {
         std::uint64_t digest{rasm::bench::digest_seed};
@@ -424,7 +411,9 @@ auto read_gpu_timing(const Command_buffers& commands) -> std::expected<Gpu_timin
     });
 }
 
-auto reset_in_place(const Frame_buffers& scene) -> void { std::ranges::copy(buffer_const_floats(scene.color, scene.clean_hdr.size()), buffer_floats(scene.output, scene.clean_hdr.size()).begin()); }
+auto reset_in_place(const Frame_buffers& scene) -> void {
+    std::ranges::copy(buffer_span<const float>(scene.color).first(scene.clean_hdr.size()), buffer_span<float>(scene.output).first(scene.clean_hdr.size()).begin());
+}
 
 auto checked_oracle(const Frame_buffers& frame) -> std::expected<Oracle_summary, std::string> {
     const auto oracle = evaluate_output_oracle(frame);
@@ -499,9 +488,8 @@ auto append_distinct_oracle(std::vector<Oracle_summary> oracles, Oracle_summary 
 }
 
 auto matches_warmed_oracles(std::span<const Frame_buffers> frames, std::span<const Oracle_summary> expected) -> bool {
-    return std::ranges::all_of(std::views::indices(frames.size()), [&](std::size_t index) {
-        return checked_oracle(frames[index]).transform([digest = expected[index].digest](Oracle_summary actual) { return actual.digest == digest; }).value_or(false);
-    });
+    return std::ranges::all_of(std::views::indices(frames.size()),
+        [&](std::size_t index) { return checked_oracle(frames[index]).transform([digest = expected[index].digest](Oracle_summary actual) { return actual.digest == digest; }).value_or(false); });
 }
 
 template <typename Reset, typename Submit, typename Sync>
@@ -525,7 +513,7 @@ auto run_denoise_benchmark(
     benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::span<const Frame_buffers> frames, Steady_now now, Reset reset, Submit submit, Sync sync, std::string_view submit_counter)
     -> std::expected<void, std::string> {
     return warm_frame_oracles(frames, reset, submit, sync).and_then([&](const std::vector<Oracle_summary>& expected) -> std::expected<void, std::string> {
-        std::ranges::for_each(frames, [](const Frame_buffers& frame) { std::ranges::fill(buffer_floats(frame.output, frame.clean_hdr.size()), std::numeric_limits<float>::quiet_NaN()); });
+        std::ranges::for_each(frames, [](const Frame_buffers& frame) { std::ranges::fill(buffer_span<float>(frame.output).first(frame.clean_hdr.size()), std::numeric_limits<float>::quiet_NaN()); });
         const auto total = run_gpu_timed_loop(state, queue, frames, now, reset, submit, sync);
         [queue commands]->clear();
         if (!state.skipped()) {
@@ -553,27 +541,6 @@ auto run_cold_commit_frames(benchmark::State& state, RASMDenoiseTimingQueue* _No
         "cpu_commit_ms");
 }
 
-template <rasm_metal_denoise_quality Quality, std::size_t Frames>
-auto run_cold_commit_on_queue(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::uint32_t width, std::uint32_t height, Steady_now now) -> std::expected<void, std::string> {
-    return make_denoiser(queue).and_then([&](Unique_denoiser denoiser) {
-        return make_frames<Frames>([queue device], width, height).and_then([&](const std::vector<Frame_buffers>& frames) {
-            return run_cold_commit_frames<Quality>(state, queue, denoiser, frames, now);
-        });
-    });
-}
-
-template <rasm_metal_denoise_quality Quality, std::size_t Frames = 1U>
-auto denoise_cold_commit(benchmark::State& state, Steady_now now) -> void {
-    @autoreleasepool {
-        const auto width = static_cast<std::uint32_t>(state.range(0));
-        const auto height = static_cast<std::uint32_t>(state.range(1));
-        const auto result = make_metal_host().and_then([&](RASMDenoiseTimingQueue* _Nonnull queue) { return run_cold_commit_on_queue<Quality, Frames>(state, queue, width, height, now); });
-        if (!result) {
-            state.SkipWithError(result.error());
-        }
-    }
-}
-
 template <oidn::Quality Quality>
 auto run_warm_reuse_frames(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, oidn::DeviceRef& device, std::span<const Frame_buffers> frames, Steady_now now)
     -> std::expected<void, std::string> {
@@ -596,23 +563,30 @@ auto run_warm_reuse_frames(benchmark::State& state, RASMDenoiseTimingQueue* _Non
     });
 }
 
-template <oidn::Quality Quality, std::size_t Frames>
-auto run_warm_reuse_on_queue(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::uint32_t width, std::uint32_t height, Steady_now now) -> std::expected<void, std::string> {
-    return make_oidn_device(queue).and_then([&](oidn::DeviceRef device) {
-        return make_frames<Frames>([queue device], width, height).and_then([&](const std::vector<Frame_buffers>& frames) { return run_warm_reuse_frames<Quality>(state, queue, device, frames, now); });
-    });
-}
-
-template <oidn::Quality Quality, std::size_t Frames = 1U>
-auto denoise_warm_reuse(benchmark::State& state, Steady_now now) -> void {
+template <std::size_t Frames, auto Open, auto Measure>
+auto denoise_frames(benchmark::State& state) -> void {
     @autoreleasepool {
         const auto width = static_cast<std::uint32_t>(state.range(0));
         const auto height = static_cast<std::uint32_t>(state.range(1));
-        const auto result = make_metal_host().and_then([&](RASMDenoiseTimingQueue* _Nonnull queue) { return run_warm_reuse_on_queue<Quality, Frames>(state, queue, width, height, now); });
+        const auto result = [&] {
+            const auto queue = make_metal_host();
+            auto context = queue.and_then(Open);
+            const auto frames = context.and_then([&](const auto&) { return make_frames<Frames>([(*queue) device], width, height); });
+            return frames.and_then([&](const std::vector<Frame_buffers>& buffers) { return Measure(state, *queue, *context, buffers, std::chrono::steady_clock::now); });
+        }();
         if (!result) {
             state.SkipWithError(result.error());
         }
     }
+}
+
+template <std::size_t Frames, auto Open, auto Measure>
+auto register_denoising(const std::string& name) -> benchmark::Benchmark& {
+    const auto registered = benchmark::RegisterBenchmark(name, denoise_frames<Frames, Open, Measure>);
+    if constexpr (Frames == 1U) {
+        registered->Args({512, 512});
+    }
+    return *registered->Args({1920, 1080})->Args({3840, 2160})->UseManualTime()->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN);
 }
 
 }
@@ -622,48 +596,12 @@ auto denoise_warm_reuse(benchmark::State& state, Steady_now now) -> void {
 auto main(int argc, char** const argv) -> int {
     return rasm::bench::run_main(rasm::bench::command_args(argv, static_cast<std::size_t>(argc)), [] {
         return std::array<const benchmark::Benchmark*, 6>{
-            benchmark::RegisterBenchmark("Metal/DenoiseColdCommitFast", [](benchmark::State& state) { denoise_cold_commit<rasm_metal_denoise_quality_fast>(state, std::chrono::steady_clock::now); })
-                ->Args({512, 512})
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
-                ->UseManualTime()
-                ->Unit(benchmark::kMillisecond)
-                ->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Metal/DenoiseColdCommitBalanced",
-                                         [](benchmark::State& state) { denoise_cold_commit<rasm_metal_denoise_quality_balanced>(state, std::chrono::steady_clock::now); })
-                ->Args({512, 512})
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
-                ->UseManualTime()
-                ->Unit(benchmark::kMillisecond)
-                ->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Metal/DenoiseWarmReuseFast", [](benchmark::State& state) { denoise_warm_reuse<oidn::Quality::Fast>(state, std::chrono::steady_clock::now); })
-                ->Args({512, 512})
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
-                ->UseManualTime()
-                ->Unit(benchmark::kMillisecond)
-                ->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Metal/DenoiseWarmReuseBalanced", [](benchmark::State& state) { denoise_warm_reuse<oidn::Quality::Balanced>(state, std::chrono::steady_clock::now); })
-                ->Args({512, 512})
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
-                ->UseManualTime()
-                ->Unit(benchmark::kMillisecond)
-                ->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Metal/DenoiseColdCommit2FrameFast",
-                                         [](benchmark::State& state) { denoise_cold_commit<rasm_metal_denoise_quality_fast, 2U>(state, std::chrono::steady_clock::now); })
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
-                ->UseManualTime()
-                ->Unit(benchmark::kMillisecond)
-                ->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Metal/DenoisePipelined2FrameFast", [](benchmark::State& state) { denoise_warm_reuse<oidn::Quality::Fast, 2U>(state, std::chrono::steady_clock::now); })
-                ->Args({1920, 1080})
-                ->Args({3840, 2160})
-                ->UseManualTime()
-                ->Unit(benchmark::kMillisecond)
-                ->Complexity(benchmark::oN),
+            &register_denoising<1U, make_denoiser, run_cold_commit_frames<rasm_metal_denoise_quality_fast>>("Metal/DenoiseColdCommitFast"),
+            &register_denoising<1U, make_denoiser, run_cold_commit_frames<rasm_metal_denoise_quality_balanced>>("Metal/DenoiseColdCommitBalanced"),
+            &register_denoising<1U, make_oidn_device, run_warm_reuse_frames<oidn::Quality::Fast>>("Metal/DenoiseWarmReuseFast"),
+            &register_denoising<1U, make_oidn_device, run_warm_reuse_frames<oidn::Quality::Balanced>>("Metal/DenoiseWarmReuseBalanced"),
+            &register_denoising<2U, make_denoiser, run_cold_commit_frames<rasm_metal_denoise_quality_fast>>("Metal/DenoiseColdCommit2FrameFast"),
+            &register_denoising<2U, make_oidn_device, run_warm_reuse_frames<oidn::Quality::Fast>>("Metal/DenoisePipelined2FrameFast"),
         };
     });
 }

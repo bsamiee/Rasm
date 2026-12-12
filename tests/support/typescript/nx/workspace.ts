@@ -31,7 +31,7 @@ import { expect, type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 type Spawned<O> = readonly [file: string, args: readonly string[], options: O];
 
 type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; readonly configuration?: string | undefined };
-type WorkspaceFrame = { readonly cwd: string; readonly workspaceRoot: string; readonly pixi: Record.ReadonlyRecord<string, string> };
+type WorkspaceFrame = { readonly cwd: string; readonly workspaceRoot: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -96,17 +96,13 @@ class Workspace {
 
     static enter(onCleanup: (dispose: () => void) => void, shared = false) {
         const workspace = new Workspace();
-        const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot: workspaceRootModule.workspaceRoot, pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) }, entered: [] }));
+        const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot: workspaceRootModule.workspaceRoot }, entered: [] }));
         Workspace.#activate(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
         onCleanup(() => workspace[Symbol.dispose]());
         return workspace;
     }
     static #activate(origin: WorkspaceFrame, entered: readonly Workspace[]) {
-        const frame = Option.match(Array.last(entered), { onNone: () => origin, onSome: (current) => ({ cwd: current.root, workspaceRoot: current.root, pixi: {} }) });
-        Record.keys(origin.pixi).forEach((name) => {
-            Reflect.deleteProperty(env, name);
-        });
-        Object.assign(env, frame.pixi);
+        const frame = Option.match(Array.last(entered), { onNone: () => origin, onSome: (current) => ({ cwd: current.root, workspaceRoot: current.root }) });
         chdir(frame.cwd);
         setWorkspaceRoot(frame.workspaceRoot);
         resetWorkspaceContext();

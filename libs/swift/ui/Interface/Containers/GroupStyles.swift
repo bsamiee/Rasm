@@ -1,6 +1,4 @@
-public import Appearance
 public import CoreFoundation
-internal import Motion
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -85,7 +83,7 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
             } label: {
                 HStack(spacing: theme.spacing.xs) {
                     Image(systemName: "chevron.right").font(theme.typography.caption).foregroundStyle(theme.colors.secondary).rotationEffect(configuration.isExpanded ? .degrees(90) : .zero)
-                        .flipsForRightToLeftLayoutDirection(true).motionAnimation(theme.motion.animation(for: .micro), value: configuration.isExpanded).accessibilityHidden(true)
+                        .flipsForRightToLeftLayoutDirection(true).motionAnimation(.micro, value: configuration.isExpanded).accessibilityHidden(true)
                     configuration.label.font(theme.typography.headline).foregroundStyle(theme.colors.primary)
                     Spacer(minLength: 0)
                 }.contentShape(.rect)

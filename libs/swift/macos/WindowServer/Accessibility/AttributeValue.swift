@@ -1,7 +1,7 @@
 @unsafe @preconcurrency public import ApplicationServices.HIServices
 public import CasePaths
 @unsafe @preconcurrency internal import CoreFoundation
-public import CoreGraphics
+internal import CoreGraphics
 public import Encoding
 public import Foundation
 public import Tagged
@@ -123,6 +123,16 @@ public import Tagged
 
     // --- [DECODING]
 
+    static func observe(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID?) -> AXAttributeBatch.Observation {
+        let type = CFGetTypeID(value)
+        let boxed = type == AXValueGetTypeID() ? unsafe unsafeDowncast(value, to: AXValue.self) : nil
+        return switch (type, boxed.map(AXValueGetType)) {
+        case (CFNullGetTypeID(), _): .unanswered
+        case (_, .axError): boxed?.decode(AXError.success).map(AXAttributeBatch.Observation.refused) ?? .malformed
+        default: decode(value, interning: intern).map(AXAttributeBatch.Observation.value) ?? .malformed
+        }
+    }
+
     package static func decode(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }) -> Self? {
         switch CFGetTypeID(value) {
         case CFBooleanGetTypeID(): .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
@@ -148,7 +158,11 @@ public import Tagged
         case .cgPoint: boxed.decode(CGPoint.zero).map(Self.point(value:))
         case .cgSize: boxed.decode(CGSize.zero).map(Self.size(value:))
         case .cgRect: boxed.decode(CGRect.zero).map(Self.rect(value:))
-        case .cfRange: boxed.decode(CFRange()).map { range in .range(location: range.location, length: range.length) }
+        case .cfRange:
+            boxed.decode(CFRange()).flatMap { range in
+                range.location >= 0 && range.location != NSNotFound && range.length >= 0 && !range.location.addingReportingOverflow(range.length).overflow
+                    ? .range(location: range.location, length: range.length) : nil
+            }
         case .axError: boxed.decode(AXError.success).flatMap { error in [AXError.noValue, .attributeUnsupported].contains(error) ? nil : .refused(error: .known(error)) }
         case .illegal: nil
         @unknown default: nil

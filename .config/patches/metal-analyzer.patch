@@ -1,0 +1,951 @@
+--- a/crates/metal-analyzer/src/definition/index_cache.rs
++++ b/crates/metal-analyzer/src/definition/index_cache.rs
+@@ -13,10 +13,28 @@
+
+ #[derive(Debug, Serialize, Deserialize)]
+-struct CachedAstIndex {
++struct CachedAstIndex<T> {
+     schema_version: u32,
+     source_file: String,
+     source_hash: String,
+     include_hash: String,
+-    index: AstIndex,
++    index: T,
++}
++
++#[derive(PartialEq, Eq)]
++pub(super) struct IndexKey {
++    pub(super) source_hash: String,
++    include_hash: String,
++}
++
++impl IndexKey {
++    pub(super) fn new(
++        source_hash: String,
++        include_paths: &[String],
++    ) -> Self {
++        Self {
++            source_hash,
++            include_hash: include_paths_hash(include_paths),
++        }
++    }
+ }
+
+@@ -48,5 +66,5 @@
+     let cache_file = cache_file_path(root, source_file);
+     let content = std::fs::read_to_string(&cache_file).ok()?;
+-    let payload = serde_json::from_str::<CachedAstIndex>(&content).ok()?;
++    let payload = serde_json::from_str::<CachedAstIndex<AstIndex>>(&content).ok()?;
+     let normalized_source_file = normalized_path_string(source_file);
+     let include_hash = include_paths_hash(include_paths);
+@@ -80,5 +98,5 @@
+         source_hash: source_hash.to_owned(),
+         include_hash: include_paths_hash(include_paths),
+-        index: index.clone(),
++        index,
+     };
+     let cache_file = cache_file_path(root, source_file);
+--- a/crates/metal-analyzer/src/definition/project_index.rs
++++ b/crates/metal-analyzer/src/definition/project_index.rs
+@@ -2,11 +2,16 @@
+     collections::HashSet,
+     path::{Path, PathBuf},
+-    sync::Arc,
++    sync::{
++        Arc,
++        atomic::{AtomicU64, Ordering},
++    },
+ };
+
+-use dashmap::DashMap;
++use dashmap::{DashMap, mapref::entry::Entry};
+
+ use crate::{
+-    definition::{ast_index::AstIndex, ref_site::RefSite, symbol_def::SymbolDef, utils::is_system_header},
++    definition::{
++        ast_index::AstIndex, index_cache::IndexKey, ref_site::RefSite, symbol_def::SymbolDef, utils::is_system_header,
++    },
+     vfs::FileId,
+ };
+@@ -20,8 +25,27 @@
+ pub struct ProjectIndex {
+     files: DashMap<FileId, ProjectFileIndex>,
+-}
+-
++    next_revision: AtomicU64,
++}
++
++#[derive(Default)]
+ struct ProjectFileIndex {
+-    index: Arc<AstIndex>,
++    workspace: Option<(IndexKey, Arc<AstIndex>)>,
++    document: Option<DocumentIndex>,
++}
++
++struct DocumentIndex {
++    revision: u64,
++    source_hash: String,
++    index: Option<(IndexKey, Arc<AstIndex>)>,
++}
++
++impl ProjectFileIndex {
++    fn index(&self) -> Option<&AstIndex> {
++        self.document
++            .as_ref()
++            .and_then(|document| document.index.as_ref())
++            .or(self.workspace.as_ref())
++            .map(|(_, index)| index.as_ref())
++    }
+ }
+
+@@ -36,19 +60,105 @@
+         Self {
+             files: DashMap::new(),
+-        }
+-    }
+-
+-    pub fn update_file(
++            next_revision: AtomicU64::new(0),
++        }
++    }
++
++    pub(super) fn update_file(
+         &self,
+         path: PathBuf,
+-        index: AstIndex,
++        key: IndexKey,
++        index: Arc<AstIndex>,
+     ) {
+-        let file_id = FileId::from_path(&path);
+-        self.files.insert(
+-            file_id,
+-            ProjectFileIndex {
+-                index: Arc::new(index),
+-            },
+-        );
++        self.files.entry(FileId::from_path(&path)).or_default().workspace = Some((key, index));
++    }
++
++    pub(super) fn begin_document(
++        &self,
++        file_id: FileId,
++        source_hash: String,
++    ) -> u64 {
++        let revision = self.next_revision.fetch_add(1, Ordering::Relaxed);
++        self.files.entry(file_id).or_default().document = Some(DocumentIndex {
++            revision,
++            source_hash,
++            index: None,
++        });
++        revision
++    }
++
++    pub(super) fn finish_document(
++        &self,
++        file_id: FileId,
++    ) {
++        if let Entry::Occupied(mut entry) = self.files.entry(file_id) {
++            if entry.get().workspace.is_some() {
++                entry.get_mut().document = None;
++            } else {
++                entry.remove();
++            }
++        }
++    }
++
++    pub(super) fn document_revision(
++        &self,
++        file_id: &FileId,
++        source_hash: &str,
++    ) -> Option<u64> {
++        let file = self.files.get(file_id)?;
++        let document = file.document.as_ref()?;
++        (document.source_hash == source_hash).then_some(document.revision)
++    }
++
++    pub(super) fn is_document_revision(
++        &self,
++        file_id: &FileId,
++        revision: u64,
++    ) -> bool {
++        self.files
++            .get(file_id)
++            .is_some_and(|file| file.document.as_ref().is_some_and(|document| document.revision == revision))
++    }
++
++    pub(super) fn cached_index(
++        &self,
++        file_id: &FileId,
++        key: &IndexKey,
++    ) -> Option<Arc<AstIndex>> {
++        let file = self.files.get(file_id)?;
++        [file.document.as_ref().and_then(|d| d.index.as_ref()), file.workspace.as_ref()]
++            .into_iter()
++            .flatten()
++            .find(|(cached_key, _)| cached_key == key)
++            .map(|(_, index)| Arc::clone(index))
++    }
++
++    pub(super) fn document_index(
++        &self,
++        file_id: &FileId,
++    ) -> Option<Arc<AstIndex>> {
++        let file = self.files.get(file_id)?;
++        let document = file.document.as_ref()?;
++        document
++            .index
++            .as_ref()
++            .or_else(|| file.workspace.as_ref().filter(|(key, _)| key.source_hash == document.source_hash))
++            .map(|(_, index)| Arc::clone(index))
++    }
++
++    pub(super) fn update_document(
++        &self,
++        file_id: &FileId,
++        revision: u64,
++        key: IndexKey,
++        index: Arc<AstIndex>,
++    ) -> bool {
++        let Some(mut file) = self.files.get_mut(file_id) else {
++            return false;
++        };
++        let Some(document) = file.document.as_mut().filter(|document| document.revision == revision) else {
++            return false;
++        };
++        document.index = Some((key, index));
++        true
+     }
+
+@@ -62,5 +172,5 @@
+
+     pub fn file_count(&self) -> usize {
+-        self.files.len()
++        self.files.iter().filter(|file| file.workspace.is_some()).count()
+     }
+
+@@ -73,13 +183,29 @@
+         name: &str,
+     ) -> Vec<SymbolDef> {
++        self.find_definitions_where(name, |_| true)
++    }
++
++    /// Find definitions by name in a scoped subset of files.
++    pub fn find_definitions_in_files(
++        &self,
++        name: &str,
++        file_scope: &HashSet<FileId>,
++    ) -> Vec<SymbolDef> {
++        self.find_definitions_where(name, |file_id| file_scope.contains(file_id))
++    }
++
++    fn find_definitions_where(
++        &self,
++        name: &str,
++        contains: impl Fn(&FileId) -> bool,
++    ) -> Vec<SymbolDef> {
+         let mut results = Vec::new();
+-        for entry in self.files.iter() {
+-            if let Some(indices) = entry.value().index.name_to_defs.get(name) {
+-                for &i in indices {
+-                    let def = &entry.value().index.defs[i];
+-                    if !def.file.is_empty() && def.line > 0 {
+-                        results.push(def.clone());
+-                    }
+-                }
++        for file in self.files.iter().filter(|file| contains(file.key())) {
++            if let Some(index) = file.index()
++                && let Some(indices) = index.name_to_defs.get(name)
++            {
++                results.extend(
++                    indices.iter().map(|&i| &index.defs[i]).filter(|def| !def.file.is_empty() && def.line > 0).cloned(),
++                );
+             }
+         }
+@@ -92,32 +218,4 @@
+     }
+
+-    /// Find definitions by name in a scoped subset of files.
+-    pub fn find_definitions_in_files(
+-        &self,
+-        name: &str,
+-        file_scope: &HashSet<FileId>,
+-    ) -> Vec<SymbolDef> {
+-        let mut results = Vec::new();
+-        for entry in self.files.iter() {
+-            if !file_scope.contains(entry.key()) {
+-                continue;
+-            }
+-            if let Some(indices) = entry.value().index.name_to_defs.get(name) {
+-                for &i in indices {
+-                    let def = &entry.value().index.defs[i];
+-                    if !def.file.is_empty() && def.line > 0 {
+-                        results.push(def.clone());
+-                    }
+-                }
+-            }
+-        }
+-        results.sort_by(|a, b| {
+-            let a_sys = is_system_header(&a.file);
+-            let b_sys = is_system_header(&b.file);
+-            a_sys.cmp(&b_sys).then_with(|| b.is_definition.cmp(&a.is_definition))
+-        });
+-        results
+-    }
+-
+     /// Find all reference sites whose target name matches, across all files.
+     pub fn find_references_by_name(
+@@ -127,8 +225,8 @@
+         let mut results = Vec::new();
+         for entry in self.files.iter() {
+-            for r in &entry.value().index.refs {
+-                if r.target_name == name && !r.file.is_empty() && r.line > 0 {
+-                    results.push(r.clone());
+-                }
++            if let Some(index) = entry.index() {
++                results.extend(
++                    index.refs.iter().filter(|r| r.target_name == name && !r.file.is_empty() && r.line > 0).cloned(),
++                );
+             }
+         }
+--- a/crates/metal-analyzer/src/definition/provider.rs
++++ b/crates/metal-analyzer/src/definition/provider.rs
+@@ -23,5 +23,5 @@
+         compiler::run_ast_dump,
+         fallback_lookup::{ref_site_to_location, resolve_by_name, resolve_from_project_index},
+-        index_cache,
++        index_cache::{self, IndexKey},
+         indexer::build_index,
+         perf::GotoDefPerf,
+@@ -46,5 +46,4 @@
+ /// jumps within the same file are instant.
+ pub struct DefinitionProvider {
+-    cache: DashMap<FileId, (String, Arc<AstIndex>)>,
+     build_locks: DashMap<FileId, Arc<std::sync::Mutex<()>>>,
+     project_index: Arc<ProjectIndex>,
+@@ -64,5 +63,4 @@
+     pub fn new() -> Self {
+         Self {
+-            cache: DashMap::new(),
+             build_locks: DashMap::new(),
+             project_index: Arc::new(ProjectIndex::new()),
+@@ -104,5 +102,36 @@
+             Err(_) => return false,
+         };
+-        self.load_or_build_index(&uri, &source, include_paths, &|| false).is_some()
++        let file_id = FileId::from_url(&uri);
++        let key = IndexKey::new(content_hash(&source), include_paths);
++        self.with_build_lock(&file_id, || {
++            let (index, _) = self.load_index(&uri, &source, &key, include_paths, &|| false)?;
++            self.project_index.update_file(path.to_path_buf(), key, index);
++            Some(())
++        })
++        .is_some()
++    }
++
++    pub fn begin_document(
++        &self,
++        uri: &Url,
++        source: &str,
++    ) -> u64 {
++        self.project_index.begin_document(FileId::from_url(uri), content_hash(source))
++    }
++
++    pub fn document_revision(
++        &self,
++        uri: &Url,
++        source: &str,
++    ) -> Option<u64> {
++        self.project_index.document_revision(&FileId::from_url(uri), &content_hash(source))
++    }
++
++    pub fn is_document_revision(
++        &self,
++        uri: &Url,
++        revision: u64,
++    ) -> bool {
++        self.project_index.is_document_revision(&FileId::from_url(uri), revision)
+     }
+
+@@ -112,27 +141,24 @@
+         source: &str,
+         include_paths: &[String],
++    ) {
++        let revision = self.begin_document(uri, source);
++        self.index_revision(uri, source, include_paths, revision);
++    }
++
++    pub(crate) fn index_revision(
++        &self,
++        uri: &Url,
++        source: &str,
++        include_paths: &[String],
++        revision: u64,
++    ) -> bool {
++        self.load_document_index(uri, source, include_paths, Some(revision), &|| false).is_some()
++    }
++
++    pub fn evict(
++        &self,
++        uri: &Url,
+     ) {
+-        if let Some((_, load_source)) = self.load_or_build_index(uri, source, include_paths, &|| false) {
+-            match load_source {
+-                IndexLoadSource::Memory => {
+-                    debug!("Pre-indexing AST memory hit for {uri}");
+-                },
+-                IndexLoadSource::Disk => {
+-                    debug!("Pre-indexing AST cache hit for {uri}");
+-                },
+-                IndexLoadSource::AstDump => {
+-                    debug!("Pre-indexing AST built via dump for {uri}");
+-                },
+-            }
+-        }
+-    }
+-
+-    pub fn evict(
+-        &self,
+-        uri: &Url,
+-    ) {
+-        let file_id = FileId::from_url(uri);
+-        self.cache.remove(&file_id);
+-        self.build_locks.remove(&file_id);
++        self.project_index.finish_document(FileId::from_url(uri));
+     }
+
+@@ -141,6 +167,5 @@
+         uri: &Url,
+     ) -> Option<Arc<AstIndex>> {
+-        let file_id = FileId::from_url(uri);
+-        self.cache.get(&file_id).map(|entry| Arc::clone(&entry.1))
++        self.project_index.document_index(&FileId::from_url(uri))
+     }
+
+@@ -536,11 +561,10 @@
+         }
+
+-        let file_id = FileId::from_url(uri);
+-        let hash = content_hash(source);
+-        if let Some(entry) = self.cache.get(&file_id).filter(|e| e.0 == hash) {
+-            let index = &entry.1;
++        if self.document_revision(uri, source).is_some()
++            && let Some(index) = self.get_cached_index(uri)
++        {
+             let source_file = uri.to_file_path().ok().map(|p| p.display().to_string()).unwrap_or_default();
+
+-            if let Some(def) = resolve_precise_def(index, &source_file, position, &word)
++            if let Some(def) = resolve_precise_def(&index, &source_file, position, &word)
+                 && is_system_header(&def.file)
+             {
+@@ -581,4 +605,50 @@
+         is_cancelled: &dyn Fn() -> bool,
+     ) -> Option<(Arc<AstIndex>, IndexLoadSource)> {
++        let revision = self.document_revision(uri, source);
++        self.load_document_index(uri, source, include_paths, revision, is_cancelled)
++    }
++
++    fn load_document_index(
++        &self,
++        uri: &Url,
++        source: &str,
++        include_paths: &[String],
++        revision: Option<u64>,
++        is_cancelled: &dyn Fn() -> bool,
++    ) -> Option<(Arc<AstIndex>, IndexLoadSource)> {
++        let file_id = FileId::from_url(uri);
++        let key = IndexKey::new(content_hash(source), include_paths);
++        let cancelled = || {
++            is_cancelled()
++                || revision.is_some_and(|revision| !self.project_index.is_document_revision(&file_id, revision))
++        };
++        if cancelled() {
++            return None;
++        }
++        self.with_build_lock(&file_id, || {
++            let result = self.load_index(uri, source, &key, include_paths, &cancelled)?;
++            if cancelled()
++                || revision.is_some_and(|revision| {
++                    !self.project_index.update_document(&file_id, revision, key, Arc::clone(&result.0))
++                })
++            {
++                return None;
++            }
++            Some(result)
++        })
++    }
++
++    fn load_index(
++        &self,
++        uri: &Url,
++        source: &str,
++        key: &IndexKey,
++        include_paths: &[String],
++        is_cancelled: &dyn Fn() -> bool,
++    ) -> Option<(Arc<AstIndex>, IndexLoadSource)> {
++        if is_cancelled() {
++            return None;
++        }
++
+         let file_id = FileId::from_url(uri);
+         let source_path = uri.to_file_path().ok();
+@@ -586,53 +656,24 @@
+             self.project_graph.update_file(path, source, include_paths);
+         }
+-        let hash = content_hash(source);
+-        if let Some(entry) = self.cache.get(&file_id).filter(|e| e.0 == hash) {
+-            debug!("[goto-def] using in-memory AST index ({} defs, {} refs)", entry.1.defs.len(), entry.1.refs.len(),);
+-            return Some((Arc::clone(&entry.1), IndexLoadSource::Memory));
+-        }
+-
+-        let build_lock = self.build_lock(&file_id);
+-        let _build_guard = build_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+-
+-        // A newer goto-definition request arrived while we waited for the lock.
++        if let Some(index) = self.project_index.cached_index(&file_id, key) {
++            return Some((index, IndexLoadSource::Memory));
++        }
++        if let Some(path) = source_path.as_ref()
++            && let Some(index) = index_cache::load(path, &key.source_hash, include_paths)
++        {
++            return (!is_cancelled()).then(|| (Arc::new(index), IndexLoadSource::Disk));
++        }
++
+         if is_cancelled() {
+-            debug!("[goto-def] cancelled while waiting for build lock");
+-            return None;
+-        }
+-
+-        if let Some(entry) = self.cache.get(&file_id).filter(|e| e.0 == hash) {
+-            debug!(
+-                "[goto-def] using in-memory AST index after wait ({} defs, {} refs)",
+-                entry.1.defs.len(),
+-                entry.1.refs.len(),
+-            );
+-            return Some((Arc::clone(&entry.1), IndexLoadSource::Memory));
+-        }
+-
+-        if let Some(path) = source_path.as_ref()
+-            && let Some(index) = index_cache::load(path, &hash, include_paths)
+-        {
+-            debug!("[goto-def] disk AST index cache hit for {}", path.display());
+-            self.project_index.update_file(path.clone(), index.clone());
+-            let idx = Arc::new(index);
+-            self.cache.insert(file_id.clone(), (hash, Arc::clone(&idx)));
+-            return Some((idx, IndexLoadSource::Disk));
+-        }
+-
+-        // Check cancellation before the expensive AST dump.
++            return None;
++        }
++        let index = self.run_and_build_index(uri, source, include_paths, is_cancelled)?;
+         if is_cancelled() {
+-            debug!("[goto-def] cancelled before AST dump");
+-            return None;
+-        }
+-
+-        debug!("[goto-def] AST cache miss, running AST dump for {uri}");
+-        let index = self.run_and_build_index(uri, source, include_paths)?;
++            return None;
++        }
+         if let Some(path) = source_path {
+-            index_cache::save(&path, &hash, include_paths, &index);
+-            self.project_index.update_file(path, index.clone());
+-        }
+-        let idx = Arc::new(index);
+-        self.cache.insert(file_id, (hash, Arc::clone(&idx)));
+-        Some((idx, IndexLoadSource::AstDump))
++            index_cache::save(&path, &key.source_hash, include_paths, &index);
++        }
++        Some((Arc::new(index), IndexLoadSource::AstDump))
+     }
+
+@@ -642,6 +683,10 @@
+         source: &str,
+         include_paths: &[String],
++        is_cancelled: &dyn Fn() -> bool,
+     ) -> Option<AstIndex> {
+         let (ast_json, tmp_files) = run_ast_dump(source, uri, include_paths)?;
++        if is_cancelled() {
++            return None;
++        }
+
+         let root: Node = match parse_ast_json(&ast_json) {
+@@ -653,13 +698,23 @@
+         };
+
++        drop(ast_json);
+         let source_path = uri.to_file_path().ok().map(|p| p.display().to_string());
+-        Some(build_index(&root, &tmp_files, source_path.as_deref()))
+-    }
+-
+-    fn build_lock(
++        (!is_cancelled()).then(|| build_index(&root, &tmp_files, source_path.as_deref()))
++    }
++
++    fn with_build_lock<T>(
+         &self,
+         file_id: &FileId,
+-    ) -> Arc<std::sync::Mutex<()>> {
+-        self.build_locks.entry(file_id.clone()).or_insert_with(|| Arc::new(std::sync::Mutex::new(()))).clone()
++        load: impl FnOnce() -> T,
++    ) -> T {
++        let lock =
++            self.build_locks.entry(file_id.clone()).or_insert_with(|| Arc::new(std::sync::Mutex::new(()))).clone();
++        let result = {
++            let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++            load()
++        };
++        drop(lock);
++        self.build_locks.remove_if(file_id, |_, lock| Arc::strong_count(lock) == 1);
++        result
+     }
+ }
+--- a/crates/metal-analyzer/src/server/diagnostics.rs
++++ b/crates/metal-analyzer/src/server/diagnostics.rs
+@@ -490,5 +490,5 @@
+ }
+
+-fn build_workspace_scan_exclude_prefixes(
++pub(crate) fn build_workspace_scan_exclude_prefixes(
+     workspace_roots: &[PathBuf],
+     exclude_paths: &[String],
+@@ -518,5 +518,5 @@
+ }
+
+-fn is_path_excluded(
++pub(crate) fn is_path_excluded(
+     path: &Path,
+     excluded_prefixes: &[PathBuf],
+@@ -532,6 +532,11 @@
+ ) -> Vec<String> {
+     let mut paths = crate::metal::compiler::compute_include_paths(file, Some(workspace_roots));
+-    let system_paths = compiler.get_system_include_paths();
+-    paths.extend(system_paths.iter().map(|p| p.display().to_string()));
++    paths.extend(
++        compiler
++            .get_include_paths()
++            .into_iter()
++            .chain(compiler.get_system_include_paths())
++            .map(|p| p.display().to_string()),
++    );
+     paths
+ }
+@@ -556,7 +561,5 @@
+     }
+
+-    let mut paths = crate::metal::compiler::compute_include_paths(&cache_key, Some(workspace_roots));
+-    let system_paths = compiler.get_system_include_paths();
+-    paths.extend(system_paths.iter().map(|p| p.display().to_string()));
++    let paths = compute_include_paths_for(&cache_key, workspace_roots, compiler);
+     include_paths_cache.insert(cache_key, (workspace_generation, paths.clone()));
+     paths
+--- a/crates/metal-analyzer/src/server/handler.rs
++++ b/crates/metal-analyzer/src/server/handler.rs
+@@ -11,7 +11,10 @@
+     semantic_tokens::get_legend,
+     server::{
+-        diagnostics::{compile_filtered_diagnostics_for_document, compute_include_paths_for_uri_cached},
++        diagnostics::{
++            build_workspace_scan_exclude_prefixes, compile_filtered_diagnostics_for_document,
++            compute_include_paths_for_uri_cached, is_path_excluded,
++        },
+         formatting::{FormattingError, format_document},
+-        header_owners::{collect_included_headers, update_owner_links},
++        header_owners::{collect_included_headers, normalize_path, update_owner_links},
+         settings::ServerSettings,
+         state::MetalLanguageServer,
+@@ -172,4 +175,10 @@
+         let version = params.text_document.version;
+         let filename = short_name(&uri);
++        self.document_store.open(uri.clone(), text.clone(), version);
++        let ast_revision = self.definition_provider.begin_document(&uri, &text);
++        let tree = SyntaxTree::parse(&text);
++        self.document_trees.insert(uri.clone(), tree);
++        self.symbol_provider.scan_file(&uri, &text);
++
+         let settings = self.settings_snapshot().await;
+         let diagnostics_on_type = settings.diagnostics.on_type;
+@@ -185,10 +194,4 @@
+             .await;
+         }
+-
+-        // Lightweight synchronous work only.
+-        self.document_store.open(uri.clone(), text.clone(), version);
+-        let tree = SyntaxTree::parse(&text);
+-        self.document_trees.insert(uri.clone(), tree.clone());
+-        self.symbol_provider.scan_file(&uri, &text);
+
+         // Heavy work (include paths, diagnostics, AST indexing) in background
+@@ -206,4 +209,5 @@
+         let workspace_generation = self.workspace_generation.load(Ordering::Relaxed);
+         let fname = filename.clone();
++        let document_index_queue = self.document_index_queue.clone();
+
+         let diagnostics_generation_value = if diagnostics_on_type {
+@@ -216,4 +220,7 @@
+
+         tokio::spawn(async move {
++            if !provider.is_document_revision(&uri, ast_revision) {
++                return;
++            }
+             // Compute include paths once.
+             compiler.ensure_system_includes_ready().await;
+@@ -250,5 +257,6 @@
+                     .await;
+
+-                    let still_latest = diagnostics_generation.get(&uri).is_some_and(|current| *current == generation);
++                    let still_latest = provider.is_document_revision(&uri, ast_revision)
++                        && diagnostics_generation.get(&uri).is_some_and(|current| *current == generation);
+                     if still_latest {
+                         let result =
+@@ -263,8 +271,11 @@
+             }
+
+-            // AST indexing.
+-            if indexing_enabled {
+-                provider.index_document(&uri, &text, &includes);
+-                if allow_client_info_logs {
++            if indexing_enabled && provider.is_document_revision(&uri, ast_revision) {
++                let _permit = document_index_queue.lock().await;
++                let indexed =
++                    tokio::task::spawn_blocking(move || provider.index_revision(&uri, &text, &includes, ast_revision))
++                        .await
++                        .unwrap_or(false);
++                if indexed && allow_client_info_logs {
+                     let _ =
+                         AssertUnwindSafe(client.log_message(
+@@ -291,22 +302,14 @@
+             return;
+         };
++        let ast_revision = self.definition_provider.begin_document(&uri, &text);
++        let tree = SyntaxTree::parse(&text);
++        self.document_trees.insert(uri.clone(), tree);
++        self.symbol_provider.scan_file(&uri, &text);
++
+         let settings = self.settings_snapshot().await;
+         let diagnostics_on_type = settings.diagnostics.on_type;
+         let diagnostics_debounce_ms = settings.diagnostics.debounce_ms;
+         let indexing_enabled = settings.indexing.enable;
+-
+-        // Lightweight synchronous work only: parse tree + symbol scan.
+-        let tree = SyntaxTree::parse(&text);
+-        self.document_trees.insert(uri.clone(), tree.clone());
+-        self.symbol_provider.scan_file(&uri, &text);
+-
+-        // Bump debounce generation for both AST indexing and diagnostics.
+-        let ast_generation = if indexing_enabled {
+-            let mut g = self.ast_index_generation.entry(uri.clone()).or_insert(0);
+-            *g += 1;
+-            Some(*g)
+-        } else {
+-            None
+-        };
++        let document_index_queue = self.document_index_queue.clone();
+         let diag_generation = if diagnostics_on_type {
+             let mut g = self.diagnostics_generation.entry(uri.clone()).or_insert(0);
+@@ -318,5 +321,4 @@
+
+         // Clone shared state for the single debounced background task.
+-        let ast_gen_map = self.ast_index_generation.clone();
+         let diag_gen_map = self.diagnostics_generation.clone();
+         let provider = self.definition_provider.clone();
+@@ -337,9 +339,7 @@
+
+             // Check both generations — bail out if a newer change arrived.
+-            let ast_current =
+-                ast_generation.is_some_and(|generation| ast_gen_map.get(&uri).is_some_and(|g| *g == generation));
+             let diag_current =
+                 diag_generation.is_some_and(|generation| diag_gen_map.get(&uri).is_some_and(|g| *g == generation));
+-            if !ast_current && !diag_current {
++            if !provider.is_document_revision(&uri, ast_revision) || (!indexing_enabled && !diag_current) {
+                 return;
+             }
+@@ -362,9 +362,4 @@
+                 let headers = collect_included_headers(&path, &text, &includes);
+                 update_owner_links(&header_owners, &owner_headers, &path, headers);
+-            }
+-
+-            // AST indexing (if still current).
+-            if ast_current {
+-                provider.index_document(&uri, &text, &includes);
+             }
+
+@@ -384,7 +379,8 @@
+
+                 // Re-check staleness after compilation.
+-                let still_latest = diag_gen_map.get(&uri).is_some_and(|current| *current == diag_generation);
++                let still_latest = provider.is_document_revision(&uri, ast_revision)
++                    && diag_gen_map.get(&uri).is_some_and(|current| *current == diag_generation);
+                 if still_latest {
+-                    let result = AssertUnwindSafe(client.publish_diagnostics(uri, diagnostics, Some(version)))
++                    let result = AssertUnwindSafe(client.publish_diagnostics(uri.clone(), diagnostics, Some(version)))
+                         .catch_unwind()
+                         .await;
+@@ -393,4 +389,10 @@
+                     }
+                 }
++            }
++            if indexing_enabled && provider.is_document_revision(&uri, ast_revision) {
++                let _permit = document_index_queue.lock().await;
++                let _ =
++                    tokio::task::spawn_blocking(move || provider.index_revision(&uri, &text, &includes, ast_revision))
++                        .await;
+             }
+         });
+@@ -419,5 +421,20 @@
+                 update_owner_links(&self.header_owners, &self.owner_headers, &path, headers);
+             }
+-            let file_path = uri.to_file_path().ok();
++            let revision = provider.document_revision(&uri, &text);
++            let workspace_roots = self
++                .workspace_roots
++                .read()
++                .await
++                .iter()
++                .filter_map(|folder| folder.uri.to_file_path().ok())
++                .collect::<Vec<_>>();
++            let exclusions = build_workspace_scan_exclude_prefixes(&workspace_roots, &settings.indexing.exclude_paths);
++            let file_path = uri.to_file_path().ok().map(|path| normalize_path(&path)).filter(|path| {
++                path.extension().is_some_and(|ext| ext == "metal")
++                    && workspace_roots.iter().any(|root| path.starts_with(normalize_path(root)))
++                    && !is_path_excluded(path, &exclusions)
++                    && path.metadata().is_ok_and(|metadata| metadata.len() <= settings.indexing.max_file_size_bytes())
++            });
++            let document_index_queue = self.document_index_queue.clone();
+             let client = self.client.clone();
+             let fname = filename.clone();
+@@ -426,8 +443,14 @@
+             tokio::spawn(async move {
+                 if indexing_enabled {
+-                    provider.index_document(&uri, &text, &includes);
+-                    if let Some(path) = file_path {
+-                        provider.index_workspace_file(&path, &includes);
+-                    }
++                    let _permit = document_index_queue.lock().await;
++                    let _ = tokio::task::spawn_blocking(move || {
++                        if let Some(revision) = revision {
++                            provider.index_revision(&uri, &text, &includes, revision);
++                        }
++                        if let Some(path) = file_path {
++                            provider.index_workspace_file(&path, &includes);
++                        }
++                    })
++                    .await;
+                 }
+                 if allow_client_info_logs {
+@@ -447,13 +470,13 @@
+     ) {
+         let uri = params.text_document.uri;
+-        let keep_workspace_diagnostics = self.settings_snapshot().await.diagnostics.scope.is_workspace();
++        self.definition_provider.evict(&uri);
++        self.document_store.close(&uri);
++        self.document_trees.remove(&uri);
++        self.symbol_provider.remove_file(&uri);
+         if let Ok(path) = uri.to_file_path() {
+             let cache_key = dunce::canonicalize(&path).unwrap_or(path);
+             self.include_paths_cache.remove(&cache_key);
+         }
+-        self.document_store.close(&uri);
+-        self.document_trees.remove(&uri);
+-        self.symbol_provider.remove_file(&uri);
+-        if keep_workspace_diagnostics {
++        if self.settings_snapshot().await.diagnostics.scope.is_workspace() {
+             self.diagnostics_cache.remove(&uri);
+             self.diagnostics_generation.remove(&uri);
+@@ -461,6 +484,4 @@
+             self.clear_diagnostics(&uri).await;
+         }
+-        self.definition_provider.evict(&uri);
+-        self.ast_index_generation.remove(&uri);
+     }
+
+--- a/crates/metal-analyzer/src/server/state.rs
++++ b/crates/metal-analyzer/src/server/state.rs
+@@ -6,5 +6,5 @@
+
+ use dashmap::DashMap;
+-use tokio::sync::RwLock;
++use tokio::sync::{Mutex, RwLock};
+ use tower_lsp::{
+     Client,
+@@ -71,9 +71,5 @@
+     pub(crate) goto_def_generation: Arc<AtomicU64>,
+
+-    /// Debounce generation counter for background AST indexing on edits.
+-    ///
+-    /// We bump the counter on every `did_change` and only run the expensive
+-    /// AST dump for the latest generation after a short idle delay.
+-    pub(crate) ast_index_generation: Arc<DashMap<Url, u64>>,
++    pub(crate) document_index_queue: Arc<Mutex<()>>,
+
+     /// Memoized include-path lists per source file path.
+@@ -112,5 +108,5 @@
+         let header_owners = Arc::new(DashMap::new());
+         let owner_headers = Arc::new(DashMap::new());
+-        let ast_index_generation = Arc::new(DashMap::new());
++        let document_index_queue = Arc::new(Mutex::new(()));
+         let include_paths_cache = Arc::new(DashMap::new());
+         let goto_def_generation = Arc::new(AtomicU64::new(0));
+@@ -134,5 +130,5 @@
+             owner_headers,
+             goto_def_generation,
+-            ast_index_generation,
++            document_index_queue,
+             include_paths_cache,
+             workspace_generation,
+--- a/crates/metal-analyzer/src/syntax/cst_parser.rs
++++ b/crates/metal-analyzer/src/syntax/cst_parser.rs
+@@ -287,4 +287,5 @@
+             // Parse template parameters
+             while !self.at(SyntaxKind::Greater) && !self.is_eof() {
++                let start = self.pos;
+                 self.skip_trivia();
+                 self.start_node(SyntaxKind::TemplateParameter);
+@@ -298,4 +299,8 @@
+
+                 self.skip_trivia();
++                if self.at(SyntaxKind::Ellipsis) {
++                    self.bump();
++                    self.skip_trivia();
++                }
+
+                 // Parse parameter name
+@@ -325,6 +330,6 @@
+                 self.skip_trivia();
+
+-                // Handle comma between parameters
+-                if self.at(SyntaxKind::Comma) {
++                // Always advance past unrecognized syntax while editing.
++                if self.at(SyntaxKind::Comma) || self.pos == start {
+                     self.bump();
+                 }
+--- a/crates/metal-analyzer/tests/src/definition/provider_tests.rs
++++ b/crates/metal-analyzer/tests/src/definition/provider_tests.rs
+@@ -476,6 +476,6 @@
+
+     let project_index = ProjectIndex::new();
+-    project_index.update_file(near_file.clone(), mk_index(&near_file, 10));
+-    project_index.update_file(far_file.clone(), mk_index(&far_file, 200));
++    project_index.update_file(near_file.clone(), IndexKey::new(String::new(), &[]), Arc::new(mk_index(&near_file, 10)));
++    project_index.update_file(far_file.clone(), IndexKey::new(String::new(), &[]), Arc::new(mk_index(&far_file, 200)));
+
+     let project_graph = ProjectGraph::new();
+@@ -761,4 +761,5 @@
+
+     let cursor = position_of(source.as_str(), "transform(data[id].position");
++    provider.begin_document(&uri, source.as_str());
+     let workers = 8usize;
+     let barrier = Arc::new(std::sync::Barrier::new(workers));
+@@ -811,4 +812,5 @@
+     let provider = Arc::new(DefinitionProvider::new());
+     let cursor = position_of(source.as_str(), "transform(data[id].position");
++    let revision = provider.begin_document(&uri, source.as_str());
+     let barrier = Arc::new(std::sync::Barrier::new(2));
+     let before = super::super::compiler::ast_dump_counter();
+@@ -822,5 +824,5 @@
+         std::thread::spawn(move || {
+             barrier.wait();
+-            provider.index_document(&uri, source.as_str(), include_paths.as_slice());
++            provider.index_revision(&uri, source.as_str(), include_paths.as_slice(), revision);
+         })
+     };

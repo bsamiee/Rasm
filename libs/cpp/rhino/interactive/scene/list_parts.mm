@@ -18,7 +18,6 @@
 #include <vector>
 
 #include "rhino/core/decoding.hpp"
-#include "rhino/core/handles.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -191,36 +190,30 @@ auto every_scalar(const std::vector<rasm_rhino_scalar>& scalars, const Pools&...
 auto programs_of(const Rows& rows, std::span<const rasm_rhino_scalar> scalars) -> std::flat_map<std::uint64_t, Program_slot> {
     std::vector<rasm_rhino_range> ranges =
         scalars | std::views::transform(&rasm_rhino_scalar::program) | std::views::filter([](rasm_rhino_range range) { return range.count != 0U; }) | std::ranges::to<std::vector>();
-    std::ranges::sort(ranges, {}, program_key);
-    const auto [first, last] = std::ranges::unique(ranges, {}, program_key);
+    std::ranges::sort(ranges, {}, key_of);
+    const auto [first, last] = std::ranges::unique(ranges, {}, key_of);
     ranges.erase(first, last);
-    std::vector<std::uint64_t> keys = ranges | std::views::transform(program_key) | std::ranges::to<std::vector>();
-    std::vector<Program_slot> slots = std::views::zip(std::views::iota(0U), ranges)
-                                      | std::views::transform([&rows](const auto entry) {
-                                            const auto [slot, range] = entry;
-                                            return Program_slot{
-                                                .slot = slot,
-                                                .relative = std::ranges::contains(slice(rows.operations, range), rasm_rhino_operation_kind_placed, &rasm_rhino_operation::kind),
-                                            };
-                                        })
-                                      | std::ranges::to<std::vector>();
+    std::vector<std::uint64_t> keys = ranges | std::views::transform(key_of) | std::ranges::to<std::vector>();
+    std::vector<Program_slot> slots = std::views::zip(std::views::iota(0U), ranges) | std::views::transform([&rows](const auto entry) {
+        const auto [slot, range] = entry;
+        return Program_slot{
+            .slot = slot,
+            .relative = std::ranges::contains(slice(rows.operations, range), rasm_rhino_operation_kind_placed, &rasm_rhino_operation::kind),
+        };
+    }) | std::ranges::to<std::vector>();
     return {std::sorted_unique, std::move(keys), std::move(slots)};
 }
 
 auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
     const std::vector<rasm_rhino_scalar> every =
         every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts, rows.cells);
-    return std::ranges::fold_left(every,
-                                  std::expected<std::size_t, Refusal>{0U},
-                                  [&rows](std::expected<std::size_t, Refusal> deepest, const rasm_rhino_scalar& scalar) {
-                                      return deepest.and_then(
-                                          [&rows, &scalar](std::size_t held) { return depth_of(rows, scalar).transform([held](std::size_t depth) { return std::max(held, depth); }); });
-                                  })
-        .transform([&rows, &every](std::size_t deepest) {
-            rows.stack = deepest;
-            rows.programs = programs_of(rows, every);
-            return std::move(rows);
-        });
+    return std::ranges::fold_left(every, std::expected<std::size_t, Refusal>{0U}, [&rows](std::expected<std::size_t, Refusal> deepest, const rasm_rhino_scalar& scalar) {
+        return deepest.and_then([&rows, &scalar](std::size_t held) { return depth_of(rows, scalar).transform([held](std::size_t depth) { return std::max(held, depth); }); });
+    }).transform([&rows, &every](std::size_t deepest) {
+        rows.stack = deepest;
+        rows.programs = programs_of(rows, every);
+        return std::move(rows);
+    });
 }
 
 // --- [PARTS]
@@ -285,9 +278,9 @@ auto reach(const Rows& rows, const Primitive& primitive) -> std::vector<rasm_rhi
         },
         [&rows, &held](const rasm_rhino_ruler& ruler) {
             held.append_range(reach(rows, rows.rails[ruler.rail]));
-            held.append_range(slice(rows.graduations, ruler.graduations)
-                              | std::views::transform([&rows](const rasm_rhino_graduation& graduation) { return slice(rows.scalars, graduation.marks); })
-                              | std::views::join);
+            held.append_range(slice(rows.graduations, ruler.graduations) | std::views::transform([&rows](const rasm_rhino_graduation& graduation) {
+                return slice(rows.scalars, graduation.marks);
+            }) | std::views::join);
             held.append_range(style_scalars(rows, ruler.label_style));
         },
         [&rows, &held](const rasm_rhino_label& label) {
@@ -338,30 +331,25 @@ auto drawing_reads(const Rows& rows, const rasm_rhino_part& part) -> Reads {
 auto check_frames(const Rows& rows, std::span<const Reads> placements, std::span<const Reads> drawings) -> std::expected<void, Refusal> {
     const auto screen = [&rows](std::uint32_t part) { return rows.parts[part].frame_kind == rasm_rhino_frame_kind_screen; };
     return require(std::ranges::all_of(std::views::zip(rows.parts, placements, drawings),
-                                       [&screen](const auto& reader) {
-                                           const auto& [part, placement, drawing] = reader;
-                                           return part.frame_kind == rasm_rhino_frame_kind_screen || (std::ranges::none_of(placement.parts, screen) && std::ranges::none_of(drawing.parts, screen));
-                                       }),
-                   Refusal::invalid);
+                       [&screen](const auto& reader) {
+                           const auto& [part, placement, drawing] = reader;
+                           return part.frame_kind == rasm_rhino_frame_kind_screen || (std::ranges::none_of(placement.parts, screen) && std::ranges::none_of(drawing.parts, screen));
+                       }),
+        Refusal::invalid);
 }
 
 auto order_of(std::span<const Reads> placements) -> std::expected<std::vector<std::uint32_t>, Refusal> {
     const auto parts = indices_of(placements);
     std::vector<std::size_t> waiting = placements | std::views::transform([](const Reads& placement) { return placement.parts.size(); }) | std::ranges::to<std::vector>();
     std::vector<std::vector<std::uint32_t>> readers(placements.size());
-    for (const auto [reader, placement] : std::views::zip(parts, placements)) {
-        for (const std::uint32_t source : placement.parts) {
-            readers[source].push_back(reader);
-        }
-    }
+    std::ranges::for_each(std::views::zip(parts, placements), [&](const auto& entry) {
+        const auto [reader, placement] = entry;
+        std::ranges::for_each(placement.parts, [&](std::uint32_t source) { readers[source].push_back(reader); });
+    });
     std::vector<std::uint32_t> order = parts | std::views::filter([&waiting](std::uint32_t part) { return waiting[part] == 0U; }) | std::ranges::to<std::vector>();
-    for (std::size_t next = 0U; next < order.size(); ++next) {
-        for (const std::uint32_t reader : readers[order[next]]) {
-            if (--waiting[reader] == 0U) {
-                order.push_back(reader);
-            }
-        }
-    }
+    order.reserve(placements.size());
+    const auto pending = std::views::iota(0UZ) | std::views::take_while([&](std::size_t next) { return next < order.size(); });
+    std::ranges::for_each(pending, [&](std::size_t next) { std::ranges::copy_if(readers[order[next]], std::back_inserter(order), [&](std::uint32_t reader) { return --waiting[reader] == 0U; }); });
     return require(order.size() == placements.size(), Refusal::invalid).transform([&order] { return std::move(order); });
 }
 
@@ -370,20 +358,18 @@ auto reads_of(std::span<const Reads> placements, std::span<const Reads> drawings
     const auto moved = [&moving](std::span<const std::uint32_t> sources) {
         return sources | std::views::transform([&moving](std::uint32_t source) -> const std::flat_set<std::uint32_t>& { return moving[source]; }) | std::views::join;
     };
-    for (const std::uint32_t part : order) {
+    std::ranges::for_each(order, [&](std::uint32_t part) {
         std::flat_set<std::uint32_t> components = placements[part].components;
         components.insert_range(moved(placements[part].parts));
         moving[part] = std::move(components);
-    }
-    return std::views::zip(moving, drawings)
-           | std::views::transform([&moved](const auto& part) {
-                 const auto& [placing, drawing] = part;
-                 std::flat_set<std::uint32_t> components = placing;
-                 components.insert_range(drawing.components);
-                 components.insert_range(moved(drawing.parts));
-                 return std::move(components).extract();
-             })
-           | std::ranges::to<std::vector>();
+    });
+    return std::views::zip(moving, drawings) | std::views::transform([&moved](const auto& part) {
+        const auto& [placing, drawing] = part;
+        std::flat_set<std::uint32_t> components = placing;
+        components.insert_range(drawing.components);
+        components.insert_range(moved(drawing.parts));
+        return std::move(components).extract();
+    }) | std::ranges::to<std::vector>();
 }
 
 auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
@@ -395,7 +381,9 @@ auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
     });
     return require(end.transform([&rows](std::uint32_t at) { return std::cmp_equal(at, rows.primitives.size()); }).value_or(false), Refusal::invalid).transform([&rows, &range, &holding] {
         rows.owners = holding | std::views::transform([&range](std::uint32_t part) { return std::views::repeat(part, range(part).count); }) | std::views::join | std::ranges::to<std::vector>();
-        rows.rulers = indices_of(rows.primitives) | std::views::filter([&rows](std::uint32_t primitive) { return as<rasm_rhino_ruler>(rows.primitives[primitive]).has_value(); }) | std::ranges::to<std::vector>();
+        rows.rulers = indices_of(rows.primitives)
+                      | std::views::filter([&rows](std::uint32_t primitive) { return as<rasm_rhino_ruler>(rows.primitives[primitive]).has_value(); })
+                      | std::ranges::to<std::vector>();
         return std::move(rows);
     });
 }
@@ -430,8 +418,8 @@ auto writes_of(const Rows& rows, const rasm_rhino_input& input) -> std::flat_set
         return std::flat_set<std::uint32_t>{std::from_range, joined(input.joins)};
     case rasm_rhino_input_kind_hold: {
         const rasm_rhino_drag& drag = rows.drags[input.drag];
-        std::flat_set<std::uint32_t> held{std::from_range,
-                                          slice(rows.motions, drag.motions) | std::views::transform([](const rasm_rhino_motion& motion) { return indices_of(motion.components); }) | std::views::join};
+        std::flat_set<std::uint32_t> held{
+            std::from_range, slice(rows.motions, drag.motions) | std::views::transform([](const rasm_rhino_motion& motion) { return indices_of(motion.components); }) | std::views::join};
         held.insert_range(joined(drag.joins));
         held.insert_range(indices_of(drag.pressure));
         return held;
@@ -447,27 +435,24 @@ auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
         const std::vector<std::vector<std::uint32_t>> reads = reads_of(placements, drawings, order);
         const std::flat_set<std::uint32_t> celled{std::from_range, rows.cells | std::views::transform([](const rasm_rhino_cell& cell) { return indices_of(cell.parts); }) | std::views::join};
         rows.order = std::move(order);
-        return decode_each(indices_of(rows.parts),
-                           [&rows, &reads, &celled](std::uint32_t index) {
-                               const rasm_rhino_part& part = rows.parts[index];
-                               return (part.projection.count == 0U
-                                           ? std::expected<std::optional<ON_Viewport>, Refusal>{}
-                                           : cast<ON_Viewport>(rows.geometries[part.projection.first]).transform([](const ON_Viewport& viewport) { return std::optional{viewport}; }))
-                                   .transform([&rows, &reads, &celled, &part, index](std::optional<ON_Viewport> projection) {
-                                       return Part_facts{
-                                           .reads = reads[index],
-                                           .writes = writes_of(rows, part.input).extract(),
-                                           .projection = std::move(projection),
-                                           .in_cell = celled.contains(index),
-                                           .locked = locks(rows, part.input),
-                                           .responsive = part.input.kind != rasm_rhino_input_kind_passive || part.step.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U,
-                                       };
-                                   });
-                           })
-            .transform([&rows](std::vector<Part_facts> facts) {
-                rows.facts = std::move(facts);
-                return std::move(rows);
-            });
+        return decode_each(indices_of(rows.parts), [&rows, &reads, &celled](std::uint32_t index) {
+            const rasm_rhino_part& part = rows.parts[index];
+            return (part.projection.count == 0U ? std::expected<std::optional<ON_Viewport>, Refusal>{}
+                                                : cast<ON_Viewport>(rows.geometries[part.projection.first]).transform([](const ON_Viewport& viewport) { return std::optional{viewport}; }))
+                .transform([&rows, &reads, &celled, &part, index](std::optional<ON_Viewport> projection) {
+                    return Part_facts{
+                        .reads = reads[index],
+                        .writes = writes_of(rows, part.input).extract(),
+                        .projection = std::move(projection),
+                        .in_cell = celled.contains(index),
+                        .locked = locks(rows, part.input),
+                        .responsive = part.input.kind != rasm_rhino_input_kind_passive || part.step.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U,
+                    };
+                });
+        }).transform([&rows](std::vector<Part_facts> facts) {
+            rows.facts = std::move(facts);
+            return std::move(rows);
+        });
     });
 }
 

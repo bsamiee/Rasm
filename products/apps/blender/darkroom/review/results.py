@@ -14,11 +14,11 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm_extension.commands import Chord, Keymap, Placement
-from rasm_extension.data import Acquisitions, annotated, Declaration, Handle, Identity, Resource, retained
-from rasm_extension.render import CompletedRender, Consume, EXPOSURE, HistoryBrowser, ResultRead
-from rasm_extension.settings import Attachment
-from rasm_extension.ui import (
+from rasm.blender.commands import Chord, Keymap, Placement
+from rasm.blender.data import Acquisitions, annotated, Declaration, Handle, Identity, Resource, retained
+from rasm.blender.render import CompletedRender, Consume, EXPOSURE, HistoryBrowser, ResultRead
+from rasm.blender.settings import Attachment
+from rasm.blender.ui import (
     Append,
     Beside,
     Chart,
@@ -44,8 +44,10 @@ from rasm_extension.ui import (
     Signal,
     Texture,
 )
-from rasm_imaging import Clipping, converted_image, DisplayView, ImageFile
-from rasm_records import accumulated, Outcome, paired
+from rasm.imaging.analysis.metering import Clipping
+from rasm.imaging.color.processors import converted_image, DisplayView
+from rasm.imaging.files.images import ImageFile
+from rasm.records import accumulated, Outcome, paired
 
 from ..effects.formation.display import current_view
 from ..effects.grade.exposure import gain

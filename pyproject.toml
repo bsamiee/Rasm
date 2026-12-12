@@ -4,7 +4,6 @@
 name            = "rasm"
 version         = "0.1.0"
 requires-python = ">=3.15"
-dependencies    = []
 
 # --- [DEPENDENCY_GROUPS] ----------------------------------------------------------------
 
@@ -20,7 +19,7 @@ dev     = [
     "pydantic",                               # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
     "rasm-refurb",                            # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
     "refurb",                                 # FURB checks Ruff lacks, over a mypy build
-    "ty",                                     # Type checker of every project
+    "ty>=1.4.0",                              # Type checker of every project
     "vulture",                                # Private functions, classes, methods, and attributes nothing reads
 
     # --- [DEBUGGING]
@@ -375,7 +374,7 @@ typography     = [
     "blackrenderer",            # COLRv1 color-glyph SVG rasterization
     "fontbakery",               # Font QA profiles over built binaries
     "opentype-feature-freezer", # Freeze OpenType features into default glyph set
-    "PyICU",                    # ICU line breaking, bidi, and collation, built on Pixi's ICU
+    "PyICU",                    # ICU line breaking, bidi, and collation
     "pyphen",                   # Language-aware hyphenation dictionaries
     "types-pyphen",             # Type stubs of pyphen
     "python-bidi",              # UAX 9 bidi reorder pass before HarfBuzz shaping
@@ -394,32 +393,8 @@ visualization  = [
 [tool.uv]
 # --- [BEHAVIOR]
 
-default-groups   = [
-    "analytics",
-    "arrays",
-    "core",
-    "data-exchange",
-    "data-storage",
-    "dev",
-    "diagrams",
-    "documents",
-    "energy-simulation",
-    "execution",
-    "geometry",
-    "geospatial",
-    "identification",
-    "life-cycle-assessment",
-    "mathematics",
-    "media",
-    "observability",
-    "parsing",
-    "security",
-    "statistics",
-    "test",
-    "typography",
-    "visualization",
-]
-preview-features = ["detect-module-conflicts", "lockfile-format-check", "venv-safe-clear", "workspace-metadata"]
+default-groups   = ["dev", "test"]
+preview-features = ["build-lazy-imports", "content-addressed-cache", "detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -442,7 +417,7 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "tests/benchmarks/python/libraries", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python/*", "tests/tools/refurb", "tools/refurb"]
-exclude = ["libs/python/blender/*", "products/apps/blender/*", "tests/benchmarks/python/blender", "tests/benchmarks/python/blender/*", "tests/benchmarks/python/imaging", "tests/libs/python/blender/*", "tests/support/python/blender-host"]
+exclude = ["libs/python/blender/*", "tests/libs/python/blender/*", "tests/support/python/blender_host"]
 
 [tool.uv.sources]
 rasm-cli        = { workspace = true }
@@ -623,7 +598,7 @@ ignore                    = [
 
     # --- [PROCESSES]
 
-    "start-process-with-partial-path",                                                                                                                                                           # Commands name tools mise places on `PATH`
+    "start-process-with-partial-path",                                                                                                                                                           # Commands resolve tools on the project shell's `PATH`
     "subprocess-without-shell-equals-true",                                                                                                                                                      # Reports every argument-vector `subprocess` call
     "suspicious-subprocess-import",                                                                                                                                                              # Reports every `subprocess` import, process boundaries call it
 
@@ -674,7 +649,7 @@ flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expressi
 flake8-import-conventions = { extend-aliases = { "dask.array" = "da", "dask.dataframe" = "dd", datetime = "datetime", scipy = "sp", sympy = "sym", xarray = "xr" }, banned-from = ["builtins"] }
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
-isort                     = { combine-as-imports = true, force-sort-within-sections = true, order-by-type = false, split-on-trailing-comma = false }
+isort                     = { combine-as-imports = true, force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
 pycodestyle               = { max-line-length = 300 }
 pydoclint                 = { ignore-one-line-docstrings = true }
 pydocstyle                = { convention = "google" }
@@ -684,21 +659,23 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 [tool.ruff.lint.per-file-ignores]
 # --- [TESTS]
 
-"**/tests/**"                                            = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_records.py"    = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"              = ["import-private-name"]                  # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/tools/refurb/test_defaults.py"                    = ["eval", "exec"]                         # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
-"tests/tools/refurb/test_python_versions.py"             = ["eval"]                                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
-"tests/libs/python/runtime/telemetry/test_process.py"    = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/support/python/testing/rasm/testing/telemetry.py" = ["banned-api"]                           # The fixture restores third-party process logging and structlog configuration
+"**/tests/**"                                         = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                  # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
+"tests/tools/refurb/test_defaults.py"                 = ["eval", "exec"]                         # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
+"tests/tools/refurb/test_python_versions.py"          = ["eval"]                                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
+"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/testing/telemetry.py"           = ["banned-api"]                           # The fixture restores third-party process logging and structlog configuration
 
 # --- [LIBRARIES]
 
-"libs/python/blender/extension/rasm_extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
-"libs/python/blender/rendering/rasm_rendering/_batch/supervision.py"      = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
-"libs/python/runtime/telemetry/rasm_telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/rasm_telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
-"libs/python/runtime/telemetry/rasm_telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
+"{libs/python/*/*,products/cli/*,tests/support/python/*,tools/refurb}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
+
+"libs/python/blender/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
+"libs/python/blender/rendering/batch/supervision.py"       = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
+"libs/python/runtime/telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/runtime/telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
+"libs/python/runtime/telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
 
 # --- [TEMPLATES]
 
@@ -846,11 +823,11 @@ require-lazy         = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"] }                                                                                                                                                                                                                                # pyicu and uharfbuzz re-export compiled extensions (`_icu_`, `_harfbuzz`) shipping no stubs
+analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"] }                                                                                                                                                                                                                   # pyicu and uharfbuzz re-export compiled extensions (`_icu_`, `_harfbuzz`) shipping no stubs
 environment     = { python-platform = "all" }
-project-manager = { project = "uv", script = "uv" }                                                                                                                                                                                                                                                          # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                                                                                                                                                        # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
-src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/benchmarks/python/blender", "tests/benchmarks/python/imaging", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/python/blender-host", "tests/support/python/testing/rasm/testing/ocio.py"] } # Blender suites, support, and 3.13-only OCIO plugin use the Blender Python workspace
+project-manager = { project = "uv", script = "uv" }                                                                                                                                                                                                                                             # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
+rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                                                                                                                                           # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
+src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/benchmarks/python/blender", "tests/benchmarks/python/imaging", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/python/blender_host", "tests/support/python/testing/ocio.py"] } # Blender suites, support, and 3.13-only OCIO plugin use the Blender Python workspace
 
 # --- [VULTURE] --------------------------------------------------------------------------
 
@@ -902,7 +879,7 @@ tmp_path_retention_policy = "failed"                                            
 # --- [TOMBI] ----------------------------------------------------------------------------
 
 [tool.tombi.files]
-exclude = [".config/mise/locks/**", "assets/**"]
+exclude = ["assets/**"]
 
 [tool.tombi.format.rules]
 indent-width                    = 4
@@ -923,7 +900,3 @@ array-values-order.enabled = false
 [[tool.tombi.schemas]]
 path    = "https://www.schemastore.org/cargo.json" # Bundled copy lacks the artifact dependency fields SchemaStore holds
 include = ["**/Cargo.toml"]
-
-[[tool.tombi.schemas]]
-path    = "https://pixi.prefix.dev/latest/schema/manifest/schema.json" # SchemaStore's partial copy lacks the platform `subdir` key Pixi 0.85 reads
-include = [".config/pixi.toml"]

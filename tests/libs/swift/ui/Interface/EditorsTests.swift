@@ -37,7 +37,7 @@ internal import Testing
             (NSRange(location: 0, length: 0), "🚀")
         ]
 
-        for edit in edits {
+        edits.forEach { edit in
             let nsBefore = text as NSString
             let updatedText = nsBefore.replacingCharacters(in: edit.range, with: edit.replacement)
             let editedRange = NSRange(location: edit.range.location, length: edit.replacement.utf16.count)
@@ -96,26 +96,40 @@ internal import Testing
         #expect(!parking.needsRestyle && !parking.needsGutterRefresh)
     }
 
-    @Test func findReplaceEngineSearchesStepsAndReplacesDeterministically() throws {
+    @Test func findQuerySearchesStepsAndReplacesDeterministically() {
         let text = "Foo foo foobar foo"
-        let wholeWord = FindReplaceEngine.search(FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround]), in: text)
+        var wholeWord = FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround])
+        wholeWord.search(text)
         expectNoDifference(wholeWord.patternError, nil)
         expectNoDifference(wholeWord.matches.count, 3)
 
-        let caseSensitive = FindReplaceEngine.search(FindQuery(pattern: "Foo", options: [.caseSensitive]), in: text)
+        var caseSensitive = FindQuery(pattern: "Foo", options: [.caseSensitive])
+        caseSensitive.search(text)
         expectNoDifference(caseSensitive.matches.count, 1)
 
-        let invalidRegex = FindReplaceEngine.search(FindQuery(pattern: "[unterminated", options: [.regularExpression]), in: text)
+        var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
+        invalidRegex.search(text)
         let hasPatternError = invalidRegex.patternError != nil
         #expect(hasPatternError)
         #expect(invalidRegex.matches.isEmpty)
 
-        expectNoDifference(FindReplaceEngine.stepIndex(current: 2, count: 3, direction: .next, wrapAround: true), 0)
-        expectNoDifference(FindReplaceEngine.stepIndex(current: 2, count: 3, direction: .next, wrapAround: false), 2)
-        expectNoDifference(FindReplaceEngine.stepIndex(current: 0, count: 3, direction: .previous, wrapAround: true), 2)
+        wholeWord.step(by: -1)
+        expectNoDifference(wholeWord.activeIndex, 2)
+        wholeWord.step(by: 1)
+        expectNoDifference(wholeWord.activeIndex, 0)
+        wholeWord.step(by: -1)
+        expectNoDifference(wholeWord.activeIndex, 2)
 
-        let replaced = try #require(FindReplaceEngine.replacingAll(in: "v1 v23", with: FindQuery(pattern: "v(\\d+)", replacement: "r$1", options: [.regularExpression])))
-        expectNoDifference(replaced.text, "r1 r23")
+        var clamped = FindQuery(pattern: "foo", options: [.wholeWord])
+        clamped.search(text)
+        clamped.step(by: -1)
+        clamped.step(by: 1)
+        expectNoDifference(clamped.activeIndex, 2)
+
+        var replacement = FindQuery(pattern: "v(\\d+)", replacement: "r$1", options: [.regularExpression])
+        var versions = "v1 v23"
+        let replaced = replacement.replace(in: &versions, scope: .all)
+        expectNoDifference(versions, "r1 r23")
         expectNoDifference(replaced.count, 2)
     }
 }

@@ -40,25 +40,24 @@ public readonly ref struct PickCandidate {
     public bool PickGroupsEnabled => _candidate.flags.HasFlag(rasm_rhino_pick_flags.pick_groups);
 
     public bool SubObjectSelectionEnabled => _candidate.flags.HasFlag(rasm_rhino_pick_flags.sub_object_selection);
+
+    public bool IgnoresSelection => _candidate.flags.HasFlag(rasm_rhino_pick_flags.ignore_selection);
+
+    public bool IgnoresLayerLocking => _candidate.flags.HasFlag(rasm_rhino_pick_flags.ignore_layer_locking);
+
+    public bool IgnoresLayerVisibility => _candidate.flags.HasFlag(rasm_rhino_pick_flags.ignore_layer_visibility);
 }
 
 public sealed record PickFilterDefinition {
     public GeometryAttributeFilter GeometryAttributeFilter { get; init; }
 
-    public Func<PickCandidate, bool> IsAcceptableCandidate { get; init; } = static _ => true;
-}
+    public ObjectType ObjectTypes { get; init; }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+    public Seq<Guid> Objects { get; init; }
 
-file sealed class PickFilter(PickFilterDefinition definition) : IDisposable {
-    private readonly Option<GetObject> _getter =
-        definition.GeometryAttributeFilter is default(GeometryAttributeFilter) ? None : Some(new GetObject { GeometryAttributeFilter = definition.GeometryAttributeFilter });
+    public Seq<PickStyle> Styles { get; init; }
 
-    public bool Accepts(PickCandidate candidate) =>
-        (_getter.Case is not GetObject held || (candidate.Object.Case is RhinoObject target && held.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
-        && definition.IsAcceptableCandidate(candidate);
-
-    public void Dispose() => _getter.Iter(static held => held.Dispose());
+    public Option<Func<PickCandidate, bool>> IsAcceptableCandidate { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,16 +118,31 @@ public static class Selections {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Unit> Filter(PickFilterDefinition definition) =>
-        IO.lift(() => new PickFilter(definition))
-            .Bind(filter => Native.Register(definition, filter, static (session, context, handle) =>
-                NativeMethods.rasm_rhino_input_pick_filter_register(session, new rasm_rhino_pick_filter_callbacks { on = &Decide, released = &Native.Released, context = context }, handle)))
+        definition.IsAcceptableCandidate.Match(
+            Some: predicate => Native.Register(definition, predicate, (session, context, handle) =>
+                Register(session, handle, definition, new rasm_rhino_pick_filter_callbacks { on = &Decide, released = &Native.Released, context = context })),
+            None: () => Native.Acquire(definition, (session, handle) => Register(session, handle, definition, default)))
             .Map(static _ => unit);
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe rasm_rhino_status Register(rasm_rhino_session* session, rasm_rhino_handle* handle, PickFilterDefinition definition, rasm_rhino_pick_filter_callbacks callbacks) {
+        Guid[] ids = [.. definition.Objects];
+        PickStyle[] styles = [.. definition.Styles];
+        fixed (Guid* heldIds = ids)
+        fixed (PickStyle* heldStyles = styles) {
+            rasm_rhino_pick_filter description = new() {
+                attributes = (uint)definition.GeometryAttributeFilter, types = definition.ObjectTypes,
+                ids = heldIds, id_count = (nuint)ids.Length, styles = heldStyles, style_count = (nuint)styles.Length,
+            };
+            return NativeMethods.rasm_rhino_input_pick_filter_register(session, &description, callbacks, handle);
+        }
+    }
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rasm_rhino_status Decide(void* context, rasm_rhino_pick_filter_event* candidate) =>
-        Native.Dispatch<PickFilter>(context, filter => {
-            *candidate->accepted = filter.Accepts(new PickCandidate(*candidate)) ? 1U : 0U;
+        Native.Dispatch<Func<PickCandidate, bool>>(context, accepts => {
+            *candidate->accepted = accepts(new PickCandidate(*candidate)) ? 1U : 0U;
             return rasm_rhino_status.done;
         });
 }

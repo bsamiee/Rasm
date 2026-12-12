@@ -1,7 +1,7 @@
 internal import Benchmark
 internal import BenchmarkSupport
 internal import CoreGraphics
-internal import Motion
+internal import Interface
 internal import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -44,27 +44,28 @@ private func makeFramePacerFixture(for regime: Regime) -> FramePacerFixture {
 
 private func measureSecondOrderAndBallistic(_ fixture: DynamicsMotionFixture) -> Int {
     let dt = 1.0 / 120.0
-    let systems: [SecondOrderDynamicsSystem<Double>] = [SecondOrderDynamicsSystem(parameters: .snappy), SecondOrderDynamicsSystem(parameters: .smooth), SecondOrderDynamicsSystem(parameters: .bouncy)]
-    let spring = BallisticSpringAnimation(spring: .snappy, initialVelocity: 4.5)
+    let systems: [SecondOrderDynamics] = [.init(parameters: .snappy), .init(parameters: .smooth), .init(parameters: .bouncy)]
+    let spring = BallisticSpring(spring: .snappy, initialVelocity: 4.5)
     let rubber = RubberBand.standard
     let momentum = QuarticMomentum(initialVelocity: 1_800)
     let residual = ResidualScrollCurve(delta: 64)
-    var states = systems.map { _ in SecondOrderDynamicsSystem<Double>.State() }
-    var springState = BallisticSpringAnimation.State<Double>()
+    var states = systems.map { _ in SecondOrderDynamics.State<Double>() }
+    var springState = BallisticSpring.State<Double>()
     var accumulator = PixelStepAccumulator(stepSize: 8)
 
     var digest = Hasher()
     let totalSteps: Int = fixture.targets.enumerated().reduce(0) { stepSum, entry in
         let time = Double(entry.offset + 1) * dt
         for sysIndex in systems.indices {
-            let sample = systems[sysIndex].evaluate(value: entry.element, time: time, state: &states[sysIndex]) ?? entry.element
-            digest.combine(sample)
+            let sample = systems[sysIndex].sample(target: entry.element, at: time, from: states[sysIndex])
+            states[sysIndex] = sample
+            digest.combine(sample.position)
         }
-        let springSample = spring.evaluate(value: entry.element, time: time.truncatingRemainder(dividingBy: 0.4), state: &springState) ?? entry.element
+        springState = spring.sample(target: entry.element, at: time.truncatingRemainder(dividingBy: 0.4), from: springState)
         let momSample = momentum.sample(at: time)
         let overscroll = rubber.offset(for: Double(fixture.deltas[entry.offset]) * 12.0, dimension: 800)
         let res = residual.residual(at: time.truncatingRemainder(dividingBy: 0.25))
-        digest.combine(springSample)
+        digest.combine(springState.position)
         digest.combine(momSample.offset)
         digest.combine(overscroll)
         digest.combine(res)
@@ -74,31 +75,34 @@ private func measureSecondOrderAndBallistic(_ fixture: DynamicsMotionFixture) ->
     return digest.finalize()
 }
 
-private func measureFramePacerAndIdleZeroHz(_ fixture: FramePacerFixture) -> Int {
+@MainActor private func measureFramePacerAndIdleZeroHz(_ fixture: FramePacerFixture) -> Int {
     let dt = 1.0 / 120.0
-    var state = FramePacerState(activity: .active)
-    let activeSummary: (ticks: Int, elapsedSum: Double) = (0..<fixture.activeFrames).reduce(into: (ticks: 0, elapsedSum: 0.0)) { acc, frame in
-        let ts = Double(frame) * dt
-        if let tick = state.recordFrame(timestamp: ts, targetTimestamp: ts + dt) {
-            acc.ticks += 1
-            acc.elapsedSum += tick.elapsed
-        }
+    var ticks = 0
+    var elapsedSum = 0.0
+    let pacer = FramePacer { tick in
+        ticks += 1
+        elapsedSum += tick.elapsed
     }
-    precondition(activeSummary.ticks == fixture.activeFrames, "FramePacer active tick count")
+    (0..<fixture.activeFrames).forEach { frame in
+        let timestamp = Double(frame) * dt
+        pacer.receiveFrame(timestamp: timestamp, targetTimestamp: timestamp + dt)
+    }
+    let activeTicks = ticks
+    precondition(activeTicks == fixture.activeFrames, "FramePacer active tick count")
 
-    state.updateActivity(.paused)
-    precondition(state.isEffectivelyPaused, "FramePacer paused state")
-    precondition(state.frameRateRange == nil, "FramePacer 0.0Hz frameRateRange nil")
-    let idleWakeups: Int = (0..<fixture.idleFrames).count { frame in
-        let ts = Double(fixture.activeFrames + frame) * dt
-        return state.recordFrame(timestamp: ts, targetTimestamp: ts + dt) != nil
+    pacer.updateActivity(.paused)
+    precondition(pacer.isPaused && pacer.activity.effectiveHz == 0, "FramePacer paused at 0 Hz")
+    (fixture.activeFrames..<(fixture.activeFrames + fixture.idleFrames)).forEach { frame in
+        let timestamp = Double(frame) * dt
+        pacer.receiveFrame(timestamp: timestamp, targetTimestamp: timestamp + dt)
     }
+    let idleWakeups = ticks - activeTicks
     precondition(idleWakeups == 0, "FramePacer 0.0Hz idle wakeup invariant")
 
     var digest = Hasher()
-    digest.combine(activeSummary.ticks)
+    digest.combine(activeTicks)
     digest.combine(idleWakeups)
-    digest.combine(activeSummary.elapsedSum)
+    digest.combine(elapsedSum)
     return digest.finalize()
 }
 
@@ -106,5 +110,5 @@ private func measureFramePacerAndIdleZeroHz(_ fixture: FramePacerFixture) -> Int
 
 let benchmarks: @Sendable () -> Void = {
     register("Motion/SecondOrderAndBallistic", over: .regimes, profile: .cpu, maxIterations: 500, build: makeDynamicsMotionFixture) { fixture, _ in measureSecondOrderAndBallistic(fixture) }
-    register("Motion/FramePacerAndIdle0Hz", over: .regimes, profile: .alloc, maxIterations: 500, build: makeFramePacerFixture) { fixture, _ in measureFramePacerAndIdleZeroHz(fixture) }
+    register("Motion/FramePacerAndIdle0Hz", over: .regimes, profile: .alloc, maxIterations: 500, build: makeFramePacerFixture) { fixture, _ in await measureFramePacerAndIdleZeroHz(fixture) }
 }

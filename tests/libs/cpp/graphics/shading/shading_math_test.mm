@@ -42,9 +42,11 @@ using Catch::Matchers::WithinAbs;
 using rasm::test::approx_vec;
 using rasm::test::expected_value;
 using rasm::test::metal::Buffer_binding;
+using rasm::test::metal::checked;
 using rasm::test::metal::Compute_error;
 using rasm::test::metal::Compute_harness;
 using rasm::test::metal::Texture_binding;
+using rasm::test::metal::upload_buffer;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -74,13 +76,6 @@ static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) 
 
 // --- [GPU]
 
-template <typename T>
-auto require_value(std::expected<T, Compute_error> result) -> T {
-    INFO(result.error_or(Compute_error{}).detail);
-    REQUIRE(result.has_value());
-    return *std::move(result);
-}
-
 auto check_scalar(float actual, float expected, double tolerance) -> void {
     if (std::isinf(expected)) {
         CHECK(std::isinf(actual));
@@ -94,24 +89,22 @@ auto check_scalar(float actual, float expected, double tolerance) -> void {
 template <typename Output>
 auto run_probe(std::string_view entry, std::size_t count, std::size_t elements, std::span<const Texture_binding> textures, const Compute_harness& harness, const auto&... inputs)
     -> std::vector<Output> {
-    const auto sources = std::array{require_value(harness.buffer(std::as_bytes(std::span{inputs})))...};
+    const auto sources = std::array{upload_buffer(harness, inputs)...};
     const std::vector<std::byte> sentinel(count * elements * sizeof(Output), std::byte{0xFF});
-    const auto output = require_value(harness.buffer(sentinel));
-    std::array<Buffer_binding, sizeof...(inputs) + 1> bindings{};
-    bindings[0] = {.index = 0, .buffer = output};
-    for (const auto index : std::views::iota(0UZ, sources.size())) {
-        bindings[index + 1] = {.index = index + 1, .buffer = sources[index]};
-    }
+    const auto output = upload_buffer(harness, sentinel);
+    std::array<Buffer_binding, sizeof...(inputs) + 1> bindings{Buffer_binding{.index = 0, .buffer = output}};
+    std::ranges::transform(
+        std::views::indices(sources.size()), std::span{bindings}.template subspan<1>().begin(), [&](std::size_t index) { return Buffer_binding{.index = index + 1, .buffer = sources[index]}; });
     const auto dispatched = harness.dispatch(entry, MTLSizeMake(count, 1, 1), bindings, std::nullopt, textures);
     INFO(dispatched.error_or(Compute_error{}).detail);
     REQUIRE_THAT(dispatched, expected_value());
-    return require_value(harness.read<Output>(output));
+    return checked(harness.read<Output>(output));
 }
 
 template <typename Output>
 auto probe(std::string_view entry, std::size_t count, std::size_t elements, const auto&... inputs) -> std::vector<Output> {
     @autoreleasepool {
-        const auto harness = require_value(Compute_harness::open(RASM_TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         return run_probe<Output>(entry, count, elements, {}, harness, inputs...);
     }
 }
@@ -120,8 +113,8 @@ template <typename Output>
 auto texture_probe(std::string_view entry, std::size_t count, std::size_t elements, MTLSize extent, std::span<const Color> texels, const auto&... inputs) -> std::vector<Output> {
     REQUIRE(texels.size() == extent.width * extent.height);
     @autoreleasepool {
-        const auto harness = require_value(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto image = require_value(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(texels)));
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
+        const auto image = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(texels)));
         const std::array textures{Texture_binding{.index = 0, .texture = image}};
         return run_probe<Output>(entry, count, elements, textures, harness, inputs...);
     }

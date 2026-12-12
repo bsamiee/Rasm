@@ -134,6 +134,8 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_drag_flags : uint32_t {
     rasm_rhino_drag_flags_through_base = 1U << 6U,
     rasm_rhino_drag_flags_projects_snaps = 1U << 7U,
     rasm_rhino_drag_flags_off_object = 1U << 8U,
+    rasm_rhino_drag_flags_draw_bounds = 1U << 9U,
+    rasm_rhino_drag_flags_shaded_meshes = 1U << 10U,
 } rasm_rhino_drag_flags;
 
 // --- [STYLES]
@@ -241,12 +243,6 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_presence_flags : uint32_t {
     rasm_rhino_presence_flags_dark = 1U << 3U,
 } rasm_rhino_presence_flags;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_conduit_flags : uint32_t {
-    rasm_rhino_conduit_flags_none = 0U,
-    rasm_rhino_conduit_flags_exclusive = 1U << 0U,
-    rasm_rhino_conduit_flags_extents = 1U << 1U,
-} rasm_rhino_conduit_flags;
-
 typedef enum rasm_rhino_display_pool : uint32_t {
     rasm_rhino_display_pool_components,
     rasm_rhino_display_pool_values,
@@ -283,6 +279,8 @@ typedef enum rasm_rhino_display_event_kind : uint32_t {
     rasm_rhino_display_event_kind_transformed,
     rasm_rhino_display_event_kind_removed,
     rasm_rhino_display_event_kind_detached,
+    rasm_rhino_display_event_kind_transforming,
+    rasm_rhino_display_event_kind_grips_deleted,
 } rasm_rhino_display_event_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -389,9 +387,16 @@ typedef struct rasm_rhino_join {
     uint32_t reserved;
 } rasm_rhino_join;
 
+typedef struct rasm_rhino_point_reference {
+    rasm_rhino_object target;
+    int32_t component_kind;
+    int32_t component_index;
+} rasm_rhino_point_reference;
+
 typedef struct rasm_rhino_drag {
     rasm_rhino_constraint constraint;
-    rasm_rhino_object base_object;
+    rasm_rhino_bounding_box draw_bounds;
+    rasm_rhino_point_reference base_object;
     rasm_rhino_range base;
     rasm_rhino_range distance;
     rasm_rhino_range motions;
@@ -404,7 +409,7 @@ typedef struct rasm_rhino_drag {
     rasm_rhino_range pressure;
     int32_t elevator;
     rasm_rhino_drag_flags flags;
-    uint32_t reserved;
+    rasm_rhino_object excluded;
 } rasm_rhino_drag;
 
 typedef struct rasm_rhino_input {
@@ -697,15 +702,6 @@ typedef struct rasm_rhino_display_list {
     uint32_t alternate;
 } rasm_rhino_display_list;
 
-typedef struct rasm_rhino_conduit {
-    rasm_rhino_uuid viewport;
-    const void* _Nullable lights;
-    uint32_t document;
-    rasm_rhino_lighting_schema lighting;
-    rasm_rhino_active_space space;
-    rasm_rhino_conduit_flags flags;
-} rasm_rhino_conduit;
-
 #pragma clang diagnostic pop
 
 typedef struct rasm_rhino_display_event {
@@ -720,6 +716,8 @@ typedef struct rasm_rhino_display_event {
     uint32_t edit;
     rasm_rhino_display_event_kind kind;
     uint32_t reserved;
+    const uint32_t* _Nullable parts;
+    size_t part_count;
 } rasm_rhino_display_event;
 
 typedef struct rasm_rhino_display_callbacks {
@@ -734,13 +732,11 @@ typedef struct rasm_rhino_display_callbacks {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_define(rasm_rhino_session* session, rasm_rhino_handle handle, const rasm_rhino_display_list* list);
 
-[[gnu::nothrow]] rasm_rhino_status
-rasm_rhino_display_list_values_set(rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rasm_rhino_transition transition);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_values_set(
+    rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rasm_rhino_transition transition);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_bounds_read(rasm_rhino_session* session, rasm_rhino_handle handle, rasm_rhino_bounding_box* bounds);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_draw(rasm_rhino_session* session, rasm_rhino_handle handle, void* pipeline);
-
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_conduit_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_conduit* conduit, rasm_rhino_handle* host);
 
 RASM_RHINO_END

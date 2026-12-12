@@ -29,8 +29,8 @@ describe('tests-layout', () => {
             checked({
                 'tests/support/cpp/background/CMakeLists.txt': 'add_library(rasm-background STATIC background.cc)',
                 'tests/support/dotnet/Rasm.Benchmarking/Library.csproj': '<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>',
-                'tests/support/python/testing/pyproject.toml': '[project]\nimport-namespaces = ["rasm"]\n[tool.uv.build-backend]\nmodule-root = ""\n',
-                'tests/support/python/testing/rasm/testing/__init__.py': '',
+                'tests/support/python/testing/pyproject.toml': '[project]\nimport-namespaces = ["rasm"]\nimport-names = ["rasm.testing"]\n',
+                'tests/support/python/testing/__init__.py': '',
                 'tests/support/rust/testing/Cargo.toml': '[lib]\npath = "lib.rs"',
                 'tests/support/swift/TestSupport/Support.swift': '',
                 'tests/support/typescript/bench/fixture.ts': '',
@@ -92,7 +92,8 @@ describe('tests-layout', () => {
         ['tests/benchmarks/adobe', 'tests/benchmarks must contain only baselines, cpp, dotnet, ledger, python, rust, swift, typescript'],
         ['tests/benchmarks/typescript/adobe/harness', 'benchmark support and harness folders belong under tests/support'],
         ['tests/benchmarks/dotnet/rhino/Support', 'benchmark support and harness folders belong under tests/support'],
-        ['tests/support/python/testing/rasm_testing', 'Python support packages must use the rasm namespace instead of flat rasm_* folders'],
+        ['tests/support/python/testing/rasm_testing', 'Python support package sources belong at the project root. Declare the rasm namespace in its manifest.'],
+        ['tests/support/python/testing/rasm', 'Python support package sources belong at the project root. Declare the rasm namespace in its manifest.'],
     ])('reports forbidden folder %s once even without a project or files', async (file, message) => {
         await expect(
             checked({}, (root) => {
@@ -114,7 +115,6 @@ describe('tests-layout', () => {
         ['tests/products/dotnet/Directory.Build.targets', "<Project><ItemGroup><PackageReference Version='0.16.0' Include='BenchmarkDotNet.Annotations' /></ItemGroup></Project>", 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/tools/dotnet/Tool.csproj', '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><PackageReference Update="BenchmarkDotNet" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/tools/dotnet/Directory.Build.props', '<Project><ItemGroup><PackageReference Include="xunit; BenchmarkDotNet" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
-        ['tests/support/python/testing/rasm/__init__.py', '', 'Python support rasm namespaces must be implicit (PEP 420)'],
     ])('reports the layout violation at %s', async (file, content, message) => {
         await expect(checked({ [file]: content })).resolves.toStrictEqual([{ file, message }]);
     });
@@ -131,10 +131,10 @@ describe('tests-layout', () => {
     });
 
     it.each([
-        ['[project]\nimport-namespaces = ["rasm", "other"]\n[tool.uv.build-backend]\nmodule-root = ""', 'Python support manifests must declare project.import-namespaces = ["rasm"]'],
-        ['[project]\nimport-namespaces = ["rasm"]\n[tool.uv.build-backend]\nmodule-root = "src"', 'Python support manifests must declare tool.uv.build-backend.module-root = ""'],
+        ['[project]\nimport-namespaces = ["rasm", "other"]\nimport-names = ["rasm.blender_host"]', 'Python support manifests must declare project.import-namespaces = ["rasm"]'],
+        ['[project]\nimport-namespaces = ["rasm"]\nimport-names = ["rasm_blender_host"]', 'Python support manifests must declare one project.import-names entry below rasm'],
     ])('reports each wrong Python namespace declaration: %s', async (content, message) => {
-        const file = 'tests/support/python/blender-host/pyproject.toml';
+        const file = 'tests/support/python/blender_host/pyproject.toml';
 
         await expect(checked({ [file]: content })).resolves.toStrictEqual([{ file, message }]);
     });

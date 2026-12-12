@@ -11,7 +11,10 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "*.dylib"
+        "*.dylib",
+        "include/darwin_exports.h",
+        "include/module.modulemap",
+        "include/ABI.md"
     ],
     "os": [
         "darwin"
@@ -102,13 +105,13 @@
                     {
                         "input": "default",
                         "projects": [
+                            "CodingMacros",
                             "Concurrency",
                             "DarwinExports",
-                            "Encoding",
-                            "Errors",
-                            "SyntaxMacros"
+                            "Encoding"
                         ]
                     },
+                    "{workspaceRoot}/libs/swift/macos/DarwinExports/include/**/*",
                     "{workspaceRoot}/Package.swift",
                     "{workspaceRoot}/Package.resolved",
                     {
@@ -137,6 +140,7 @@
                 "outputs": [
                     "{projectRoot}/sdk.ts",
                     "{projectRoot}/libDarwinExports.dylib",
+                    "{projectRoot}/include",
                     "{workspaceRoot}/.artifacts/darwin/compile_commands.json"
                 ],
                 "metadata": {

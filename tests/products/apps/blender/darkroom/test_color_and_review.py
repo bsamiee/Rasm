@@ -92,7 +92,7 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
 def test_tone_response_derives_log_window_renders_curve_and_refuses_missing_compositing_log(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """`ToneResponse` charts placed tone entries through its public `chart`/`fed`/`Job` flow across the compositing log window and refuses configs lacking `ROLE_COMPOSITING_LOG` with `ABSENT`."""
     tone_mod = darkroom.module("effects.formation.tone")
-    ui_mod = darkroom.module("rasm_extension.ui")
+    ui_mod = darkroom.module("rasm.blender.ui")
     neutral_entry = darkroom.place(camera_scene, tone_mod.neutral)
 
     signal = ui_mod.Signal()

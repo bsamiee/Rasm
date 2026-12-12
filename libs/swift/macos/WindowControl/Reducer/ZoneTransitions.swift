@@ -3,7 +3,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Foundation
 internal import Tagged
-internal import WindowLayout
+internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,7 +17,8 @@ extension DesktopState {
             case .zone(let index): [index]
             case .zoneSpan(let start, let end): layout.combinedZoneRange(from: start, to: end, in: display.usableBounds)
             case .place, .custom, .cycle, .snapEdge, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove,
-                .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .display, .space, .system, .stash, .unstash, .undo, .initial, .paired:
+                .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .display, .space, .system,
+                .stash, .unstash, .undo, .initial, .paired:
                 nil
             }
         }
@@ -29,15 +30,20 @@ extension DesktopState {
         let joined = slot.map { slot in [slot: zoneTabs[slot, default: InZoneTabGroup(windowIDs: [])].adding(window.id)] } ?? [:]
         zones = zones.remembering(zoned.indices, for: AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole))
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != window.id } }.merging(joined) { _, joined in joined }
-        return commitFrames([window.id: zoned.frame], on: display)
+        return commitFrames([window.id: zoned.frame], on: display) + [.refreshWorkspaceNavigation(workspaceKey(on: surface))]
     }
 
     mutating func placeNewWindow(_ id: WindowSnapshot.ID) -> [DesktopEffect] {
         windows[id].flatMap { (window: WindowSnapshot) -> [DesktopEffect]? in
             let relocation = (policy.openWindowOnActiveMonitor ? activeDisplay : nil).flatMap { display in display.id == window.displayID ? nil : display }
-            return (relocation ?? display(for: window)).flatMap { display in
+            let zoned = (relocation ?? display(for: window)).flatMap { display -> [DesktopEffect]? in
                 zoneFrame(on: display) { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }.map { zoned in snap(window, into: zoned, on: display) }
-            } ?? relocation.flatMap { display in frame(of: PlacementPreset.center.action, for: window, on: display).map { frame in commitFrames([window.id: frame], on: display) } }
+            }
+            return zoned
+                ?? relocation.flatMap { display in
+                    let centered = frame(of: PlacementPreset.center.action, for: window, on: display)
+                    return centered.map { frame in commitFrames([window.id: frame], on: display) }
+                }
         } ?? []
     }
 
@@ -70,7 +76,21 @@ extension DesktopState {
     mutating func cycleZoneTab(on surface: ZoneSurfaceKey, zone: Int, order: SortOrder) -> [DesktopEffect] {
         let slot = ZoneSlotKey(surface: surface, zoneIndex: zone)
         zoneTabs[slot] = zoneTabs[slot]?.retaining { id in windows[id]?.isVisible == true }?.cycling(order)
-        return focus(zoneTabs[slot]?.activeWindowID)
+        return focus(zoneTabs[slot]?.activeWindowID) + [.refreshWorkspaceNavigation(workspaceKey(on: surface))]
+    }
+
+    mutating func selectTab(_ member: WindowSnapshot, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
+        switch (windows[member.id], projection(for: key)) {
+        case let (live?, shown?) where isWorkspaceVisible(key) && live.isVisible && live.pid == member.pid && live.creationRank == member.creationRank:
+            switch (shown.backgroundTabs[member.id], zoneTabs.first { slot, group in slot.surface == key.surface && group.windowIDs.contains(member.id) }?.key) {
+            case (.some, _): return cancelStripSwipe() + selectLayoutMember(member.id)
+            case (nil, let slot?) where shown.floatingFrames[member.id] != nil:
+                zoneTabs[slot] = zoneTabs[slot]?.adding(member.id)
+                return cancelStripSwipe() + focus(member.id) + [.refreshWorkspaceNavigation(key)]
+            default: return []
+            }
+        default: return []
+        }
     }
 
     // --- [EDITOR]
@@ -107,15 +127,19 @@ extension DesktopState {
         displays = next
         activeDisplayID = active ?? next.first(where: \.isMain)?.id ?? next.first?.id
         activeSpaceByDisplay = spaces
-        return (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: DisplayFrame) -> [DesktopEffect] in
-            let moved: [FrameWriteRequest?] = windows.values.filter(\.isVisible).sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
-                switch stash.entries[window.id] {
-                case let entry?: reanchor(window, entry, display: successorDisplay(of: entry.displayID, after: previous) ?? fallback)
-                case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)
+        let unstashed = restoreDeferredStash()
+        let repositioned =
+            (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: DisplayFrame) -> [DesktopEffect] in
+                let moved: [FrameWriteRequest?] = windows.values.filter(isProjectedVisible).sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
+                    switch stash.entries[window.id] {
+                    case let entry?: reanchor(window, entry, display: successorDisplay(of: entry.displayID, after: previous) ?? fallback)
+                    case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)
+                    }
                 }
-            }
-            return written(moved) + Set(spaces.values).sorted().filter { space in layoutMode(for: space) != .float }.flatMap { space in reconcile(space) }
-        } ?? []
+                return written(moved)
+            } ?? []
+        let removed = previous.keys.contains { id in !next.contains { $0.id == id } }
+        return (removed ? [.hideWorkspaceNavigation] : []) + unstashed + repositioned + reconcileVisibleWorkspaces()
     }
 
     private mutating func relocate(_ window: WindowSnapshot, to display: DisplayFrame, after previous: [DisplayFrame.ID: DisplayFrame]) -> FrameWriteRequest? {

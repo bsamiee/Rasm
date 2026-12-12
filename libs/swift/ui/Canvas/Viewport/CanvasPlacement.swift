@@ -1,7 +1,8 @@
 public import CoreGraphics
-internal import Errors
+internal import Desktop
+internal import Encoding
 public import Foundation
-internal import Interaction
+internal import Interface
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,44 +16,45 @@ public enum CanvasPlacement: Equatable, Sendable {
     case point(CGPoint, anchor: UnitPoint = .topLeading)
 }
 
-public struct CanvasPointSnapping: Equatable, Sendable {
-    private let targets: [UUID: CGPoint]
+public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatable, Sendable {
+    private let targets: [ID: CGPoint]
     private let viewportRadii: ClosedRange<CGFloat>
+    private let switchingDistance: CGFloat
 
-    public init?(targets: [UUID: CGPoint], excluding movingID: UUID, viewportRadii: ClosedRange<CGFloat> = 8...12) {
-        guard viewportRadii.lowerBound >= 0, viewportRadii.lowerBound <= viewportRadii.upperBound, viewportRadii.upperBound.isFinite else { return nil }
-        self.targets = targets.filter { entry in entry.key != movingID }
-        self.viewportRadii = viewportRadii
+    public init?(targets: [ID: CGPoint], excluding movingID: ID, viewportRadii: ClosedRange<CGFloat> = 8...12, switchingDistance: CGFloat = 2) {
+        switch viewportRadii {
+        case let radii where radii.lowerBound >= 0 && radii.upperBound.isFinite && switchingDistance.isFinite && switchingDistance >= 0:
+            self.targets = targets.filter { entry in entry.key != movingID && entry.value.isFinite }
+            self.viewportRadii = radii
+            self.switchingDistance = switchingDistance
+        default: return nil
+        }
     }
 
-    package func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: UUID?) -> [UUID: CGPoint].Element? {
-        let distance: (CGPoint) -> CGFloat = { worldPoint in
-            let target = worldPoint.applying(transform)
-            return hypot(target.x - point.x, target.y - point.y)
+    package func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID?) -> [ID: CGPoint].Element? {
+        func candidate(_ id: ID, _ target: CGPoint) -> (id: ID, target: CGPoint, distance: CGFloat)? {
+            let projected = target.applying(transform)
+            let distance = hypot(projected.x - point.x, projected.y - point.y)
+            return distance.isFinite ? (id, target, distance) : nil
         }
-        let closest = targets.min { lhs, rhs in (distance(lhs.value), lhs.key) < (distance(rhs.value), rhs.key) }
-        let nearestDistance = closest.flatMap { candidate -> CGFloat? in
-            let d = distance(candidate.value)
-            return d <= viewportRadii.lowerBound ? d : nil
-        }
-        let nearestTarget = nearestDistance != nil ? closest : nil
-        guard let lockedID, let lockedPoint = targets[lockedID], case let lockedDistance = distance(lockedPoint), lockedDistance <= viewportRadii.upperBound else { return nearestTarget }
-        let switchMargin: CGFloat = 2
-        if let nearestDistance, let nearestTarget, nearestDistance + switchMargin < lockedDistance { return nearestTarget }
-        return (lockedID, lockedPoint)
+        let nearest = targets.lazy.compactMap { id, point in candidate(id, point) }.min { left, right in (left.distance, left.id) < (right.distance, right.id) }
+        let captured = nearest.flatMap { entry in entry.distance <= viewportRadii.lowerBound ? entry : nil }
+        let retained = lockedID.flatMap { id in targets[id].flatMap { candidate(id, $0) } }.flatMap { entry in entry.distance <= viewportRadii.upperBound ? entry : nil }
+        let solution = retained.flatMap { active in captured.map { candidate in candidate.distance + switchingDistance < active.distance ? candidate : active } ?? active } ?? captured
+        return solution.map { entry in (entry.id, entry.target) }
     }
 }
 
-private struct CanvasPlacementDrag {
+private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
     struct Context: Equatable {
         let viewport: CanvasViewport
-        let snapping: CanvasPointSnapping?
+        let snapping: CanvasPointSnapping<ID>?
     }
 
     let origin: CGPoint
     private let viewportGrip: CGSize
     var pointer: CGPoint
-    private var projection: (context: Context, solution: (point: CGPoint, target: UUID?)?)?
+    private var projection: (context: Context, solution: (point: CGPoint, target: ID?)?)?
 
     init(origin: CGPoint, start: CGPoint, pointer: CGPoint, viewport: CanvasViewport) {
         let anchor = origin.applying(viewport.worldToViewport)
@@ -62,24 +64,25 @@ private struct CanvasPlacementDrag {
     }
 
     func point(in context: Context) -> CGPoint? {
-        if let projection, projection.context == context { return projection.solution?.point }
-        return solve(in: context)?.point
+        switch projection {
+        case let cached? where cached.context == context: cached.solution?.point
+        default: solve(in: context)?.point
+        }
     }
 
-    mutating func project(in context: Context) -> CGPoint? {
-        let solution = solve(in: context)
-        projection = (context, solution)
-        return solution?.point
+    func projecting(at current: CGPoint, in context: Context) -> Self {
+        var next = self
+        next.pointer = current
+        next.projection = (context, next.solve(in: context))
+        return next
     }
 
-    private func solve(in context: Context) -> (point: CGPoint, target: UUID?)? {
+    private func solve(in context: Context) -> (point: CGPoint, target: ID?)? {
         let viewport = context.viewport
         let anchor = CGPoint(x: pointer.x - viewportGrip.width, y: pointer.y - viewportGrip.height)
-        guard anchor.isFinite else { return nil }
-        let target = context.snapping?.target(near: anchor, in: viewport.worldToViewport, retaining: projection?.solution?.target)
+        let target = anchor.isFinite ? context.snapping?.target(near: anchor, in: viewport.worldToViewport, retaining: projection?.solution?.target) : nil
         let point = target?.value ?? anchor.applying(viewport.viewportToWorld)
-        guard point.isFinite else { return nil }
-        return (point, target?.key)
+        return point.isFinite ? (point, target?.key) : nil
     }
 }
 
@@ -88,11 +91,11 @@ private struct CanvasPlacementDrag {
 extension EnvironmentValues { @Entry var canvasPlacementViewport: CanvasViewport? }
 
 extension View {
-    public func canvasPlacement(_ placement: CanvasPlacement) -> some View { layoutValue(key: CanvasPlacementKey.self, value: placement) }
+    public func canvasPlacement(_ placement: CanvasPlacement) -> some View { modifier(CanvasPlacementModifier(placement: placement)) }
 
-    public func canvasPlacement<Handle: View>(
-        _ position: Binding<CGPoint>, handleAccessibilityLabel: Text, anchor: UnitPoint = .topLeading, isDragEnabled: Bool = true, keyboardStep: CGFloat = 1, handleAlignment: Alignment = .topTrailing,
-        snapping: CanvasPointSnapping? = nil, @ContentBuilder handle: () -> Handle
+    public func canvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>(
+        _ position: Binding<CGPoint>, handleAccessibilityLabel: LocalizedStringResource, anchor: UnitPoint = .topLeading, isDragEnabled: Bool = true, keyboardStep: CGFloat = 1,
+        handleAlignment: Alignment = .topTrailing, snapping: CanvasPointSnapping<ID>? = Optional<CanvasPointSnapping<UUID>>.none, @ContentBuilder handle: () -> Handle
     ) -> some View {
         modifier(
             MovableCanvasPlacement(
@@ -103,7 +106,21 @@ extension View {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
+private struct CanvasPlacementModifier: ViewModifier {
+    @Environment(\.canvasPlacementViewport) private var viewport
+    let placement: CanvasPlacement
+
+    func body(content: Content) -> some View {
+        let rotation: Angle =
+            switch placement {
+            case .bounds: viewport?.rotation ?? .zero
+            case .point: .zero
+            }
+        return content.rotationEffect(rotation).layoutValue(key: CanvasPlacementKey.self, value: placement)
+    }
+}
+
+private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>: ViewModifier {
     // --- [CONFIGURATION]
 
     @Binding var position: CGPoint
@@ -111,13 +128,13 @@ private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
     let isDragEnabled: Bool
     let keyboardStep: CGFloat
     let handleAlignment: Alignment
-    let handleAccessibilityLabel: Text
-    let snapping: CanvasPointSnapping?
+    let handleAccessibilityLabel: LocalizedStringResource
+    let snapping: CanvasPointSnapping<ID>?
     let handle: Handle
     @Environment(\.canvasPlacementViewport) private var viewport
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var handleFocused: Bool
-    @State private var drag: CanvasPlacementDrag?
+    @State private var drag: CanvasPlacementDrag<ID>?
 
     // --- [PRESENTATION]
 
@@ -125,31 +142,29 @@ private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
 
     private var canNudge: Bool { canMove && drag == nil && keyboardStep.isFinite && keyboardStep > 0 }
 
-    private var activeDrag: CanvasPlacementDrag? { canMove && drag?.origin == position ? drag : nil }
+    private var activeDrag: CanvasPlacementDrag<ID>? { canMove && drag?.origin == position ? drag : nil }
 
-    private var placementContext: CanvasPlacementDrag.Context? { viewport.map { value in CanvasPlacementDrag.Context(viewport: value, snapping: snapping) } }
+    private var placementContext: CanvasPlacementDrag<ID>.Context? { viewport.map { value in CanvasPlacementDrag<ID>.Context(viewport: value, snapping: snapping) } }
 
-    private var displayedPosition: CGPoint {
-        guard let placementContext, let activeDrag else { return position }
-        return activeDrag.point(in: placementContext) ?? position
-    }
+    private var displayedPosition: CGPoint { placementContext.flatMap { context in activeDrag?.point(in: context) } ?? position }
 
     func body(content: Content) -> some View {
         content.overlay(alignment: handleAlignment) { movementHandle }.layoutDirectionBehavior(.fixed).canvasPlacement(.point(displayedPosition, anchor: anchor)).onChange(of: canMove ? position : nil)
-        { if activeDrag == nil { drag = nil } }.onChange(of: placementContext) { _, updated in refreshDrag(in: updated) }.onChange(of: handleFocused) { if !handleFocused { drag = nil } }.onDisappear {
-            drag = nil
-        }
+        { drag = activeDrag }.onChange(of: placementContext) { _, updated in drag = updated.flatMap { context in activeDrag.map { draft in draft.projecting(at: draft.pointer, in: context) } } }
+            .onChange(of: handleFocused) { _, focused in drag = focused ? drag : nil }.onDisappear { drag = nil }
     }
 
     private var movementHandle: some View {
         handle.contentShape(.interaction, Rectangle()).focusable(canMove, interactions: .edit).focused($handleFocused).pointerDrag(
-            Drag.Configuration(minimumDistance: 0, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: CanvasCoordinateSpace.named, isEnabled: canMove,
-            onTransition: handleDragTransition
+            Drag.Configuration(minimumDistance: 0, isCancellableByScrollGesture: true, cancelsOnEscape: true), coordinateSpace: .canvasViewport, isEnabled: canMove, onTransition: handleDragTransition
         ).onKeyPress(keys: Set(Self.nudges.map(\.key))) { press in
-            guard press.modifiers.isEmpty, let command = Self.nudges.first(where: { nudge in nudge.key == press.key }), nudge(by: command.direction) else { return .ignored }
-            return .handled
+            switch (press.modifiers.isEmpty, Self.nudges.first { nudge in nudge.key == press.key }) {
+            case (true, let command?) where nudge(by: command.direction): .handled
+            default: .ignored
+            }
         }.accessibilityElement(children: .ignore).accessibilityLabel(handleAccessibilityLabel).accessibilityActions {
-            if canNudge {
+            switch (canNudge, canMove && drag != nil) {
+            case (true, _):
                 ForEach(Self.nudges, id: \.key) { command in
                     Button {
                         _ = nudge(by: command.direction)
@@ -157,52 +172,39 @@ private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
                         command.label
                     }
                 }
-            } else if canMove, drag != nil {
+            case (false, true):
                 Button {
                     drag = nil
                 } label: {
                     Text("Cancel Move", bundle: .module)
                 }
+            case (false, false): EmptyView()
             }
         }.allowsHitTesting(canMove).accessibilityHidden(!canMove)
     }
 
     // --- [MOVEMENT]
 
-    private func refreshDrag(in context: CanvasPlacementDrag.Context?) {
-        guard let context, var draft = activeDrag else { return }
-        _ = draft.project(in: context)
-        drag = draft
-    }
-
     private func handleDragTransition(_ transition: Drag.Transition) {
-        guard canMove, let placementContext else { return }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            var draft: CanvasPlacementDrag
-            switch (transition.phase, transition.sample) {
-            case (.active, let sample?) where activeDrag == nil:
-                draft = CanvasPlacementDrag(origin: position, start: sample.startLocation, pointer: sample.location, viewport: placementContext.viewport)
-                handleFocused = true
-            case (.active, let sample?), (.ended, let sample?):
-                guard let existing = activeDrag else {
-                    drag = nil
-                    return
+            switch (canMove ? placementContext : nil, transition.phase, transition.sample, activeDrag) {
+            case (let context?, .active, let sample?, let current?): drag = current.projecting(at: sample.location, in: context)
+            case (let context?, .active, let sample?, nil):
+                switch drag {
+                case nil:
+                    let started = CanvasPlacementDrag<ID>(origin: position, start: sample.startLocation, pointer: sample.location, viewport: context.viewport)
+                    drag = started.projecting(at: sample.location, in: context)
+                    handleFocused = true
+                case .some: break
                 }
-                draft = existing
-                draft.pointer = sample.location
-            case (.cancelled, _):
-                drag = nil
-                return
-            case (.idle, _), (.pending, _), (.active, nil), (.ended, nil): return
-            }
-            let destination = draft.project(in: placementContext)
-            if transition.phase == .ended {
-                drag = nil
-                if let destination { _ = commit(destination) }
-            } else {
-                drag = draft
+            case (let context?, .ended, let sample?, let current?):
+                let destination = current.projecting(at: sample.location, in: context).point(in: context)
+                _ = drag.take()
+                _ = destination.map(commit)
+            case (_, .ended, _, _), (_, .cancelled, _, _), (nil, _, _, _): drag = nil
+            default: break
             }
         }
     }
@@ -215,14 +217,22 @@ private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
     }
 
     private func nudge(by direction: CGSize) -> Bool {
-        guard canNudge else { return false }
-        return commit(CGPoint(x: position.x.addingProduct(direction.width, keyboardStep), y: position.y.addingProduct(direction.height, keyboardStep)))
+        switch viewport {
+        case let viewport? where canNudge:
+            let inverse = CGAffineTransform(scaleX: 1 / viewport.scale, y: 1 / viewport.scale).rotated(by: -viewport.rotation.radians)
+            let delta = CGSize(width: direction.width * keyboardStep, height: direction.height * keyboardStep).applying(inverse)
+            return commit(CGPoint(x: position.x + delta.width, y: position.y + delta.height))
+        default: return false
+        }
     }
 
     private func commit(_ destination: CGPoint) -> Bool {
-        guard destination.isFinite, destination != position else { return false }
-        position = destination
-        return true
+        switch destination {
+        case let point where point.isFinite && point != position:
+            position = point
+            return true
+        default: return false
+        }
     }
 }
 
@@ -236,17 +246,21 @@ struct CanvasPlacementLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let transform = viewport.worldToViewport.concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
-        for subview in subviews {
+        subviews.forEach { subview in
             switch subview[CanvasPlacementKey.self] {
             case .bounds(let worldBounds):
                 let center = CGPoint(x: worldBounds.midX, y: worldBounds.midY).applying(transform)
                 let scaledSize = CGSize(width: worldBounds.width * viewport.scale, height: worldBounds.height * viewport.scale)
-                guard center.isFinite, scaledSize.isFinite else { continue }
-                subview.place(at: center, anchor: .center, proposal: ProposedViewSize(scaledSize))
+                switch (center, scaledSize) {
+                case let (center, size) where center.isFinite && size.isFinite: subview.place(at: center, anchor: .center, proposal: ProposedViewSize(size))
+                default: break
+                }
             case .point(let worldPoint, let anchor):
                 let point = worldPoint.applying(transform)
-                guard point.isFinite else { continue }
-                subview.place(at: point, anchor: anchor, proposal: .unspecified)
+                switch point {
+                case let point where point.isFinite: subview.place(at: point, anchor: anchor, proposal: .unspecified)
+                default: break
+                }
             }
         }
     }

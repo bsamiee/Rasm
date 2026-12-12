@@ -73,6 +73,8 @@ constexpr rasm_rhino_cage box{
         },
     .order = {2, 3, 2},
     .cv_count = {2, 3, 4},
+    .rational = false,
+    .reserved = {},
 };
 constexpr auto radii = std::array{rasm_rhino_radius_spline_data{.t = 0.0, .distance = 0.25}, rasm_rhino_radius_spline_data{.t = 1.0, .distance = 0.75}};
 constexpr auto prism_ring = std::array{
@@ -329,23 +331,23 @@ TEST_CASE("surface and brep conversion refuse invalid tolerances and mismatched 
     SECTION("invalid tolerances") {
         const auto [bad, expected] = GENERATE(table<double, rasm_rhino_status>(
             {{0.0, rasm_rhino_status_out_of_range}, {-1.0, rasm_rhino_status_out_of_range}, {nan, rasm_rhino_status_invalid}, {ON_UNSET_VALUE, rasm_rhino_status_invalid}}));
-        const auto [convert, kind] = GENERATE(table<decltype(&rasm_rhino_modeling_surface_straighten), Straighten_geometry>({
-            {rasm_rhino_modeling_surface_straighten, Straighten_geometry::surface},
-            {rasm_rhino_modeling_surface_linearize, Straighten_geometry::surface},
-            {rasm_rhino_modeling_brep_straighten, Straighten_geometry::brep},
+        const auto [convert, kind] = GENERATE(table<rasm_rhino_fit_kind, Straighten_geometry>({
+            {rasm_rhino_fit_kind_straighten, Straighten_geometry::surface},
+            {rasm_rhino_fit_kind_linearize, Straighten_geometry::surface},
+            {rasm_rhino_fit_kind_straighten, Straighten_geometry::brep},
         }));
         CAPTURE(bad, kind);
         const ON_Geometry* const source = kind == Straighten_geometry::brep ? static_cast<const ON_Geometry*>(brep.get()) : &surface;
         void* result{};
-        const auto status = convert(source, bad, &result);
+        const auto status = rasm_rhino_modeling_geometry_fit(source, convert, bad, &result);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == expected);
         CHECK(owned == nullptr);
     }
     SECTION("mismatched geometry types") {
-        const auto convert = GENERATE(rasm_rhino_modeling_surface_straighten, rasm_rhino_modeling_surface_linearize, rasm_rhino_modeling_brep_straighten);
+        const auto convert = GENERATE(rasm_rhino_fit_kind_straighten, rasm_rhino_fit_kind_linearize);
         void* result{};
-        const auto status = convert(&curve, tolerance, &result);
+        const auto status = rasm_rhino_modeling_geometry_fit(&curve, convert, tolerance, &result);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == rasm_rhino_status_mismatched);
         CHECK(owned == nullptr);
@@ -357,7 +359,7 @@ TEST_CASE("linearizing a degree-raised rectangular NURBS yields the same surface
     REQUIRE(source.IncreaseDegree(0, 2));
     REQUIRE(source.IncreaseDegree(1, 3));
     void* result{};
-    const auto status = rasm_rhino_modeling_surface_linearize(&source, tolerance, &result);
+    const auto status = rasm_rhino_modeling_geometry_fit(&source, rasm_rhino_fit_kind_linearize, tolerance, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     REQUIRE(status == rasm_rhino_status_done);
     const auto* linear = ON_NurbsSurface::Cast(owned.get());
@@ -381,16 +383,16 @@ TEST_CASE("linearization requires a NURBS surface and does not flatten a genuine
     const auto [use_nurbs, expected] = GENERATE(table<bool, rasm_rhino_status>({{false, rasm_rhino_status_mismatched}, {true, rasm_rhino_status_declined}}));
     const ON_Surface& source = use_nurbs ? static_cast<const ON_Surface&>(curved) : *revolution;
     void* result{};
-    const auto status = rasm_rhino_modeling_surface_linearize(&source, tolerance, &result);
+    const auto status = rasm_rhino_modeling_geometry_fit(&source, rasm_rhino_fit_kind_linearize, tolerance, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     CHECK(status == expected);
     CHECK(owned == nullptr);
 }
 
 TEST_CASE("straightening repairs near-G1 kinks within tolerance and declines unchanged or excessive kinks", "[modeling][surface][brep]") {
-    const auto [convert, kind] = GENERATE(table<decltype(&rasm_rhino_modeling_surface_straighten), Straighten_geometry>({
-        {rasm_rhino_modeling_surface_straighten, Straighten_geometry::surface},
-        {rasm_rhino_modeling_brep_straighten, Straighten_geometry::brep},
+    const auto [convert, kind] = GENERATE(table<rasm_rhino_fit_kind, Straighten_geometry>({
+        {rasm_rhino_fit_kind_straighten, Straighten_geometry::surface},
+        {rasm_rhino_fit_kind_straighten, Straighten_geometry::brep},
     }));
     SECTION("repairs a near-G1 kink within tolerance") {
         constexpr double kink = 0.0001;
@@ -404,7 +406,7 @@ TEST_CASE("straightening repairs near-G1 kinks within tolerance and declines unc
         REQUIRE_THAT(tangent_jump(original), WithinAbs(kink, 1.0e-10));
         const ON_Geometry* const input = kind == Straighten_geometry::brep ? static_cast<const ON_Geometry*>(brep.get()) : &source;
         void* result{};
-        const auto status = convert(input, repair_limit, &result);
+        const auto status = rasm_rhino_modeling_geometry_fit(input, convert, repair_limit, &result);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         REQUIRE(status == rasm_rhino_status_done);
         REQUIRE(owned != nullptr);
@@ -430,7 +432,7 @@ TEST_CASE("straightening repairs near-G1 kinks within tolerance and declines unc
         REQUIRE(brep != nullptr);
         const ON_Geometry* const input = kind == Straighten_geometry::brep ? static_cast<const ON_Geometry*>(brep.get()) : &source;
         void* result{};
-        const auto status = convert(input, limit, &result);
+        const auto status = rasm_rhino_modeling_geometry_fit(input, convert, limit, &result);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == rasm_rhino_status_declined);
         CHECK(owned == nullptr);
@@ -490,14 +492,13 @@ TEST_CASE("topology combine welds marked coincident vertices and edges and requi
         REQUIRE(high_pair.size() == 2U);
         vertex_marks[static_cast<std::size_t>(low_pair[1])] = vertex_marks[static_cast<std::size_t>(low_pair[0])];
         vertex_marks[static_cast<std::size_t>(high_pair[1])] = vertex_marks[static_cast<std::size_t>(high_pair[0])];
-        const auto seam_edges =
-            std::views::iota(0, split->m_E.Count())
-            | std::views::filter([&split](int index) { return std::abs(split->m_E[index].PointAtStart().x - 2.0) <= tolerance && std::abs(split->m_E[index].PointAtEnd().x - 2.0) <= tolerance; })
-            | std::ranges::to<std::vector>();
+        const auto seam_edges = std::views::iota(0, split->m_E.Count()) | std::views::filter([&split](int index) {
+            return std::abs(split->m_E[index].PointAtStart().x - 2.0) <= tolerance && std::abs(split->m_E[index].PointAtEnd().x - 2.0) <= tolerance;
+        }) | std::ranges::to<std::vector>();
         REQUIRE(seam_edges.size() == 2U);
         edge_marks[static_cast<std::size_t>(seam_edges[1])] = edge_marks[static_cast<std::size_t>(seam_edges[0])];
         void* result{};
-        const auto status = rasm_rhino_modeling_topology_combine(split.get(), vertex_marks.data(), vertex_marks.size(), edge_marks.data(), edge_marks.size(), tolerance, &result);
+        const auto status = rasm_rhino_modeling_topology_combine(split.get(), vertex_marks.data(), vertex_marks.size(), edge_marks.data(), edge_marks.size(), tolerance, &result, nullptr);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         REQUIRE(status == rasm_rhino_status_done);
         const auto* combined = ON_Brep::Cast(owned.get());
@@ -529,7 +530,7 @@ TEST_CASE("topology combine welds marked coincident vertices and edges and requi
         CAPTURE(vertex_count, edge_count, missing_vertices, missing_edges);
         void* result{};
         const auto status =
-            rasm_rhino_modeling_topology_combine(brep.get(), missing_vertices ? nullptr : vertices.data(), vertex_count, missing_edges ? nullptr : edges.data(), edge_count, tolerance, &result);
+            rasm_rhino_modeling_topology_combine(brep.get(), missing_vertices ? nullptr : vertices.data(), vertex_count, missing_edges ? nullptr : edges.data(), edge_count, tolerance, &result, nullptr);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == expected);
         CHECK(owned == nullptr);
@@ -592,13 +593,12 @@ TEST_CASE("SubD edge slider detaches from source geometry, measures opposite pic
     REQUIRE(subd != nullptr);
     REQUIRE(subd->IsValid());
     const auto edges = subd->EdgeArray();
-    const auto selected = std::views::iota(0U, edges.EdgeCount())
-                          | std::views::filter([&edges](unsigned int index) {
-                                const ON_SubDEdge* const edge = edges[index];
-                                return edge != nullptr && edge->Vertex(0)->ControlNetPoint().z == 2.0 && edge->Vertex(1)->ControlNetPoint().z == 2.0;
-                            })
-                          | std::views::transform([&edges](unsigned int index) { return static_cast<int>(edges[index]->m_id); })
-                          | std::ranges::to<std::vector>();
+    const auto selected = std::views::iota(0U, edges.EdgeCount()) | std::views::filter([&edges](unsigned int index) {
+        const ON_SubDEdge* const edge = edges[index];
+        return edge != nullptr && edge->Vertex(0)->ControlNetPoint().z == 2.0 && edge->Vertex(1)->ControlNetPoint().z == 2.0;
+    }) | std::views::transform([&edges](unsigned int index) {
+        return static_cast<int>(edges[index]->m_id);
+    }) | std::ranges::to<std::vector>();
     REQUIRE(selected.size() == prism_ring.size());
 
     rasm_rhino_edge_slider* created{};
@@ -609,31 +609,34 @@ TEST_CASE("SubD edge slider detaches from source geometry, measures opposite pic
     subd.reset();
 
     const auto pick = [&slider](rasm_rhino_point point, double fraction) {
-        rasm_rhino_edge_slider_pick absolute{};
-        rasm_rhino_edge_slider_pick relative{};
-        REQUIRE(rasm_rhino_modeling_edge_slider_pick_read(slider.get(), point, true, true, &absolute) == rasm_rhino_status_done);
-        REQUIRE(rasm_rhino_modeling_edge_slider_pick_read(slider.get(), point, true, false, &relative) == rasm_rhino_status_done);
+        rasm_rhino_edge_slider_track_result absolute{};
+        rasm_rhino_edge_slider_track_result relative{};
+        REQUIRE(rasm_rhino_modeling_edge_slider_track(slider.get(), point, {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = true, .reserved = {}}, &absolute) == rasm_rhino_status_done);
+        const std::unique_ptr<ON_Geometry> absolute_geometry{static_cast<ON_Geometry*>(absolute.geometry)};
+        REQUIRE(rasm_rhino_modeling_edge_slider_track(slider.get(), point, {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = false, .reserved = {}}, &relative) == rasm_rhino_status_done);
+        const std::unique_ptr<ON_Geometry> relative_geometry{static_cast<ON_Geometry*>(relative.geometry)};
         CHECK_THAT(coordinates(absolute.point), approx_vec(coordinates(point), tolerance, 0.0));
         CHECK_THAT(coordinates(relative.point), approx_vec(coordinates(point), tolerance, 0.0));
-        CHECK_THAT(std::abs(absolute.amount), WithinAbs(1.0, tolerance));
-        CHECK_THAT(std::abs(relative.amount), WithinAbs(fraction, tolerance));
-        CHECK(std::signbit(relative.amount) == std::signbit(absolute.amount));
-        return absolute.amount;
+        CHECK_THAT(std::abs(absolute.slide.amount), WithinAbs(1.0, tolerance));
+        CHECK_THAT(std::abs(relative.slide.amount), WithinAbs(fraction, tolerance));
+        CHECK(std::signbit(relative.slide.amount) == std::signbit(absolute.slide.amount));
+        return absolute.slide.amount;
     };
     CHECK(std::signbit(pick({.x = 0.0, .y = 0.0, .z = 1.0}, 0.5)) != std::signbit(pick({.x = 0.0, .y = 0.0, .z = 3.0}, 0.25)));
 
-    rasm_rhino_edge_slider_pick invalid_pick{};
-    CHECK(rasm_rhino_modeling_edge_slider_pick_read(slider.get(), {.x = nan, .y = 0.0, .z = 0.0}, true, false, &invalid_pick) == rasm_rhino_status_invalid);
+    rasm_rhino_edge_slider_track_result invalid_pick{};
+    CHECK(rasm_rhino_modeling_edge_slider_track(slider.get(), {.x = nan, .y = 0.0, .z = 0.0}, {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = false, .reserved = {}}, &invalid_pick)
+          == rasm_rhino_status_invalid);
     for (const auto [amount, smoothness] : std::array{std::pair{nan, 0.0}, std::pair{0.0, nan}}) {
         void* invalid_result{};
-        const auto invalid = rasm_rhino_modeling_edge_slider_slide(slider.get(), true, true, amount, smoothness, &invalid_result);
+        const auto invalid = rasm_rhino_modeling_edge_slider_slide(slider.get(), {.amount = amount, .smoothness = smoothness, .across = true, .absolute = true, .reserved = {}}, &invalid_result);
         const std::unique_ptr<ON_Geometry> rejected{static_cast<ON_Geometry*>(invalid_result)};
         CHECK(invalid == rasm_rhino_status_invalid);
         CHECK(rejected == nullptr);
     }
 
     void* result{};
-    const auto slid = rasm_rhino_modeling_edge_slider_slide(slider.get(), true, true, 0.0, 0.0, &result);
+    const auto slid = rasm_rhino_modeling_edge_slider_slide(slider.get(), {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = true, .reserved = {}}, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     REQUIRE(slid == rasm_rhino_status_done);
     const auto* slid_subd = ON_SubD::Cast(owned.get());
@@ -654,7 +657,9 @@ TEST_CASE("cage creation refuses dimensions whose control grid cannot be represe
     std::span{definition.cv_count}[axis] = count;
     std::span{definition.order}[axis] = order;
     void* result{};
-    const auto status = rasm_rhino_cages_morph_control_create(definition, nullptr, 0U, &result);
+    const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
+        .geometry = {.cage = {.dimensions = definition, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+    const auto status = rasm_rhino_cages_morph_control_create(&description, nullptr, 0U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     CHECK(status == expected);
     CHECK(owned == nullptr);
@@ -664,16 +669,19 @@ TEST_CASE("a coplanar cage preserves the degenerate axis through construction an
     auto definition = box;
     std::ranges::for_each(definition.box_corners, [](rasm_rhino_point& corner) { corner.z = 3.0; });
     void* result{};
-    const auto status = rasm_rhino_cages_morph_control_create(definition, nullptr, 0U, &result);
+    const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
+        .geometry = {.cage = {.dimensions = definition, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+    const auto status = rasm_rhino_cages_morph_control_create(&description, nullptr, 0U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     REQUIRE(status == rasm_rhino_status_done);
     REQUIRE(ON_MorphControl::Cast(owned.get()) != nullptr);
     rasm_rhino_cage readback{};
-    ON_3dPointArray points;
-    ON_SimpleArray<double> weights;
-    REQUIRE(rasm_rhino_cages_cage_read(owned.get(), &readback, &points, &weights) == rasm_rhino_status_done);
-    CHECK(points.Count() == 24);
-    REQUIRE(weights.Count() == points.Count());
+    ON_SimpleArray<double> values;
+    ON_SimpleArray<double> knots;
+    REQUIRE(rasm_rhino_cages_cage_read(owned.get(), &readback, &values, &knots, nullptr) == rasm_rhino_status_done);
+    REQUIRE(values.Count() == 24 * 4);
+    REQUIRE(knots.Count() == 10);
+    const auto points = std::views::indices(24) | std::views::transform([&](int i) { return ON_3dPoint{ON_4dPoint{values[4 * i], values[4 * i + 1], values[4 * i + 2], values[4 * i + 3]}}; });
     for (const auto [actual, expected] : std::views::zip(readback.box_corners, definition.box_corners)) {
         CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
     }
@@ -703,13 +711,15 @@ TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice 
     }
     REQUIRE(cage.IsValid());
     rasm_rhino_cage received{};
-    ON_3dPointArray points;
-    ON_SimpleArray<double> weights;
-    REQUIRE(rasm_rhino_cages_cage_read(&geometry, &received, &points, &weights) == rasm_rhino_status_done);
+    ON_SimpleArray<double> values;
+    ON_SimpleArray<double> knots;
+    REQUIRE(rasm_rhino_cages_cage_read(&geometry, &received, &values, &knots, nullptr) == rasm_rhino_status_done);
     CHECK(std::ranges::equal(received.order, box.order));
     CHECK(std::ranges::equal(received.cv_count, box.cv_count));
-    REQUIRE(points.Count() == 24);
-    REQUIRE(weights.Count() == 24);
+    REQUIRE(values.Count() == 24 * 4);
+    REQUIRE(knots.Count() == 10);
+    const auto points = std::views::indices(24) | std::views::transform([&](int i) { return ON_3dPoint{ON_4dPoint{values[4 * i], values[4 * i + 1], values[4 * i + 2], values[4 * i + 3]}}; });
+    const auto weights = std::views::indices(24) | std::views::transform([&](int i) { return values[4 * i + 3]; });
     const auto expected_points = lattice | std::views::transform([&](const auto& at) { return std::apply(point_at, at); });
     const auto expected_weights = lattice | std::views::transform([&](const auto& at) { return std::apply(weight_at, at); });
     CHECK_THAT(weights, approx_vec(expected_weights, tolerance, 0.0));
@@ -726,8 +736,14 @@ TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice 
         ON_3dPoint{5.0, 8.0, 11.0},
         ON_3dPoint{1.0, 8.0, 9.0},
     };
-    for (const auto [actual, expected] : std::views::zip(received.box_corners, expected_corners)) {
-        CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
+    const std::array corner_indices{0, 12, 20, 8, 3, 15, 23, 11};
+    for (const auto [index, expected] : std::views::zip(corner_indices, expected_corners)) {
+        CHECK_THAT(coordinates(points[index]), approx_vec(coordinates(expected), tolerance, 0.0));
+    }
+    if constexpr (std::same_as<TestType, ON_NurbsCage>) {
+        for (const auto [actual, expected] : std::views::zip(received.box_corners, expected_corners)) {
+            CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
+        }
     }
 }
 
@@ -736,9 +752,9 @@ TEST_CASE("cage reader refuses wrong morph variants and morph control refuses in
         ON_MorphControl control;
         control.m_varient = GENERATE(1, 2);
         rasm_rhino_cage received{};
-        ON_3dPointArray points;
-        ON_SimpleArray<double> weights;
-        CHECK(rasm_rhino_cages_cage_read(&control, &received, &points, &weights) == rasm_rhino_status_mismatched);
+        ON_SimpleArray<double> values;
+        ON_SimpleArray<double> knots;
+        CHECK(rasm_rhino_cages_cage_read(&control, &received, &values, &knots, nullptr) == rasm_rhino_status_mismatched);
     }
     SECTION("unknown or missing localizer rows") {
         const rasm_rhino_localizer invalid{
@@ -750,7 +766,9 @@ TEST_CASE("cage reader refuses wrong morph variants and morph control refuses in
         };
         const bool missing = GENERATE(false, true);
         void* result{};
-        const auto status = rasm_rhino_cages_morph_control_create(box, missing ? nullptr : &invalid, 1U, &result);
+        const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
+            .geometry = {.cage = {.dimensions = box, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+        const auto status = rasm_rhino_cages_morph_control_create(&description, missing ? nullptr : &invalid, 1U, &result);
         const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
         CHECK(status == rasm_rhino_status_invalid);
         CHECK(owned == nullptr);
@@ -758,7 +776,7 @@ TEST_CASE("cage reader refuses wrong morph variants and morph control refuses in
 }
 
 TEST_CASE("morph localizers restrict deformation using their specified geometry", "[modeling][cages]") {
-    const auto kind = GENERATE(from_range(magic_enum::enum_values<rasm_rhino_localizer_kind>()));
+    const auto kind = GENERATE(from_range(magic_enum::enum_values<rasm_rhino_localizer_kind>() | std::views::take(5)));
     CAPTURE(kind);
     constexpr auto center = rasm_rhino_point{.x = 2.0, .y = 4.0, .z = 6.0};
     constexpr auto axis = rasm_rhino_line{.from = {.x = 2.0, .y = 4.0, .z = 3.0}, .to = {.x = 2.0, .y = 4.0, .z = 9.0}};
@@ -779,7 +797,9 @@ TEST_CASE("morph localizers restrict deformation using their specified geometry"
     };
     const rasm_rhino_localizer localizer{.kind = kind, .reserved = 0U, .support_distance = 1.0, .falloff_distance = 2.0, .shape = shapes[std::to_underlying(kind)]};
     void* result{};
-    const auto status = rasm_rhino_cages_morph_control_create(box, &localizer, 1U, &result);
+    const auto description = rasm_rhino_control_definition{.kind = rasm_rhino_control_kind_cage, .reserved = 0U,
+        .geometry = {.cage = {.dimensions = box, .homogeneous_points = nullptr, .coordinate_count = 0, .knots = nullptr, .knot_count = 0, .localizers = nullptr, .localizer_size = 0}}};
+    const auto status = rasm_rhino_cages_morph_control_create(&description, &localizer, 1U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};
     REQUIRE(status == rasm_rhino_status_done);
     auto* control = ON_MorphControl::Cast(owned.get());

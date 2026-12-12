@@ -21,10 +21,11 @@ const MEMBER = {
 
 describe('python build', () => {
     test.for([
-        { case: 'no plugin options', options: undefined, folder: 'dist/' },
-        { case: 'outputPath', options: { outputPath: '.artifacts/uv/{projectName}' }, folder: '.artifacts/uv/my-lib/' },
-    ])('writes the sdist and wheel of a member only to the outputs it declares, with $case', async ({ options, folder }, { workspace }) => {
-        uv.lock(workspace, MEMBER);
+        { case: 'no plugin options', options: undefined, folder: 'dist/', source: '' },
+        { case: 'outputPath', options: { outputPath: '.artifacts/uv/{projectName}' }, folder: '.artifacts/uv/my-lib/', source: '' },
+        { case: 'a wheel-installed workspace member', options: undefined, folder: 'dist/', source: '\n[tool.uv.sources]\nmy-lib = { workspace = true, editable = false }\n' },
+    ])('writes the sdist and wheel of a member only to the outputs it declares, with $case', async ({ options, folder, source }, { workspace }) => {
+        uv.lock(workspace, { ...MEMBER, 'pyproject.toml': MEMBER['pyproject.toml'] + source });
         const graph = await workspace.graph(python, options);
         const before = workspace.files('tmp');
 

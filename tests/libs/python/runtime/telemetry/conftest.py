@@ -7,7 +7,7 @@ import logging
 import pytest
 from structlog.stdlib import BoundLogger
 
-from rasm_telemetry import logger, LogSettings
+from rasm.telemetry import logger, LogSettings
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

@@ -18,10 +18,6 @@ const BENCHMARK_FILE = /(?:\.bench\..+$|^bench_.*\.py$)/u;
 const BENCHMARK_PACKAGE = /(?:^|;)\s*BenchmarkDotNet(?:\.[^;\s]+)?\s*(?:;|$)/iu;
 const TRIVIAL_CONDITIONS = new Set(['', 'true']);
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const hasModuleRoot = Schema.is(Schema.Struct({ tool: Schema.Struct({ uv: Schema.Struct({ 'build-backend': Schema.Struct({ 'module-root': Schema.Literal('') }) }) }) }));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const containsElement = (element: Xml.Element, matches: (element: Xml.Element, ancestors: readonly Xml.Element[]) => boolean, ancestors: readonly Xml.Element[] = []): boolean =>
@@ -58,9 +54,12 @@ const rule = createConformanceRule<{
             const walk = (folder: string): readonly ReturnType<typeof children>[number][] => children(folder).flatMap((entry) => [entry, ...(entry.directory ? walk(entry.file) : [])]);
             const [benchmarkDirectories, benchmarkFiles] = Array.partition(walk(benchmarks.folder), Filter.fromPredicate(Struct.get('directory')));
             const tests = suites.flatMap(walk).filter(({ directory }) => !directory);
-            const [pythonDirectories, pythonFiles] = Array.partition(walk(python.folder), Filter.fromPredicate(Struct.get('directory')));
-            const namespaceInit = new RegExp(`^${RegExp.escape(python.folder)}/[^/]+/${RegExp.escape(python.namespace)}/__init__\\.py$`, 'u');
+            const pythonMembers = children(python.folder)
+                .filter(({ directory }) => directory)
+                .flatMap(({ file }) => children(file));
             const hasNamespace = Schema.is(Schema.Struct({ project: Schema.Struct({ 'import-namespaces': Schema.Tuple([Schema.Literal(python.namespace)]) }) }));
+            const leaf = new RegExp(`^${RegExp.escape(python.namespace)}\\.[_\\p{XID_Start}][\\p{XID_Continue}]*$`, 'u');
+            const hasImport = Schema.is(Schema.Struct({ project: Schema.Struct({ 'import-names': Schema.Tuple([Schema.String.check(Schema.isPattern(leaf))]) }) }));
             const xml = yield* Effect.forEach(
                 [
                     {
@@ -97,14 +96,13 @@ const rule = createConformanceRule<{
                 ...benchmarkFiles.flatMap(({ file, name }) => Array.fromNullishOr(BENCHMARK_TOML.get(name)).flatMap((section) => tomlViolations(file, tree.read(file, 'utf-8') ?? '', [{ valid: (manifest) => !(section in manifest), message: `benchmark manifests must not declare [${section}]` }]))),
                 ...Array.flatten(xml),
                 ...tests.filter(({ name }) => BENCHMARK_FILE.test(name)).map(({ file }) => ({ file, message: `benchmark files belong under ${benchmarks.folder}` })),
-                ...pythonDirectories.filter(({ name }) => name.startsWith(`${python.namespace}_`)).map(({ file }) => ({ file, message: `Python support packages must use the ${python.namespace} namespace instead of flat ${python.namespace}_* folders` })),
-                ...pythonFiles.filter(({ file }) => namespaceInit.test(file)).map(({ file }) => ({ file, message: `Python support ${python.namespace} namespaces must be implicit (PEP 420)` })),
-                ...pythonFiles
-                    .filter(({ name }) => name === 'pyproject.toml')
+                ...pythonMembers.filter(({ name, directory }) => directory && (name === python.namespace || name.startsWith(`${python.namespace}_`))).map(({ file }) => ({ file, message: `Python support package sources belong at the project root. Declare the ${python.namespace} namespace in its manifest.` })),
+                ...pythonMembers
+                    .filter(({ name, directory }) => !directory && name === 'pyproject.toml')
                     .flatMap(({ file }) =>
                         tomlViolations(file, tree.read(file, 'utf-8') ?? '', [
                             { valid: hasNamespace, message: `Python support manifests must declare project.import-namespaces = ["${python.namespace}"]` },
-                            { valid: hasModuleRoot, message: 'Python support manifests must declare tool.uv.build-backend.module-root = ""' },
+                            { valid: hasImport, message: `Python support manifests must declare one project.import-names entry below ${python.namespace}` },
                         ]),
                     ),
             ];

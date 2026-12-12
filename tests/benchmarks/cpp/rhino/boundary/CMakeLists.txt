@@ -4,11 +4,7 @@ endif()
 
 project(rasm-rhino-boundary-bench LANGUAGES CXX)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(benchmark CONFIG REQUIRED)
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_executable(rasm-rhino-boundary-bench main.cpp)
-target_link_libraries(rasm-rhino-boundary-bench PRIVATE rasm-rhino-abi rasm-bench benchmark::benchmark)
+target_link_libraries(rasm-rhino-boundary-bench PRIVATE rasm-rhino-abi rasm-bench)

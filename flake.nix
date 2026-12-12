@@ -27,35 +27,29 @@
     }:
     let
       inherit (nixpkgs) lib;
+
+      # --- [INPUTS] -----------------------------------------------------------------------
+
       nightlyChannel = (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
       nightlyDate = lib.removePrefix "nightly-" nightlyChannel;
       rustcSrcHash = "sha256-z2lW9nSBYwm0ojVueBMXi1/Ax+40asRa4AkkB/46he4=";
-      blenderMembers =
-        let
-          baseParts = [
-            "libs"
-            "python"
-            "blender"
-          ];
-          normalizeMember =
-            raw:
-            let
-              rawParts = lib.splitString "/" raw;
-              resolved = lib.foldl' (
-                acc: seg:
-                if seg == "" || seg == "." || seg == "*" then
-                  acc
-                else if seg == ".." then
-                  lib.init acc
-                else
-                  acc ++ [ seg ]
-              ) baseParts rawParts;
-            in
-            if resolved == [ ] then "." else lib.concatStringsSep "/" resolved;
-        in
-        lib.unique (
-          map normalizeMember (lib.importTOML ./libs/python/blender/pyproject.toml).tool.uv.workspace.members
-        );
+      blenderRoot = "libs/python/blender";
+      blenderManifest = "${blenderRoot}/pyproject.toml";
+      blenderLock = "${blenderRoot}/uv.lock";
+      blenderWorkspace = lib.importTOML (./. + "/${blenderLock}");
+      blenderMembers = map (
+        { source, ... }:
+        lib.removePrefix "${toString ./.}/" (
+          toString (./. + "/${blenderRoot}/${source.editable or source.directory or source.virtual}")
+        )
+      ) (lib.filter (pkg: lib.elem pkg.name blenderWorkspace.manifest.members) blenderWorkspace.package);
+      projectName = (lib.importJSON ./package.json).name;
+      systems = [
+        "aarch64-darwin"
+        "aarch64-linux"
+        "x86_64-linux"
+      ];
+      darwinSystems = lib.filter (system: (lib.systems.elaborate system).isDarwin) systems;
       rhinoMajor = lib.head (
         builtins.match ".*<RhinoSdkLine>\\[([0-9]+)\\..*" (builtins.readFile ./Directory.Build.props)
       );
@@ -66,11 +60,7 @@
       );
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
-      systems = [
-        "aarch64-darwin"
-        "aarch64-linux"
-        "x86_64-linux"
-      ];
+      inherit systems;
       imports = [ forge.flakeModules.default ];
 
       # --- [ROUTES] -----------------------------------------------------------------------
@@ -80,53 +70,199 @@
           blender = blenderMembers;
           default = [ "." ];
         };
-        routeWatches = [ "libs/python/blender/pyproject.toml" ];
+        routeWatches = [ blenderLock ];
       };
 
       perSystem =
         { pkgs, system, ... }:
         let
           inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+
+          # --- [TOOLS] ----------------------------------------------------------------------
+
           dotnetSdk = forge.lib.envs.mkDotnetSdk pkgs;
+          macosSdk = "/usr/bin/env -u SDKROOT /usr/bin/xcrun --sdk macosx --show-sdk-path";
+          nodeShell = [
+            "workspace"
+            "node"
+            "base"
+          ];
+          nativeShell = nodeShell ++ [
+            "native-build"
+            "cpp-llvm"
+            "rust-min"
+          ];
+          browserStack = [
+            "rust-src"
+            "wasm"
+          ];
+          pythonStack = [
+            "rust-min"
+            "native-build"
+            "python-tools"
+          ];
+          dotnetStack = [
+            "dotnet"
+            "dotnet-crash"
+          ];
+          linuxAndDarwin = lib.mapAttrs' (lane: slices: lib.nameValuePair "ci-${lane}" slices);
+          darwin = slices: {
+            inherit slices;
+            systems = darwinSystems;
+          };
+          ciShells =
+            linuxAndDarwin (
+              (lib.mapAttrs (_: slices: [ "workspace" ] ++ slices) {
+                actions = [ "actions" ];
+                advisories = [
+                  "rust-min"
+                  "advisories"
+                ];
+                java = [ "java" ];
+              })
+              // (lib.mapAttrs (_: slices: nodeShell ++ slices) {
+                blender = pythonStack ++ [ "blender" ];
+                browser = browserStack ++ [ "browser" ];
+                derang = [
+                  "rust"
+                  "dotnet"
+                  "python-min"
+                  "derang"
+                ];
+                python = pythonStack ++ [ "python" ];
+                rust = [ "rust" ];
+                ts = browserStack ++ [ "ts" ];
+                unreal = [
+                  "rust-min"
+                  "unreal"
+                ];
+              })
+              // {
+                cpp = nativeShell ++ [ "cpp" ];
+                deploy = [
+                  "workspace"
+                  "node"
+                  "rust-min"
+                  "deploy"
+                ];
+                dotnet = nativeShell ++ dotnetStack;
+                lint = [
+                  "workspace"
+                  "node"
+                  "lint"
+                ];
+                release = nativeShell ++ [
+                  "python"
+                  "dotnet"
+                  "cpp"
+                  "release"
+                ];
+              }
+            )
+            // {
+              ci-apple = darwin (nodeShell ++ browserStack ++ [ "apple" ]);
+              ci-dotnet-macos = darwin (nativeShell ++ dotnetStack ++ [ "cpp" ]);
+            };
+          blenderNative = with pkgs; [
+            hdf5_2
+            llvmPackages_23.openmp
+          ];
+          interpreters = with pkgs; [
+            python315
+            python313
+          ];
+          pythonForManifest =
+            manifest:
+            forge.lib.envs.selectPython (lib.importTOML manifest).project.requires-python interpreters;
+          python = pythonForManifest ./pyproject.toml;
+          blenderPython = pythonForManifest (./. + "/${blenderManifest}");
+          pythonEnv = primary: uvOptions: {
+            inherit primary;
+            secondary = lib.remove primary interpreters;
+            uv = {
+              package = pkgs.local.uv;
+              cacheDir = "${cache}/uv";
+            }
+            // lib.optionalAttrs isDarwin {
+              compiler = pkgs.llvmPackages_23.stdenv.cc;
+              sdk = pkgs.apple-sdk_27.sdkroot;
+              deploymentTarget = macosxDeploymentTarget;
+            }
+            // uvOptions;
+          };
+          cache = "@root@/.cache";
+          artifacts = "@root@/.artifacts";
+          colimaHome = "${cache}/colima";
+          # --- [RUST_SOURCE] ----------------------------------------------------------------
+
           rustcSrc = forge.lib.envs.fetchRustcSource pkgs {
             date = nightlyDate;
             hash = rustcSrcHash;
           };
+
+          # --- [GRAMMARS] -------------------------------------------------------------------
+
           grammars = forge.lib.envs.mkTreeSitterGrammars pkgs {
-            prebuilt = {
-              swift = pkgs.tree-sitter-grammars.tree-sitter-swift;
-              c-sharp = pkgs.tree-sitter-grammars.tree-sitter-c-sharp;
-              tsx = pkgs.tree-sitter-grammars.tree-sitter-tsx;
-            };
-            custom = {
-              python = {
-                src = pkgs.tree-sitter-grammars.tree-sitter-python.src;
-                grammarJs = ./tools/ast-grep/grammars/python.js;
-              };
-              rust = {
-                src = pkgs.tree-sitter-grammars.tree-sitter-rust.src;
-                grammarJs = ./tools/ast-grep/grammars/rust.js;
-              };
-            };
+            prebuilt = lib.genAttrs [ "swift" "c-sharp" "tsx" ] (
+              name: pkgs.tree-sitter-grammars."tree-sitter-${name}"
+            );
+            custom = lib.genAttrs [ "python" "rust" ] (name: {
+              grammarJs = ./tools/ast-grep/grammars + "/${name}.js";
+            });
           };
+
+          # --- [CPP] ------------------------------------------------------------------------
+
+          cppTools =
+            with pkgs;
+            [
+              cmake
+              ninja
+              local.llvm23-sysroot
+              local.vcpkg
+            ]
+            ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
           cppEnvId =
             let
-              nixInputs = builtins.concatStringsSep ";" (
-                [
-                  "${pkgs.cmake}"
-                  "${pkgs.ninja}"
-                  "${pkgs.local.llvm23-sysroot}"
-                  "${pkgs.local.vcpkg}"
-                ]
-                ++ lib.optional isDarwin "${pkgs.local.rhino-sdk-cpp}"
+              id = builtins.hashString "sha256" (
+                builtins.toJSON {
+                  tools = map toString cppTools;
+                  inherit macosxDeploymentTarget;
+                }
               );
             in
             if isDarwin then
               {
-                command = ''(vp=''${SDKROOT%/Developer/*}/version.plist; vh=""; [[ -f "$vp" ]] && vh=$(${pkgs.coreutils}/bin/sha256sum "$vp"); printf '%s;%s' ${lib.escapeShellArg "${macosxDeploymentTarget};${nixInputs}"} "''${vh%% *}" | ${pkgs.coreutils}/bin/sha256sum | ${pkgs.coreutils}/bin/cut -d' ' -f1)'';
+                command = ''
+                  sdk=$(${macosSdk} 2>/dev/null) || sdk=
+                  release="''${sdk%/Developer/*}/version.plist"
+                  printf '%s:%s' ${lib.escapeShellArg id} "''${sdk}"
+                  if [[ -n ''${sdk} && -r ''${release} ]]; then
+                    digest=$(${lib.getExe' pkgs.coreutils "sha256sum"} < "''${release}") || exit "$?"
+                    printf ':%s' "''${digest%% *}"
+                  fi
+                '';
               }
             else
-              builtins.hashString "sha256" nixInputs;
+              id;
+          vcpkgState = "${cache}/vcpkg";
+          vcpkgManifest = lib.importJSON ./vcpkg.json;
+          ports =
+            lib.filesystem.listFilesRecursive ./.config/cmake/ports
+            |> lib.filter (file: baseNameOf (toString file) == "vcpkg.json");
+          vcpkgPackages = lib.unique (
+            map (port: port.name or port) vcpkgManifest.features.catch2.dependencies
+            ++ lib.concatMap (
+              file:
+              let
+                manifest = lib.importJSON file;
+                deps =
+                  (manifest.dependencies or [ ])
+                  ++ lib.concatMap (feature: feature.dependencies or [ ]) (lib.attrValues (manifest.features or { }));
+              in
+              map (port: port.name) (lib.filter (port: builtins.isAttrs port && (port.host or false)) deps)
+            ) ports
+          );
         in
         {
           _module.args.pkgs = import nixpkgs {
@@ -145,41 +281,32 @@
 
           devEnvs = {
             slices = {
-              env = {
+              workspace = {
                 watchFiles = [
                   "Directory.Build.props"
                   ".config/xcode/xcode.xcconfig"
                 ];
-                path = [ "@root@/node_modules/.bin" ];
                 variables = {
-                  ARTIFACTS_DIR = "@root@/.artifacts";
-                  CACHE_DIR = "@root@/.cache";
-                  AST_GREP_TRUST_DIR = "@root@/.cache/ast-grep";
-                  CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/cloudflare/registry";
-                  DOTNET_DbgMiniDumpName = "@root@/.artifacts/dotnet/%e-%p.dmp";
-                  FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
-                  FOUNDRY_CACHE_DIR = "@root@/.cache/foundry";
-                  HK_CACHE_DIR = "@root@/.cache/hk";
-                  HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/hypothesis";
-                  NODE_COMPILE_CACHE = "@root@/.cache/node";
-                  NX_WORKSPACE_DATA_DIRECTORY.default = "@root@/.cache/nx/workspace-data";
-                  PLAYWRIGHT_BROWSERS_PATH = "@root@/.cache/playwright/browsers";
-                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/playwright/transform";
-                  RUFF_CACHE_DIR = "@root@/.cache/ruff";
+                  ARTIFACTS_DIR = artifacts;
+                  CACHE_DIR = cache;
+                  CLOUDFLARE_DEV_REGISTRY_PATH = "${cache}/cloudflare/registry";
+                  DOTNET_DbgMiniDumpName = "${artifacts}/dotnet/%e-%p.dmp";
+                  FOUNDRY_OUTPUT_DIR = "${artifacts}/foundry";
+                  FOUNDRY_CACHE_DIR = "${cache}/foundry";
+                  HK_CACHE_DIR = "${cache}/hk";
+                  HYPOTHESIS_STORAGE_DIRECTORY = "${cache}/hypothesis";
+                  NX_WORKSPACE_DATA_DIRECTORY.default = "${cache}/nx/workspace-data";
+                  RUFF_CACHE_DIR = "${cache}/ruff";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
-                  RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
-                  SE_CACHE_PATH = "@root@/.cache/selenium";
-                  TOMBI_CACHE_HOME = "@root@/.cache/tombi";
-                  UV_CACHE_DIR = "@root@/.cache/uv";
-                  VCPKG_DEFAULT_BINARY_CACHE = "@root@/.cache/vcpkg/archives";
-                  VCPKG_DOWNLOADS = "@root@/.cache/vcpkg/downloads";
-                  X_VCPKG_REGISTRIES_CACHE = "@root@/.cache/vcpkg/registries";
+                  RYL_SCHEMA_CACHE_DIR = "${cache}/ryl/schemas";
+                  SE_CACHE_PATH = "${cache}/selenium";
+                  TOMBI_CACHE_HOME = "${cache}/tombi";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   CTX7_TELEMETRY_DISABLED = "1";
                   DOTNET_NOLOGO = "1";
                   MSBUILDDISABLENODEREUSE = "1";
-                  NX_DB_NAME = "rasm";
+                  NX_DB_NAME = projectName;
                   NX_ISOLATE_PLUGINS = "false";
                   NX_PARALLEL = "100%";
                   RUSTUP_AUTO_INSTALL = "0";
@@ -187,25 +314,34 @@
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                   TEST_RUNNER_SWIFT_BACKTRACE = "enable=yes,interactive=no";
-                  VCPKG_DISABLE_METRICS = "1";
-                  VCPKG_FORCE_SYSTEM_BINARIES = "1";
-                  DOPPLER_PROJECT = "rasm";
+                  DOPPLER_PROJECT = projectName;
                   DOPPLER_CONFIG = "dev";
                 }
                 // lib.optionalAttrs isDarwin {
                   MACOSX_DEPLOYMENT_TARGET = macosxDeploymentTarget;
-                  SDKROOT.command = "env -u SDKROOT xcrun --sdk macosx --show-sdk-path 2>/dev/null || true";
+                  SDKROOT.command = "${macosSdk} 2>/dev/null || true";
                   XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
                 };
               };
 
-              base = {
+              node = {
                 packages = [
                   pkgs.nodejs_27
-                  pkgs.local.pnpm
+                  pkgs.local.pnpm_12
+                  pkgs.local.uv
+                ];
+                path = [ "@root@/node_modules/.bin" ];
+                variables = {
+                  NODE_COMPILE_CACHE = "${cache}/node";
+                  pnpm_config_manage_package_manager_versions = "false";
+                };
+                setup.pnpm = "pnpm install --frozen-lockfile";
+              };
+
+              base = {
+                packages = [
                   pkgs.local.hk
                   pkgs.local.mq
-                  pkgs.uv
                   pkgs.jq
                   pkgs.yq-go
                   pkgs.ripgrep
@@ -216,22 +352,22 @@
                   pkgs.git-lfs
                   pkgs.gh-token
                 ];
-                variables.pnpm_config_manage_package_manager_versions = "false";
                 path = lib.optional isDarwin "/Applications/Rhino ${rhinoMajor}.app/Contents/Resources/bin";
-                setup = [
-                  {
-                    name = "hk";
-                    run = "hk install";
-                  }
-                  {
-                    name = "pnpm";
-                    run = "pnpm install --frozen-lockfile";
-                  }
-                  {
-                    name = "playwright";
-                    run = "playwright install chromium";
-                  }
-                ];
+                setup.hk = "hk install";
+              };
+
+              browser = {
+                variables = {
+                  PLAYWRIGHT_BROWSERS_PATH = "${cache}/playwright/browsers";
+                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "${cache}/playwright/transform";
+                };
+                setup = {
+                  chromium = "pnpm exec playwright install chromium";
+                  playwright = [
+                    "pnpm"
+                    "chromium"
+                  ];
+                };
               };
 
               rust-min = {
@@ -252,7 +388,13 @@
               };
 
               rust = {
-                rust = ./rust-toolchain.toml;
+                rust = {
+                  default = ./rust-toolchain.toml;
+                  stable = {
+                    channel = "stable";
+                    profile = "minimal";
+                  };
+                };
                 watchFiles = [ "rust-toolchain.toml" ];
                 packages = [
                   pkgs.cargo-deny
@@ -265,17 +407,14 @@
                   pkgs.pkgconf
                   pkgs.sqlite
                 ];
-                setup = [
-                  {
-                    name = "rust";
-                    run = ''${pkgs.coreutils}/bin/mkdir -p "@root@/.cargo" && ${pkgs.coreutils}/bin/ln -sfn "${rustcSrc}" "@root@/.cargo/rustc-source"'';
-                  }
-                ];
+                setup.rust = ''
+                  ${lib.getExe' pkgs.coreutils "mkdir"} -p "@root@/.cargo"
+                  ${lib.getExe' pkgs.coreutils "ln"} -sfn "${rustcSrc}" "@root@/.cargo/rustc-source"
+                '';
               };
 
               lint = {
                 packages = [
-                  pkgs.nodejs_27
                   pkgs.local.oxfmt
                   pkgs.local.ryl
                   pkgs.local.hk
@@ -285,38 +424,19 @@
                   pkgs.pkl
                   pkgs.shellcheck
                   pkgs.shfmt
-                  pkgs.tombi
+                  pkgs.local.tombi
                   pkgs.tree-sitter
                 ];
-                variables.pnpm_config_manage_package_manager_versions = "false";
+                variables.AST_GREP_TRUST_DIR = "${cache}/ast-grep";
                 watchFiles = [
                   "tools/ast-grep/grammars/python.js"
                   "tools/ast-grep/grammars/rust.js"
                 ];
-                extraShellHook = ''
-                  if [[ -d "$__dev_root/.cache/ast-grep" || -w "$__dev_root" ]]; then
-                    ${pkgs.coreutils}/bin/mkdir -p "$__dev_root/.cache/ast-grep"
-                    for __so in "${grammars}/share/ast-grep/"*.so; do
-                      [[ -e "$__so" ]] || continue
-                      __dst="$__dev_root/.cache/ast-grep/''${__so##*/}"
-                      [[ -L "$__dst" && $(${pkgs.coreutils}/bin/readlink "$__dst" 2>/dev/null) == "$__so" ]] || ${pkgs.coreutils}/bin/ln -sfn "$__so" "$__dst"
-                    done
-                    unset __so __dst
-                  fi
+                setup.ast-grep = ''
+                  ${lib.getExe' pkgs.coreutils "mkdir"} -p "$AST_GREP_TRUST_DIR"
+                  ${lib.getExe' pkgs.coreutils "ln"} -sft "$AST_GREP_TRUST_DIR" "${grammars}/share/ast-grep/"*.so
+                  ast-grep outline --custom-languages trust --lang yaml sgconfig.yml >/dev/null
                 '';
-                setup = [
-                  {
-                    name = "ast-grep";
-                    run = ''
-                      ${pkgs.coreutils}/bin/mkdir -p "@root@/.cache/ast-grep" "$AST_GREP_TRUST_DIR"
-                      for so in "${grammars}/share/ast-grep/"*.so; do
-                        [[ -e "$so" ]] || continue
-                        ${pkgs.coreutils}/bin/ln -sfn "$so" "@root@/.cache/ast-grep/''${so##*/}"
-                      done
-                      node -e "const { mkdirSync, realpathSync, writeFileSync } = require('node:fs'); mkdirSync(process.env.AST_GREP_TRUST_DIR, { recursive: true }); writeFileSync(process.env.AST_GREP_TRUST_DIR + '/trusted-configs.json', JSON.stringify([realpathSync('sgconfig.yml')]))"
-                    '';
-                  }
-                ];
               };
 
               java = {
@@ -332,134 +452,119 @@
                 variables = {
                   JAVA_HOME = "${pkgs.jdk27.home}";
                   GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
-                  GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=@root@/.cache/ghidra/cache -Dapplication.tempdir=@root@/.cache/ghidra/tmp";
-                  GHIDRA_PROJECT_DIR =
+                  GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=${cache}/ghidra/cache -Dapplication.tempdir=${cache}/ghidra/tmp";
+                  GHIDRA_PROJECT_DIR.command =
                     if isDarwin then
-                      { command = ''printf '%s/Library/Caches/rasm/ghidra/projects' "$HOME"''; }
+                      ''printf '%s/Library/Caches/%s/ghidra/projects' "$HOME" ${lib.escapeShellArg projectName}''
                     else
-                      { command = ''printf '/var/tmp/%s/rasm/ghidra/projects' "''${HOME##*/}"''; };
+                      ''printf '/var/tmp/%s/%s/ghidra/projects' "''${HOME##*/}" ${lib.escapeShellArg projectName}'';
                   JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
                 };
               };
 
               python-min = {
-                python.primary = pkgs.python315;
-                setup = [
-                  {
-                    name = "python";
-                    run = "uv python find >/dev/null";
-                  }
+                python.primary = python;
+                setup.python = "uv python find >/dev/null";
+              };
+
+              python-tools = {
+                packages = [
+                  pkgs.local.ruff
+                  pkgs.local.ty
+                  pkgs.local.blender-ext
+                  (lib.lowPrio pkgs.stdenv.cc)
                 ];
+                variables.HDF5_DIR = "@native@";
               };
 
               python = {
-                nativeLibs = [
-                  pkgs.fontconfig
-                  pkgs.icu78
-                  pkgs.glib
-                  pkgs.harfbuzz
-                  pkgs.pango
-                  pkgs.hdf5_2
-                  pkgs.file
-                  pkgs.pdal
-                  pkgs.llvmPackages_23.openmp
-                ]
-                ++ lib.optionals isLinux [
-                  pkgs.openblas
-                  pkgs.openssl
-                ];
-                python = {
-                  primary = pkgs.python315;
-                  secondary = [ pkgs.python313 ];
-                };
-                packages = [
-                  pkgs.ruff
-                  pkgs.ty
-                  pkgs.local.blender-ext
-                ]
-                ++ lib.optional (isDarwin || (isLinux && pkgs.stdenv.hostPlatform.isx86_64)) pkgs.local.fontspector;
-                variables = {
-                  HDF5_DIR = "@native@";
-                  FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
-                  VIRTUAL_ENV.ifDir = "@root@/.venv";
-                };
-                path = [ "@root@/.venv/bin" ];
-                setup = [
-                  {
-                    name = "uv";
-                    run = "uv sync --locked --all-packages";
-                  }
-                ];
+                nativeLibs =
+                  blenderNative
+                  ++ [
+                    pkgs.fontconfig
+                    pkgs.icu78
+                    pkgs.glib
+                    pkgs.harfbuzz
+                    pkgs.pango
+                    pkgs.file
+                    pkgs.pdal
+                  ]
+                  ++ lib.optionals isLinux [
+                    pkgs.openblas
+                    pkgs.openssl
+                  ];
+                python = pythonEnv python { };
+                watchFiles = [ "pyproject.toml" ];
+                packages = lib.optional (
+                  isDarwin || (isLinux && pkgs.stdenv.hostPlatform.isx86_64)
+                ) pkgs.local.fontspector;
+                variables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
               };
 
               blender = {
-                python = {
-                  primary = pkgs.python313;
-                  secondary = [ pkgs.python315 ];
+                nativeLibs = blenderNative;
+                python = pythonEnv blenderPython {
+                  project = blenderRoot;
+                  step = "blender";
                 };
-                packages = [
-                  pkgs.uv
-                  pkgs.ruff
-                  pkgs.ty
-                  pkgs.local.blender-ext
-                ]
-                ++ lib.optional (isLinux && pkgs.stdenv.hostPlatform.isx86_64) pkgs.local.blender-daily-linux;
-                variables = {
-                  UV_PROJECT = "@root@/libs/python/blender";
-                  VIRTUAL_ENV.ifDir = "@root@/libs/python/blender/.venv";
-                }
-                // lib.optionalAttrs (isDarwin || (isLinux && pkgs.stdenv.hostPlatform.isx86_64)) {
+                packages = lib.optional (
+                  isLinux && pkgs.stdenv.hostPlatform.isx86_64
+                ) pkgs.local.blender-daily-linux;
+                watchFiles = [ blenderManifest ];
+                variables = lib.optionalAttrs (isDarwin || (isLinux && pkgs.stdenv.hostPlatform.isx86_64)) {
                   BLENDER_BUILD_HASH =
                     if isDarwin then
                       {
-                        command = ''(b=$(command -v "''${BLENDER_BIN:-blender}" 2>/dev/null || printf '%s' /Applications/Blender.app/Contents/MacOS/Blender); [[ -x $b ]] && out=$("$b" --version 2>/dev/null) && [[ $out =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}" || true)'';
+                        command = ''
+                          binary=$(command -v "''${BLENDER_BIN:-blender}") || binary=/Applications/Blender.app/Contents/MacOS/Blender
+                          if [[ -x "''${binary}" ]] && version=$("''${binary}" --version 2>/dev/null) && [[ "''${version}" =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]]; then
+                            printf '%s' "''${BASH_REMATCH[1]}"
+                          fi
+                        '';
                       }
                     else
                       pkgs.local.blender-daily-linux.buildHash;
                 };
-                path = [ "@root@/libs/python/blender/.venv/bin" ];
-                setup = [
-                  {
-                    name = "blender";
-                    dir = "libs/python/blender";
-                    run = "uv sync --locked --no-active --all-packages";
-                  }
-                ];
               };
 
               dotnet = {
                 packages = [
                   dotnetSdk
-                  pkgs.local.dotnet-counters
-                  pkgs.local.dotnet-dump
-                  pkgs.local.dotnet-stack
-                  pkgs.local.dotnet-trace
                   pkgs.local.yak
                   pkgs.local.svg_to_ico
                   (pkgs.local.clangsharp.override {
                     extraPatches = [ ./.config/patches/ClangSharp.patch ];
                   })
-                  pkgs.local.ilspycmd
                   pkgs.resvg
                 ];
                 watchFiles = [ ".config/patches/ClangSharp.patch" ];
                 variables.DOTNET_ROOT = "${dotnetSdk}/share/dotnet";
-                setup = [
-                  {
-                    name = "msbuild-analyzer";
+                setup = {
+                  msbuild-analyzer = {
                     dir = "products/developer/nx/dotnet/analyzer";
                     run = "dotnet publish --output dist";
-                  }
-                  {
-                    name = "analyzers";
-                    steps = [ "msbuild-analyzer" ];
-                  }
-                ];
+                  };
+                  analyzers = [ "msbuild-analyzer" ];
+                };
               };
+
+              dotnet-crash.packages = [ pkgs.local.dotnet-dump ];
+
+              dotnet-inspection.packages = [
+                pkgs.local.dotnet-counters
+                pkgs.local.dotnet-stack
+                pkgs.local.dotnet-trace
+                pkgs.local.ilspycmd
+              ];
+
+              native-build.packages = [
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.pkgconf
+              ];
 
               cpp-llvm = {
                 packages = [
-                  pkgs.cmake
                   pkgs.local.llvm23-sysroot
                   pkgs.sqlite
                 ];
@@ -468,34 +573,40 @@
 
               cpp = {
                 packages = [
-                  pkgs.cmake
-                  pkgs.local.llvm23-sysroot
-                  pkgs.sqlite
                   pkgs.local.vcpkg
-                  pkgs.ninja
-                  pkgs.pkgconf
                   pkgs.gersemi
                 ]
                 ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+                watchFiles = [
+                  "vcpkg.json"
+                  ".config/cmake/ports"
+                ]
+                ++ map (file: lib.removePrefix "${toString ./.}/" (toString file)) ports;
                 variables = {
-                  CLANG_NO_DEFAULT_CONFIG = "1";
                   VCPKG_ROOT = pkgs.local.vcpkg.root;
+                  VCPKG_DEFAULT_BINARY_CACHE = "${vcpkgState}/archives";
+                  VCPKG_DOWNLOADS = "${vcpkgState}/downloads";
+                  VCPKG_DISABLE_METRICS = "1";
+                  VCPKG_FORCE_SYSTEM_BINARIES = "1";
+                  X_VCPKG_REGISTRIES_CACHE = "${vcpkgState}/registries";
                   CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                   CMAKE_SYSTEM_ENVIRONMENT_ID = cppEnvId;
                 }
                 // lib.optionalAttrs isDarwin {
                   RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}";
                 };
-                setup = [
-                  {
-                    name = "vcpkg";
-                    run = ''node -e "const { globSync, mkdirSync, readFileSync } = require('node:fs'); const { execFileSync } = require('node:child_process'); const { join } = require('node:path'); const root = join(process.env.CACHE_DIR, 'vcpkg', 'functions'); mkdirSync(process.env.VCPKG_DEFAULT_BINARY_CACHE, { recursive: true }); mkdirSync(process.env.X_VCPKG_REGISTRIES_CACHE, { recursive: true }); const ports = [...globSync('.config/cmake/ports/*/vcpkg.json').map((manifest) => JSON.parse(readFileSync(manifest, 'utf8'))).flatMap((port) => [port.dependencies, ...Object.values(port.features ?? {}).map((feature) => feature.dependencies)].flat()).filter((dependency) => dependency?.host).map((dependency) => dependency.name), 'catch2']; execFileSync('vcpkg', ['x-set-installed', ...new Set(ports), '--x-install-root=' + join(root, 'installed'), '--x-buildtrees-root=' + join(root, 'buildtrees'), '--x-packages-root=' + join(root, 'packages')], { stdio: 'inherit' })"'';
-                  }
-                ];
+                setup.vcpkg = ''
+                  mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$VCPKG_DOWNLOADS" "$X_VCPKG_REGISTRIES_CACHE"
+                  vcpkg x-set-installed ${lib.escapeShellArgs vcpkgPackages} \
+                    --x-install-root="${vcpkgState}/functions/installed" \
+                    --x-buildtrees-root="${vcpkgState}/functions/buildtrees" \
+                    --x-packages-root="${vcpkgState}/functions/packages"
+                '';
               };
 
               derang = {
                 packages = [
+                  pkgs.local.flakenv
                   pkgs.local.lldb
                   pkgs.local.codelldb
                   pkgs.local.dncdbg
@@ -513,34 +624,21 @@
 
               ts.packages = [
                 pkgs.local.jscpd
-                # Temporary Wave-D bridge for check--mise until Wave F removes .config/mise/ and check--mise
-                pkgs.local.mise
                 pkgs.claude-code
                 pkgs.pulumi
-                pkgs.docker-client
-                pkgs.docker-buildx
+                pkgs.local.docker-client
+                pkgs.coreutils
+                pkgs.flock
                 pkgs.regctl
                 pkgs.openssh
                 pkgs.zsh
               ];
 
-              deploy = {
-                packages = [
-                  pkgs.nodejs_27
-                  pkgs.local.pnpm
-                  pkgs.jq
-                  pkgs.pulumi
-                  pkgs.doppler
-                  pkgs.uv
-                ];
-                variables.pnpm_config_manage_package_manager_versions = "false";
-                setup = [
-                  {
-                    name = "pnpm";
-                    run = "pnpm install --frozen-lockfile";
-                  }
-                ];
-              };
+              deploy.packages = [
+                pkgs.jq
+                pkgs.pulumi
+                pkgs.doppler
+              ];
 
               release.packages = [
                 pkgs.local.rclone
@@ -561,23 +659,29 @@
                   pkgs.docker-credential-helpers
                 ];
                 variables = lib.optionalAttrs isDarwin {
-                  COLIMA_HOME = "@root@/.cache/colima";
-                  COLIMA_PROFILE = "rasm";
-                  DOCKER_HOST = "unix://@root@/.cache/colima/rasm/docker.sock";
+                  COLIMA_HOME = colimaHome;
+                  COLIMA_CACHE_HOME = "${colimaHome}/downloads";
+                  COLIMA_PROFILE = projectName;
+                  DOCKER_HOST = "unix://${colimaHome}/${projectName}/docker.sock";
                   TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";
                 };
-                setup = lib.optionals isDarwin [
-                  {
-                    name = "nx-swift";
+                setup = lib.optionalAttrs isDarwin {
+                  swift-analyzer = {
                     dir = "products/developer/nx/swift/analyzer";
-                    run = ''swift build --configuration release --scratch-path .build --force-resolved-versions --disable-index-store && node --input-type=module -e 'import { workspaceRoot } from "@nx/devkit"; import { globWithWorkspaceContext, hashFile } from "@nx/devkit/internal"; import { writeFileSync } from "node:fs"; import { join, relative } from "node:path"; const sources = JSON.parse(process.argv[1]).map((glob) => join(relative(workspaceRoot, process.cwd()), glob)); writeFileSync(".build/out/Products/Release/nx-swift-analyzer.hash", JSON.stringify({ sources, files: Object.fromEntries((await globWithWorkspaceContext(workspaceRoot, sources)).map((file) => [file, hashFile(join(workspaceRoot, file))])) }));' '["Package.swift","Package.resolved","Sources/**/*"]' '';
-                  }
-                  {
-                    name = "analyzers";
-                    steps = [ "nx-swift" ];
-                  }
-                ];
+                    run = "node build.mjs";
+                  };
+                  nx-swift = [
+                    "pnpm"
+                    "swift-analyzer"
+                  ];
+                  analyzers = [ "nx-swift" ];
+                };
               };
+
+              editor.setup.editor = ''
+                mkdir -p "$CACHE_DIR"
+                nix build .#editor-tools --out-link "$CACHE_DIR/editor-tools"
+              '';
 
               actions.packages = [
                 pkgs.jactionlint
@@ -598,140 +702,91 @@
             # --- [SHELLS] -----------------------------------------------------------------
 
             shells = {
-              default = [
-                "env"
-                "base"
-                "rust"
-                "lint"
-                "java"
-                "python"
-                "dotnet"
-                "cpp"
-                "derang"
-                "wasm"
-                "ts"
-                "release"
-              ]
-              ++ lib.optional isDarwin "apple";
-
-              blender = [
-                "env"
-                "base"
-                "rust-min"
-                "blender"
-              ];
-
-              ci-actions = [
-                "env"
-                "actions"
-              ];
-              ci-advisories = [
-                "env"
-                "rust-min"
-                "advisories"
-              ];
-              ci-apple = {
-                slices = [
-                  "env"
-                  "base"
-                  "rust-src"
-                  "wasm"
-                  "apple"
-                ];
-                systems = [ "aarch64-darwin" ];
-              };
-              ci-blender = [
-                "env"
-                "base"
-                "rust-min"
-                "blender"
-              ];
-              ci-browser = [
-                "env"
-                "base"
-                "rust-src"
-                "wasm"
-              ];
-              ci-cpp = [
-                "env"
-                "base"
-                "rust-min"
-                "cpp"
-              ];
-              ci-deploy = [
-                "env"
-                "rust-min"
-                "deploy"
-              ];
-              ci-derang = [
-                "env"
-                "base"
-                "rust"
-                "dotnet"
-                "python-min"
-                "derang"
-              ];
-              ci-dotnet = [
-                "env"
-                "base"
-                "rust-min"
-                "dotnet"
-                "cpp-llvm"
-              ];
-              ci-dotnet-macos = {
-                slices = [
-                  "env"
-                  "base"
-                  "rust-min"
+              default =
+                nodeShell
+                ++ [
+                  "native-build"
+                  "cpp-llvm"
+                  "rust"
+                  "lint"
+                  "java"
+                  "python-tools"
+                  "python"
                   "dotnet"
+                  "dotnet-crash"
+                  "dotnet-inspection"
                   "cpp"
-                ];
-                systems = [ "aarch64-darwin" ];
-              };
-              ci-java = [
-                "env"
-                "java"
+                  "derang"
+                  "wasm"
+                  "ts"
+                  "browser"
+                  "release"
+                  "editor"
+                ]
+                ++ lib.optional isDarwin "apple";
+
+              blender = ciShells.ci-blender;
+              editor = [
+                "workspace"
+                "editor"
               ];
-              ci-lint = [
-                "env"
-                "lint"
-              ];
-              ci-python = [
-                "env"
-                "base"
-                "rust-min"
-                "python"
-              ];
-              ci-release = [
-                "env"
-                "base"
-                "rust-min"
-                "dotnet"
-                "cpp"
-                "release"
-              ];
-              ci-rust = [
-                "env"
-                "base"
-                "rust"
-              ];
-              ci-ts = [
-                "env"
-                "base"
-                "rust-src"
-                "wasm"
-                "ts"
-              ];
-              ci-unreal = [
-                "env"
-                "base"
-                "rust-min"
-                "unreal"
-              ];
-            };
+            }
+            // ciShells;
           };
 
           # --- [OUTPUTS] ------------------------------------------------------------------
+
+          packages.hk-config =
+            let
+              version = pkgs.local.hk.version;
+              release = "package://github.com/jdx/hk/releases/download/v";
+              parts = builtins.split "${lib.escapeRegex release}[^/]+/hk@[^#/]+#/(Config|Builtins)[.]pkl" (
+                builtins.readFile ./.config/hk.pkl
+              );
+              packages = lib.concatLists (builtins.filter builtins.isList parts);
+            in
+            assert
+              lib.sort builtins.lessThan packages == [
+                "Builtins"
+                "Config"
+              ];
+            pkgs.writeText "hk.pkl" (
+              lib.concatMapStrings (
+                part:
+                if builtins.isList part then "${release}${version}/hk@${version}#/${lib.head part}.pkl" else part
+              ) parts
+            );
+
+          packages.editor-tools =
+            let
+              editorMetal = pkgs.rustPlatform.buildRustPackage (finalAttrs: {
+                pname = "metal-analyzer";
+                version = "0.1.26";
+                src = pkgs.fetchFromGitHub {
+                  owner = "computer-graphics-tools";
+                  repo = finalAttrs.pname;
+                  tag = finalAttrs.version;
+                  hash = "sha256-C73NAdGznxykDBAymmPDYpg1rFtgGkzGdrKUBLqdmOw=";
+                };
+                cargoHash = "sha256-P5XwQE/it/+OrJgwqesxCD5353BXHhCTaN/RTyHXzNc=";
+                patches = [ ./.config/patches/metal-analyzer.patch ];
+                buildAndTestSubdir = "crates/metal-analyzer";
+                meta.mainProgram = finalAttrs.pname;
+              });
+            in
+            pkgs.runCommandLocal "editor-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+              mkdir -p "$out/bin"
+              ln -s ${lib.getExe' pkgs.llvmPackages_23.clang-tools "clangd"} "$out/bin/clangd"
+              ln -s ${lib.getExe pkgs.local.ruff} "$out/bin/ruff"
+              makeWrapper ${lib.getExe pkgs.local.ty} "$out/bin/ty" \
+                --prefix PATH : ${lib.makeBinPath ([ pkgs.local.uv ] ++ interpreters)} \
+                --set UV_PYTHON_DOWNLOADS never --set UV_PYTHON_PREFERENCE only-system
+              ${lib.optionalString isDarwin ''
+                ln -s ${lib.getExe editorMetal} "$out/bin/metal-analyzer"
+                makeWrapper ${lib.getExe pkgs.swiftlint} "$out/bin/swiftlint" \
+                  --set MACOSX_DEPLOYMENT_TARGET ${lib.escapeShellArg macosxDeploymentTarget}
+              ''}
+            '';
 
           checks.flake-lock =
             let

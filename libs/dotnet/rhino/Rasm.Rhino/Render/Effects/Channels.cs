@@ -15,8 +15,8 @@ public static class Channels {
 
     // --- [IDENTITY]
 
-    public static Guid[] Required(Seq<RenderWindow.StandardChannels> channels) =>
-        [.. RenderWindow.StandardChannels.RGBA.Cons(channels).Distinct().Map(RenderWindow.ChannelId)];
+    public static Guid[] Required(Seq<Guid> channels) =>
+        [.. RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA).Cons(channels).Distinct()];
 
     public static Seq<RenderWindow.StandardChannels> Components(RenderWindow.StandardChannels channel) =>
         channel switch {
@@ -51,7 +51,8 @@ public static class Channels {
             _ => Fault.Of(RhinoReason.Unsupported, size),
         }
                from inside in Fault.Unless(
-                   rect is { Width: > 0, Height: > 0 } && Rectangle.Intersect(new Rectangle(0, 0, cpu.Width, cpu.Height), rect) == rect
+                   rect is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
+                       && (long)rect.X + rect.Width <= cpu.Width && (long)rect.Y + rect.Height <= cpu.Height
                        && (long)rect.Width * rect.Height <= System.Array.MaxLength / components && rect.Width <= int.MaxValue / (components * sizeof(float)),
                    RhinoReason.OutOfRange, (rect, cpu.Width, cpu.Height))
                select Copied(cpu, rect, components, order);
@@ -59,10 +60,14 @@ public static class Channels {
 
     internal static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts) =>
         from found in Fault.Unless(!parts.IsEmpty, RhinoReason.Missing, parts.Count)
+        let first = parts[0]
+        let height = first.Native.Height
+        let width = first.Width
         from aligned in Fault.Unless(
-            parts.ForAll(part => (part.Native.Height, part.Width) == (parts[0].Native.Height, parts[0].Width)),
+            parts.ForAll(part => (part.Native.Height, part.Width) == (height, width)),
             RhinoReason.Invalid, parts.Map(static part => (part.Native.Height, part.Width)))
-        select parts.Count is 1 && parts[0].Native.Width == 4L * parts[0].Width ? parts[0].Native : Joined(parts, parts[0].Width, parts[0].Native.Height);
+        from sized in Fault.Unless((long)width * height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, height))
+        select parts.Count is 1 && first.Native.Width == 4L * width ? first.Native : Joined(parts, width, height);
 
     internal static void Widen(Span2D<float> pixels, int components) {
         if (components is 1) {
@@ -73,19 +78,19 @@ public static class Channels {
     }
 
     private static Memory2D<float> Joined(Seq<(Memory2D<float> Native, int Width)> parts, int width, int height) {
+        (Memory2D<float> Native, int Components)[] sources = [.. parts.Map(part => (part.Native, part.Native.Width / width))];
         float[] rgba = GC.AllocateUninitializedArray<float>(4 * width * height);
         Span2D<float> rows = new(rgba, height, 4 * width);
         for (int y = 0; y < height; y++) {
             Span2D<float> pixels = rows.GetRowSpan(y).AsSpan2D(width, 4);
-            int filled = 0;
-            for (int part = 0; part < parts.Count; part++) {
-                int components = parts[part].Native.Width / width;
-                parts[part].Native.Span.GetRowSpan(y).AsSpan2D(width, components).CopyTo(pixels[.., filled..(filled + components)]);
-                filled += components;
+            int offset = 0;
+            foreach ((Memory2D<float> native, int components) in sources) {
+                native.Span.GetRowSpan(y).AsSpan2D(width, components).CopyTo(pixels[.., offset..(offset + components)]);
+                offset += components;
             }
-            Widen(pixels, filled);
+            Widen(pixels, offset);
         }
-        return new Memory2D<float>(rgba, height, 4 * width);
+        return new Memory2D<float>(rgba, rows.Height, rows.Width);
     }
 
     private static Memory2D<float> Copied(RenderWindow.Channel cpu, Rectangle rect, int components, ComponentOrders order) {

@@ -1,18 +1,19 @@
 internal import Algorithms
-package import AppKit
+public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
-package import CoreGraphics
-package import Foundation
-package import KeyLayout
-package import WindowServer
+public import CoreGraphics
+public import Foundation
+internal import Desktop
+public import Keyboard
+public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@dynamicMemberLookup package struct Control: Encodable, Equatable, Sendable {
+@dynamicMemberLookup public struct Control: Encodable, Equatable, Sendable {
     // --- [TYPES]
 
-    package enum Kind: String, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable {
         case action, toggle, choice, collection, row, number, measure, text, color, date, item, region, label
 
         var traits: (valued: Bool, holdsValueAttribute: Bool, defaultActions: Set<NSAccessibility.Action>) {
@@ -28,51 +29,51 @@ package import WindowServer
         }
     }
 
-    package enum Evidence: String, Codable, Sendable { case attribute, marked }
+    public enum Evidence: String, Codable, Sendable { case attribute, marked }
 
-    package struct Label: Encodable, Equatable, Sendable {
-        package enum Source: String, Encodable, Sendable { case value, roleDescription, recognized }
+    public struct Label: Encodable, Equatable, Sendable {
+        public enum Source: String, Encodable, Sendable { case value, roleDescription, recognized }
 
-        package let text: String
-        package let source: Source?
+        public let text: String
+        public let source: Source?
     }
 
-    package struct Option: Encodable, Equatable, Sendable {
-        package let label: String
-        package let ref: Int
-        package let help: String?
+    public struct Option: Encodable, Equatable, Sendable {
+        public let label: String
+        public let ref: Int
+        public let help: String?
     }
 
-    package struct Range: Encodable, Equatable, Sendable {
-        package let minimum: Double?
-        package let maximum: Double?
-        package let step: Double?
-        package let wraps: Bool?
+    public struct Range: Encodable, Equatable, Sendable {
+        public let minimum: Double?
+        public let maximum: Double?
+        public let step: Double?
+        public let wraps: Bool?
     }
 
-    package struct Shortcut: Encodable, Equatable, Sendable {
-        package let key: Key
-        package let modifiers: [Modifier]
+    public struct Shortcut: Encodable, Equatable, Sendable {
+        public let key: Key
+        public let modifiers: [Modifier]
     }
 
-    package enum Popup: String, Encodable, Sendable { case menu, listbox, tree, grid, dialog }
+    public enum Popup: String, Encodable, Sendable { case menu, listbox, tree, grid, dialog }
 
-    package enum Invalid: String, Encodable, Sendable { case `true`, grammar, spelling }
+    public enum Invalid: String, Encodable, Sendable { case `true`, grammar, spelling }
 
-    package enum Current: String, Encodable, Sendable { case `true`, page, step, location, date, time }
+    public enum Current: String, Encodable, Sendable { case `true`, page, step, location, date, time }
 
-    package enum Sort: String, Encodable, Sendable { case ascending, descending }
+    public enum Sort: String, Encodable, Sendable { case ascending, descending }
 
-    package struct TextRange: Codable, Equatable, Sendable {
-        package let location: Int
-        package let length: Int
+    public struct TextRange: Codable, Equatable, Sendable {
+        public let location: Int
+        public let length: Int
     }
 
-    package struct Run: Encodable, Equatable, Sendable {
-        package let range: TextRange
-        package let text: String
-        package let attributes: [String: AttributeValue]
-        package let frame: CGRect?
+    public struct Run: Encodable, Equatable, Sendable {
+        public let range: TextRange
+        public let text: String
+        public let attributes: [String: AttributeValue]
+        public let frame: CGRect?
 
         func referring(to refs: [AccessibilityElement.ID: Int], in held: [AccessibilityElement.ID: AccessibilityElement]) -> Self {
             let attachment = NSAttributedString.Key.accessibilityAttachment.rawValue
@@ -81,104 +82,104 @@ package import WindowServer
         }
     }
 
-    package struct Scroll: Encodable, Equatable, Sendable {
-        package let contentSize: CGSize?
-        package let horizontalScrollBar: Double?
-        package let verticalScrollBar: Double?
+    public struct Scroll: Encodable, Equatable, Sendable {
+        public let contentSize: CGSize?
+        public let horizontalScrollBar: Double?
+        public let verticalScrollBar: Double?
     }
 
-    package struct Presentation: Encodable, Equatable, Sendable {
-        package let label: Label?
-        package let labels: [String]?
-        package let section: String?
-        package let help: String?
-        package let frame: CGRect?
+    public struct Presentation: Encodable, Equatable, Sendable {
+        public let label: Label?
+        public let labels: [String]?
+        public let section: String?
+        public let help: String?
+        public let frame: CGRect?
     }
 
-    package struct Interaction: Encodable, Equatable, Sendable {
-        package internal(set) var value: AttributeValue?
-        package let enabled: Bool?
-        package let focused: Bool?
-        package let selected: Evidence?
-        package let options: [Option]?
-        package let range: Range?
-        package let opens: Int?
-        package let opensPopup: Bool?
-        package let popup: Popup?
-        package let expanded: Bool?
-        package let actions: [String]?
-        package let alternateUIVisible: Bool?
-        package let invalid: Invalid?
-        package let required: Bool?
-        package let current: Current?
+    public struct Interaction: Encodable, Equatable, Sendable {
+        public internal(set) var value: AttributeValue?
+        public let enabled: Bool?
+        public let focused: Bool?
+        public let selected: Evidence?
+        public let options: [Option]?
+        public let range: Range?
+        public let opens: Int?
+        public let opensPopup: Bool?
+        public let popup: Popup?
+        public let expanded: Bool?
+        public let actions: [String]?
+        public let alternateUIVisible: Bool?
+        public let invalid: Invalid?
+        public let required: Bool?
+        public let current: Current?
 
         private enum CodingKeys: CodingKey { case value, enabled, focused, selected, range, opens, opensPopup, popup, expanded, actions, alternateUIVisible, invalid, required, current }
     }
 
-    package struct Menu: Encodable, Equatable, Sendable {
-        package let mark: String?
-        package let shortcut: Shortcut?
-        package let separated: Bool?
-        package let alternate: Int?
+    public struct Menu: Encodable, Equatable, Sendable {
+        public let mark: String?
+        public let shortcut: Shortcut?
+        public let separated: Bool?
+        public let alternate: Int?
     }
 
-    package struct Collection: Encodable, Equatable, Sendable {
-        package let level: Int?
-        package let index: Int?
-        package let parent: Int?
-        package let disclosedBy: Int?
-        package let total: Int?
-        package let sort: Sort?
-        package let column: String?
-        package let scroll: Scroll?
+    public struct Collection: Encodable, Equatable, Sendable {
+        public let level: Int?
+        public let index: Int?
+        public let parent: Int?
+        public let disclosedBy: Int?
+        public let total: Int?
+        public let sort: Sort?
+        public let column: String?
+        public let scroll: Scroll?
 
         private enum CodingKeys: CodingKey { case level, index, disclosedBy, total, sort, column, scroll }
     }
 
-    package struct Text: Encodable, Equatable, Sendable {
-        package let placeholder: String?
-        package let selectedTextRanges: [TextRange]?
-        package internal(set) var numberOfCharacters: Int?
-        package let insertionPointLineNumber: Int?
-        package let runs: [Run]?
+    public struct Text: Encodable, Equatable, Sendable {
+        public let placeholder: String?
+        public let selectedTextRanges: [TextRange]?
+        public internal(set) var numberOfCharacters: Int?
+        public let insertionPointLineNumber: Int?
+        public let runs: [Run]?
     }
 
     // --- [IDENTITY]
 
-    package let ref: Int
-    package let locator: Locator
-    package let kind: Kind
-    package let role: NSAccessibility.Role
-    package let subrole: NSAccessibility.Subrole?
+    public let ref: Int
+    public let locator: Locator
+    public let kind: Kind
+    public let role: NSAccessibility.Role
+    public let subrole: NSAccessibility.Subrole?
 
-    package var positional: Bool { locator.positional }
+    public var positional: Bool { locator.positional }
 
     var group: Bool? { role == .group ? true : nil }
 
     // --- [DETAILS]
 
-    package let presentation: Presentation
-    package internal(set) var interaction: Interaction
-    package let menu: Menu
-    package let collection: Collection
-    package internal(set) var text: Text
+    public let presentation: Presentation
+    public internal(set) var interaction: Interaction
+    public let menu: Menu
+    public let collection: Collection
+    public internal(set) var text: Text
 
-    package subscript<Value>(dynamicMember keyPath: KeyPath<Presentation, Value>) -> Value { presentation[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Presentation, Value>) -> Value { presentation[keyPath: keyPath] }
 
-    package subscript<Value>(dynamicMember keyPath: KeyPath<Interaction, Value>) -> Value { interaction[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Interaction, Value>) -> Value { interaction[keyPath: keyPath] }
 
-    package subscript<Value>(dynamicMember keyPath: WritableKeyPath<Interaction, Value>) -> Value {
+    subscript<Value>(dynamicMember keyPath: WritableKeyPath<Interaction, Value>) -> Value {
         get { interaction[keyPath: keyPath] }
         set { interaction[keyPath: keyPath] = newValue }
     }
 
-    package subscript<Value>(dynamicMember keyPath: KeyPath<Menu, Value>) -> Value { menu[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Menu, Value>) -> Value { menu[keyPath: keyPath] }
 
-    package subscript<Value>(dynamicMember keyPath: KeyPath<Collection, Value>) -> Value { collection[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Collection, Value>) -> Value { collection[keyPath: keyPath] }
 
-    package subscript<Value>(dynamicMember keyPath: KeyPath<Text, Value>) -> Value { text[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<Text, Value>) -> Value { text[keyPath: keyPath] }
 
-    package subscript<Value>(dynamicMember keyPath: WritableKeyPath<Text, Value>) -> Value {
+    subscript<Value>(dynamicMember keyPath: WritableKeyPath<Text, Value>) -> Value {
         get { text[keyPath: keyPath] }
         set { text[keyPath: keyPath] = newValue }
     }
@@ -187,7 +188,7 @@ package import WindowServer
 
     private enum CodingKeys: CodingKey { case ref, locator, kind, group, positional }
 
-    package func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(ref, forKey: .ref)
         try fields.encode(locator, forKey: .locator)
@@ -198,10 +199,10 @@ package import WindowServer
     }
 }
 
-package struct Container: Encodable, Equatable, Sendable {
+public struct Container: Encodable, Equatable, Sendable {
     // --- [TYPES]
 
-    package enum Kind: String, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable {
         case window, dialog, panel, sheet, popover, drawer, prompt, menuBar, statusItem, menu, toolbar, web
 
         var isPrompting: Bool {
@@ -214,34 +215,34 @@ package struct Container: Encodable, Equatable, Sendable {
 
     // --- [PROPERTIES]
 
-    package let ref: Int
-    package let locator: Locator
-    package let kind: Kind
-    package let title: String?
-    package let help: String?
-    package let document: URL?
-    package let edited: Bool?
-    package let fullScreen: Bool?
-    package let minimized: Bool?
-    package let loaded: Bool?
-    package let loadingProgress: Double?
-    package let window: CGWindowID?
-    package let frame: CGRect?
-    package let layer: CGWindowLevel?
-    package let closed: Bool
-    package let modal: Bool
-    package let prompting: Bool
-    package let focused: Bool?
-    package let parent: Int?
-    package let `default`: Int?
-    package let cancel: Int?
-    package let close: Int?
-    package let windowButtons: [Int]?
-    package let text: [String]
-    package let runs: [Control.Run]?
-    package let truncated: Bool
-    package let opaque: Bool
-    package internal(set) var controls: [Control]
+    public let ref: Int
+    public let locator: Locator
+    public let kind: Kind
+    public let title: String?
+    public let help: String?
+    public let document: URL?
+    public let edited: Bool?
+    public let fullScreen: Bool?
+    public let minimized: Bool?
+    public let loaded: Bool?
+    public let loadingProgress: Double?
+    public let window: CGWindowID?
+    public let frame: CGRect?
+    public let layer: CGWindowLevel?
+    public let closed: Bool
+    public let modal: Bool
+    public let prompting: Bool
+    public let focused: Bool?
+    public let parent: Int?
+    public let `default`: Int?
+    public let cancel: Int?
+    public let close: Int?
+    public let windowButtons: [Int]?
+    public let text: [String]
+    public let runs: [Control.Run]?
+    public let truncated: Bool
+    public let opaque: Bool
+    public internal(set) var controls: [Control]
 
     private enum CodingKeys: CodingKey {
         case ref, locator, kind, title, help, document, edited, fullScreen, minimized, loaded, loadingProgress, window, frame, layer, closed, modal, prompting, focused, `default`, cancel, close,

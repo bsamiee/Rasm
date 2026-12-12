@@ -7,10 +7,13 @@ import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.color import processors
+from rasm.imaging.color.film import Film
+from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic, Uniform
+from rasm.imaging.color.processors import converted
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, clear_type_lookup_cache, fixture_cache_filter, memory_footprint, memory_footprint_budget
-from rasm_imaging import converted, cube_split, Film, Lattice, Logarithmic, processors, Uniform
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

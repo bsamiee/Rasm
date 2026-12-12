@@ -8,8 +8,8 @@ import numpy.typing as npt
 import OpenImageIO
 import pytest
 
+from rasm.imaging.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
 from rasm.testing import settled
-from rasm_imaging import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

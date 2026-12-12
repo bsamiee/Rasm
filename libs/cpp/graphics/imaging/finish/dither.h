@@ -100,9 +100,9 @@ inline auto nearest_entry(const rasm_metal_table_texture entries, const float3 c
     const uint2 extent = uint2(entries.get_width(), entries.get_height());
     const auto measured = [&](const uint2 at) {
         const float3 entry = entries.read(at).rgb;
-        return float4(entry, metal::distance_squared(color, entry));
+        return float4(entry, metal::fmin(metal::distance_squared(color, entry), INFINITY));
     };
-    const auto closer = [](const float4 nearest, const float4 entry) { return float4(entry.w < nearest.w ? entry.rgb : nearest.rgb, metal::min(entry.w, nearest.w)); };
+    const auto closer = [](const float4 nearest, const float4 entry) { return metal::select(nearest, entry, bool4(entry.w < nearest.w)); };
     const auto nearer = [&](const auto& self, const float4 nearest, const uint2 previous) -> float4 {
         const uint2 at = metal::select(previous + uint2(1U, 0U), uint2(0U, previous.y + 1U), bool2(previous.x + 1U >= extent.x));
         return at.y < extent.y ? self(self, closer(nearest, measured(at)), at) : nearest;
@@ -112,53 +112,55 @@ inline auto nearest_entry(const rasm_metal_table_texture entries, const float3 c
 
 template <typename Quantize>
 inline void diffused(metal::texture2d<float, metal::access::read_write> output,
-                     const metal::texture2d<float, metal::access::read> input,
-                     const Dither_parameters dither,
-                     const float strength,
-                     const Quantize quantize,
-                     const rasm_metal_step_window window,
-                     const uint2 local,
-                     const uint2 size) {
+    const metal::texture2d<float, metal::access::read> input,
+    const Dither_parameters dither,
+    const float strength,
+    const Quantize quantize,
+    const rasm_metal_step_window window,
+    const uint2 local,
+    const uint2 size) {
     const uint2 extent = uint2(output.get_width(), output.get_height());
     const uint2 reach = uint2(dither.weights.get_width(), dither.weights.get_height());
-    const auto walked = [](const uint2 first, const uint2 end, const auto& visit) {
-        const auto next = [&](const auto& self, const uint2 at) -> void { metal::all(at < end) ? self(self, visit(at)) : void(); };
-        next(next, first);
-    };
-    const auto synced = [&](const auto& effect) {
-        effect();
+    const uint lanes = size.x * size.y;
+    const uint lane = local.y * size.x + local.x;
+    if (window.start == 0U) {
+        for (uint row = local.y; row < extent.y; row += size.y) {
+            for (uint column = local.x; column < extent.x; column += size.x) {
+                const uint2 at(column, row);
+                output.write(unpremultiply_translucent(input.read(at)), at);
+            }
+        }
         output.fence();
         metal::threadgroup_barrier(metal::mem_flags::mem_texture);
-    };
-    const auto diffuse = [&](const uint2 at) {
-        const float4 value = output.read(at);
-        if (value.a != 0.0F) {
-            const float3 entry = quantize(value.rgb);
-            const float3 error = (value.rgb - entry) * strength;
-            output.write(premultiply(float4(entry, value.a), Alpha_association::stored), at);
-            walked(uint2(0U), reach, [&](const uint2 tap) {
-                const float weight = dither.weights.read(tap).x;
-                const uint2 target = uint2(int2(at + tap) - int2(dither.offset, 0));
-                const float4 held = weight != 0.0F && metal::all(target < extent) ? output.read(target) : float4(0.0F);
-                if (held.a > 0.0F) {
-                    output.write(float4(metal::saturate(held.rgb + error * weight), held.a), target);
+    }
+    for (uint step = window.start; step < window.end; ++step) {
+        const uint first = (step < extent.x ? 0U : (step - extent.x) / reach.x + 1U);
+        const uint end = metal::min(extent.y, step / reach.x + 1U);
+        for (uint row = first + lane; row < end; row += lanes) {
+            const uint2 at(step - reach.x * row, row);
+            const float4 value = output.read(at);
+            if (value.a != 0.0F) {
+                const float3 entry = quantize(value.rgb);
+                const float3 error = (value.rgb - entry) * strength;
+                output.write(premultiply_translucent(float4(entry, value.a)), at);
+                const int2 origin = int2(at) - int2(dither.offset, 0);
+                const int2 low = metal::max(-origin, 0);
+                const int2 high = metal::min(int2(extent) - origin, int2(reach));
+                for (int y = low.y; y < high.y; ++y) {
+                    for (int x = low.x; x < high.x; ++x) {
+                        const int2 tap(x, y);
+                        const float weight = dither.weights.read(uint2(tap)).x;
+                        const uint2 target = uint2(origin + tap);
+                        const float4 held = weight != 0.0F ? output.read(target) : float4(0.0F);
+                        if (held.a > 0.0F) {
+                            output.write(float4(metal::saturate(held.rgb + error * weight), held.a), target);
+                        }
+                    }
                 }
-                return metal::select(tap + uint2(1U, 0U), uint2(0U, tap.y + 1U), bool2(tap.x + 1U >= reach.x));
-            });
+            }
         }
-        return uint2(at.x - reach.x * size.x * size.y, at.y + size.x * size.y);
-    };
-    const auto primed = [&] {
-        walked(local, extent, [&](const uint2 at) {
-            output.write(unpremultiply(input.read(at), Alpha_association::stored), at);
-            return metal::select(at + uint2(size.x, 0U), uint2(local.x, at.y + size.y), bool2(at.x + size.x >= extent.x));
-        });
-    };
-    window.start == 0U ? synced(primed) : void();
-    walked(uint2(window.start, 0U), uint2(window.end, 1U), [&](const uint2 step) {
-        const uint row = (step.x < extent.x ? 0U : (step.x - extent.x) / reach.x + 1U) + local.y * size.x + local.x;
-        synced([&] { walked(uint2(step.x - reach.x * row, row), extent, diffuse); });
-        return step + uint2(1U, 0U);
-    });
+        output.fence();
+        metal::threadgroup_barrier(metal::mem_flags::mem_texture);
+    }
 }
 #endif

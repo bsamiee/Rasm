@@ -1,7 +1,8 @@
+internal import AppKit
 internal import AsyncAlgorithms
+internal import CoreGraphics
 package import Desktop
 package import Foundation
-internal import WindowLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,17 +17,40 @@ package struct DisplayTopology: Equatable, Sendable {
 
     package static func changes(on connection: ServerConnection) -> some AsyncSequence<Self, any Error> & Sendable {
         changes {
-            merge(try Display.changes(), LoginSession.changes().map { _ in () }, try connection.notifications(for: [.activeSpaceChanged]).map { _ in () })
+            let quartz = (try? Display.changes()) ?? AsyncStream(unfolding: { nil })
+            let workspaceCenter = NSWorkspace.shared.notificationCenter
+            let (appKit, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let (screenObserver, focusObserver) = await MainActor.run {
+                (
+                    NotificationCenter.default.addObserver(for: NSApplication.DidChangeScreenParametersMessage.self) { _ in continuation.yield() },
+                    workspaceCenter.addObserver(of: NSWorkspace.shared, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in continuation.yield() }
+                )
+            }
+            continuation.onTermination = { _ in
+                NotificationCenter.default.removeObserver(screenObserver)
+                workspaceCenter.removeObserver(focusObserver)
+            }
+            return merge(quartz, appKit, merge(LoginSession.changes().map { _ in () }, connection.transport.spaceChanges()))
         } read: {
-            let workAreas = await MainActor.run { Display.workAreas() }
-            let active = try Display.list()
-            return Self(workAreas: workAreas, spacesByDisplay: connection.currentSpacesByDisplay(), activeDisplayID: (active.first(where: \.isMain) ?? active.first)?.id ?? workAreas.first?.id)
+            let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.transport.spaceLayout()) }
+            let activeIDs = Set(areas.map(\.id))
+            let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
+            let observed = connection.currentSpacesByDisplay()
+            let entries = areas.compactMap { area in
+                let current =
+                    switch layout {
+                    case .separate: observed[area.uuid]
+                    case .shared(let primary): primary.flatMap { observed[$0] } ?? (observed.count == 1 ? observed.values.first : nil)
+                    }
+                return current.map { (area.uuid, $0) }
+            }
+            return Self(workAreas: areas, spacesByDisplay: Dictionary(entries, uniquingKeysWith: { first, _ in first }), activeDisplayID: selected)
         }
     }
 
     static func changes<Triggers: AsyncSequence & Sendable>(
-        _ triggers: @escaping @Sendable () throws -> Triggers, read: @escaping @Sendable () async throws -> Self
+        _ triggers: @escaping @Sendable () async throws -> Triggers, read: @escaping @Sendable () async throws -> Self
     ) -> some AsyncSequence<Self, any Error> & Sendable where Triggers.Element == Void {
-        [()].async.flatMap { _ in chain([()].async, try triggers()) }.map { _ in try await read() }.removeDuplicates()
+        [()].async.flatMap { _ in chain([()].async, try await triggers()) }.map { _ in try await read() }.removeDuplicates()
     }
 }

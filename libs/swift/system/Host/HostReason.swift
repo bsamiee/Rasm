@@ -1,12 +1,14 @@
-package import CasePaths
-package import Errors
-package import Foundation
-package import System
+public import CasePaths
+public import Encoding
+public import Foundation
+public import System
+public import Processes
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable @ErrorReason package enum HostReason {
+@CasePathable @ErrorReason public enum HostReason {
     case absent
+    case unsupported
     case size(expected: Int, read: Int)
     case malformed(String)
     case system(Errno)

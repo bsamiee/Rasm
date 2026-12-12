@@ -5,13 +5,13 @@ from pathlib import Path
 import bpy
 import pytest
 
+from rasm.blender.data import assigned
 from rasm.blender_host.bench.devices import available_backends, ComputeBackend, configure_cycles_device
 from rasm.blender_host.bench.scenes import build_architectural_studio
 from rasm.blender_host.pixels import assert_non_black, read_exr
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
-from rasm_extension.data import assigned
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -15,7 +15,7 @@
     const bool wrapped = parameters.low > parameters.high;
     const bool descending = parameters.descending != 0U;
     const auto keyed = [&] {
-        const float3 straight = unpremultiply(stored, Alpha_association::stored).rgb;
+        const float3 straight = unpremultiply_translucent(stored).rgb;
         const float metric =
             metal::all(axis == float3(0.0F, 0.0F, 1.0F)) ? metal::dot(straight, weights) : metal::dot(axis, metal::select(to_hsy(straight, weights, parameters.style), float3(0.0F), axis == 0.0F));
         const bool upper = metric >= parameters.low;
@@ -31,5 +31,6 @@
                               metal::texture2d<float, metal::access::read> ranks [[texture(1)]],
                               const uint2 position [[thread_position_in_grid]]) {
     const float4 tails = ranks.read(position);
-    output.write(metal::copysign(normal_quantile(metal::abs(tails)), tails), position);
+    const auto ranked = [&](const auto... channel) { return float4(normal_quantile_from_tail(tails[channel])...); };
+    output.write(ranked(0U, 1U, 2U, 3U), position);
 }

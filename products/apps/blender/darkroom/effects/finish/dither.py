@@ -13,9 +13,9 @@ import numpy as np
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm_extension.data import choices, Identity, Key, Ownership, Saved, Snapshot, Tag, Value
-from rasm_extension.nodes import Expr, Generated, Interface, math, MenuItem, MenuItems, mixed, Socket, switched, vector
-from rasm_extension.render import (
+from rasm.blender.data import choices, Identity, Key, Ownership, Saved, Snapshot, Tag, Value
+from rasm.blender.nodes import Expr, Generated, Interface, math, MenuItem, MenuItems, mixed, Socket, switched, vector
+from rasm.blender.render import (
     captured,
     chosen,
     code_step,
@@ -35,10 +35,12 @@ from rasm_extension.render import (
     valued,
     Written,
 )
-from rasm_extension.settings import Attachment
-from rasm_imaging import Coding, Depth, Format, ImageFile, IntegerDepth, ranks, read_file, Storage
-from rasm_records import accumulated, content_hash, Fault, Outcome, Reason
-from rasm_rendering import Output
+from rasm.blender.settings import Attachment
+from rasm.imaging.files.buffers import Coding, Depth, IntegerDepth
+from rasm.imaging.files.images import Format, ImageFile, read_file, Storage
+from rasm.imaging.sampling.tiles import ranks
+from rasm.records import accumulated, content_hash, Fault, Outcome, Reason
+from rasm.rendering.outputs import Output
 
 from ..formation.display import displayed_frame
 

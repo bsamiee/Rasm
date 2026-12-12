@@ -1,6 +1,7 @@
 #pragma once
 
 #include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
 #include <benchmark/utils.h>
 
 #include <algorithm>
@@ -9,6 +10,8 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 #include "bench/allocation_tracker.hpp"
 #include "bench/barriers.hpp"
@@ -30,6 +33,23 @@ inline auto record_host_context() -> void {
     benchmark::AddCustomContext("pcore_pinned", pinned ? "true" : "false");
     benchmark::AddCustomContext("cache_line_bytes", std::to_string(geometry.line_bytes));
     benchmark::AddCustomContext("llc_eviction_bytes", std::to_string(geometry.eviction_bytes));
+}
+
+template <std::invocable Run, typename... Reset>
+    requires(std::invocable<Reset&, std::invoke_result_t<Run&>&> && ...)
+auto measure(benchmark::State& state, Run run, Reset... reset) -> std::invoke_result_t<Run&> {
+    std::invoke_result_t<Run&> last{};
+    std::conditional_t<sizeof...(Reset) == 0U, const Pmu_scope, Pmu_scope> pmu{state};
+    while (state.KeepRunning()) {
+        if constexpr (sizeof...(Reset) != 0U) {
+            const Scoped_measurement_pause pause{state, pmu};
+            (std::invoke(reset, last), ...);
+        }
+        last = std::invoke(run);
+        benchmark::DoNotOptimize(last);
+        benchmark::ClobberMemory();
+    }
+    return last;
 }
 
 template <std::invocable Register>

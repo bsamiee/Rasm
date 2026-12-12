@@ -1,10 +1,8 @@
-internal import Appearance
+public import Interface
 internal import Color
 internal import CoreGraphics
-internal import Foundation
-public import Interaction
+public import Foundation
 public import SwiftUI
-public import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,12 +12,12 @@ public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
     case selected
     case inSelection
 
-    fileprivate var label: Text? {
+    var label: LocalizedStringResource? {
         switch self {
         case .normal: nil
-        case .current: Text("Current", bundle: .module)
-        case .selected: Text("Selected", bundle: .module)
-        case .inSelection: Text("In Selection", bundle: .module)
+        case .current: .init("Current", bundle: .module)
+        case .selected: .init("Selected", bundle: .module)
+        case .inSelection: .init("In Selection", bundle: .module)
         }
     }
 
@@ -46,28 +44,26 @@ public struct GraphNode<ContextMenuContent: View>: View {
     private let onDrag: (@MainActor (Drag.Transition) -> Void)?
     private let action: (() -> Void)?
     private let contextMenuContent: ContextMenuContent
-    private let hasContextMenu: Bool
 
     public init(
-        _ title: Text, detail: Text? = nil, badge: Text? = nil, symbol: SymbolSource? = nil, state: GraphNodeState = .normal, tag: (color: SwiftUI.Color, label: Text)? = nil,
-        dragConfiguration: Drag.Configuration? = nil, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, action: (() -> Void)? = nil,
-        @ContentBuilder contextMenu: () -> ContextMenuContent = { EmptyView() }
+        _ title: LocalizedStringResource, detail: LocalizedStringResource? = nil, badge: LocalizedStringResource? = nil, symbol: SymbolSource? = nil, state: GraphNodeState = .normal,
+        tag: (color: SwiftUI.Color, label: LocalizedStringResource)? = nil, dragConfiguration: Drag.Configuration? = nil, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil,
+        action: (() -> Void)? = nil, @ContentBuilder contextMenu: () -> ContextMenuContent = { EmptyView() }
     ) {
-        self.title = title
-        self.detail = detail
-        self.badge = badge
+        self.title = Text(title)
+        self.detail = detail.map(Text.init)
+        self.badge = badge.map(Text.init)
         self.symbol = symbol
         self.state = state
-        self.tag = tag
+        self.tag = tag.map { entry in (entry.color, Text(entry.label)) }
         self.dragConfiguration = dragConfiguration
         self.onDrag = onDrag
         self.action = action
         self.contextMenuContent = contextMenu()
-        self.hasContextMenu = ContextMenuContent.self != EmptyView.self
     }
 
     public var body: some View {
-        let label = state.label
+        let label = state.label.map(Text.init)
         interactiveCard.accessibilityAddTraits(state.isSelectedState ? .isSelected : []).accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
     }
 
@@ -78,9 +74,12 @@ public struct GraphNode<ContextMenuContent: View>: View {
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).contextMenu { if hasContextMenu { contextMenuContent } }
+        ).contextMenu { contextMenuContent }
 
-        if let action { Button(action: action) { interactive }.buttonStyle(.plain).focused($isFocused) } else { interactive.focusable(isEnabled && onDrag != nil).focused($isFocused) }
+        switch action {
+        case let activate?: Button(action: activate) { interactive }.buttonStyle(.plain).focused($isFocused)
+        case nil: interactive.focusable(isEnabled && onDrag != nil).focused($isFocused)
+        }
     }
 
     private var card: some View {
@@ -101,17 +100,21 @@ public struct GraphNode<ContextMenuContent: View>: View {
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                if let symbol { Glyph(symbol, size: glyphSize) }
+                symbol.map { Glyph($0, size: glyphSize).accessibilityHidden(true) }
                 title.font(.caption.weight(.semibold)).lineLimit(1)
-                if let badge {
+                switch badge {
+                case let badge?:
                     Spacer(minLength: theme.spacing.xs)
-                    badge.font(.caption2.monospacedDigit()).foregroundStyle(secondaryInk)
+                    badge.font(theme.typography.caption2.monospacedDigit()).foregroundStyle(secondaryInk)
+                case nil: EmptyView()
                 }
             }
-            if let detail { detail.font(.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle) }
-            if let tag, differentiateWithoutColor { tag.label.font(.caption2).foregroundStyle(secondaryInk).lineLimit(1) }
+            detail.map { text in text.font(theme.typography.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle) }
+            (differentiateWithoutColor ? tag?.label : nil).map { text in text.font(theme.typography.caption2).foregroundStyle(secondaryInk).lineLimit(1) }
         }.foregroundStyle(primaryInk).padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(surface, in: shape).overlay(alignment: .leading) {
-            if let tag { Rectangle().fill(tag.color).frame(width: accentBarWidth).accessibilityElement(children: .ignore).accessibilityLabel(tag.label).accessibilityHidden(differentiateWithoutColor) }
+            tag.map { tag in
+                Rectangle().fill(tag.color).frame(width: accentBarWidth).accessibilityElement(children: .ignore).accessibilityLabel(tag.label).accessibilityHidden(differentiateWithoutColor)
+            }
         }.clipShape(shape).overlay { shape.strokeBorder(outline, style: stroke).allowsHitTesting(false).accessibilityHidden(true) }.selectionCue(state.isSelectedState, in: shape).focusVisibleRing(
             isFocused: isFocused, in: shape
         ).contentShape(shape).accessibilityElement(children: .combine)

@@ -2,7 +2,6 @@ internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
 internal import Logging
@@ -10,7 +9,7 @@ internal import Processes
 internal import RPC
 internal import Subprocess
 internal import System
-internal import Telemetry
+internal import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -192,8 +191,8 @@ nonisolated struct AntigravitySession: Sendable {
     ) async throws(DomainError<AccountReason>) -> Value {
         var invocation = invocation(isolated ? ["acp", "--gemini-dir", directory.filePath.string] : ["acp"], in: directory, updating: isolated ? ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] : [:])
         do throws(SubprocessError) { invocation.executable = .path(try await invocation.executable.resolveExecutablePath(in: invocation.environment)) } catch { throw Self.processFailure(error) }
-        let response = try await RPCConnection<ACPMethod, DomainError<AccountReason>>.runProcess(
-            invocation, timeout: timeout, handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
+        let response = try await RPCConnection<ACPMethod, DomainError<AccountReason>>.open(
+            to: .process(invocation), timeout: timeout, handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
             failure: { failure in DomainError<AccountReason>(subject: Provider.antigravity.tool, reason: failure.reason.is(\.cancelled) ? .cancelled : .rpc(failure)) }
         ) { connection in await Result { () async throws(DomainError<AccountReason>) in try await body(connection) } }
         return try response.value.get()

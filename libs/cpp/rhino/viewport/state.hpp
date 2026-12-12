@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -9,11 +10,19 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/core/handles.hpp"
+#include "data/handles/pool.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/viewport/display.h"
 
 namespace rasm::rhino::viewport {
+
+// --- [TYPES] ----------------------------------------------------------------------------
+
+enum class Depth_buffer : std::uint8_t {
+    unchanged,
+    clear_and_restore,
+    clear_in_place,
+};
 
 // --- [MODELS] ---------------------------------------------------------------------------
 
@@ -53,16 +62,15 @@ struct Svg {
     std::vector<Raster> rasters{};
 };
 
-using Image = std::variant<Bitmap, Svg>;
-
-struct Pop_status {
-    bool engine_ok;
-    bool depth_ok;
-    bool back_ok;
+struct Image : std::variant<Bitmap, Svg> {
+    using variant::variant;
 };
 
 struct State {
-    Pool<Image> images;
+    explicit State(std::uint32_t serial) noexcept
+        : images{serial} {}
+
+    data::Pool<Image, rasm_rhino_handle, Refusal> images;
 };
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
@@ -83,21 +91,19 @@ constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
 
 auto push(CRhinoDisplayPipeline& pipeline,
-          std::optional<const ON_Viewport&> projection,
-          std::optional<std::span<const ON_Light>> lights,
-          bool clears_depth,
-          bool saves_back_buffer = false,
-          bool disables_color_write = false) -> std::expected<Pushed, Refusal>;
+    std::optional<const ON_Viewport&> projection,
+    std::optional<std::span<const ON_Light>> lights,
+    Depth_buffer depth,
+    bool saves_back_buffer = false,
+    std::optional<bool> color_writing = std::nullopt) -> std::expected<Pushed, Refusal>;
 
-auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) -> void;
+auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, Refusal>;
 
 auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
 
 auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
 
-auto define_bitmap(State& state, const rasm_rhino_bitmap& bitmap) -> std::expected<rasm_rhino_handle, Refusal>;
-
-auto define_svg(State& state, const ON_wString& text) -> std::expected<rasm_rhino_handle, Refusal>;
+auto define_image(State& state, const rasm_rhino_image_definition& spec) -> std::expected<rasm_rhino_handle, Refusal>;
 
 auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle image, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
 

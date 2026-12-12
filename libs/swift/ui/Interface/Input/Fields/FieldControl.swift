@@ -1,10 +1,6 @@
 internal import AppKit
-internal import Appearance
 public import Foundation
-public import Interaction
-internal import Motion
 public import SwiftUI
-internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,11 +9,15 @@ public enum FieldMode: ~Sendable {
     case multiline(Binding<String>, prompt: Text? = nil, lineLimit: ClosedRange<Int> = 3...8)
     case secure(Binding<String>, prompt: Text? = nil, reveal: SecretReveal = .untilResigned, copyTTL: Duration? = .seconds(30))
     case search(Binding<String>, prompt: Text? = nil, showsClearButton: Bool = true, onSubmit: @MainActor () -> Void = {})
-    case numeric(Binding<Double>, scale: NumericScale, format: FloatingPointFormatStyle<Double> = .number, unit: Text? = nil, scrubbing: Axis? = .horizontal)
-    case code(Binding<String>, format: OneTimeCodeFormat = OneTimeCodeFormat(), onComplete: @MainActor (String) -> Void = { _ in })
+    case numeric(
+        Binding<Double>, scale: NumericScale, format: FloatingPointFormatStyle<Double> = .number, unit: Text? = nil, scrubbing: Axis? = .horizontal,
+        onEditingChanged: (@MainActor (Bool) -> Void)? = nil)
+    case code(Binding<String>, format: OneTimeCodeFormat = OneTimeCodeFormat(), presentation: OneTimeCodePresentation = .inline, onComplete: @MainActor (String) -> Void = { _ in })
 }
 
 public enum SecretReveal: Hashable, Sendable { case never, untilResigned, untilMasked }
+
+public enum OneTimeCodePresentation: Hashable, Sendable { case inline, segmented }
 
 private enum TextDisplay: Hashable { case plain, masked }
 
@@ -39,13 +39,6 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
 
 extension LocalizedStringResource { public static var oneTimeCode: Self { Self("One-time code", bundle: .module) } }
 
-extension String {
-    public subscript(number format: FloatingPointFormatStyle<Double>) -> Double {
-        get { format.number(in: self) ?? 0 }
-        set { self = newValue.formatted(format) }
-    }
-}
-
 extension FloatingPointFormatStyle<Double> { fileprivate func number(in text: String) -> Double? { (try? parseStrategy.parse(text)) ?? Double(text.trimmingCharacters(in: .whitespacesAndNewlines)) } }
 
 extension NSPasteboard.PasteboardType {
@@ -54,24 +47,52 @@ extension NSPasteboard.PasteboardType {
 }
 
 extension NSPasteboard {
-    @MainActor func writeSecret(_ secret: String, expiringAfter ttl: Duration, on clock: some Clock<Duration> = ContinuousClock()) -> Bool {
+    @MainActor func writeSecret(_ secret: String, expiringAfter ttl: Duration, on clock: some Clock<Duration> = ContinuousClock()) -> Int? {
         let item = NSPasteboardItem()
         item.setString(secret, forType: .string)
         [.concealed, .transient].forEach { item.setData(Data(), forType: $0) }
         clearContents()
-        let isWritten = writeObjects([item])
-        let written = changeCount
-        Task {
-            try? await clock.sleep(for: ttl)
-            (ttl > .zero && changeCount == written ? self : nil)?.clearContents()
+        let revision = writeObjects([item]) ? changeCount : nil
+        let expiration = clock.now.advanced(by: ttl)
+        switch (revision, ttl > .zero) {
+        case (let revision?, true):
+            Task {
+                let elapsed = await Result { try await clock.sleep(until: expiration, tolerance: nil) }
+                switch elapsed {
+                case .success where changeCount == revision: clearContents()
+                default: break
+                }
+            }
+        default: break
         }
-        return isWritten
+        return revision
     }
+}
+
+@MainActor var fieldHasMarkedText: Bool {
+    let application = NSApplication.shared
+    let window = application.currentEvent?.window ?? application.keyWindow
+    return (window?.firstResponder as? any NSTextInputClient)?.hasMarkedText() ?? false
 }
 
 extension View {
     fileprivate func textEntry(_ focus: FocusState<TextDisplay?>.Binding, as display: TextDisplay = .plain) -> some View {
         textFieldStyle(.plain).focusEffectDisabled().focused(focus, equals: display)
+    }
+}
+
+extension Binding where Value: Equatable {
+    @MainActor func trackingEdits(_ field: FormFieldEvents?) -> Self {
+        field.map { field in
+            Self(
+                get: { wrappedValue },
+                set: { proposed, transaction in
+                    let target = self.transaction(transaction)
+                    let previous = target.wrappedValue
+                    target.wrappedValue = proposed
+                    (target.wrappedValue == previous ? nil : field).map { field in field.record(.change) }
+                })
+        } ?? self
     }
 }
 
@@ -82,20 +103,35 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
     private let mode: FieldMode
     private let validation: FieldValidation?
     private let chrome: FieldChrome?
+    private let externalFocus: Binding<Bool>?
+    private let initiallyFocused: Bool
     private let leading: Leading
     private let trailing: Trailing
 
     @Environment(\.theme) private var theme
+    @Environment(\.formFieldEvents) private var formFieldEvents
+    @Environment(\.isEnabled) private var isEnabled
     @FocusState private var focus: TextDisplay?
+    @State private var numericValidation: FieldValidation = .valid
+    @State private var focusID = UUID()
+
+    private var preferredFocus: TextDisplay {
+        switch mode {
+        case .secure: .masked
+        default: .plain
+        }
+    }
 
     public init(
-        _ title: LocalizedStringResource, mode: FieldMode, validation: FieldValidation? = nil, chrome: FieldChrome? = nil, @ContentBuilder leading: () -> Leading = { EmptyView() },
-        @ContentBuilder trailing: () -> Trailing = { EmptyView() }
+        _ title: LocalizedStringResource, mode: FieldMode, validation: FieldValidation? = nil, chrome: FieldChrome? = nil, focus: Binding<Bool>? = nil, initiallyFocused: Bool = false,
+        @ContentBuilder leading: () -> Leading = { EmptyView() }, @ContentBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
         self.title = Text(title)
         self.mode = mode
         self.validation = validation
         self.chrome = chrome
+        externalFocus = focus
+        self.initiallyFocused = initiallyFocused
         self.leading = leading()
         self.trailing = trailing()
     }
@@ -104,25 +140,78 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
         HStack(spacing: theme.spacing.xs) {
             leading
             switch mode {
-            case .plain(let text, let prompt, let axis): TextField(text: text, prompt: prompt, axis: axis) { title }.textEntry($focus)
-            case .multiline(let text, let prompt, let lineLimit): TextField(text: text, prompt: prompt, axis: .vertical) { title }.lineLimit(lineLimit).textEntry($focus)
-            case .secure(let text, let prompt, let reveal, let copyTTL): SecureEntry(title: title, text: text, prompt: prompt, reveal: reveal, copyTTL: copyTTL, focus: $focus)
+            case .plain(let text, let prompt, let axis): TextField(text: text.trackingEdits(formFieldEvents), prompt: prompt, axis: axis) { title }.textEntry($focus)
+            case .multiline(let text, let prompt, let lineLimit): TextField(text: text.trackingEdits(formFieldEvents), prompt: prompt, axis: .vertical) { title }.lineLimit(lineLimit).textEntry($focus)
+            case .secure(let text, let prompt, let reveal, let copyTTL):
+                SecureEntry(title: title, text: text.trackingEdits(formFieldEvents), prompt: prompt, reveal: reveal, copyTTL: copyTTL, focus: $focus)
             case .search(let text, let prompt, let showsClearButton, let onSubmit):
-                HStack(spacing: theme.spacing.xs) {
-                    Image(systemName: "magnifyingglass").font(theme.typography.callout).foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-                    TextField(text: text, prompt: prompt ?? Text(.search)) { title }.textEntry($focus).onSubmit(onSubmit).onKeyPress(.escape) {
-                        exchange(&text.wrappedValue, with: "").isEmpty ? .ignored : .handled
-                    }
-                    (showsClearButton && !text.wrappedValue.isEmpty ? text : nil).map { text in
-                        FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { text.wrappedValue = "" }
-                    }
-                }.motionAnimation(theme.motion.animation(for: .micro), value: text.wrappedValue.isEmpty)
-            case .numeric(let value, let scale, let format, let unit, let scrubbing):
-                NumericEntry(title: title, value: value, scale: scale, format: format, unit: unit, scrubbing: scrubbing, focus: $focus)
-            case .code(let text, let format, let onComplete): CodeEntry(title: title, text: text, format: format, onComplete: onComplete, focus: $focus)
+                SearchEntry(title: title, text: text.trackingEdits(formFieldEvents), prompt: prompt, showsClearButton: showsClearButton, onSubmit: onSubmit, focus: $focus)
+            case .numeric(let value, let scale, let format, let unit, let scrubbing, let onEditingChanged):
+                let draftValidation = Binding(
+                    get: { numericValidation },
+                    set: { validation in
+                        numericValidation = validation
+                        formFieldEvents?.validateDraft(focusID, validation)
+                    })
+                NumericEntry(title: title, value: value, validation: draftValidation, scale: scale, format: format, unit: unit, scrubbing: scrubbing, focus: $focus, onEditingChanged: onEditingChanged)
+            case .code(let text, let format, let presentation, let onComplete): CodeEntry(title: title, text: text, format: format, presentation: presentation, onComplete: onComplete, focus: $focus)
             }
             trailing
-        }.modifier(FieldChromeModifier(validation: validation, chrome: chrome, isFocused: focus != nil))
+        }.onChange(of: focus) { previous, current in
+            (previous != nil && current == nil ? formFieldEvents : nil)?.record(.blur)
+            (externalFocus?.wrappedValue != (current != nil) ? externalFocus : nil)?.wrappedValue = current != nil
+        }.onChange(of: externalFocus?.wrappedValue, initial: true) { _, requested in
+            switch (requested, focus, isEnabled) {
+            case (true?, nil, true): focus = preferredFocus
+            case (false?, .some, _): focus = nil
+            default: break
+            }
+        }.onChange(of: formFieldEvents, initial: true) { previous, current in
+            (previous == current ? nil : previous)?.detachFocus(focusID)
+            current?.attachFocus(focusID) { focus = preferredFocus }
+        }.onDisappear {
+            formFieldEvents?.detachFocus(focusID)
+            externalFocus?.wrappedValue = false
+        }.defaultFocus($focus, initiallyFocused && isEnabled ? preferredFocus : nil).onSubmit {
+            switch mode {
+            case .numeric, .search: break
+            default: formFieldEvents?.record(.submit)
+            }
+        }.modifier(FieldChromeModifier(validation: numericValidation == .valid ? validation : (validation ?? .valid).merging(with: numericValidation), chrome: chrome, isFocused: focus != nil))
+    }
+}
+
+private struct SearchEntry: View {
+    let title: Text
+    @Binding var text: String
+    let prompt: Text?
+    let showsClearButton: Bool
+    let onSubmit: @MainActor () -> Void
+    let focus: FocusState<TextDisplay?>.Binding
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.formFieldEvents) private var formFieldEvents
+
+    var body: some View {
+        HStack(spacing: theme.spacing.xs) {
+            Image(systemName: "magnifyingglass").font(theme.typography.callout).foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
+            TextField(text: $text, prompt: prompt ?? Text(.search)) { title }.textEntry(focus).accessibilityAddTraits(.isSearchField).onSubmit {
+                (isEnabled && (formFieldEvents?.submit() ?? true) ? onSubmit : nil)?()
+            }.onKeyPress(.escape) {
+                switch (isEnabled && !fieldHasMarkedText, text.isEmpty) {
+                case (true, false):
+                    text = ""
+                    return .handled
+                default: return .ignored
+                }
+            }
+            (showsClearButton && !text.isEmpty ? LocalizedStringResource("Clear search", bundle: .module) : nil).map { label in
+                FieldClearButton(label: label) {
+                    text = ""
+                    focus.wrappedValue = .plain
+                }
+            }
+        }.motionAnimation(.micro, value: text.isEmpty)
     }
 }
 
@@ -134,98 +223,258 @@ private struct SecureEntry: View {
     let copyTTL: Duration?
     let focus: FocusState<TextDisplay?>.Binding
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
     @State private var display = TextDisplay.masked
+    @State private var selection: TextSelection?
     @FocusState private var isRevealFocused: Bool
 
     var body: some View {
         Group {
             switch display {
             case .masked: SecureField(text: $text, prompt: prompt) { title }.textEntry(focus, as: .masked)
-            case .plain:
-                TextField(text: $text, prompt: prompt) { title }.textEntry(focus).onWindowEvent { event, _ in
-                    display = reveal == .untilResigned && [.resignedKey, .applicationDeactivated, .miniaturized, .willClose].contains(event) ? .masked : display
-                }.onDisappear { display = reveal == .untilResigned ? .masked : display }
+            case .plain: TextField(text: $text, selection: $selection, prompt: prompt) { title }.textEntry(focus).writingToolsBehavior(.disabled).autocorrectionDisabled()
             }
-        }.onChange(of: reveal) { display = reveal == .never ? .masked : display }
 
-        (text.isEmpty ? nil : copyTTL).map { ttl in CopyFeedbackButton(Text("Copy secret", bundle: .module)) { NSPasteboard.general.writeSecret(text, expiringAfter: ttl) } }
+            (text.isEmpty ? nil : copyTTL).map { ttl in CopyFeedbackButton(Text("Copy secret", bundle: .module)) { NSPasteboard.general.writeSecret(text, expiringAfter: ttl) != nil } }
 
-        switch reveal {
-        case .never: EmptyView()
-        case .untilResigned, .untilMasked:
-            Button {
-                let next: TextDisplay = display == .masked ? .plain : .masked
-                display = next
-                focus.wrappedValue = focus.wrappedValue.map { _ in next }
-            } label: {
-                Image(systemName: display == .masked ? "eye" : "eye.slash").font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
-            }.buttonStyle(.plain).focused($isRevealFocused).focusEffectDisabled().focusVisibleRing(isFocused: isRevealFocused, tier: .pill).accessibilityLabel(
-                Text(display == .masked ? "Show value" : "Hide value", bundle: .module))
+            switch reveal {
+            case .never: EmptyView()
+            case .untilResigned, .untilMasked:
+                Button {
+                    switch (display, fieldHasMarkedText) {
+                    case (_, true): break
+                    case (.masked, false):
+                        let fieldEditor = focus.wrappedValue == .masked ? NSApplication.shared.keyWindow?.firstResponder as? NSTextView : nil
+                        selection = fieldEditor.flatMap { editor in Range(editor.selectedRange(), in: text).map { TextSelection(range: $0) } }
+                        display = .plain
+                        focus.wrappedValue = .plain
+                    case (.plain, false):
+                        display = .masked
+                        focus.wrappedValue = .masked
+                        selection = nil
+                    }
+                } label: {
+                    Image(systemName: display == .masked ? "eye" : "eye.slash").font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+                }.buttonStyle(.plain).focused($isRevealFocused).focusEffectDisabled().focusVisibleRing(isFocused: isRevealFocused, tier: .pill).accessibilityLabel(
+                    Text(display == .masked ? "Show value" : "Hide value", bundle: .module))
+            }
+        }.onChange(of: reveal) {
+            switch (reveal, display) {
+            case (.never, .plain):
+                display = .masked
+                focus.wrappedValue = focus.wrappedValue == .plain ? .masked : focus.wrappedValue
+                selection = nil
+            default: break
+            }
+        }.onChange(of: focus.wrappedValue == .plain || isRevealFocused) { _, ownsFocus in (ownsFocus ? nil : reveal).map(remaskAfterResigning) }.onChange(of: isEnabled) { _, enabled in
+            (enabled ? nil : reveal).map(remaskAfterResigning)
+        }.onWindowEvent { event, _ in
+            switch event {
+            case .resignedKey, .willResignActive, .willMiniaturize, .willClose: remaskAfterResigning(reveal)
+            default: break
+            }
+        }
+    }
+
+    private func remaskAfterResigning(_ policy: SecretReveal) {
+        switch (policy, display) {
+        case (.untilResigned, .plain):
+            display = .masked
+            focus.wrappedValue = nil
+            selection = nil
+        default: break
         }
     }
 }
 
 private struct NumericEntry: View {
+    // --- [STATE]
+
     let title: Text
     @Binding var value: Double
+    @Binding var validation: FieldValidation
     let scale: NumericScale
     let format: FloatingPointFormatStyle<Double>
     let unit: Text?
     let scrubbing: Axis?
     let focus: FocusState<TextDisplay?>.Binding
+    let onEditingChanged: (@MainActor (Bool) -> Void)?
+
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @State private var draft: String?
+    @Environment(\.formFieldEvents) private var events
+    @State private var draft: (text: String, expected: UInt64)?
+    @State private var isEditing = false
     @FocusState private var isScrubFocused: Bool
 
+    private var displayedValue: String { scale.formatted(value, as: format) }
+
+    // --- [BODY]
+
     var body: some View {
-        TextField(text: Binding(get: { draft ?? scale.clamp(value).formatted(format) }, set: { draft = $0 })) { title }.monospacedDigit().textEntry(focus).onSubmit(commit).onChange(
-            of: focus.wrappedValue, commit
-        ).onKeyPress(keys: isEnabled ? [.upArrow, .downArrow] : [], phases: [.down, .repeat]) { press in
-            ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .vertical, layoutDirection: .leftToRight).map { delta in
-                commit()
-                value = scale.advance(value, steps: 1, scaleMultiplier: delta.y)
-                return .handled
-            } ?? .ignored
-        }.onKeyPress(.escape) { draft.take() == nil ? .ignored : .handled }
+        let text = Binding(get: { draft?.text ?? displayedValue }) { typed in
+            (typed != draft?.text ? typed : nil).map { next in
+                draft = (next, draft?.expected ?? value.bitPattern)
+                validation = .valid
+                editingChanged(true)
+                events?.record(.change)
+            }
+        }
+        let templates = (scale.hasBoundedDomain ? scale.boundedRange : nil).map { limits in [limits.lowerBound, limits.upperBound].map { scale.formatted($0, as: format) } } ?? []
+        ZStack(alignment: .trailing) {
+            ForEach(Array(Set(templates + [displayedValue])).sorted(), id: \.self) { template in Text(verbatim: template).fixedSize().hidden().accessibilityHidden(true) }
+            TextField(text: text) { title }.multilineTextAlignment(.trailing).textEntry(focus).onSubmit {
+                (isEnabled && !fieldHasMarkedText ? commit(applying:) : nil).map { apply in
+                    _ = apply(nil)
+                    events?.record(.submit)
+                }
+            }.onChange(of: focus.wrappedValue) { previous, current in
+                switch (previous, current, draft) {
+                case (.plain, nil, .some):
+                    _ = commit()
+                    editingChanged(false)
+                case (nil, .plain, .some): editingChanged(true)
+                default: break
+                }
+            }.onChange(of: value.bitPattern) { _, bits in (draft.map { $0.expected != bits } == true ? finishDraft : nil)?() }.onChange(of: isEnabled) { _, enabled in (enabled ? nil : finishDraft)?()
+            }.onChange(of: scale) { _, _ in finishDraft() }.onDisappear(perform: finishDraft).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                let delta = isEnabled && !fieldHasMarkedText ? ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .vertical, layoutDirection: .leftToRight) : nil
+                return delta.map { step(by: $0.y) ? .handled : .ignored } ?? .ignored
+            }.onKeyPress(.escape) {
+                (draft != nil && !fieldHasMarkedText ? finishDraft : nil).map { cancel in
+                    cancel()
+                    return KeyPress.Result.handled
+                } ?? .ignored
+            }.accessibilityLabel(unit.map { Text("\(title), \($0)", bundle: .module) } ?? title).accessibilityAdjustableAction { direction in
+                switch (isEnabled, direction) {
+                case (true, .increment): _ = step(by: 1)
+                case (true, .decrement): _ = step(by: -1)
+                default: break
+                }
+            }
+        }.monospacedDigit().fixedSize(horizontal: scale.hasBoundedDomain, vertical: false)
 
         switch scrubbing {
-        case nil: unit?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
+        case nil: unit?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
         case let axis?:
             Group { unit ?? Text(Image(systemName: axis == .horizontal ? "arrow.left.and.right" : "arrow.up.and.down")) }.font(theme.typography.caption).foregroundStyle(
                 isEnabled ? theme.colors.secondary : theme.colors.disabled
             ).focusable(isEnabled).focused($isScrubFocused).focusEffectDisabled().focusVisibleRing(isFocused: isScrubFocused).accessibilityElement(children: .ignore).accessibilityLabel(title)
-                .accessibilityValue(Text(value, format: format)).valueScrubbing(
-                    Binding(
-                        get: { value },
-                        set: { updated, transaction in
-                            $value.transaction(transaction).wrappedValue = updated
-                            draft = nil
-                        }), scale: scale, axis: axis)
+                .accessibilityValue(Text(verbatim: displayedValue)).valueScrubbing(
+                    $value.trackingEdits(events), scale: scale, axis: axis,
+                    onEditingChanged: { editing in
+                        (editing ? finishDraft : nil)?()
+                        onEditingChanged?(editing)
+                    })
         }
     }
 
-    private func commit() { draft.take().map { text in value = format.number(in: text).map { scale.snap($0) } ?? scale.clamp(value) } }
+    // --- [EDITS]
+
+    private func step(by offset: Double) -> Bool {
+        let old = value
+        let updated = commit(applying: { scale.advance($0, steps: 1, scaleMultiplier: offset) })
+        return updated || value != old
+    }
+
+    private func commit(applying adjustment: ((Double) -> Double)? = nil) -> Bool {
+        let base = draft.flatMap { edit in edit.expected == value.bitPattern ? format.number(in: edit.text) : nil }.flatMap { $0.isFinite ? $0 : nil }
+        switch (isEnabled, draft, base, adjustment) {
+        case (false, _, _, _): return false
+        case (true, nil, _, nil): return true
+        case (true, let edit?, nil, _) where edit.expected == value.bitPattern:
+            validation = .invalid(Text("Enter a number.", bundle: .module))
+            return false
+        default:
+            let committed = base.map { scale.snap($0) } ?? value
+            let next = adjustment?(committed) ?? committed
+            let changes = next.bitPattern != value.bitPattern
+            (changes ? editingChanged : nil)?(true)
+            (changes ? next : nil).map { $value.trackingEdits(events).wrappedValue = $0 }
+            finishDraft()
+            return true
+        }
+    }
+
+    private func finishDraft() {
+        draft = nil
+        validation = .valid
+        editingChanged(false)
+    }
+
+    private func editingChanged(_ began: Bool) {
+        let changed = isEditing != began
+        isEditing = began
+        (changed ? onEditingChanged : nil)?(began)
+    }
 }
 
 private struct CodeEntry: View {
     let title: Text
     @Binding var text: String
     let format: OneTimeCodeFormat
+    let presentation: OneTimeCodePresentation
     let onComplete: @MainActor (String) -> Void
     let focus: FocusState<TextDisplay?>.Binding
     @Environment(\.theme) private var theme
-    @State private var completed: String?
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.formFieldEvents) private var formFieldEvents
+    @State private var composition: String?
+    @State private var selection: TextSelection?
+
+    private var field: some View {
+        let editing = $text.trackingEdits(formFieldEvents)
+        let sanitized = Binding(
+            get: { composition ?? text },
+            set: { typed, transaction in
+                switch (isEnabled, fieldHasMarkedText) {
+                case (true, true): composition = typed
+                case (true, false):
+                    composition = nil
+                    let previous = format.normalized(text)
+                    let code = format.normalized(typed)
+                    editing.transaction(transaction).wrappedValue = code
+                    (code.count == format.length && code != previous && code == text ? code : nil).map(onComplete)
+                case (false, _): break
+                }
+            })
+        return TextField(text: sanitized, selection: $selection) { title }.font(theme.typography.code).monospacedDigit().textContentType(.oneTimeCode).writingToolsBehavior(.disabled)
+            .autocorrectionDisabled().textEntry(focus)
+    }
 
     var body: some View {
-        TextField(text: $text) { title }.font(theme.typography.code).monospacedDigit().textContentType(.oneTimeCode).writingToolsBehavior(.disabled).autocorrectionDisabled().textEntry(focus).onChange(
-            of: text, initial: true
-        ) { _, typed in
-            let code = format.normalized(typed)
-            let complete = code.count == format.length ? code : nil
-            let previous = exchange(&completed, with: complete)
-            (code == typed ? nil : code).map { text = $0 }
-            (complete == previous ? nil : complete).map(onComplete)
+        Group {
+            switch presentation {
+            case .inline: field
+            case .segmented: segmented.overlay { field.opacity(0.01) }
+            }
+        }.onChange(of: format.normalized(text), initial: true) { _, normalized in (normalized != text ? normalized : nil).map { text = $0 } }.onChange(of: focus.wrappedValue) { _, current in
+            composition = current == .plain ? composition : nil
+        }
+    }
+
+    private var segmented: some View {
+        let positions = Array(text.indices)
+        let shape = theme.radii.concentricShape(tier: .control)
+        return HStack(spacing: theme.spacing.xxs) {
+            ForEach(0..<format.length, id: \.self) { offset in
+                let isSelected = isEnabled && focus.wrappedValue == .plain && highlightsCell(at: offset, positions: positions)
+                let value = positions.indices.contains(offset) ? String(text[positions[offset]]) : " "
+                let fill = isSelected ? theme.colors[.selected] : theme.colors.surface
+                let border = isSelected ? theme.colors.accent : theme.colors.borderSubtle
+                Text(verbatim: value).frame(maxWidth: .infinity).font(theme.typography.code).monospacedDigit().padding(.vertical, theme.spacing.xs).background(fill, in: shape).hairlineBorder(
+                    border, in: shape)
+            }
+        }.accessibilityHidden(true)
+    }
+
+    private func highlightsCell(at offset: Int, positions: [String.Index]) -> Bool {
+        let position = positions.indices.contains(offset) ? positions[offset] : text.endIndex
+        switch selection?.indices {
+        case .selection(let range): return range.isEmpty ? (range.lowerBound == text.endIndex ? offset == min(text.count, format.length - 1) : range.lowerBound == position) : range.contains(position)
+        case .multiSelection(let ranges): return ranges.contains(position)
+        case nil: return offset == min(text.count, format.length - 1)
+        @unknown default: return false
         }
     }
 }

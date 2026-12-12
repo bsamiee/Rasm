@@ -2,7 +2,6 @@ internal import Algorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
 internal import Logging
@@ -10,7 +9,7 @@ internal import OrderedCollections
 internal import Processes
 internal import Subprocess
 internal import System
-internal import Telemetry
+internal import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -78,7 +77,7 @@ actor ClaudeClient {
     private var lastCredential: ClaudeCredential?
     private let reports = TurnQueue<Provider>()
 
-    private static let output = JSONLines.decoder(dates: .iso8601, keys: .convertFromSnakeCase)
+    private static let output = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
@@ -264,11 +263,11 @@ actor ClaudeClient {
     private func prepareUsage(for account: Account, isActive: Bool) async throws(DomainError<AccountReason>) -> ProviderDriver.UsageRead {
         let store = store(for: account, isActive: isActive)
         let held = try await credential(in: store)
-        guard held.identity.isSameAccount(as: account.identity) else {
-            throw isActive ? DomainError<AccountReason>(.claude, .activeAccountChanged) : DomainError<AccountReason>(subject: store.service, reason: .signInRequired(.otherAccount))
+        return switch held.identity.isSameAccount(as: account.identity) {
+        case true: .reading(try await readUsage(of: store, holding: held))
+        case false where isActive: throw .init(.claude, .activeAccountChanged)
+        case false: throw .init(subject: store.service, reason: .signInRequired(.otherAccount))
         }
-        if held.token.refreshesSoon { return .credentialRefresh(try await readUsage(of: store, holding: held)) }
-        return .request { () async throws(DomainError<AccountReason>) in try await self.readUsage(of: store, holding: held) }
     }
 
     private func readUsage(of store: ClaudeCredentialStore, holding held: ClaudeCredential) async throws(DomainError<AccountReason>) -> AccountUsage {

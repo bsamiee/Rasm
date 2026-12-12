@@ -6,24 +6,28 @@
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void bokeh_magnitude(Write output [[texture(0)]], Read radius [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void bokeh_magnitude(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> radius [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     output.write(float4(metal::abs(radius.read(position).r)), position);
 }
 
-[[kernel]] void bokeh_radii(Write output [[texture(0)]], Read radius [[texture(1)]], Read blurred [[texture(2)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void bokeh_radii(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> radius [[texture(1)]],
+    metal::texture2d<float, metal::access::read> blurred [[texture(2)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const float signed_radius = radius.read(position).r;
     output.write(float4(metal::copysign(metal::min(metal::abs(signed_radius), blurred.read(position).r), signed_radius)), position);
 }
 
-[[kernel]] void bokeh_gather(Write output [[texture(0)]],
-                             Read source [[texture(1)]],
-                             Read radii [[texture(2)]],
-                             Read extremes [[texture(3)]],
-                             constant rasm_metal_bokeh_gather_parameters& parameters [[buffer(0)]],
-                             constant rasm_metal_grid_origin& origin [[buffer(1)]],
-                             const uint2 within [[thread_position_in_grid]],
-                             const uint lane [[thread_index_in_simdgroup]],
-                             const uint lanes [[threads_per_simdgroup]]) {
+[[kernel]] void bokeh_gather(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> radii [[texture(2)]],
+    metal::texture2d<float, metal::access::read> extremes [[texture(3)]],
+    constant rasm_metal_bokeh_gather_parameters& parameters [[buffer(0)]],
+    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint lanes [[threads_per_simdgroup]]) {
     const uint2 position = grid_position(within, origin);
     const float own = metal::abs(radii.read(position).r);
     const float near = metal::max(0.0F, -extremes.read(uint2(0, 0)).r);
@@ -49,7 +53,8 @@
     output.write(metal::all(bound >= 0) ? gathered(gathered, -bound, float2(0.0F), metal::float2x4(0.0F)) : done(metal::float2x4(0.0F)), position);
 }
 
-[[kernel]] void spread_bokeh(Write output [[texture(0)]], constant rasm_metal_spread_bokeh_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void spread_bokeh(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant rasm_metal_spread_bokeh_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 outline = iris_outline(parameters.iris)(float2(int2(position) - int2(uint2(output.get_width(), output.get_height())) / 2));
     const auto tap = iris_tap(parameters.iris, parameters.fringe);
     output.write([&](const auto... lane) { return float4(tap(outline, parameters.radii[lane])[lane]...); }(0, 1, 2, 3), position);

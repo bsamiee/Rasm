@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using Rasm.Rhino.Commands;
 using Rasm.Rhino.Display;
 using Rasm.Rhino.UI.Numeric;
 using Rhino.DocObjects;
@@ -95,50 +96,9 @@ public abstract partial record Motion {
 
 // --- [DRAGS]
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record DragConstraint {
-    public sealed record OnLine(Line Line) : DragConstraint;
-
-    public sealed record OnArc(Arc Arc) : DragConstraint;
-
-    public sealed record OnCircle(Circle Circle) : DragConstraint;
-
-    public sealed record OnPlane(Plane Plane) : DragConstraint;
-
-    public sealed record OnSphere(Sphere Sphere) : DragConstraint;
-
-    public sealed record OnCylinder(Cylinder Cylinder) : DragConstraint;
-
-    public sealed record OnGeometry(GeometryBase Geometry) : DragConstraint {
-        public Option<int> WireDensity { get; init; }
-        public Option<int> Face { get; init; }
-        public double Offset { get; init; }
-    }
-
-    public sealed record OnConstructionPlane(bool ThroughBase) : DragConstraint {
-        public bool ProjectsSnaps { get; init; }
-    }
-
-    public sealed record OnTargetPlane : DragConstraint;
-
-    public sealed record OnVirtualPlane(Plane Plane) : DragConstraint;
-}
-
-public sealed record DragPermits {
-    public bool ObjectSnap { get; init; } = true;
-    public bool Ortho { get; init; } = true;
-    public bool TrackingLine { get; init; } = true;
-    public bool From { get; init; }
-    public bool Tab { get; init; }
-    public bool CurveMarks { get; init; }
-    public bool OffObject { get; init; }
-    public int Elevator { get; init; }
-}
-
 public sealed record Drag(params Seq<Motion> Motions) {
-    public Option<DragConstraint> Constraint { get; init; }
+    public PointGuide Guide { get; init; } = new();
     public Option<Place> Base { get; init; }
-    public Option<ObjRef> BaseObject { get; init; }
     public Option<double> Distance { get; init; }
     public Seq<(Scalar Low, Scalar High)> Limits { get; init; }
     public Seq<(Scalar When, Property Of)> Joins { get; init; }
@@ -147,7 +107,6 @@ public sealed record Drag(params Seq<Motion> Motions) {
     public Seq<Point3d> ConstructionPoints { get; init; }
     public Seq<Guid> Previews { get; init; }
     public Option<Property> Pressure { get; init; }
-    public DragPermits Permits { get; init; } = new();
 
     public static implicit operator Drag(Motion motion) => new(motion);
 }
@@ -359,7 +318,7 @@ public sealed record Panel(params Seq<PanelRow> Rows) {
 public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
     public Option<Property<Plane>> Frame { get; init; }
     public Seq<Panel> Panels { get; init; }
-    public HashMap<(KeyboardKey Key, ModifierKey Modifier), StateEdit> Pressed { get; init; }
+    public HashMap<WidgetKey, StateEdit> Pressed { get; init; }
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
 
     public static Widget Empty { get; } = new([]);

@@ -10,7 +10,6 @@ InsertNewlineAtEOF: true
 
 AccessModifierOffset: -4
 EmptyLineBeforeAccessModifier: Always
-IndentExportBlock: false
 PointerAlignment: Left
 SpaceBeforeParens: Custom
 SpaceBeforeParensOptions: { AfterPlacementOperator: false }
@@ -22,7 +21,7 @@ RemoveEmptyLinesInUnwrappedLines: true
 # --- [WRAPPING]
 
 AlignEscapedNewlines: DontAlign
-AllowShortEnumsOnASingleLine: false
+AlignAfterOpenBracket: false
 BreakAfterAttributes: Never
 BreakBeforeBinaryOperators: NonAssignment
 BreakBinaryOperations: { PerOperator: [{ Operators: ['|'] }] }

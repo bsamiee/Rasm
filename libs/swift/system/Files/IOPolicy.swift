@@ -1,15 +1,27 @@
 internal import Darwin
 internal import Synchronization
-package import System
+public import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let processPolicyLock = Mutex<Void>(())
+private let processPolicyOwner = Mutex<UInt64?>(nil)
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum IOPolicy: Hashable, Sendable {
-    package enum Priority: Hashable, Sendable {
+public enum IOPolicy: Hashable, Sendable {
+    public enum Scope: Hashable, Sendable {
+        case process
+        case thread
+
+        var value: Int32 {
+            switch self {
+            case .process: IOPOL_SCOPE_PROCESS
+            case .thread: IOPOL_SCOPE_THREAD
+            }
+        }
+    }
+
+    public enum Priority: Hashable, Sendable {
         case `default`
         case important
         case passive
@@ -36,35 +48,59 @@ package enum IOPolicy: Hashable, Sendable {
     case forcesNoDataVolume(Bool)
     case ignoresContentProtection(Bool)
 
-    var codes: (type: Int32, scope: Int32, value: Int32) {
+    var codes: (type: Int32, scope: Scope, value: Int32) {
         switch self {
-        case .disk(let priority): (IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, priority.value)
-        case .updatesAccessTimes(let updates): (IOPOL_TYPE_VFS_ATIME_UPDATES, IOPOL_SCOPE_THREAD, updates ? IOPOL_ATIME_UPDATES_DEFAULT : IOPOL_ATIME_UPDATES_OFF)
-        case .materializesDatalessFiles(true?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
-        case .materializesDatalessFiles(false?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
-        case .materializesDatalessFiles(nil): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT)
-        case .resolvesTriggers(let resolves): (IOPOL_TYPE_VFS_TRIGGER_RESOLVE, IOPOL_SCOPE_PROCESS, resolves ? IOPOL_VFS_TRIGGER_RESOLVE_DEFAULT : IOPOL_VFS_TRIGGER_RESOLVE_OFF)
-        case .forcesNoDataVolume(let forces): (IOPOL_TYPE_VFS_STATFS_NO_DATA_VOLUME, IOPOL_SCOPE_PROCESS, forces ? IOPOL_VFS_STATFS_FORCE_NO_DATA_VOLUME : IOPOL_VFS_STATFS_NO_DATA_VOLUME_DEFAULT)
-        case .ignoresContentProtection(let ignores): (IOPOL_TYPE_VFS_CONTENT_PROTECTION, IOPOL_SCOPE_PROCESS, ignores ? IOPOL_VFS_CONTENT_PROTECTION_IGNORE : IOPOL_VFS_CONTENT_PROTECTION_DEFAULT)
+        case .disk(let priority): (IOPOL_TYPE_DISK, .thread, priority.value)
+        case .updatesAccessTimes(let updates): (IOPOL_TYPE_VFS_ATIME_UPDATES, .thread, updates ? IOPOL_ATIME_UPDATES_DEFAULT : IOPOL_ATIME_UPDATES_OFF)
+        case .materializesDatalessFiles(true?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+        case .materializesDatalessFiles(false?): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+        case .materializesDatalessFiles(nil): (IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, .thread, IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT)
+        case .resolvesTriggers(let resolves): (IOPOL_TYPE_VFS_TRIGGER_RESOLVE, .process, resolves ? IOPOL_VFS_TRIGGER_RESOLVE_DEFAULT : IOPOL_VFS_TRIGGER_RESOLVE_OFF)
+        case .forcesNoDataVolume(let forces): (IOPOL_TYPE_VFS_STATFS_NO_DATA_VOLUME, .process, forces ? IOPOL_VFS_STATFS_FORCE_NO_DATA_VOLUME : IOPOL_VFS_STATFS_NO_DATA_VOLUME_DEFAULT)
+        case .ignoresContentProtection(let ignores): (IOPOL_TYPE_VFS_CONTENT_PROTECTION, .process, ignores ? IOPOL_VFS_CONTENT_PROTECTION_IGNORE : IOPOL_VFS_CONTENT_PROTECTION_DEFAULT)
         }
     }
 
-    package func apply() throws(Errno) {
+    public func apply(scope: Scope = .process) throws(Errno) {
         let (type, _, value) = codes
-        try processPolicyLock.withLock { _ throws(Errno) in guard setiopolicy_np(type, IOPOL_SCOPE_PROCESS, value) == 0 else { throw Errno(rawValue: errno) } }
+        try scope.withReservation { () throws(Errno) in _ = try fileCall { setiopolicy_np(type, scope.value, value) } }
     }
 
-    package func withApplied<Value, Failure: Error>(_ body: () throws(Failure) -> sending Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
-        let (type, scope, value) = codes
-        func capture() -> sending Result<Value, Failure> { do throws(Failure) { return .success(try body()) } catch { return .failure(error) } }
-        func execute() throws(Errno) -> sending (value: Result<Value, Failure>, restored: Errno?) {
-            let previous: Int32 = getiopolicy_np(type, scope)
-            guard previous != -1 else { throw Errno(rawValue: errno) }
-            if case .disk(let priority) = self, priority != .default, priority != .passive, qos_class_self() != QOS_CLASS_UNSPECIFIED { throw .invalidArgument }
-            guard setiopolicy_np(type, scope, value) == 0 else { throw Errno(rawValue: errno) }
-            let outcome = capture()
-            return (outcome, setiopolicy_np(type, scope, previous) == 0 ? nil : Errno(rawValue: errno))
+    public func withApplied<Value, Failure: Error>(scope requested: Scope? = nil, _ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
+        let (type, inherentScope, value) = codes
+        let scope = requested ?? inherentScope
+        return try scope.withReservation { () throws(Errno) in
+            let previous = try fileCall { getiopolicy_np(type, scope.value) }
+            _ = try fileCall { setiopolicy_np(type, scope.value, value) }
+            let outcome = Result(catching: body)
+            return (outcome, setiopolicy_np(type, scope.value, previous) == 0 ? nil : Errno(rawValue: errno))
         }
-        return scope == IOPOL_SCOPE_PROCESS ? try processPolicyLock.withLock { _ throws(Errno) in try execute() } : try execute()
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension IOPolicy.Scope {
+    fileprivate func withReservation<Value>(_ operation: () throws(Errno) -> Value) throws(Errno) -> Value {
+        switch self {
+        case .thread: return try operation()
+        case .process:
+            var thread: UInt64 = 0
+            switch unsafe pthread_threadid_np(nil, &thread) {
+            case 0: break
+            case let status: throw Errno(rawValue: status)
+            }
+            let reservation: (() -> Void)? = try processPolicyOwner.withLock { owner throws(Errno) in
+                switch owner {
+                case nil:
+                    owner = thread
+                    return { processPolicyOwner.withLock { owner in owner = nil } }
+                case thread: return nil
+                default: throw .resourceBusy
+                }
+            }
+            defer { reservation?() }
+            return try operation()
+        }
     }
 }

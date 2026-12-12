@@ -6,7 +6,7 @@ import { CommandLine } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const rebuild = CommandLine.display(['mise', 'deps', '--force', 'nx-swift']);
+const rebuild = CommandLine.display(['nix', 'run', '.#ci-apple-setup', '--', 'nx-swift']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

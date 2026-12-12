@@ -6,10 +6,10 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from rasm.blender.data import Identity, meshed, Ownership, Saved, written
+from rasm.blender.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
+from rasm.records import content_hash
 from rasm.testing import settled
-from rasm_extension.data import Identity, meshed, Ownership, Saved, written
-from rasm_extension.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
-from rasm_records import content_hash
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

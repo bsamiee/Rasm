@@ -105,8 +105,8 @@ typedef struct Film_parameters {
 inline auto preserve_hue(const float3 input, const float3 mapped, const float preserve) -> float3 {
     const bool3 z_over_y = bool3(input.z > input.y);
     const uint3 order = metal::select(metal::select(metal::select(uint3(0U, 2U, 1U), uint3(0U, 1U, 2U), z_over_y), uint3(2U, 0U, 1U), bool3(input.x >= input.z)),
-                                      metal::select(metal::select(uint3(2U, 1U, 0U), uint3(1U, 2U, 0U), z_over_y), uint3(1U, 0U, 2U), bool3(input.z > input.x)),
-                                      bool3(input.x >= input.y));
+        metal::select(metal::select(uint3(2U, 1U, 0U), uint3(1U, 2U, 0U), z_over_y), uint3(1U, 0U, 2U), bool3(input.z > input.x)),
+        bool3(input.x >= input.y));
     const float3 sorted = float3(input[order.x], input[order.y], input[order.z]);
     const float3 ranked = float3(mapped[order.x], mapped[order.y], mapped[order.z]);
     const float chroma = sorted.z - sorted.x;
@@ -142,10 +142,10 @@ inline auto segmented(const float2 toe, const float slope, const float shoulder,
     const float2 power = float2(gamma * slope * toe.x / toe.y, gamma * slope * metal::powr(knee, gamma - 1.0F) * (end - shoulder) / (ceiling - bent));
     return [toe, scale, reach, power, slope, shoulder, end, ceiling, gamma](const float x) {
         const float4 segment = metal::select(metal::select(metal::select(float4(ceiling, 0.0F, 1.0F, 1.0F), float4(ceiling, scale.y, (end - x) * reach.y, power.y), bool4(x < end)),
-                                                           float4(0.0F, 1.0F, toe.y + slope * (x - toe.x), gamma),
-                                                           bool4(x < shoulder)),
-                                             float4(0.0F, scale.x, x * reach.x, power.x),
-                                             bool4(x < toe.x));
+                                                 float4(0.0F, 1.0F, toe.y + slope * (x - toe.x), gamma),
+                                                 bool4(x < shoulder)),
+            float4(0.0F, scale.x, x * reach.x, power.x),
+            bool4(x < toe.x));
         return segment.x + segment.y * metal::powr(segment.z, segment.w);
     };
 }
@@ -181,6 +181,8 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
 
 inline auto tone_curve_reinhard_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters); }
 
+inline auto aces_fitted_applied(const float3 light) -> float3 { return metal::saturate(light * (2.51F * light + 0.03F) / (light * (2.43F * light + 0.59F) + 0.14F)); }
+
 inline auto tone_curve_reinhard_extended_applied(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
     const float inverse = 1.0F / white_level(parameters.statistic, parameters.white);
     const float3 magnitude = metal::abs(color);
@@ -201,7 +203,7 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const float fitted = metal::min(parameters.peak, parameters.source) / parameters.signal.white;
     const float3 levels = pq_encoded(float3(parameters.source / parameters.signal.white, fitted, parameters.black * fitted), parameters.signal);
     const float ceiling = levels.x;
-    const float peak = levels.y / levels.x;
+    const float peak = metal::min(levels.y / levels.x, 1.0F);
     const float floor = levels.z / levels.x;
     const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
     const float power = metal::min(1.0F / floor, 4.0F);
@@ -272,7 +274,7 @@ inline auto film_applied(const float3 color, const Film_parameters parameters) -
     const float most = metal::max3(clipped.r, clipped.g, clipped.b);
     const float least = metal::min3(clipped.r, clipped.g, clipped.b);
     return metal::mix(clipped,
-                      most - (most - clipped) * metal::fmin(parameters.midtone_saturation, most / (most - least)),
-                      metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F));
+        most - (most - clipped) * metal::fmin(parameters.midtone_saturation, most / (most - least)),
+        metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F));
 }
 #endif

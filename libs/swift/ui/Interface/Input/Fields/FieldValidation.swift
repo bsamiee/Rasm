@@ -1,7 +1,5 @@
-public import Appearance
 public import CasePaths
 public import Foundation
-public import Interaction
 internal import Observation
 public import OrderedCollections
 public import SwiftUI
@@ -99,6 +97,11 @@ public struct FormFieldState: Equatable, Sendable {
     public private(set) var isSubmitting = false
 
     @ObservationIgnored private var validators: [FieldID: @MainActor () -> FieldValidation] = [:]
+    @ObservationIgnored private var mountedValidators: [FieldID: OrderedDictionary<UUID, @MainActor () -> FieldValidation>] = [:]
+    @ObservationIgnored private var focusTargets: [FieldID: OrderedDictionary<UUID, @MainActor () -> Void>] = [:]
+    @ObservationIgnored private var manualValidations: [FieldID: FieldValidation] = [:]
+    @ObservationIgnored private var draftValidations: [FieldID: OrderedDictionary<UUID, FieldValidation>] = [:]
+    @ObservationIgnored private var attempts: [FieldID: @MainActor () -> FieldValidation?] = [:]
 
     public init(trigger: FormEvent = .blur) { self.trigger = trigger }
 
@@ -132,7 +135,10 @@ public struct FormFieldState: Equatable, Sendable {
 
     public func unregister(_ id: FieldID) {
         validators[id] = nil
-        fields[id] = nil
+        attempts[id] = nil
+        manualValidations[id] = nil
+        draftValidations[id] = nil
+        discardUnmountedField(id)
     }
 
     @discardableResult public func validate(_ id: FieldID) -> FieldValidation {
@@ -145,56 +151,161 @@ public struct FormFieldState: Equatable, Sendable {
         return isValid
     }
 
-    public func setValidation(_ validation: FieldValidation, for id: FieldID) { fields[id, default: FormFieldState()].validation = validation }
+    public func setValidation(_ validation: FieldValidation, for id: FieldID) {
+        manualValidations[id] = validation
+        refresh([id])
+    }
+
+    fileprivate func mount(_ id: FieldID, owner: UUID, validate: @escaping @MainActor () -> FieldValidation) {
+        mountedValidators[id, default: [:]][owner] = validate
+        refresh([id])
+    }
+
+    fileprivate func unmount(_ id: FieldID, owner: UUID) {
+        mountedValidators[id]?[owner] = nil
+        discardUnmountedField(id)
+    }
+
+    private func discardUnmountedField(_ id: FieldID) {
+        switch (validators[id], mountedValidators[id]?.isEmpty ?? true) {
+        case (nil, true):
+            mountedValidators[id] = nil
+            fields[id] = nil
+        default: refresh([id])
+        }
+    }
+
+    fileprivate func fieldEvents(for id: FieldID) -> FormFieldEvents {
+        FormFieldEvents(
+            controller: ObjectIdentifier(self), field: AnyHashable(id), record: { [weak self] event in self?.record(event, for: id) },
+            submit: { [weak self] in
+                self?.record(.submit, for: id)
+                return self?.state(for: id).validation.isInvalid != true
+            },
+            validateDraft: { [weak self] token, validation in
+                (self?.focusTargets[id]?[token] == nil ? nil : self).map { owner in
+                    owner.draftValidations[id, default: [:]][token] = validation == .valid ? nil : validation
+                    owner.refresh([id])
+                }
+            }, attachFocus: { [weak self] token, action in self?.focusTargets[id, default: [:]][token] = action },
+            detachFocus: { [weak self] token in
+                self?.focusTargets[id]?[token] = nil
+                (self?.focusTargets[id]?.isEmpty == true ? id : nil).map { self?.focusTargets[$0] = nil }
+                self?.draftValidations[id]?[token] = nil
+                (self?.draftValidations[id]?.isEmpty == true ? id : nil).map { self?.draftValidations[$0] = nil }
+                (self?.fields[id] == nil ? nil : self)?.refresh([id])
+            })
+    }
 
     public func record(_ event: FormEvent, for id: FieldID) { refresh([id]) { field in field.events.insert(event) } }
 
     public func reset() {
         submissionCount = 0
+        attempts = [:]
+        manualValidations = [:]
+        draftValidations = [:]
         refresh(fields.keys) { field in field = FormFieldState() }
     }
 
     private func refresh(_ ids: some Sequence<FieldID>, after edit: (inout FormFieldState) -> Void = { _ in }) {
         ids.forEach { id in
             edit(&fields[id, default: FormFieldState()])
-            validators[id].map { validate in setValidation(validate(), for: id) }
+            let attempt = attempts[id]?()
+            attempts[id] = attempt == nil ? nil : attempts[id]
+            let validator = mountedValidators[id]?.values.last ?? validators[id]
+            let baseline = attempt ?? validator?() ?? .valid
+            let draft = draftValidations[id]?.values.reduce(FieldValidation.valid) { result, validation in result.merging(with: validation) } ?? .valid
+            fields[id]?.validation = baseline.merging(with: draft).merging(with: manualValidations[id] ?? .valid)
         }
     }
 
     // --- [COMMITS]
 
-    @discardableResult public func submit(_ action: @escaping @MainActor () async -> Void) async -> Bool {
-        let admitted = isSubmitting ? nil : begin(action)
-        await admitted?()
-        isSubmitting = isSubmitting && admitted == nil
-        return admitted != nil
+    @discardableResult public func submit(_ action: @MainActor () async -> Void) async -> Bool {
+        switch isSubmitting ? nil : action {
+        case nil: return false
+        case let action?:
+            submissionCount += 1
+            refresh(fields.keys) { field in field.events.insert(.submit) }
+            let admitted = isValid
+            (admitted ? nil : invalidFields.lazy.compactMap { self.focusTargets[$0]?.values.last }.first)?()
+            isSubmitting = admitted
+            defer { isSubmitting = false }
+            await (admitted ? action : nil)?()
+            return admitted
+        }
     }
 
-    private func begin(_ action: @escaping @MainActor () async -> Void) -> (@MainActor () async -> Void)? {
-        submissionCount += 1
-        refresh(fields.keys) { field in field.events.insert(.submit) }
-        isSubmitting = isValid
-        return isSubmitting ? action : nil
-    }
-
-    public func editableField<Value>(
+    public func editableField<Value: Equatable>(
         id: FieldID, read: @escaping @MainActor (FieldID) -> Value?, rule: FieldRule<Value>, commit: @escaping @MainActor (FieldID, Value, Value, Transaction) -> Value?
     ) -> EditableField<FieldID, Value> {
-        EditableField(id: id, read: read) { id, expected, proposed, transaction in
-            let validation = rule.evaluate(proposed)
-            self.fields[id, default: FormFieldState()].events.insert(.change)
-            self.setValidation(validation, for: id)
-            return validation.isInvalid ? expected : commit(id, expected, proposed, transaction)
+        register(id) { read(id).map(rule.evaluate) ?? .valid }
+        let write: @MainActor (FieldID, Value, Value, Transaction) -> Value? = { [weak self] id, expected, proposed, transaction in
+            let current = read(id)
+            switch current {
+            case let current? where current == expected:
+                let validation = rule.evaluate(proposed)
+                let rejected: @MainActor () -> FieldValidation? = { read(id) == expected ? validation : nil }
+                self?.attempts[id] = validation.isInvalid ? rejected : nil
+                let updated = validation.isInvalid ? current : commit(id, expected, proposed, transaction)
+                self?.record(.change, for: id)
+                return updated
+            default: return current
+            }
         }
+        return EditableField(id: id, read: read, commit: write)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var fieldValidation: FieldValidation = .valid }
+struct FormFieldEvents: Equatable {
+    let controller: ObjectIdentifier
+    let field: AnyHashable
+    let record: @MainActor (FormEvent) -> Void
+    let submit: @MainActor () -> Bool
+    let validateDraft: @MainActor (UUID, FieldValidation) -> Void
+    let attachFocus: @MainActor (UUID, @escaping @MainActor () -> Void) -> Void
+    let detachFocus: @MainActor (UUID) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.controller == rhs.controller && lhs.field == rhs.field }
+}
+
+extension EnvironmentValues {
+    @Entry public var fieldValidation: FieldValidation = .valid
+    @Entry var formFieldEvents: FormFieldEvents?
+}
 
 extension View {
     public func fieldValidation(_ validation: FieldValidation) -> some View { environment(\.fieldValidation, validation) }
 
-    public func fieldValidation<FieldID>(for id: FieldID, in form: FormController<FieldID>) -> some View { fieldValidation(form.visibleValidation(for: id)) }
+    public func fieldValidation<FieldID>(for id: FieldID, in form: FormController<FieldID>) -> some View {
+        fieldValidation(form.visibleValidation(for: id)).environment(\.formFieldEvents, form.fieldEvents(for: id))
+    }
+}
+
+extension View {
+    public func fieldValidation<FieldID, Value>(for id: FieldID, in form: FormController<FieldID>, validating value: Binding<Value>, rule: FieldRule<Value>) -> some View {
+        modifier(FormFieldValidationModifier(id: id, form: form, value: value, rule: rule))
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+private struct FormFieldValidationModifier<FieldID: Hashable & Sendable, Value>: ViewModifier {
+    let id: FieldID
+    let form: FormController<FieldID>
+    let value: Binding<Value>
+    let rule: FieldRule<Value>
+    @State private var owner = UUID()
+    @State private var detach: (@MainActor () -> Void)?
+
+    func body(content: Content) -> some View {
+        let attachment = form.fieldEvents(for: id)
+        return content.fieldValidation(form.visibleValidation(for: id)).environment(\.formFieldEvents, attachment).onChange(of: attachment, initial: true) {
+            detach.take()?()
+            form.mount(id, owner: owner) { rule.evaluate(value.wrappedValue) }
+            detach = { form.unmount(id, owner: owner) }
+        }.onChange(of: rule.evaluate(value.wrappedValue)) { form.mount(id, owner: owner) { rule.evaluate(value.wrappedValue) } }.onDisappear { detach.take()?() }
+    }
 }

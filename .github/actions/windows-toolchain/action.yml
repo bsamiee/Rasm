@@ -1,27 +1,62 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
-name: Windows toolchain
-description: Installs pinned Win64 toolchain binaries into D:\tools without mise or Node package dependencies
+name: Windows SDK
+description: Set up the workspace JavaScript and native SDKs on the Win64 runner
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     env:
-        description: CI environment slice (ci-rust or ci-dotnet)
+        description: Native SDK slice (ci-rust or ci-dotnet)
         required: true
-    tools-root:
-        description: Persistent directory holding installed Win64 toolchains
-        default: D:\tools
-
-# --- [OUTPUTS] --------------------------------------------------------------------------
-
-outputs:
-    tools-root:
-        description: Configured Win64 toolchain root directory
 
 # --- [RUNS] -----------------------------------------------------------------------------
 
-# Runner 2.338.2 caps JavaScript actions at node24 (actions/runner#4871), distinct from the installed nodejs_27 repo toolchain
 runs:
-    using: node24
-    main: src/index.mjs
+    using: composite
+    steps:
+        - name: Set up Node.js
+          uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          with:
+              node-version: 27.0.0-alpha.0.3.0
+              package-manager-cache: false
+        - name: Set up pnpm
+          uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+          with:
+              version: 12.29.0
+        - name: Set up MSVC and Windows SDK
+          uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        - name: Resolve the workspace Rust toolchain
+          if: ${{ inputs.env == 'ci-rust' }}
+          shell: pwsh
+          run: cargo clippy --version
+        - name: Install Rust workspace tools
+          if: ${{ inputs.env == 'ci-rust' }}
+          uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+          with:
+              tool: cargo-deny@0.22.3,cargo-nextest@0.9.152,cargo-shear@1.14.1
+              fallback: none
+        - name: Set up .NET SDKs
+          if: ${{ inputs.env == 'ci-dotnet' }}
+          uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+          with:
+              dotnet-version: |-
+                  10.0.405
+                  11.0.101
+              check-latest: false
+              skip-lts-prepass: true
+        - name: Install native SDK dependencies
+          shell: pwsh
+          env:
+              SDK: ${{ inputs.env }}
+          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Sdk $env:SDK'
+        - name: Install workspace packages
+          shell: pwsh
+          run: |
+              $PSNativeCommandUseErrorActionPreference = $true
+              pnpm install --frozen-lockfile
+              (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin') >> $env:GITHUB_PATH
+        - name: Build the MSBuild project graph analyzer
+          if: ${{ inputs.env == 'ci-dotnet' }}
+          shell: pwsh
+          run: dotnet publish products/developer/nx/dotnet/analyzer --output products/developer/nx/dotnet/analyzer/dist

@@ -1,6 +1,6 @@
 internal import CustomDump
 internal import Darwin
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import Processes
 internal import Testing

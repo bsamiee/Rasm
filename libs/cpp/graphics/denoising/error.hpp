@@ -1,7 +1,13 @@
 #pragma once
 
-#import <Foundation/NSException.h>
+#if !__has_feature(objc_arc)
+#error "Denoising requires Objective-C ARC"
+#endif
 
+#import <Foundation/NSException.h>
+#import <Foundation/NSString.h>
+
+#include <algorithm>
 #include <concepts>
 #include <expected>
 #include <functional>
@@ -17,9 +23,15 @@
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
+namespace rasm::denoising {
+
+struct Owned_error;
+
+}
+
 struct rasm_metal_error {
     const char* _Nonnull message{""};
-    std::string* _Nullable storage{nullptr};
+    rasm::denoising::Owned_error* _Nullable owner{nullptr};
 };
 
 namespace rasm::denoising {
@@ -35,6 +47,14 @@ struct Oom_sentinel {
     static inline constinit rasm_metal_error value{.message = "out of memory"};
 };
 
+struct Owned_error {
+    explicit Owned_error(std::string text) noexcept
+        : storage(std::move(text)), handle{.message = storage.c_str(), .owner = this} {}
+
+    std::string storage;
+    rasm_metal_error handle;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto oom_error_sentinel() noexcept -> rasm_metal_error& { return Oom_sentinel::value; }
@@ -42,22 +62,6 @@ inline auto oom_error_sentinel() noexcept -> rasm_metal_error& { return Oom_sent
 template <typename Value>
 constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
-}
-
-template <std::invocable Operation>
-auto contain(Operation&& operation) noexcept -> void {
-    const auto ignore = [] static noexcept {};
-    @autoreleasepool {
-        try {
-            @try {
-                std::invoke(std::forward<Operation>(operation));
-            } @catch (...) {
-                ignore();
-            }
-        } catch (...) {
-            ignore();
-        }
-    }
 }
 
 template <std::invocable Operation>
@@ -69,38 +73,26 @@ auto recover_oom(Operation&& operation) noexcept -> std::optional<std::invoke_re
     }
 }
 
-inline auto exception_failure(std::string_view text) noexcept -> Failure {
+inline auto described_failure(rasm_metal_status status, std::string_view text) noexcept -> Failure {
     auto copied = recover_oom([text] { return std::string{text}; });
-    return copied ? Failure{.status = rasm_metal_status_failed, .message = std::move(*copied)} : Failure{.status = rasm_metal_status_out_of_memory};
+    return copied ? Failure{.status = status, .message = std::move(*copied)} : Failure{.status = rasm_metal_status_out_of_memory};
 }
 
-inline auto allocate_error(std::string message, rasm_metal_status status) noexcept -> std::optional<rasm_metal_error&> {
-    if (message.empty()) {
-        return status == rasm_metal_status_out_of_memory ? std::optional<rasm_metal_error&>{oom_error_sentinel()} : std::nullopt;
-    }
-    const auto allocated = recover_oom([&] -> rasm_metal_error& {
-        auto storage = std::make_unique<std::string>(std::move(message));
-        auto created = std::make_unique<rasm_metal_error>(rasm_metal_error{.message = storage->c_str()});
-        created->storage = storage.release();
-        return *created.release();
+inline auto write_error(std::optional<rasm_metal_error* _Nullable&> error_out, Failure failure) noexcept -> void {
+    std::ranges::for_each(error_out, [&](rasm_metal_error* _Nullable& slot) {
+        const bool described = !failure.message.empty();
+        const auto allocated = described ? recover_oom([&] -> rasm_metal_error& { return std::make_unique<Owned_error>(std::move(failure.message)).release()->handle; }) : std::nullopt;
+        slot = allocated ? &*allocated : described || failure.status == rasm_metal_status_out_of_memory ? &oom_error_sentinel() : nullptr;
     });
-    return allocated ? allocated : std::optional<rasm_metal_error&>{oom_error_sentinel()};
-}
-
-inline auto write_error(std::optional<rasm_metal_error* _Nullable&> error_out, std::string message, rasm_metal_status status) noexcept -> void {
-    if (error_out) {
-        if (const auto allocated = allocate_error(std::move(message), status)) {
-            *error_out = &*allocated;
-        }
-    }
 }
 
 inline auto outcome_of(std::optional<rasm_metal_error* _Nullable&> error_out, std::expected<void, Failure> result) noexcept -> rasm_metal_status {
     return std::move(result)
         .transform([] static noexcept { return rasm_metal_status_done; })
         .or_else([&](Failure failure) noexcept -> std::expected<rasm_metal_status, Failure> {
-            write_error(error_out, std::move(failure.message), failure.status);
-            return failure.status;
+            const auto status = failure.status;
+            write_error(error_out, std::move(failure));
+            return status;
         })
         .value_or(rasm_metal_status_failed);
 }
@@ -109,35 +101,39 @@ template <typename Value>
 inline auto outcome_of(std::optional<rasm_metal_error* _Nullable&> error_out, std::expected<Value, Failure> result) noexcept -> Value {
     return std::move(result)
         .or_else([&](Failure failure) noexcept -> std::expected<Value, Failure> {
-            write_error(error_out, std::move(failure.message), failure.status);
+            write_error(error_out, std::move(failure));
             return Value{nullptr};
         })
         .value_or(Value{nullptr});
 }
 
+template <std::invocable Operation>
+auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
+    @autoreleasepool {
+        try {
+            return std::invoke(std::forward<Operation>(operation));
+        } catch (NSException* __unsafe_unretained exception) {
+            auto failure = recover_oom([exception] {
+                NSString* const reason = exception.reason;
+                const char* const text = reason != nil ? reason.UTF8String : exception.name.UTF8String;
+                return described_failure(rasm_metal_status_failed, text != nullptr ? text : "Objective-C exception");
+            });
+            return std::unexpected{std::move(failure).value_or(Failure{.status = rasm_metal_status_out_of_memory})};
+        } catch (const std::bad_alloc&) {
+            return std::unexpected{Failure{.status = rasm_metal_status_out_of_memory}};
+        } catch (const std::exception& ex) {
+            return std::unexpected{described_failure(rasm_metal_status_failed, ex.what())};
+        } catch (...) {
+            return std::unexpected{Failure{.status = rasm_metal_status_failed}};
+        }
+    }
+}
+
 template <std::invocable Operation, typename Result = std::invoke_result_t<Operation&>>
 auto boundary(std::optional<rasm_metal_error* _Nullable&> error_out, Operation&& operation) noexcept
     -> std::conditional_t<std::is_void_v<typename Result::value_type>, rasm_metal_status, typename Result::value_type> {
-    @autoreleasepool {
-        for (auto& slot : error_out) {
-            slot = nullptr;
-        }
-        try {
-            @try {
-                return outcome_of(error_out, std::invoke(std::forward<Operation>(operation)));
-            } @catch (NSException* exception) {
-                NSString* const reason = exception.reason;
-                const char* const text = reason != nil ? reason.UTF8String : exception.name.UTF8String;
-                return outcome_of(error_out, Result{std::unexpected{exception_failure(text != nullptr ? text : "Objective-C exception")}});
-            }
-        } catch (const std::bad_alloc&) {
-            return outcome_of(error_out, Result{std::unexpected{Failure{.status = rasm_metal_status_out_of_memory}}});
-        } catch (const std::exception& ex) {
-            return outcome_of(error_out, Result{std::unexpected{exception_failure(ex.what())}});
-        } catch (...) {
-            return outcome_of(error_out, Result{std::unexpected{Failure{.status = rasm_metal_status_failed}}});
-        }
-    }
+    std::ranges::fill(error_out, nullptr);
+    return outcome_of(error_out, contain(std::forward<Operation>(operation)));
 }
 
 }

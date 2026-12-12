@@ -18,7 +18,7 @@ namespace {
 
 static inline auto composite_primitive(const rasm_vector_primitive primitive, const float pixel_width, const float2 draws, const float clip_mask = 1.0F) {
     const auto layer = [pixel_width, clip_mask, mode = uint(primitive.blend_mode)](const half4 backdrop, const float4 color, const float signed_distance, const float draw) {
-        const float coverage = vector_coverage(signed_distance, pixel_width) * clip_mask;
+        const float coverage = sdf_aa_fill(signed_distance, pixel_width) * clip_mask;
         const float alpha = color.a * coverage;
         const half4 source = mode == blending_mode_code_dissolve ? premultiply(half4(half3(color.rgb), half(draw < alpha))) : premultiply(half4(color), half(coverage));
         return blend_premultiplied(backdrop, source, mode);
@@ -34,11 +34,11 @@ static inline auto composite_primitive(const rasm_vector_primitive primitive, co
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[fragment]] auto vector_resolve_fragment(const Vector_quad_vertex_out in [[stage_in]],
-                                          const Vector_tile_attachment tile,
-                                          const device rasm_vector_primitive* const primitives [[buffer(1)]],
-                                          const device uint32_t* const molecules [[buffer(2)]],
-                                          const device rasm_vector_clip_span* const clip_spans [[buffer(5)]],
-                                          const device rasm_vector_clip* const clips [[buffer(6)]]) -> Vector_tile_attachment {
+    const Vector_tile_attachment tile,
+    const device rasm_vector_primitive* const primitives [[buffer(1)]],
+    const device uint32_t* const molecules [[buffer(2)]],
+    const device rasm_vector_clip_span* const clip_spans [[buffer(5)]],
+    const device rasm_vector_clip* const clips [[buffer(6)]]) -> Vector_tile_attachment {
     const float pixel_width = metal::max(metal::length(metal::dfdx(in.sample_point)), metal::length(metal::dfdy(in.sample_point)));
     const rasm_vector_primitive primitive = primitives[in.primitive_index];
     const float2 draws = primitive.blend_mode == blending_mode_code_dissolve ? unit_draws(pcg(uint3(uint2(in.position.xy), in.primitive_index))).xy : float2(0.0F);
@@ -47,22 +47,22 @@ static inline auto composite_primitive(const rasm_vector_primitive primitive, co
 }
 
 [[kernel]] void vector_resolve_compute(metal::texture2d<half, metal::access::write> output [[texture(0)]],
-                                       constant rasm_vector_tile_uniforms& uniforms [[buffer(0)]],
-                                       const device rasm_vector_primitive* const primitives [[buffer(1)]],
-                                       const device uint32_t* const molecules [[buffer(2)]],
-                                       const device rasm_vector_tile_bin* const bins [[buffer(3)]],
-                                       const device uint* const indices [[buffer(4)]],
-                                       const device rasm_vector_clip_span* const clip_spans [[buffer(5)]],
-                                       const device rasm_vector_clip* const clips [[buffer(6)]],
-                                       const uint2 gid [[thread_position_in_grid]]) {
+    constant rasm_vector_tile_uniforms& uniforms [[buffer(0)]],
+    const device rasm_vector_primitive* const primitives [[buffer(1)]],
+    const device uint32_t* const molecules [[buffer(2)]],
+    const device rasm_vector_tile_bin* const bins [[buffer(3)]],
+    const device uint* const indices [[buffer(4)]],
+    const device rasm_vector_clip_span* const clip_spans [[buffer(5)]],
+    const device rasm_vector_clip* const clips [[buffer(6)]],
+    const uint2 gid [[thread_position_in_grid]]) {
     const float2 pixel = float2(gid) + 0.5F;
     const uint2 tile = gid / uniforms.tile_size;
     const rasm_vector_tile_bin bin = bins[tile.y * vector_tile_extent(uniforms).x + tile.x];
     const auto layered = [=](const half4 backdrop, const uint index) {
-        const rasm_vector_primitive primitive = primitives[index];
-        const auto covered = [=] {
-            const float2 draws = primitive.blend_mode == blending_mode_code_dissolve ? unit_draws(pcg(uint3(gid, index))).xy : float2(0.0F);
+        const device rasm_vector_primitive& primitive = primitives[index];
+        const auto covered = [&] {
             const float clip = vector_clip_mask(clip_spans[index], clips, molecules, pixel, 1.0F);
+            const float2 draws = clip > 0.0F && primitive.blend_mode == blending_mode_code_dissolve ? unit_draws(pcg(uint3(gid, index))).xy : float2(0.0F);
             return clip > 0.0F ? composite_primitive(primitive, 1.0F, draws, clip)(backdrop, vector_field(primitive, molecules, pixel)) : backdrop;
         };
         return vector_reaches(primitive, pixel, pixel) ? covered() : backdrop;

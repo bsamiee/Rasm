@@ -3,7 +3,7 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePaths
 internal import CoreGraphics
-internal import Diagnostics
+internal import Hosting
 internal import Encoding
 internal import Foundation
 internal import OrderedCollections

@@ -17,15 +17,14 @@ public sealed record RenderWork(IO<Unit> Render) {
 
 public sealed record RenderEngine(
     LocalizeStringPair Caption,
-    Seq<RenderWindow.StandardChannels> Channels,
+    Seq<RenderChannel> Channels,
     Func<RenderStart, Option<Size>, RenderWindow, DefinedChangeFeed, IO<RenderWork>> Open) {
 
     // --- [ROWS]
 
     public bool HostWireframe { get; init; }
     public QueuePolicy Queue { get; init; } = QueuePolicy.Render;
-    public HashMap<Guid, string> CustomChannels { get; init; }
-    public Option<RenderWindow.StandardChannels> InitialChannel { get; init; }
+    public Option<RenderChannel> InitialChannel { get; init; }
     public Seq<SerializerRow> Serializers { get; init; }
     public Seq<NamedValue> DecalDefaults { get; init; }
     public Option<Func<Seq<NamedValue>, IO<Seq<NamedValue>>>> EditDecal { get; init; }
@@ -39,7 +38,9 @@ public sealed record RenderEngine(
     // --- [CHANNELS]
 
     internal Seq<Guid> SupportedChannels =>
-        Channels.Bind(Effects.Channels.Components).Map(RenderWindow.ChannelId).Concat(toSeq(CustomChannels.Keys)).Distinct();
+        Channels.Bind(static channel => channel.Switch(
+            standard: static value => Effects.Channels.Components(value.Channel).Map(RenderWindow.ChannelId),
+            custom: static value => Seq(value.Id))).Distinct();
 
     // --- [MATERIALS]
 

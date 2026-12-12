@@ -8,9 +8,13 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
+from rasm.imaging.geometry.frames import Raster, Region
+from rasm.imaging.geometry.lenses import Aperture
+from rasm.imaging.sampling import tiles
+from rasm.imaging.sampling.integration import Estimate, footprint, integrated, Population, Precision, transmitted
+from rasm.imaging.sampling.tiles import Pupil, ranks, rng, SEED_BOUND, Specks, stream, uniforms
+from rasm.records import content_hash
 from rasm.testing import settled
-from rasm_imaging import Aperture, Estimate, footprint, integrated, Population, Precision, Pupil, ranks, Raster, Region, rng, SEED_BOUND, Specks, stream, tiles, transmitted, uniforms
-from rasm_records import content_hash
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

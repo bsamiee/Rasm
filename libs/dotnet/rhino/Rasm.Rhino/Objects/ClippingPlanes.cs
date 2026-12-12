@@ -18,7 +18,11 @@ public static class ClippingPlanes {
          select id).Bracket();
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, Seq<ClippingPlaneObject> planes, Func<ClippingPlaneObject, Seq<Step<ClippingPlaneSurface>>> steps) =>
-        planes.Map((plane, index) => Edits.Apply(RhinoObjects.Replacement<ClippingPlaneSurface>(valid => Products.Accepted(() => doc.Objects.Replace(plane.Id, valid, ignoreModes: true))), plane.ClippingPlaneGeometry, steps(plane)).Map(_ => plane.Id).Bracket()
+        planes.Map((plane, index) =>
+            (from live in IO.lift(() => plane.ClippingPlaneGeometry)
+             let stage = RhinoObjects.Replacement<ClippingPlaneSurface>(valid => Products.Accepted(() => doc.Objects.Replace(plane.Id, valid, ignoreModes: true)))
+             from changed in Edits.Retained(live, Edits.Apply(stage, live, steps(plane)))
+             select plane.Id).Bracket().OnUiThread()
                 .MapFail(error => Fault.Of(RhinoReason.Declined, plane.Id, index, error)))
             .TraverseM(static edit => edit).As();
 

@@ -3,9 +3,11 @@
 import numpy as np
 import PyOpenColorIO
 
+from rasm.imaging.color.film import Film, FilmStock
+from rasm.imaging.color.luts import Lattice, Logarithmic
+from rasm.imaging.color.processors import converted
+from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm_imaging import converted, Film, FilmStock, Lattice, Logarithmic
-from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

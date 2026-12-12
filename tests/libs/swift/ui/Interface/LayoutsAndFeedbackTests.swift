@@ -1,9 +1,8 @@
 internal import AppKit
-internal import Appearance
+@testable internal import Interface
 internal import CoreText
 internal import CustomDump
 internal import Foundation
-@testable internal import Interface
 internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
@@ -119,14 +118,18 @@ internal import Testing
         let key = ActionTriggerID("refresh", in: namespace)
         var triggerCount = 0
         #expect(!center.trigger(key))
-        center.register(key) { triggerCount += 1 }
+        center.register(key) {
+            triggerCount += 1
+            return true
+        }
         #expect(center.trigger("refresh", in: namespace))
         expectNoDifference(triggerCount, 1)
         center.unregister(key)
         #expect(!center.trigger(key))
 
-        let notice = Notice("Sync paused", message: "Reconnect to resume updates.", severity: .warning, details: "Background token expired.", progress: 0.4, action: (title: "Retry", perform: {}))
-        expectNoDifference(notice.progress, 0.4)
+        let notice = Notice(
+            "Sync paused", message: "Reconnect to resume updates.", severity: .warning, details: "Background token expired.", progress: .fraction(0.4), action: (title: "Retry", perform: {}))
+        expectNoDifference(notice.progress, .fraction(0.4))
 
         let stack = VStack(alignment: .leading, spacing: 8) {
             AsyncActionButton("Refresh") {}.buttonStyle(.surface).actionTriggerCenter(center)

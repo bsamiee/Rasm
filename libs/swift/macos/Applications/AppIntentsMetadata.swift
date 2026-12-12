@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import AppIntents
-internal import Errors
+internal import Encoding
 internal import Files
 internal import Foundation
 internal import OrderedCollections

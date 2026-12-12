@@ -2,12 +2,12 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
-internal import Errors
 internal import Foundation
 internal import RPC
 internal import System
 internal import Testing
 internal import TestSupport
+import Search
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -79,10 +79,10 @@ private struct Session {
     func send(_ message: JSONValue) throws { input.yield(try JSONLines.encode(message, using: JSONEncoder())) }
 
     func call(_ id: Int, _ method: String, _ params: [String: JSONValue]) throws {
-        try send(.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": .object(params)]))
+        try send(.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string(method), "params": .object(params)]))
     }
 
-    func control(_ method: String, _ id: Int) throws { try send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object(["requestId": .integer(Int64(id))])])) }
+    func control(_ method: String, _ id: Int) throws { try send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object(["requestId": .integer(Int128(id))])])) }
 
     mutating func reply() async throws -> JSONValue {
         guard let line = await output.next(isolation: nil) else { throw CancellationError() }
@@ -118,9 +118,9 @@ private struct Wrapped: CustomNSError, LocalizedError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "result": result]) }
+private func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "result": result]) }
 
-private func chunk(_ id: Int, _ value: Int64) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "chunk": .bool(true), "result": .array([.integer(value)])]) }
+private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "chunk": .bool(true), "result": .array([.integer(value)])]) }
 
 private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: JSONValue]]) {
     guard case .object(let fields) = reply, case .object(let cause)? = fields["error"], cause["_tag"] == .string("Cause"), case .array(let reasons)? = cause["data"] else { return (nil, []) }
@@ -306,7 +306,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
     @Test(arguments: [true, false]) func endsWithTheWriterFailureWhetherOrNotTheInputCloses(closing: Bool) async throws {
         let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
         for id in [11, 12] {
-            let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string("add"), "params": .object(["left": .integer(2), "right": .integer(1)])])
+            let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "method": .string("add"), "params": .object(["left": .integer(2), "right": .integer(1)])])
             input.yield(try JSONLines.encode(call, using: JSONEncoder()))
         }
         if closing { input.finish() }

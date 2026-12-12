@@ -1,0 +1,47 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Passing CI revisions
+description: Resolve successful CI gate revisions from completed branch runs
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    revision:
+        description: Look up this exact SHA when verifying a manual deployment
+        default: ''
+
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+outputs:
+    revisions:
+        description: JSON array of commits with a successful CI gate
+        value: ${{ steps.gates.outputs.revisions }}
+
+# --- [RUNS] -----------------------------------------------------------------------------
+
+runs:
+    using: composite
+    steps:
+        - id: gates
+          name: Read CI gate conclusions
+          shell: bash
+          env:
+              GH_TOKEN: ${{ github.token }}
+              REVISION: ${{ inputs.revision }}
+              GATES_QUERY: >-
+                  query($runs: [ID!]!) { nodes(ids: $runs) { ... on WorkflowRun {
+                  checkSuite { commit { oid }
+                  checkRuns(last: 1, filterBy: {checkName: "CI"}) { nodes { name conclusion } } }
+                  } } }
+          run: |-
+              if [[ -n "${REVISION}" ]]; then
+                  filters=(-f "head_sha=${REVISION}")
+              else
+                  filters=(-f event=push)
+              fi
+              runs="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+                  -f "branch=${GITHUB_REF_NAME}" -f status=completed -F per_page=20 "${filters[@]}" --jq \
+                  '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch").node_id]')"
+              revisions="$(jq -cn --arg query "${GATES_QUERY}" --argjson runs "${runs}" '{$query, variables: {$runs}}' |
+                  gh api graphql --input - --jq '[.data.nodes[]?.checkSuite | select(.checkRuns.nodes[-1] | .name == "CI" and .conclusion == "SUCCESS").commit.oid]')"
+              printf 'revisions=%s\n' "${revisions}" >> "${GITHUB_OUTPUT}"

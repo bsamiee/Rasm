@@ -5,6 +5,7 @@ using System.Runtime.Versioning;
 using Foundation;
 using Metal;
 using Rasm.Rhino.Persistence;
+using Rasm.Rhino.Render.Sessions;
 using Rasm.Rhino.UI;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
@@ -14,11 +15,11 @@ namespace Rasm.Rhino.Render.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, IMTLTexture Read, IMTLTexture Write, FrozenDictionary<RenderWindow.StandardChannels, IMTLTexture> Guides, IProgress<int> Progress);
+public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, IMTLTexture Read, IMTLTexture Write, FrozenDictionary<Guid, IMTLTexture> Guides, IProgress<int> Progress);
 
 [method: SupportedOSPlatform("macos")]
 public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
-    public Func<TState, Seq<RenderWindow.StandardChannels>> Channels { get; init; } = static _ => [];
+    public Func<TState, Seq<RenderChannel>> Channels { get; init; } = static _ => [];
     public Func<TState, bool> Runs { get; init; } = static _ => true;
     public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
     public Seq<Func<Preference<TState>, View.Section>> Sections { get; init; }
@@ -56,7 +57,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     private static readonly ConcurrentDictionary<Guid, Unit> s_refusals = new();
 
-    public sealed override Guid[] RequiredChannels => Channels.Required(TSelf.Definition.Channels(_held.Value));
+    public sealed override Guid[] RequiredChannels => Channels.Required(TSelf.Definition.Channels(_held.Value).Map(static channel => channel.Id));
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline) =>
         base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
@@ -75,7 +76,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
          from source in use(IO.lift(() => Channels.Texture(read)))
          from target in use(IO.lift(() => Channels.Texture(write)))
          from writable in IO.lift(Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
-         from guides in TSelf.Definition.Channels(state).Filter(static channel => channel is not RenderWindow.StandardChannels.RGBA).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
+         from guides in TSelf.Definition.Channels(state).Map(static channel => channel.Id).Filter(channel => channel != rgba).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
          from progress in use(() => new PipelineProgress(pipeline))
          from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
              rect, new Rectangle(default, pipeline.Dimensions()), pipeline.IsRendering, source, target, guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture), progress)))
@@ -84,8 +85,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
          select unit).Bracket();
 
     [SupportedOSPlatform("macos")]
-    private static IO<Option<(RenderWindow.StandardChannels Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, RenderWindow.StandardChannels channel) =>
-        from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(RenderWindow.ChannelId(channel))))
+    private static IO<Option<(Guid Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, Guid channel) =>
+        from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel)))
         from texture in guide.Traverse(static opened => use(IO.lift(() => Channels.Texture(opened)))).As()
         select texture.Map(bound => (channel, bound));
 

@@ -1,8 +1,8 @@
 public import AppIntents
-internal import Errors
+internal import Encoding
 internal import Foundation
 internal import Tagged
-public import WindowLayout
+internal import Desktop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,7 +31,8 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
             Self(id: "tile-all", title: "Tile All Windows", command: .tileAll(columns: nil)), Self(id: "cascade-all", title: "Cascade All Windows", command: .cascadeAll),
             Self(id: "strip-center", title: "Center Strip Column", command: .stripCenter), Self(id: "strip-toggle-tabbed", title: "Toggle Tabbed Strip", command: .stripToggleTabbed),
             Self(id: "strip-expel", title: "Expel from Strip", command: .stripExpel), Self(id: "undo", title: "Undo Window Move", command: .undo),
-            Self(id: "initial", title: "Restore Initial Frame", command: .initial)
+            Self(id: "initial", title: "Restore Initial Frame", command: .initial), Self(id: "edit-zones", title: "Edit Zones", command: .editZones),
+            Self(id: "switcher-open", title: "Open Window Switcher", command: .switcherOpen(slot: 1))
         ]
 
     public let id: String
@@ -98,7 +99,24 @@ public struct ApplyWorkspaceLayoutIntent: AppIntent {
     public init(layoutName: String) { self.layoutName = layoutName }
 
     public func perform() async throws -> some IntentResult {
-        _ = try await controller.applyWorkspaceLayout(named: layoutName)
+        _ = try await controller.execute(.workspace(action: .applyNamed(name: layoutName)))
+        return .result()
+    }
+}
+
+public struct CaptureWorkspaceLayoutIntent: AppIntent {
+    public static let supportedModes: IntentModes = [.background]
+    public static let title: LocalizedStringResource = "Capture Workspace Layout"
+    public static let description = IntentDescription("Saves the current arrangement of the desktop or opens a review before saving.")
+
+    @Parameter(title: "Layout Name") public var layoutName: String
+    @Parameter(title: "Review before Saving", default: false) public var review: Bool
+    @Dependency private var controller: WindowController
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        _ = try await controller.execute(.workspace(action: .capture(named: layoutName, reviewing: review)))
         return .result()
     }
 }
@@ -116,7 +134,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
     public func perform() async throws -> some IntentResult {
-        await controller.dispatch(.virtualWorkspaceSwitch(slot: .init(rawValue: workspaceSlot)))
+        _ = try await controller.execute(.workspace(action: .switchTo(slot: .init(rawValue: workspaceSlot))))
         return .result()
     }
 }

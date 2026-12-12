@@ -5,7 +5,7 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "command -v flakenv >/dev/null 2>&1 && flakenv hook claude || true"
+                        "command": "if command -v flakenv >/dev/null 2>&1; then exec flakenv hook claude; fi"
                     },
                     {
                         "type": "command",
@@ -20,7 +20,7 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "command -v flakenv >/dev/null 2>&1 && flakenv hook claude || true"
+                        "command": "if command -v flakenv >/dev/null 2>&1; then exec flakenv hook claude; fi"
                     }
                 ]
             }
@@ -30,7 +30,7 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "command -v flakenv >/dev/null 2>&1 && flakenv hook claude || true"
+                        "command": "if command -v flakenv >/dev/null 2>&1; then exec flakenv hook claude; fi"
                     }
                 ]
             }

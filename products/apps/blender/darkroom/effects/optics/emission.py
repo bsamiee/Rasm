@@ -11,11 +11,12 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm_extension.data import Identity, Key, Value
-from rasm_extension.nodes import decoded, Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, mixed, Ramp, sampled, Scalar, Socket, StockInput, vector, W
-from rasm_extension.render import chosen, GraphInputs, luminance, path_key, Step
-from rasm_imaging import colorimetry, Stops
-from rasm_records import accumulated, Case, Outcome
+from rasm.blender.data import Identity, Key, Value
+from rasm.blender.nodes import decoded, Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, mixed, Ramp, sampled, Scalar, Socket, StockInput, vector, W
+from rasm.blender.render import chosen, GraphInputs, luminance, path_key, Step
+from rasm.imaging.color import colorimetry
+from rasm.imaging.color.processors import Stops
+from rasm.records import accumulated, Case, Outcome
 
 from .bases import cased
 

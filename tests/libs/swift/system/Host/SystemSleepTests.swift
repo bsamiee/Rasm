@@ -1,11 +1,12 @@
 import CustomDump
 import Darwin
-import Errors
+import Encoding
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
 import Synchronization
 import Testing
+import Processes
 
 @testable import Host
 

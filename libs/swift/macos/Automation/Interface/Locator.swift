@@ -1,15 +1,22 @@
 internal import Algorithms
-internal import AppKit
+public import AppKit
 internal import CasePaths
-internal import Encoding
-internal import Errors
+public import Encoding
 internal import Foundation
 internal import UniformTypeIdentifiers
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct Locator: Codable, Hashable, Sendable {
+public struct Locator: Codable, Hashable, Sendable {
     // --- [STEP]
+
+    public enum Selector: Sendable {
+        case identifier(String)
+        case label(String)
+        case sole
+        case occurrence(Int)
+    }
 
     struct Step: Codable, Hashable, Sendable {
         @CasePathable enum Key: Codable, Hashable, Sendable {
@@ -81,7 +88,7 @@ package struct Locator: Codable, Hashable, Sendable {
 
     // --- [CONSTANTS]
 
-    private static let encoder: JSONEncoder = JSONLines.encoder(keyOrder: .sorted)
+    private static let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     private static let decoder = JSONDecoder()
 
     // --- [PROPERTIES]
@@ -96,11 +103,31 @@ package struct Locator: Codable, Hashable, Sendable {
 
     // --- [OPERATIONS]
 
+    public init() { steps = [] }
+
+    init(steps: [Step]) { self.steps = steps }
+
+    public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(DomainError<AutomationReason>) -> Self {
+        let key: Step.Key =
+            switch selector {
+            case .identifier(let identifier): .identifier(value: identifier)
+            case .label(let label):
+                switch Step.Key.label(folding: label) {
+                case let label?: label
+                case nil: throw .init(subject: role.rawValue, reason: .invalidValue(.text(label)))
+                }
+            case .sole: .sole
+            case .occurrence(let index) where index > 0: .offset(from: nil, by: index)
+            case .occurrence(let index): throw .init(subject: role.rawValue, reason: .invalidValue(.number(Double(index))))
+            }
+        return appending(Step(role: .element(role), key: key))
+    }
+
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
     func text() throws(DomainError<AutomationReason>) -> String { try DomainError<AutomationReason>.catching(subject: String(describing: Self.self)) { try json } }
 
-    package func encode(to encoder: any Encoder) throws { try json.encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws { try json.encode(to: encoder) }
 }
 
-extension Locator { package init(from decoder: any Decoder) throws { steps = try Self.decoder.decode([Step].self, from: Data(String(from: decoder).utf8)) } }
+extension Locator { public init(from decoder: any Decoder) throws { steps = try Self.decoder.decode([Step].self, from: Data(String(from: decoder).utf8)) } }

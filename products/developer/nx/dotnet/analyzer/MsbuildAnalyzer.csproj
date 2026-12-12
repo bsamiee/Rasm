@@ -17,6 +17,10 @@
         <UseAppHost>false</UseAppHost>
     </PropertyGroup>
 
+    <PropertyGroup Label="Source Checksums">
+        <_ChecksumRoot>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(RepositoryRoot)'))</_ChecksumRoot>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Package Management">
@@ -45,6 +49,8 @@
 
     <ItemGroup Label="Source Checksums">
         <SourceChecksum Include="$(MSBuildProjectFile);@(Compile);packages.lock.json" />
+        <SourceChecksum Include="$(_ChecksumRoot)Directory.Build.props;$(_ChecksumRoot)Directory.Build.targets;$(_ChecksumRoot)Directory.Packages.props" />
+        <SourceChecksum Include="$(_ChecksumRoot)global.json;$(_ChecksumRoot)NuGet.config;$(_ChecksumRoot).editorconfig;$(_ChecksumRoot).config/.globalconfig;$(_ChecksumRoot).config/ClangSharp.targets" />
     </ItemGroup>
 
     <ItemGroup Label="Test Access">

@@ -52,11 +52,13 @@ foreach(
         "libs/cpp/rhino/events"
         "libs/cpp/rhino/viewport"
         "libs/cpp/rhino/interactive"
+        "libs/cpp/rhino/render"
         "libs/cpp/rhino/session"
         "libs/cpp/*"
         "libs/cpp/*/*"
-        "tests/libs/cpp/*/*"
+        "tests/support/cpp/catch2"
         "tests/support/cpp/*"
+        "tests/libs/cpp/*/*"
         "tests/benchmarks/cpp/*/*"
 )
     file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${layer}/CMakeLists.txt")

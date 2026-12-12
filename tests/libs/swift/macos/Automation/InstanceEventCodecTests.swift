@@ -7,7 +7,6 @@ internal import Subprocess
 internal import TestSupport
 internal import Testing
 internal import WindowServer
-
 @testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,7 +30,7 @@ internal import WindowServer
     }
 
     @Test func encodesTerminationOutcomesConsistently() throws {
-        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
         let terminations: [InstanceState.Termination] = [
             InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil), InstanceState.Termination(exit: .unobserved(nil), report: nil),
@@ -64,7 +63,7 @@ internal import WindowServer
         let screenshot = Capture(image: image, frame: CGRect(x: 0, y: 0, width: 256, height: 256), windows: [101], backingStore: false, document: nil, activation: .foreground, recognized: nil)
         let event = InstanceEvent(instance: process, sequence: 1, at: .testEpoch, change: .announced(text: "Saved", priority: .high))
         let keyFrame = Recording.KeyFrame(at: .testEpoch, changed: CGRect(x: 1, y: 1, width: 4, height: 4), screenshot: screenshot, markers: [.step(index: 0, at: .testEpoch), .event(event)])
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(keyOrder: .sorted).encode(keyFrame))
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(keyFrame))
         guard case .object(let fields) = encoded else {
             Issue.record("Expected JSON object for key frame")
             return

@@ -4,16 +4,17 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
+internal import IdentifiedCollections
+internal import Interface
 internal import Logging
 internal import Network
 internal import Observation
 internal import Subprocess
 internal import SwiftUI
 internal import System
-internal import Telemetry
+internal import Hosting
 internal import Tracing
 internal import os
 
@@ -21,7 +22,7 @@ internal import os
 
 @Observable final class AccountStore {
     private struct Records: Codable {
-        let records: [AccountModel]
+        let records: IdentifiedArrayOf<AccountModel>
         let directory: URL?
         let antigravitySelection: UUID?
     }
@@ -35,7 +36,7 @@ internal import os
 
     // --- [STATE]
 
-    private(set) var accounts: [AccountModel] = []
+    private(set) var accounts: IdentifiedArrayOf<AccountModel> = []
     private(set) var authentication: AuthenticationPresentation?
     private(set) var storageState: StorageState = .loading
     private(set) var antigravityNotice: String?
@@ -49,7 +50,6 @@ internal import os
     @ObservationIgnored private var lastAntigravityCheck: ContinuousClock.Instant?
     @ObservationIgnored private var antigravitySelection: UUID?
     @ObservationIgnored private var recordedDirectory: URL?
-    @ObservationIgnored private var credentialRevisions: [Provider: UInt64] = [:]
     @ObservationIgnored private var refreshWake: AsyncStream<Void>.Continuation?
 
     private let turns = TurnQueue<Provider>()
@@ -62,9 +62,8 @@ internal import os
     private let observations: AntigravityObservation
     private let logger = Logging.Logger(label: String(reflecting: AccountStore.self))
     private let signposter = OSSignposter(subsystem: AppIdentity.current.identifier, category: String(reflecting: AccountStore.self))
-    private let decoder = JSONLines.decoder(
-        dates: .custom { decoder in try decoder.singleValueContainer().decodeIfMatching(String.self).map { value in try Date(value, strategy: .iso8601) } ?? Date(from: decoder) })
-    private let encoder = JSONLines.encoder(keyOrder: .sorted, layout: .pretty, dates: .deferredToDate)
+    private let decoder = JSONDecoder(dateDecodingStrategy: .custom { decoder in try decoder.singleValueContainer().decodeIfMatching(String.self).map { value in try Date(value, strategy: .iso8601) } ?? Date(from: decoder) })
+    private let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted])
 
     init(environment: [Subprocess.Environment.Key: String]) {
         locations = FileLocations(environment: environment)
@@ -80,17 +79,16 @@ internal import os
 
     var canAddAccount: Bool { lifecycle == .ready && authenticationTask == nil && !isManagingAntigravity }
 
-    func canActivate(_ model: AccountModel) -> Bool { lifecycle == .ready && model.canActivate && (model.account.provider != .antigravity || canAddAccount) }
+    func canActivate(_ model: AccountModel) -> Bool { lifecycle == .ready && model.canActivate && (model.provider != .antigravity || canAddAccount) }
 
     func canSignIn(_ model: AccountModel) -> Bool { !model.isBusy && canAddAccount }
 
-    func canRemove(_ model: AccountModel) -> Bool { lifecycle == .ready && !model.isBusy && (model.account.provider != .antigravity || !isManagingAntigravity) }
+    func canRemove(_ model: AccountModel) -> Bool { lifecycle == .ready && !model.isBusy && (model.provider != .antigravity || !isManagingAntigravity) }
 
-    private func models(_ provider: Provider) -> [AccountModel] { accounts.filter { model in model.account.provider == provider } }
-    private func model(_ id: UUID) -> AccountModel? { accounts.first { model in model.account.id == id } }
-    private func active(_ provider: Provider) -> AccountModel? { accounts.first { model in model.account.provider == provider && model.isActive } }
+    private func models(_ provider: Provider) -> [AccountModel] { accounts.filter { model in model.provider == provider } }
+    private func active(_ provider: Provider) -> AccountModel? { accounts.first { model in model.provider == provider && model.isActive } }
     private func matching(_ identity: AccountIdentity, provider: Provider) -> AccountModel? {
-        accounts.first { model in model.account.provider == provider && model.account.identity.isSameAccount(as: identity) }
+        accounts.first { model in model.provider == provider && model.identity.isSameAccount(as: identity) }
     }
 
     private func driver(for provider: Provider) -> ProviderDriver {
@@ -114,8 +112,8 @@ internal import os
     }
 
     private func perform(_ operation: AccountOperation, on model: AccountModel, _ work: @escaping @MainActor (ProviderTurn) async -> Void) {
-        guard lifecycle == .ready, model.acceptsOperation, accounts.contains(where: { $0 === model }) else { return }
-        launch(operation, id: model.account.id, provider: model.account.provider, model: model) { [self] in await withTurn(model.account.provider, work) }
+        guard lifecycle == .ready, model.acceptsOperation, accounts[id: model.id] === model else { return }
+        launch(operation, id: model.id, provider: model.provider, model: model) { [self] in await withTurn(model.provider, work) }
     }
 
     @discardableResult private func launch(_ operation: AccountOperation, id: UUID, provider: Provider, model: AccountModel?, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
@@ -146,15 +144,14 @@ internal import os
     }
 
     func activate(_ id: UUID) {
-        guard let model = model(id), canActivate(model) else { return }
+        guard let model = accounts[id: id], canActivate(model) else { return }
         perform(.activate, on: model) { [self] turn in
             if turn.provider != .antigravity { await readActiveLocked(turn) }
             guard !Task.isCancelled, !model.isActive || turn.provider == .antigravity else { return }
             if turn.provider == .antigravity { antigravityNotice = nil }
-            credentialRevisions[turn.provider, default: 0] &+= 1
             do throws(DomainError<AccountReason>) {
                 let identity = try await turn.driver.activate(model.account, active(turn.provider)?.account) { [self] identity in await confirmAntigravity(identity, turn: turn).account.id }
-                model.account.identity = identity
+                try model.update(identity)
                 if turn.provider == .antigravity {
                     selectAntigravity(id)
                     _ = await confirmAntigravity(identity, turn: turn)
@@ -177,17 +174,16 @@ internal import os
     }
 
     func remove(_ id: UUID) {
-        guard let model = model(id), canRemove(model) else { return }
+        guard let model = accounts[id: id], canRemove(model) else { return }
         perform(.remove, on: model) { [self] turn in
             if turn.provider != .antigravity { await readActiveLocked(turn) }
             guard !Task.isCancelled else { return }
-            credentialRevisions[turn.provider, default: 0] &+= 1
             do throws(DomainError<AccountReason>) {
                 do throws(DomainError<AccountReason>) { try await turn.driver.signOut(model.account, model.isActive) } catch  where turn.provider != .antigravity && error.signIn != nil {}
                 if turn.provider == .antigravity, antigravitySelection == id { selectAntigravity(nil) }
                 try await withTaskCancellationShield { () async throws(DomainError<AccountReason>) in try await deletePrivateStoreLocked(id, turn: turn) }
                 if model.isActive, turn.provider != .antigravity { await withTaskCancellationShield { await readActiveLocked(turn) } }
-                accounts.removeAll { $0 === model }
+                accounts[id: id] = nil
                 saves.continuation.yield()
                 logger.notice("removed account", metadata: model.account.metadata())
             } catch {
@@ -206,8 +202,8 @@ internal import os
     }
 
     func signIn(_ id: UUID) {
-        guard let model = model(id), canSignIn(model) else { return }
-        authenticate(id, provider: model.account.provider)
+        guard let model = accounts[id: id], canSignIn(model) else { return }
+        authenticate(id, provider: model.provider)
     }
 
     func cancelAuthentication() {
@@ -220,7 +216,7 @@ internal import os
     func dismissAuthentication() { if authentication?.phase.is(\.refused) == true { authentication = nil } }
 
     private func authenticate(_ id: UUID, provider: Provider) {
-        let existing = model(id)
+        let existing = accounts[id: id]
         authentication = AuthenticationPresentation(id: id, provider: provider, phase: .pending)
         let task = launch(.signIn, id: id, provider: provider, model: existing) { [self] in
             if provider == .antigravity { antigravityNotice = nil }
@@ -228,7 +224,6 @@ internal import os
                 if provider == .antigravity { await Result { () async throws(DomainError<AccountReason>) in try await antigravity.signIn() } } else { nil }
             let connected = await withTurn(provider) { turn -> AccountModel? in
                 if provider != .antigravity { await readActiveLocked(turn) }
-                credentialRevisions[provider, default: 0] &+= 1
                 defer { if provider != .antigravity { await withTaskCancellationShield { await readActiveLocked(turn) } } }
                 let target = existing.map { model in SignInTarget.account(model.account, isActive: model.isActive) } ?? .newAccount(id)
                 do throws(DomainError<AccountReason>) {
@@ -236,7 +231,7 @@ internal import os
                     guard !Task.isCancelled else { throw .init(provider, .cancelled) }
                     let connected =
                         switch login {
-                        case .identity(let identity): await connectLocked(identity, id: id, existing: existing, turn: turn)
+                        case .identity(let identity): try await connectLocked(identity, id: id, existing: existing, turn: turn)
                         case .antigravity(let login): try await connectAntigravityLocked(login, id: id, existing: existing, turn: turn)
                         }
                     guard let connected else { return nil }
@@ -255,7 +250,7 @@ internal import os
                     }
                     if let existing { record(failure, of: .signIn, for: existing) } else { logger.error("sign-in failed for new account", error: failure, metadata: provider.metadata(id)) }
                     authentication?.phase = .refused(
-                        existing.flatMap { model in failure.signIn == .otherAccount && failure == error ? .differentAccount(email: model.account.identity.email) : nil } ?? .failure(failure))
+                        existing.flatMap { model in failure.signIn == .otherAccount && failure == error ? .differentAccount(email: model.identity.email) : nil } ?? .failure(failure))
                     if provider == .antigravity, error.cause.reason.is(\.activeAccountChanged) { await refreshAntigravityLocked(turn) }
                     return nil
                 }
@@ -266,28 +261,29 @@ internal import os
         authenticationTask = (provider, task)
     }
 
-    private func connectLocked(_ identity: AccountIdentity, id: UUID, existing: AccountModel?, turn: ProviderTurn) async -> AccountModel? {
-        let duplicate = models(turn.provider).first { model in model.account.id != id && model.account.identity.isSameAccount(as: identity) }
-        if let duplicate, existing != nil || duplicate.isConnected || duplicate.isBusy {
-            if existing == nil {
-                do throws(DomainError<AccountReason>) {
-                    try await withTaskCancellationShield { () async throws(DomainError<AccountReason>) in try await deletePrivateStoreLocked(id, turn: turn) }
-                } catch { logger.error("duplicate private store delete failed", error: error, metadata: turn.provider.metadata(id)) }
-            }
+    private func connectLocked(_ identity: AccountIdentity, id: UUID, existing: AccountModel?, turn: ProviderTurn) async throws(DomainError<AccountReason>) -> AccountModel? {
+        let tracked = matching(identity, provider: turn.provider)
+        let connected: AccountModel
+        switch (existing, tracked) {
+        case (let target?, _):
+            try target.update(identity)
+            connected = target
+        case (nil, let duplicate?) where duplicate.isConnected || duplicate.isBusy:
+            try await withTaskCancellationShield { () async throws(DomainError<AccountReason>) in try await deletePrivateStoreLocked(id, turn: turn) }
             authentication?.phase = .refused(.alreadyConnected(email: identity.email))
-            logger.notice("sign-in refused, another account holds identity", metadata: turn.provider.metadata(id, ["holder": "\(duplicate.account.id, privacy: .public)"]))
+            logger.notice("sign-in refused, another account holds identity", metadata: turn.provider.metadata(id, ["holder": "\(duplicate.id, privacy: .public)"]))
             return nil
-        }
-        let connected = existing ?? AccountModel(account: Account(id: id, provider: turn.provider, identity: identity), usage: duplicate?.usage ?? .unavailable)
-        if let duplicate, let index = accounts.firstIndex(where: { $0 === duplicate }) {
-            accounts[index] = connected
+        case (nil, let disconnected?):
+            let index = accounts.index(id: disconnected.id)
+            accounts[id: disconnected.id] = nil
+            connected = register(identity, provider: turn.provider, id: id, at: index)
+            connected.usage = disconnected.usage
+            await save()
             do throws(DomainError<AccountReason>) {
-                try await withTaskCancellationShield { () async throws(DomainError<AccountReason>) in try await deletePrivateStoreLocked(duplicate.account.id, turn: turn) }
-            } catch { logger.error("replaced private store delete failed", error: error, metadata: duplicate.account.metadata()) }
-        } else if existing == nil {
-            accounts.append(connected)
+                try await withTaskCancellationShield { () async throws(DomainError<AccountReason>) in try await deletePrivateStoreLocked(disconnected.id, turn: turn) }
+            } catch { logger.error("replaced private store delete failed", error: error, metadata: disconnected.account.metadata()) }
+        case (nil, nil): connected = register(identity, provider: turn.provider, id: id)
         }
-        connected.account.identity = identity
         mark(connected, signIn: nil)
         await save()
         logger.notice("signed in account", metadata: connected.account.metadata())
@@ -304,10 +300,10 @@ internal import os
         }
     }
 
-    private func register(_ identity: AccountIdentity, provider: Provider, id: UUID = UUID()) -> AccountModel {
-        if let matching = matching(identity, provider: provider) { return matching }
+    private func register(_ identity: AccountIdentity, provider: Provider, id: UUID = UUID(), at index: Int? = nil) -> AccountModel {
         let model = AccountModel(account: Account(id: id, provider: provider, identity: identity), usage: .unavailable)
-        accounts.append(model)
+        let insertion = index ?? accounts.lastIndex { $0.provider == provider }.map(accounts.index(after:)) ?? accounts.endIndex
+        accounts.insert(model, at: insertion)
         saves.continuation.yield()
         logger.notice("registered account", metadata: model.account.metadata())
         return model
@@ -315,51 +311,67 @@ internal import os
 
     private func select(_ selected: AccountModel?, provider: Provider) {
         let previous = active(provider)
-        for model in models(provider) { model.isActive = model === selected }
-        if previous !== selected { logger.notice("active account changed", metadata: selected?.account.metadata() ?? ["provider": "\(provider.name, privacy: .public)"]) }
+        switch previous === selected {
+        case true: break
+        case false:
+            previous?.isActive = false
+            selected?.isActive = true
+            logger.notice("active account changed", metadata: selected?.account.metadata() ?? ["provider": "\(provider.name, privacy: .public)"])
+        }
     }
 
     private func readActiveLocked(_ turn: ProviderTurn) async {
         do throws(DomainError<AccountReason>) {
             let previous = active(turn.provider)
             let identity = try await turn.driver.activeIdentity(previous?.account)
-            let selected = identity.map { register($0, provider: turn.provider) }
-            select(selected, provider: turn.provider)
-            if previous !== selected {
-                credentialRevisions[turn.provider, default: 0] &+= 1
-                refresh([previous, selected].compactMap(\.self))
-            } else if let selected, !selected.isConnected {
-                refresh([selected])
+            let selected = try identity.map { current throws(DomainError<AccountReason>) in
+                let record = matching(current, provider: turn.provider) ?? register(current, provider: turn.provider)
+                switch record.identity == current {
+                case true: break
+                case false:
+                    try record.update(current)
+                    saves.continuation.yield()
+                }
+                return record
             }
-        } catch  where !error.isCancellation { logger.error("active account read failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"]) } catch {}
+            select(selected, provider: turn.provider)
+            switch (lifecycle, previous === selected) {
+            case (.ready, false):
+                [previous, selected].compactMap(\.self).filter(\.acceptsOperation).forEach(launchUsage)
+            case (.ready, true): refresh([selected].compactMap(\.self))
+            case (.starting, _), (.stopping, _): break
+            }
+        } catch where !error.isCancellation { logger.error("active account read failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"]) } catch {}
     }
 
     // --- [USAGE]
 
-    private func refresh(_ candidates: [AccountModel]) {
-        guard lifecycle == .ready else { return }
-        for model in candidates where model.account.provider != .antigravity && model.needsUsage(at: .now) { launchUsage(model) }
+    private func refresh(_ candidates: some Sequence<AccountModel>) {
+        let now = Date.now
+        switch lifecycle {
+        case .ready: candidates.filter { $0.provider != .antigravity && $0.needsUsage(at: now) }.forEach(launchUsage)
+        case .starting, .stopping: break
+        }
     }
 
     private func launchUsage(_ model: AccountModel) {
-        guard !model.isBusy, accounts.contains(where: { $0 === model }) else { return }
-        launch(.refresh, id: model.account.id, provider: model.account.provider, model: model) { [self] in await readUsage(model, for: .refresh) }
+        switch accounts[id: model.id] === model && model.acceptsOperation {
+        case true: launch(.refresh, id: model.id, provider: model.provider, model: model) { [self] in await readUsage(model, for: .refresh) }
+        case false: break
+        }
     }
 
     private func readUsage(_ model: AccountModel, for operation: AccountOperation) async {
-        let provider = model.account.provider
+        let provider = model.provider
         let pending = await withTurn(provider) {
-            turn -> (revision: UInt64, token: UUID, account: Account, active: Bool, request: @Sendable () async throws(DomainError<AccountReason>) -> AccountUsage)? in
+            turn -> (token: UUID, account: Account, active: Bool, request: @Sendable () async throws(DomainError<AccountReason>) -> AccountUsage)? in
             guard let token = model.running?.token, !Task.isCancelled, case .polling(let prepare) = turn.driver.usage else { return nil }
             let account = model.account
             let active = model.isActive
             do throws(DomainError<AccountReason>) {
                 switch try await prepare(account, active) {
-                case .credentialRefresh(let usage): await applyUsage(.success(usage), to: model, operation: operation, token: token, turn: turn)
-                case .request(let read) where provider == .openAI: return (credentialRevisions[provider, default: 0], token, account, active, read)
-                case .request(let read):
-                    let usage = try await read()
-                    await applyUsage(.success(usage), to: model, operation: operation, token: token, turn: turn)
+                case .reading(let usage): await applyUsage(.success(usage), to: model, operation: operation, token: token, turn: turn)
+                case .request(let read): return (token, account, active, read)
                 }
             } catch { await applyUsage(.failure(error), to: model, operation: operation, token: token, turn: turn) }
             return nil
@@ -367,13 +379,15 @@ internal import os
         guard let pending = pending.flatMap(\.self), !Task.isCancelled else { return }
         let result = await Result { () async throws(DomainError<AccountReason>) in try await pending.request() }
         await withTurn(provider) { turn in
-            guard pending.revision == credentialRevisions[provider, default: 0], model.account.identity == pending.account.identity, model.isActive == pending.active else { return }
-            await applyUsage(result, to: model, operation: operation, token: pending.token, turn: turn)
+            switch (model.isActive, model.identity.isSameAccount(as: pending.account.identity)) {
+            case (pending.active, true): await applyUsage(result, to: model, operation: operation, token: pending.token, turn: turn)
+            default: break
+            }
         }
     }
 
     private func applyUsage(_ result: Result<AccountUsage, DomainError<AccountReason>>, to model: AccountModel, operation: AccountOperation, token: UUID, turn: ProviderTurn) async {
-        guard model.running?.token == token, accounts.contains(where: { $0 === model }) else { return }
+        guard model.running?.token == token, accounts[id: model.id] === model else { return }
         switch result {
         case .success(let usage):
             model.usage = .current(usage)
@@ -420,12 +434,12 @@ internal import os
             return nil
         }
         let tracked = matching(login.identity, provider: turn.provider)
-        try await antigravity.save(login, for: tracked?.account.id ?? id)
+        try await antigravity.save(login, for: tracked?.id ?? id)
         let model = tracked ?? register(login.identity, provider: turn.provider, id: id)
         mark(model, signIn: nil)
         await save()
         try await antigravity.activate(login) { [self] identity in await confirmAntigravity(identity, turn: turn).account.id }
-        selectAntigravity(model.account.id)
+        selectAntigravity(model.id)
         _ = await confirmAntigravity(login.identity, turn: turn)
         await trackAntigravity(login.identity)
         await save()
@@ -433,10 +447,10 @@ internal import os
     }
 
     private func preserveAntigravityLocked(_ turn: ProviderTurn) async {
-        guard let id = antigravitySelection, let selected = model(id), selected.account.provider == turn.provider else { return }
+        guard let id = antigravitySelection, let selected = accounts[id: id], selected.account.provider == turn.provider else { return }
         do throws(DomainError<AccountReason>) {
             let identity = try await antigravity.preserveSelection(selected.account)
-            if identity.map(selected.account.identity.isSameAccount(as:)) != true { selectAntigravity(nil) }
+            if identity.map(selected.identity.isSameAccount(as:)) != true { selectAntigravity(nil) }
             if let identity { _ = await confirmAntigravity(identity, turn: turn) } else { selected.isActive = false }
         } catch {
             guard !error.isCancellation, !error.cause.reason.is(\.activeAccountChanged) else { return }
@@ -484,7 +498,7 @@ internal import os
             }
             if affected.usage.usage.map({ usage in usage.observedAt >= startedAt }) == true { return }
             do throws(DomainError<AccountReason>) {
-                if let passive = try observations.reading(for: affected.account.identity) {
+                if let passive = try observations.reading(for: affected.identity) {
                     accept(passive, for: affected)
                     let age = Duration.seconds(Date.now.timeIntervalSince(passive.usage.observedAt))
                     if passive.usage.observedAt >= startedAt || error.signIn == nil && age < AccountModel.usageReadSpacing.active { return }
@@ -497,9 +511,12 @@ internal import os
 
     private func accept(_ reading: AntigravityReading, for model: AccountModel) {
         guard model.usage.usage.map({ usage in usage.observedAt < reading.usage.observedAt }) ?? true else { return }
-        let changed = model.account.identity != reading.identity || model.usage.usage?.windows != reading.usage.windows
+        let changed = model.identity != reading.identity || model.usage.usage?.windows != reading.usage.windows
         if !model.usage.is(\.current) { antigravityNotice = nil }
-        model.account.identity = reading.identity
+        do throws(DomainError<AccountReason>) { try model.update(reading.identity) } catch {
+            logger.error("Antigravity reading belongs to another account", error: error, metadata: model.account.metadata())
+            return
+        }
         model.usage = .current(reading.usage)
         mark(model, signIn: nil)
         clearFailure(for: model)
@@ -516,7 +533,6 @@ internal import os
                 return try file.contents()
             }).removeDuplicates().debounce(for: .milliseconds(300)) {
                 await withTurn(provider) { turn in
-                    credentialRevisions[provider, default: 0] &+= 1
                     await readActiveLocked(turn)
                     if provider == .openAI { await readCodexPreconditionLocked() }
                 }
@@ -592,9 +608,9 @@ internal import os
 
     private func schedule() async {
         while !Task.isCancelled {
-            let scheduled = accounts.filter { model in model.account.provider != .antigravity }
+            let scheduled = accounts.filter { model in model.provider != .antigravity }
             if scheduled.isEmpty {
-                for await ready in Observations({ self.accounts.contains { model in model.account.provider != .antigravity } }) where ready { break }
+                for await ready in Observations({ self.accounts.contains { model in model.provider != .antigravity } }) where ready { break }
                 continue
             }
             let base: Duration =
@@ -613,18 +629,22 @@ internal import os
         }
     }
 
-    func moveAccounts(from offsets: IndexSet, to destination: Int) {
-        guard lifecycle == .ready else { return }
-        accounts.move(fromOffsets: offsets, toOffset: destination)
-        saves.continuation.yield()
+    func moveAccounts(_ difference: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>) {
+        switch (lifecycle, difference.move(in: accounts.ids)) {
+        case (.ready, let plan?):
+            accounts.move(fromOffsets: plan.from, toOffset: plan.to)
+            saves.continuation.yield()
+        default: break
+        }
     }
 
     func moveAccount(_ model: AccountModel, toward edge: VerticalEdge) {
-        guard let index = accounts.firstIndex(where: { $0 === model }) else { return }
-        switch edge {
-        case .top where index > accounts.startIndex: moveAccounts(from: [index], to: index - 1)
-        case .bottom where index < accounts.endIndex - 1: moveAccounts(from: [index], to: index + 2)
-        case .top, .bottom: return
+        let step = edge == .top ? -1 : 1
+        switch (lifecycle, accounts.index(id: model.id)) {
+        case (.ready, let index?) where accounts[index] === model && accounts.indices.contains(index + step):
+            accounts.swapAt(index, index + step)
+            saves.continuation.yield()
+        default: break
         }
     }
 
@@ -691,7 +711,7 @@ internal import os
         await withTurn(.openAI) { _ in await readCodexPreconditionLocked() }
         do {
             let entries = try locations.accountsDirectory.ifPresent { try FileManager.default.contentsOfDirectory(at: locations.accountsDirectory, includingPropertiesForKeys: []) } ?? []
-            let known = Set(accounts.map(\.account.id))
+            let known = accounts.ids
             for id in entries.compactMap({ entry in UUID(uuidString: entry.lastPathComponent) }) where !known.contains(id) {
                 guard !Task.isCancelled else { return }
                 let deleted = await withTaskGroup(of: Bool.self) { group in

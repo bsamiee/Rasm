@@ -3,9 +3,11 @@
 #include <metal_stdlib>
 
 #include "effects.h"
+#include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
@@ -21,37 +23,51 @@ enum class Tone_curve : uint {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[stitchable]] half4 wide_gamut_color_space(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+static inline auto display_curve(const float3 rgb, const bool decode) -> float3 {
+    return exponent_applied(rgb, {.mon_curve = 1U, .mirror = 1U, .pass_thru = 0U, .forward = uint(decode), .power = packed_float3(2.4F), .offset = packed_float3(0.055F)});
+}
+
+[[stitchable]] half4 wide_gamut_color_space(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
-        const float3 graded = metal::fast::powr(metal::max(float3(rgb), 0.0F), uniforms.params0.x) * uniforms.primary.rgb;
+        const float3 input = float3(rgb);
+        const float3 graded = metal::copysign(metal::fast::powr(metal::abs(input), uniforms.params0.x), input) * uniforms.primary.rgb;
         const float peak = metal::max(metal::max3(graded.r, graded.g, graded.b), 1.0F);
-        return graded * ((1.0F + (peak - 1.0F) / (1.0F + uniforms.params0.y * (peak - 1.0F))) / peak);
+        const float compression = uniforms.params0.y;
+        const float threshold = 1.0F - 0.35F * compression;
+        const float3 mapped =
+            compression > 0.0F ? gamut_compression_applied(graded, {.threshold = packed_float3(threshold), .scale = packed_float3(1.0F - threshold), .power = 2.0F, .inverted = 0U}) : graded;
+        return mapped * ((1.0F + (peak - 1.0F) / (1.0F + compression * (peak - 1.0F))) / peak);
     });
 }
 
-[[stitchable]] half4 primary_cdl_grade(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 primary_cdl_grade(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const float3 graded = metal::fast::powr(metal::max(float3(rgb) * uniforms.primary.rgb + uniforms.secondary.rgb, 0.0F), uniforms.params0.rgb);
         return metal::mix(float3(rec709_luma(graded)), graded, uniforms.params0.w);
     });
 }
 
-[[stitchable]] half4 perceptual_color_mixer(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 perceptual_color_mixer(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const float4 primary = unpremultiply(float4(arg_primary));
     return map_straight(color, [&](const half3 source) {
         const auto [target_hue, saturation, luminance, tint] = uniforms.params0;
-        const float3 rgb = float3(source);
-        const float peak = metal::max3(rgb.r, rgb.g, rgb.b);
-        const float chroma = sat(rgb);
-        const uint sextant = metal::select(metal::select(2U, 1U, peak == rgb.g), 0U, peak == rgb.r);
-        const float hue = (safe_div((rgb.gbr - rgb.brg)[sextant], chroma) + float(2U * sextant)) / 6.0F;
-        const float distance = metal::abs(metal::fract(hue - target_hue + 0.5F) - 0.5F);
-        const float weight = (1.0F - metal::smoothstep(0.0F, 0.25F, distance)) * metal::saturate(2.0F * chroma);
-        const float3 saturated = metal::mix(float3(rec709_luma(rgb)), rgb, 1.0F + saturation * weight);
-        return metal::saturate(saturated * (1.0F + luminance * weight) + uniforms.primary.rgb * (tint * weight));
+        const bool encoded = uniforms.flags == 0U;
+        const float3 linear = encoded ? display_curve(float3(source), true) : float3(source);
+        const float3 lab = rgb_to_oklab(linear);
+        const float3 cylindrical = polar_lab(lab, target_hue * (2.0F * M_PI_F));
+        const float weight = (1.0F - metal::smoothstep(0.0F, M_PI_2_F, metal::abs(cylindrical.z))) * metal::smoothstep(0.005F, 0.2F, cylindrical.y);
+        const float3 adjusted = lab * float3(1.0F + luminance * weight, float2(1.0F + saturation * weight));
+        const float3 selected = encoded ? display_curve(primary.rgb, true) : primary.rgb;
+        const float3 mixed = metal::mix(adjusted, rgb_to_oklab(selected), tint * weight * primary.a);
+        return encoded ? display_curve(oklab_to_rgb(mixed), false) : oklab_to_rgb(mixed);
     });
 }
 
-[[stitchable]] half4 parametric_curves_lut(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 parametric_curves_lut(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         const auto [shadow_lift, gamma, gain, hue_kept] = uniforms.params0;
         const float3 level = metal::saturate(float3(rgb));
@@ -61,13 +77,14 @@ enum class Tone_curve : uint {
     });
 }
 
-[[stitchable]] half4 hdr_tone_map(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 hdr_tone_map(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const auto mapped = [&](const float3 light) -> float3 {
         constexpr Tone_curve_parameters channelwise = {.preserve_hue = 0.0F};
         constexpr float white_nits = 203.0F;
         switch (Tone_curve(uniforms.mode)) {
         case Tone_curve::aces:
-            return metal::saturate(light * (2.51F * light + 0.03F) / (light * (2.43F * light + 0.59F) + 0.14F));
+            return aces_fitted_applied(metal::max(light, 0.0F));
         case Tone_curve::pbr_neutral:
             return pbr_neutral_applied(metal::max(light, 0.0F));
         case Tone_curve::reinhard:
@@ -80,12 +97,15 @@ enum class Tone_curve : uint {
         return light;
     };
     return map_straight(color, [&](const half3 rgb) {
-        const float3 light = float3(rgb) * uniforms.params0.x;
-        return metal::mix(light, mapped(light), uniforms.params0.y);
+        const bool encoded = uniforms.flags == 0U;
+        const float3 light = (encoded ? display_curve(float3(rgb), true) : float3(rgb)) * uniforms.params0.x;
+        const float3 mapped_light = metal::mix(light, mapped(light), uniforms.params0.y);
+        return encoded ? display_curve(mapped_light, false) : mapped_light;
     });
 }
 
-[[stitchable]] half4 local_tone_clarity(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 local_tone_clarity(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
     const auto clarified = [&](const auto... axis) {
@@ -97,13 +117,16 @@ enum class Tone_curve : uint {
     return center.a > 0.0H ? clarified(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(M_SQRT1_2_F), float2(M_SQRT1_2_F, -M_SQRT1_2_F)) : center;
 }
 
-[[stitchable]] half4 w3c_composite_blend(const float2 position, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
-    const float4 source = metal::saturate(uniforms.primary);
+[[stitchable]] half4 w3c_composite_blend(const float2 position, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const float4 primary = unpremultiply(float4(arg_primary));
+    const float4 source = float4(primary.rgb, metal::saturate(primary.a));
     const float coverage = uniforms.mode == blending_mode_code_dissolve ? float(cell_draws(position, uniforms.seed).x < source.a) : source.a;
-    return clamp_premultiplied(blend_premultiplied(color, premultiply(half4(float4(source.rgb, coverage))), uniforms.mode));
+    return blend_premultiplied(color, premultiply(half4(float4(source.rgb, coverage))), uniforms.mode);
 }
 
-[[stitchable]] half4 false_color_thermal(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 false_color_thermal(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
         constexpr metal::float4x3 palette = metal::float4x3(float3(0.05F, 0.08F, 0.35F), float3(0.10F, 0.55F, 0.78F), float3(0.95F, 0.62F, 0.12F), float3(1.00F, 0.96F, 0.85F));
         const float3 reach = metal::saturate((float(rec709_luma(rgb)) - float3(0.0F, 0.33F, 0.66F)) / float3(0.33F, 0.33F, 0.34F));
@@ -111,23 +134,29 @@ enum class Tone_curve : uint {
     });
 }
 
-[[stitchable]] half4 chroma_key_matte(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 chroma_key_matte(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const float4 primary = unpremultiply(float4(arg_primary));
     const auto [tolerance, softness] = uniforms.params0.xy;
-    return color * half(metal::smoothstep(tolerance, tolerance + softness, metal::fast::distance(float3(unpremultiply(color).rgb), uniforms.primary.rgb)));
+    return color * half(metal::smoothstep(tolerance, tolerance + softness, metal::fast::distance(float3(unpremultiply(color).rgb), primary.rgb)));
 }
 
-[[stitchable]] half4 lens_vignette(const float2 position, const half4 color, const float4 bounds, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 lens_vignette(const float2 position, const half4 color, const float4 bounds, const device void* const ptr, const int size) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const auto [strength, roundness] = uniforms.params0.xy;
     const float spread = 1.0F + 2.2F * metal::length_squared((swiftui_normalized_uv(position, bounds) - 0.5F) * float2(1.0F, roundness));
     return half4(color.rgb * half(metal::mix(1.0F, 1.0F / (spread * spread), strength)), color.a);
 }
 
-[[stitchable]] half4 threshold_edge_matte(const float2, const half4 color, const float4, const device rasm_effect_uniforms& uniforms, const int) {
+[[stitchable]] half4 threshold_edge_matte(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
+    const auto uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const float4 primary = unpremultiply(float4(arg_primary));
+    const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto [threshold, softness] = uniforms.params0.xy;
     const bool contour = uniforms.mode != 0U;
     const float luma = float(rec709_luma(color.rgb));
     const float edge = 2.0F * metal::fast::length(float2(metal::dfdx(luma), metal::dfdy(luma)));
     const half coverage = half(metal::smoothstep(threshold - softness, threshold + softness, contour ? edge : float(rec709_luma(unpremultiply(color).rgb))));
-    const half4 foreground = premultiply(half4(metal::saturate(uniforms.primary)));
-    return contour ? foreground * coverage : metal::mix(premultiply(half4(metal::saturate(uniforms.secondary))), foreground, coverage) * color.a;
+    const half4 foreground = premultiply(half4(metal::saturate(primary)));
+    return contour ? foreground * coverage : metal::mix(premultiply(half4(metal::saturate(secondary))), foreground, coverage) * color.a;
 }

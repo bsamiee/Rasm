@@ -173,12 +173,13 @@ static inline auto lattice_neighbor(const int4 cell, const float4 offset) -> int
 static inline auto gradient_shift(const uint field) -> float4 { return 100.0F * (1.0F + unit_draws(int4(0), field)); }
 
 static inline auto gradient_noise(const int rank, const float4 point, const uint field, const float4 shift) -> float {
+#pragma METAL fp math_mode(safe)
     constexpr float repeat = 100000.0F;
     const float4 magnitude = metal::abs(point);
     const float4 folded = metal::any(magnitude >= repeat) ? metal::fmod(point, float4(repeat)) : point;
     const float4 phase = metal::select(float4(0.0F), float4(0.5F), magnitude >= 10.0F * repeat);
     const Lattice_point lattice = lattice_split((folded + phase + shift) * lattice_mask(rank));
-    const float4 fade = lattice.local * lattice.local * lattice.local * (lattice.local * (6.0F * lattice.local - 15.0F) + 10.0F);
+    const float4 fade = smootherstep(lattice.local);
     const float scale = float4(rasm_metal_gradient_scale_one, rasm_metal_gradient_scale_two, rasm_metal_gradient_scale_three, rasm_metal_gradient_scale_four)[rank - 1];
     const auto slope = [&](const uint word, const float4 offset) -> float {
         const uint h = word >> uint4(28U, 29U, 28U, 27U)[rank - 1];
@@ -197,6 +198,8 @@ static inline auto gradient_noise(const int rank, const float4 point, const uint
 }
 
 static inline auto gradient_noise(const int rank, const float4 point, const uint field) -> float { return gradient_noise(rank, point, field, gradient_shift(field)); }
+
+static inline auto gradient_noise(const float2 point, const uint field) -> float { return gradient_noise(2, float4(point, 0.0F, 0.0F), field); }
 
 static inline auto noise_distorted(const int rank, const float4 point, const float distortion, const uint field) -> float4 {
     const auto moved = [&](const auto... axis) { return float4((axis < rank ? distortion * gradient_noise(rank, point, branch(field, uint(axis))) : 0.0F)...); };

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include "compute_harness.hpp"
 
 #import <Foundation/NSError.h>
@@ -15,6 +11,8 @@
 #include <algorithm>
 #include <format>
 #include <utility>
+
+#include "catch2/matchers.hpp"
 
 namespace rasm::test::metal {
 
@@ -55,7 +53,8 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& li
     return require(!library_path.empty(), Compute_failure::library, "Missing metallib path").and_then([device, &library_path] {
         NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:library_path.c_str() isDirectory:NO relativeToURL:nil];
         NSError* error = nil;
-        return present([device newLibraryWithURL:url error:&error], Compute_failure::library, library_path.string(), error);
+        const auto library = [device newLibraryWithURL:url error:&error];
+        return present(library, Compute_failure::library, library_path.string(), error);
     });
 }
 
@@ -73,13 +72,14 @@ auto load_function(id<MTLLibrary> _Nonnull library, std::string_view entry) -> s
 
 auto build_pipeline(id<MTLDevice> _Nonnull device, std::string_view entry, id<MTLFunction> _Nonnull function) -> std::expected<id<MTLComputePipelineState>, Compute_error> {
     NSError* error = nil;
-    return present([device newComputePipelineStateWithFunction:function error:&error], Compute_failure::pipeline, std::format("Cannot create pipeline for {}", entry), error);
+    const auto pipeline = [device newComputePipelineStateWithFunction:function error:&error];
+    return present(pipeline, Compute_failure::pipeline, std::format("Cannot create pipeline for {}", entry), error);
 }
 
 auto resolve_group(MTLSize grid, id<MTLDevice> _Nonnull device, id<MTLComputePipelineState> _Nonnull pipeline, std::optional<MTLSize> threadgroup) -> std::expected<MTLSize, Compute_error> {
     const MTLSize limit = device.maxThreadsPerThreadgroup;
     const NSUInteger width = std::min({grid.width, pipeline.threadExecutionWidth, limit.width, pipeline.maxTotalThreadsPerThreadgroup});
-    const MTLSize group = threadgroup.value_or(MTLSizeMake(width, std::min({grid.height, limit.height, pipeline.maxTotalThreadsPerThreadgroup / width}), 1));
+    const MTLSize group = threadgroup.value_or(MTLSizeMake(width, width == 0U ? 0U : std::min({grid.height, limit.height, pipeline.maxTotalThreadsPerThreadgroup / width}), 1));
     return require(valid_group(group, limit, pipeline.maxTotalThreadsPerThreadgroup), Compute_failure::grid, "Threadgroup exceeds pipeline or device limits").transform([group] { return group; });
 }
 
@@ -92,12 +92,12 @@ auto valid_bindings(id<MTLDevice> _Nonnull device, std::span<const Buffer_bindin
 }
 
 auto encode_dispatch(id<MTLCommandQueue> _Nonnull queue,
-                     std::string_view entry,
-                     id<MTLComputePipelineState> _Nonnull pipeline,
-                     MTLSize grid,
-                     MTLSize group,
-                     std::span<const Buffer_binding> bindings,
-                     std::span<const Texture_binding> textures) -> std::expected<void, Compute_error> {
+    std::string_view entry,
+    id<MTLComputePipelineState> _Nonnull pipeline,
+    MTLSize grid,
+    MTLSize group,
+    std::span<const Buffer_binding> bindings,
+    std::span<const Texture_binding> textures) -> std::expected<void, Compute_error> {
     const id<MTLCommandBuffer> commands = [queue commandBuffer];
     return present([commands computeCommandEncoder], Compute_failure::command, "Cannot create Metal compute encoder")
         .and_then([entry, grid, group, bindings, textures, pipeline, commands](id<MTLComputeCommandEncoder> _Nonnull encoder) {
@@ -112,12 +112,6 @@ auto encode_dispatch(id<MTLCommandQueue> _Nonnull queue,
         });
 }
 
-}
-
-auto Compute_harness::buffer_bytes(id<MTLBuffer> _Nonnull buffer) noexcept -> std::span<const std::byte> {
-#pragma clang unsafe_buffer_usage begin
-    return std::span<const std::byte>{static_cast<const std::byte*>(buffer.contents), buffer.length};
-#pragma clang unsafe_buffer_usage end
 }
 
 auto Compute_harness::open(const std::filesystem::path& library_path) -> std::expected<Compute_harness, Compute_error> {
@@ -140,16 +134,17 @@ auto Compute_harness::buffer(std::span<const std::byte> bytes) const -> std::exp
 auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial, NSUInteger bytes_per_row) const
     -> std::expected<id<MTLTexture>, Compute_error> {
     @autoreleasepool {
-        const std::optional<NSUInteger> row_bytes = initial.empty() ? std::optional<NSUInteger>{0} : checked_row_bytes(extent, initial.size(), bytes_per_row);
-        const auto checked =
-            require(extent.width != 0 && extent.height != 0 && extent.depth == 1 && row_bytes.has_value(), Compute_failure::texture, "Expected a nonempty 2D texture with valid initial row stride");
-        const auto allocated = checked.and_then([this, extent, format, usage] {
-            MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
-            descriptor.storageMode = MTLStorageModeShared;
-            descriptor.usage = usage;
-            return present([device_ newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate shared texture");
+        return require(nonempty(extent) && extent.depth == 1U, Compute_failure::texture, "Expected a nonempty 2D texture").and_then([&] {
+            const auto row = initial.empty() ? std::optional<NSUInteger>{0U} : checked_row_bytes(extent, initial.size(), bytes_per_row);
+            return require(row.has_value(), Compute_failure::texture, "Initial image has an invalid row stride")
+                .and_then([&] {
+                    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
+                    descriptor.storageMode = MTLStorageModeShared;
+                    descriptor.usage = usage;
+                    return present([device_ newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate shared texture");
+                })
+                .transform([&](id<MTLTexture> _Nonnull texture) { return upload_texture(texture, extent, initial, *row); });
         });
-        return allocated.transform([extent, initial, row_bytes](id<MTLTexture> _Nonnull result) { return upload_texture(result, extent, initial, *row_bytes); });
     }
 }
 
@@ -165,6 +160,27 @@ auto Compute_harness::dispatch(std::string_view entry, MTLSize grid, std::span<c
         });
         return bound.and_then([this, entry, grid, bindings, textures, &pipeline, &group] { return encode_dispatch(queue_, entry, *pipeline, grid, *group, bindings, textures); });
     }
+}
+
+auto rgba32f_pass(const Compute_harness& harness, std::string_view entry, MTLSize extent, std::span<const Buffer_binding> buffers, std::span<const std::array<float, 4>> input_pixels)
+    -> std::vector<std::array<float, 4>> {
+    const id<MTLTexture> output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
+    const id<MTLTexture> input = input_pixels.empty() ? nil : checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(input_pixels)));
+    const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = input}};
+    const auto active = std::span{textures}.first(input_pixels.empty() ? 1UZ : textures.size());
+    const auto dispatched = harness.dispatch(entry, extent, buffers, std::nullopt, active);
+    INFO(dispatched.error_or(Compute_error{}).detail);
+    REQUIRE_THAT(dispatched, expected_value());
+    return checked(harness.read_texture<std::array<float, 4>>(output));
+}
+
+auto assert_pixels(std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, double tolerance) -> void {
+    REQUIRE(actual.size() == expected.size());
+    std::ranges::for_each(std::views::zip(std::views::indices(actual.size()), actual, expected), [tolerance](const auto& pair) {
+        const auto& [index, received, wanted] = pair;
+        CAPTURE(index);
+        CHECK_THAT(received, approx_vec(wanted, tolerance, 0.0));
+    });
 }
 
 }

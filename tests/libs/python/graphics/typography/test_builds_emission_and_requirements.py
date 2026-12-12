@@ -9,41 +9,33 @@ from fontTools.ttLib import TTFont
 import msgspec
 import pytest
 
+from rasm.records import Reason
 from rasm.testing import refused, settled
 from rasm.testing.fonts import draw_ttf, probe_font
-from rasm_records import Reason
-from rasm_typography import (
-    Binary,
-    compressed,
-    constructed,
-    Corpus,
-    Coverage,
+from rasm.typography.builds import compressed, constructed, metered
+from rasm.typography.faces.coverage import Coverage
+from rasm.typography.faces.declaration import DotMatrix, Face, OrnamentFace, Ringed, Sheared, TextNaskh
+from rasm.typography.faces.glyphs import Joining, VerticalMetrics
+from rasm.typography.requirements import (
     Covered,
     Distinct,
-    DotMatrix,
     Expectations,
-    Expected,
-    Face,
     Identity,
-    Joining,
     JoinParity,
     LigatureArea,
     LineMetrics,
     MarkClearance,
     MarkLine,
     MarkSide,
-    metered,
-    OrnamentFace,
     PartClearance,
     Reachable,
     requirements,
-    Ringed,
     Seam,
-    Sheared,
-    TextNaskh,
     verified,
-    VerticalMetrics,
 )
+from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.expectations import Expected
+from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -114,7 +106,7 @@ def test_constructed_ornament_and_text_faces_compile_deterministically_emit_stat
 ) -> None:
     """`constructed` executes planned rules, writes UFO + `STAT` + `metered` tables, produces byte-identical `compiled()` bytes, compresses valid WOFF2, and prefixes rule refusals."""
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0628: (Joining.DUAL, "BEH"), 0x0640: (Joining.CAUSING, "No_Joining_Group")})
-    monkeypatch.setattr("rasm_typography._builds.fetched", lambda _cache: Ok(joinings))
+    monkeypatch.setattr("rasm.typography.builds.fetched", lambda _cache: Ok(joinings))
 
     ornament_data = draw_ttf({"space": (300, ()), "rosette": (400, ((40, 0, 360, 400),))}, {0x0020: "space", 0xE000: "rosette"})
     ornament_face = OrnamentFace(family="Flora", style="Regular")
@@ -151,7 +143,7 @@ def test_feature_writer_chunks_contextual_rules_at_64_isolates_ligatures_and_ord
 ) -> None:
     """`FeatureWriter` inserts `subtable;` every 64 contextual rules, isolates ligature rules into subtables, shares repeated classes, emits `ignore sub`, and places generated `mark` before custom `Lifts`."""
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0628: (Joining.DUAL, "BEH"), 0x0644: (Joining.DUAL, "LAM"), 0x064A: (Joining.DUAL, "YEH")})
-    monkeypatch.setattr("rasm_typography._builds.fetched", lambda _cache: Ok(joinings))
+    monkeypatch.setattr("rasm.typography.builds.fetched", lambda _cache: Ok(joinings))
 
     names = tuple(f"uni{code:04X}" for code in (*range(0x41, 0x5B), *range(0x61, 0x7B), *range(0xC0, 0xCE)))
     root, *contexts = names
@@ -290,7 +282,7 @@ def test_requirements_ornament_and_verified_end_to_end(arabic_probe: functools.p
     face = OrnamentFace(family="Flora", style="Regular")
     assert tuple(type(req) for req in requirements(face)) == (Covered, LineMetrics)
 
-    monkeypatch.setattr("rasm_typography._requirements.fetched", lambda _cache: Ok(frozendict()))
+    monkeypatch.setattr("rasm.typography.requirements.fetched", lambda _cache: Ok(frozendict()))
     good = Binary(data=arabic_probe({"uniE000": (500, ((0, -200, 400, 700),))}))
     cov = Coverage(required=frozenset({0xE000}))
     assert not settled(verified(good, face, coverage=cov, original=good, corpus=corpus, approved=NOTHING, cache=tmp_path))

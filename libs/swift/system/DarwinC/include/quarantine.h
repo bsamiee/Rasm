@@ -1,7 +1,7 @@
 #pragma once
 
 #include <spawn.h>
-#include <stdint.h>
+#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -11,11 +11,14 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] const char* _Nullable rasm_quarantine_xattr_name_get();
+[[gnu::nothrow]] __attribute__((swift_name("quarantineExtendedAttributeName()"))) static inline const char* _Nullable quarantine_xattr_name_get(void) {
+    [[clang::weak_import]] extern const char quarantine_xattr_name[] __asm__("__qtn_xattr_name");
+    return quarantine_xattr_name;
+}
 
-[[gnu::nothrow]] int32_t rasm_responsibility_pid_get(int32_t pid);
+[[clang::weak_import, gnu::nothrow]] pid_t responsibility_get_pid_responsible_for_pid(pid_t pid);
 
-[[gnu::nothrow]] int32_t rasm_responsibility_spawnattrs_disclaim_set(posix_spawnattr_t _Nullable* _Nonnull attributes, bool disclaim);
+[[clang::weak_import, gnu::nothrow]] int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t _Nullable* _Nonnull attributes, int disclaim);
 
 #pragma clang assume_nonnull end
 

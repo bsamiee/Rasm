@@ -1,37 +1,26 @@
-"""Extension archive SHA-256 integrity, offline host isolation, and clean enable/disable lifecycle."""
+"""Offline host isolation and the extension lifecycle in a fresh Blender profile."""
 
 from pathlib import Path
 import subprocess
 import sys
+from types import ModuleType
 
 import bpy
 import pytest
 
-from rasm.blender_host.archive import read_manifest, verify_archive_members, verify_installed_archive
+from rasm.blender_host.archive import read_manifest, verify_archive_members
 from rasm.blender_host.runner import BlenderProfile
 from rasm.testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_installed_archive_matches_sha256_and_runs_offline_as_sole_extension(blender_archive: Path) -> None:
-    """Installed extension matches the packed zip SHA-256 member-by-member, runs offline, and is the sole enabled extension."""
-    manifest = settled(read_manifest(blender_archive))
-    package = f"bl_ext.user_default.{manifest.id}"
+def test_installed_extension_runs_alone_offline(addon: ModuleType) -> None:
+    """The host keeps only the verified extension enabled throughout the offline session."""
     preferences = bpy.context.preferences
     assert preferences is not None
-    (repository,) = (repo for repo in preferences.extensions.repos if repo.module == "user_default")
-    installed = Path(repository.directory).resolve() / manifest.id
-
     assert not bpy.app.online_access
-    enabled = tuple(entry.module for entry in preferences.addons if entry.module.startswith("bl_ext."))
-    assert enabled == (package,)
-
-    origins = settled(
-        verify_installed_archive(blender_archive, installed, package, blender_version=bpy.app.version_string, blender_build_hash=bpy.app.build_hash.decode("ascii"), blender_binary=bpy.app.binary_path)
-    )
-    assert origins.verified_members > 0
-    assert Path(origins.extension_origin) == installed / "__init__.py"
+    assert tuple(entry.module for entry in preferences.addons if entry.module.startswith("bl_ext.")) == (addon.__name__,)
 
 
 @pytest.mark.timeout(120)

@@ -59,7 +59,7 @@ pub(crate) enum Language {
     Python,
     #[schemars(description = "C# and every CoreCLR program through DNCDbg")]
     Dotnet,
-    #[schemars(description = "C, C++, and Objective-C through lldb-dap from the program's and caller's PATH, else Xcode's through xcrun")]
+    #[schemars(description = "C, C++, and Objective-C through lldb-dap from the routed workspace PATH, else Xcode's through xcrun")]
     Cpp,
     #[schemars(description = "Rust through CodeLLDB, with the formatters and std sources of the toolchain that built the program")]
     Rust,
@@ -338,32 +338,27 @@ impl Invocation {
 
 impl Environment {
     pub(crate) async fn of(folder: Option<Utf8PathBuf>, caller: &Utf8Path) -> Result<Self, DerangError> {
-        let root = find_ancestor(caller, ".git").await?.unwrap_or_else(|| caller.to_owned());
-        let server = env::vars_os()
-            .filter(|(name, _)| {
-                name.to_str()
-                    .is_none_or(|text| !matches!(text, "VIRTUAL_ENV" | "CONDA_PREFIX" | "MallocSpaceEfficient") && !["_FLAKENV_", "_DF_", "DIRENV_"].iter().any(|prefix| text.starts_with(prefix)))
-            })
-            .collect::<BTreeMap<_, _>>();
-        let folder = folder.unwrap_or_else(|| caller.to_owned());
-        let (own, theirs) = tokio::join!(Self::resolve(&folder, &root, &server), OptionFuture::from((folder != caller).then(|| Self::resolve(caller, &root, &server))));
-        let (mut own, theirs) = (own?, theirs.transpose()?);
-        let paths = iter::chain([&own], &theirs).filter_map(|held| held.variables.get(OsStr::new("PATH"))).flat_map(env::split_paths);
-        let path = env::join_paths(paths).map_err(io::Error::other)?;
-        own.variables.insert("PATH".into(), path);
-        Ok(own)
-    }
-
-    async fn resolve(within: &Utf8Path, root: &Utf8Path, server: &BTreeMap<OsString, OsString>) -> Result<Self, DerangError> {
-        let mut held = Self { folder: within.to_owned(), variables: server.clone(), root: root.to_owned() };
-        if !held.has_program("flakenv").await? {
-            return Ok(held);
+        let folder = folder.map_or_else(|| caller.to_owned(), |folder| caller.join(folder));
+        let root = match find_ancestor(&folder, ".git").await? {
+            Some(root) => root,
+            None if folder != caller => find_ancestor(caller, ".git").await?.unwrap_or_else(|| folder.clone()),
+            None => folder.clone(),
+        };
+        let mut held = Self { folder, variables: env::vars_os().collect(), root };
+        match held.find_program("flakenv").await? {
+            Ok(program) => {
+                let flakenv = Invocation::new(program.as_str(), ["export", "json", "--clean"]);
+                let overlay = flakenv.decode(&held.folder, &flakenv.run(&held).await?)?;
+                held.apply_overlay(overlay);
+            }
+            Err(source) => {
+                let locked = cfg!(unix) && held.folder.ancestors().any(|root| root.join("flake.nix").is_file() && root.join("flake.lock").is_file());
+                if locked || !matches!(source, which::Error::CannotFindBinaryPath) {
+                    return Err(Fault::Missing { name: "flakenv", folder: held.folder, source }.into());
+                }
+            }
         }
-        let flakenv = Invocation::new("flakenv", ["export", "json", "--clean"]);
-        let raw = flakenv.run(&held).await?;
-        if !raw.trim().is_empty() {
-            held.apply_overlay(flakenv.decode(within, &raw)?);
-        }
+        held.variables.remove(OsStr::new("MallocSpaceEfficient"));
         Ok(held)
     }
 
@@ -381,7 +376,8 @@ impl Environment {
     }
 
     async fn find_program(&self, name: &'static str) -> Result<Result<Utf8PathBuf, which::Error>, DerangError> {
-        let (search, folder) = (self.variables.get(OsStr::new("PATH")).cloned(), self.folder.clone());
+        let path = if cfg!(windows) { self.variables.iter().find_map(|(key, value)| key.eq_ignore_ascii_case(OsStr::new("PATH")).then_some(value)) } else { self.variables.get(OsStr::new("PATH")) };
+        let (search, folder) = (path.cloned(), self.folder.clone());
         match task::spawn_blocking(move || which::which_in(name, search, folder)).await.map_err(io::Error::from)? {
             Ok(path) => Ok(Ok(Utf8PathBuf::try_from(path).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?)),
             Err(source) => Ok(Err(source)),
@@ -543,23 +539,25 @@ impl Environment {
     async fn toolchain(&mut self, binary: Option<&Utf8Path>) -> Result<(Option<Value>, Option<Row>), DerangError> {
         let Some(binary) = binary else { return Ok((None, None)) };
         let Some(commit) = search_image(binary, rustc_commit).await? else { return Ok((None, None)) };
-        let (sources, hint) = if self.has_program("rustup").await? {
+        let matches_commit = |described: &str| described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str()));
+        let rustup = self.has_program("rustup").await?;
+        let current = match OptionFuture::from(self.has_program("rustc").await?.then(|| async { Invocation::new("rustc", ["-vV"]).run(self).await })).await.transpose() {
+            Err(DerangError::Fault(Fault::Exit { .. })) if rustup => None,
+            outcome => outcome?,
+        };
+        let (sources, hint) = if current.as_deref().is_some_and(matches_commit) {
+            let sources = Utf8PathBuf::from(Invocation::new("rustc", ["--print", "sysroot"]).run(self).await?).join("lib/rustlib/src/rust");
+            (sources, "next: ensure rust-src is installed in the active toolchain".to_owned())
+        } else if rustup {
             let listed = Invocation::new("rustup", ["toolchain", "list", "--quiet"]).run(self).await?;
             let candidates = stream::iter(listed.lines()).then(async |toolchain| {
                 let described = Invocation::new("rustup", ["run", toolchain, "rustc", "-vV"]).run(self).await?;
-                Ok::<_, DerangError>(described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str())).then_some(toolchain))
+                Ok::<_, DerangError>(matches_commit(&described).then_some(toolchain))
             });
             let Some(toolchain) = pin!(candidates.try_filter_map(|found| ready(Ok(found)))).try_next().await? else { return Ok((None, None)) };
             let sources = Utf8PathBuf::from(Invocation::new("rustup", ["run", toolchain, "rustc", "--print", "sysroot"]).run(self).await?).join("lib/rustlib/src/rust");
             self.variables.insert("RUSTUP_TOOLCHAIN".into(), toolchain.into());
             (sources, format!("next: rustup component add rust-src --toolchain {toolchain}"))
-        } else if self.has_program("rustc").await? {
-            let described = Invocation::new("rustc", ["-vV"]).run(self).await?;
-            if !described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str())) {
-                return Ok((None, None));
-            }
-            let sources = Utf8PathBuf::from(Invocation::new("rustc", ["--print", "sysroot"]).run(self).await?).join("lib/rustlib/src/rust");
-            (sources, "next: ensure rust-src is installed in the devShell toolchain".to_owned())
         } else {
             return Ok((None, None));
         };

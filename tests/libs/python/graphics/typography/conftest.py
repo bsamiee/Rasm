@@ -12,7 +12,12 @@ import pytest
 
 from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf
-from rasm_typography import Binary, Corpus, Faces, imported, Joining, planned, Rules, Source
+from rasm.typography.faces.declaration import Faces
+from rasm.typography.faces.glyphs import Joining, Source
+from rasm.typography.faces.importing import imported
+from rasm.typography.rules.plans import planned, Rules
+from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
-internal import Appearance
+internal import Interface
 public import CoreGraphics
-internal import Motion
 internal import ShaderLayout
 public import SwiftUI
 
@@ -15,8 +14,6 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
         case cosmos = 4
         case galaxy = 5
         case sunburst = 6
-
-        var shaderMode: UInt32 { rawValue % 4 }
     }
 
     public enum MetallicPreset: Hashable, CaseIterable, Sendable {
@@ -67,14 +64,14 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
         case .foil(let variant, let intensity, let scale, let phaseShift, let tint):
             let loc = context.interaction.normalizedLocation
             let tilt = context.interaction.isActive ? SIMD2(Float(loc.x - 0.5) * 2.0, Float(loc.y - 0.5) * 2.0) : SIMD2<Float>(0.6, 0.4)
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(tint, fallback: \.primaryInk), params0: SIMD4(tilt.x, tilt.y, Float(max(0.25, scale)), Float(min(max(intensity, 0), 1))),
-                params1: SIMD4(Float(phaseShift), 0, 0, 0), mode: variant.shaderMode, time: Float(context.time))
+                params1: SIMD4(Float(phaseShift), 0, 0, 0), mode: variant.rawValue, time: Float(context.time))
             return .color(EffectShaderID.iridescentFoil.shader(uniforms))
         case .glitter(let density, let threshold, let tint, let opacity):
             let loc = context.interaction.normalizedLocation
             let tilt = context.interaction.isActive ? SIMD2(Float(loc.x - 0.5) * 1.4, Float(loc.y - 0.5) * 1.4) : SIMD2<Float>(0.2, -0.2)
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(tint, fallback: \.primaryInk, opacity: min(max(opacity, 0), 1)),
                 params0: SIMD4(Float(min(max(density, 8), 256)), Float(min(max(threshold, 0.05), 0.99)), tilt.x, tilt.y))
             return .color(EffectShaderID.microGlitter.shader(uniforms))
@@ -88,21 +85,17 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
             let resolvedTint = tint.map(context.resolveRGBA) ?? base?.tint ?? context.theme.secondaryInk
             let resolvedSpecular = specularColor.map(context.resolveRGBA) ?? base?.specular ?? context.theme.primaryInk
             let loc = context.interaction.normalizedLocation
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: resolvedTint, secondary: resolvedSpecular, params0: SIMD4(Float(resolvedRoughness), Float(resolvedMetalness), Float(resolvedBrush), 0),
                 params1: SIMD4(Float(loc.x), Float(loc.y), 0, 0))
             return .color(EffectShaderID.metallicCoat.shader(uniforms))
         case .specularSweep(let angle, let progress, let width, let intensity, let tint):
             let fallbackProgress = CGFloat((context.time * 0.45).truncatingRemainder(dividingBy: 1.0))
             let resolvedProgress = progress.map { (value: CGFloat) -> CGFloat in min(max(value, 0), 1) } ?? fallbackProgress
-            let uniforms = rasm_effect_uniforms.make(
+            let uniforms = EffectUniforms.make(
                 primary: context.resolveColor(tint, fallback: \.primaryInk), params0: SIMD4(Float(cos(angle.radians)), Float(sin(angle.radians)), Float(resolvedProgress), Float(max(0.02, width))),
                 params1: SIMD4(Float(max(0, intensity)), 0, 0, 0))
             return .color(EffectShaderID.specularSweep.shader(uniforms))
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == SurfaceFinishEffect { public static func finish(_ effect: SurfaceFinishEffect) -> SurfaceFinishEffect { effect } }

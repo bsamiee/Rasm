@@ -45,6 +45,6 @@
     const float along = float(position.x);
     const float2 pixel = metal::select(float2(along), float2(position.y & 1U) * extent, bool2(position.y < 2U, position.y > 1U));
     const float2 normalized = to_window(lens, window_of(lens), pixel) * float2(1.0F, -1.0F);
-    const Optional<float2> point = lens.has_distortion != 0 ? ideal(lens.distortion, normalized) : Optional<float2>{normalized, true};
+    const Optional<float2> point = lens.has_distortion != 0 ? undistorted(lens.distortion, normalized) : Optional<float2>{normalized, true};
     output.write(metal::all(pixel <= extent) && point.has_value ? float4(point.value, -point.value) : float4(INFINITY), position);
 }

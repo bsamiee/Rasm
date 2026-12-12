@@ -1,6 +1,5 @@
 internal import CryptoKit
 internal import Encoding
-internal import Errors
 internal import Files
 internal import Foundation
 internal import System
@@ -96,7 +95,7 @@ private nonisolated struct StatusLineSettings {
         func owns(_ value: String?) -> Bool { value == command || value != nil && value == previousCommand }
     }
 
-    private static let encoder = JSONLines.encoder(keyOrder: .sorted, layout: .pretty)
+    private static let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted])
 
     let file: URL
     let receipt: URL

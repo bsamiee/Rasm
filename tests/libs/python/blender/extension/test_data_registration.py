@@ -11,12 +11,12 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
+from rasm.blender.data import CliCommand, Handler, Identity, Pending, Refusal, Registration, Reports, Resource
+from rasm.blender.settings import Attachment
 from rasm.blender_host.plugin import Registered
+from rasm.records import Fault, Outcome, Reason
+from rasm.rendering.batch.supervision import argument
 from rasm.testing import refused, settled
-from rasm_extension.data import CliCommand, Handler, Identity, Pending, Refusal, Registration, Reports, Resource
-from rasm_extension.settings import Attachment
-from rasm_records import Fault, Outcome, Reason
-from rasm_rendering import argument
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

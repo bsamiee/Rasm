@@ -202,14 +202,17 @@ const Tools = {
     viewWithObject: view.setParameters(parameters(Shown)),
     inspect,
     act: Tool.make('act', {
-        description: 'Runs steps on the target in order and stops at the first failure; at by itself presses its element',
+        description: 'Runs steps on the target in order until a step fails or goes unanswered, or the application exits. At by itself presses its element.',
         parameters: Schema.Struct({
             steps: Schema.Array(Step).check(Schema.isMinLength(1)),
             record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
+            observe: Action.Policy.fields.observe.annotate({
+                description: 'Requests diagnostics on failed or stalled runs, files written, foreground fallback, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.',
+            }),
         }),
         success: Schema.Struct({
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
-            ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'released']),
+            ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'pasteboardChange', 'released']),
             frames: Schema.optionalKey(AutomationError.Result(Schema.Array(Frame))),
             events: omitDefault.list(Event.InstanceEvent),
             ...condition,
