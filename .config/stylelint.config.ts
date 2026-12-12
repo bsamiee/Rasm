@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import modern from '@rasm/stylelint/configs/modern';
 import { themeReference } from '@rasm/stylelint/theme-loader';
-import { Array, Option, Result, Schema } from 'effect';
+import { Array, Option, Record, Result, Schema } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 
@@ -57,7 +57,7 @@ const DECLARES_CSS = /(?:^|[\s{;])--[a-z0-9-]+\s*:|@(?:custom-media|function|pro
 
 const sheets = execFileSync('git', ['ls-files', '-z', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' })
     .split('\0')
-    .filter((file) => file.length > 0)
+    .filter((file) => file.length > 0 && !file.startsWith('docs/research/'))
     .map((file) => join(TOP, file))
     .filter(existsSync)
     .map((at) => {
@@ -78,37 +78,37 @@ const stylelintConfig: Config = {
     extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', modern],
     plugins: ['stylelint-use-nesting', 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-plugin-defensive-css', 'stylelint-high-performance-animation', 'stylelint-gamut', '@double-great/stylelint-a11y'],
     ignoreDisables: true,
-    ignoreFiles: [join(TOP, '.artifacts/**'), join(TOP, '.cache/**'), join(TOP, 'assets/**'), join(TOP, '**/dist/**')],
+    ignoreFiles: [join(TOP, '.artifacts/**'), join(TOP, '.cache/**'), join(TOP, 'assets/**'), join(TOP, 'docs/research/**'), join(TOP, '**/dist/**')],
     languageOptions: {
         directionality: { block: 'top-to-bottom', inline: 'left-to-right' },
     },
     overrides: [
-        ...Object.values(sheetsByOwner).map((group) => {
+        ...Record.values(sheetsByOwner).flatMap((group) => {
             const [{ manifest }] = group;
-            return {
-                files: group.map(({ at }) => at),
-                referenceFiles: [
-                    ...group.filter(({ declares }) => declares).map(({ at }) => at),
-                    ...manifest.pipe(
-                        Option.flatMap((manifestPath) => {
-                            const config = join(dirname(manifestPath), 'theme.config.ts');
-                            return Option.liftPredicate(config, existsSync).pipe(
-                                Option.map((themePath) =>
-                                    themeRefCache.getOrInsertComputed(themePath, (path) => themeReference(path, (target) => import(pathToFileURL(target).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => Result.getOrThrow(theme.toCss())))),
-                                ),
-                                Option.orElse(() =>
-                                    Option.liftPredicate(manifestPath, (path) =>
-                                        uiDepCache.getOrInsertComputed(path, (target) =>
-                                            Option.exists(decodeManifest(readFileSync(target, 'utf-8')), (parsed) => parsed.name === UI_PACKAGE || UI_PACKAGE in (parsed.dependencies ?? {}) || UI_PACKAGE in (parsed.devDependencies ?? {}) || UI_PACKAGE in (parsed.peerDependencies ?? {})),
-                                        ),
-                                    ).pipe(Option.map(() => defaultThemeReference)),
-                                ),
-                            );
-                        }),
-                        Option.toArray,
+            const shared = manifest.pipe(
+                Option.flatMap((manifestPath) => {
+                    const config = join(dirname(manifestPath), 'theme.config.ts');
+                    return existsSync(config)
+                        ? Option.some(themeRefCache.getOrInsertComputed(config, (path) => themeReference(path, (target) => import(pathToFileURL(target).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => Result.getOrThrow(theme.toCss())))))
+                        : Option.none();
+                }),
+                Option.orElse(() =>
+                    manifest.pipe(
+                        Option.filter((path) =>
+                            uiDepCache.getOrInsertComputed(path, (target) =>
+                                Option.exists(decodeManifest(readFileSync(target, 'utf-8')), (parsed) => parsed.name === UI_PACKAGE || UI_PACKAGE in (parsed.dependencies ?? {}) || UI_PACKAGE in (parsed.devDependencies ?? {}) || UI_PACKAGE in (parsed.peerDependencies ?? {})),
+                            ),
+                        ),
+                        Option.map(() => defaultThemeReference),
                     ),
-                ],
-            };
+                ),
+                Option.toArray,
+            );
+            const declaring = group.filter(({ declares }) => declares).map(({ at }) => at);
+            const nonDeclaring = group.filter(({ declares }) => !declares).map(({ at }) => at);
+            const nonDeclaringOverride = Array.isReadonlyArrayNonEmpty(nonDeclaring) ? [{ files: [...nonDeclaring], referenceFiles: [...declaring, ...shared] }] : [];
+            const declaringOverrides = declaring.map((at) => ({ files: [at], referenceFiles: [...declaring.filter((other) => other !== at), ...shared] }));
+            return [...nonDeclaringOverride, ...declaringOverrides];
         }),
         {
             files: [join(TOP, 'libs/typescript/documents/pdf/**/*.css')],

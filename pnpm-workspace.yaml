@@ -560,7 +560,6 @@ catalog:
     lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
     miniflare: 5.20261207.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
     postcss: 8.5.34
-    postcss-custom-media: 12.0.4 # Custom media lowered in every stylesheet Vite processes, from definitions one plugin prepends
     rolldown: 1.4.0
     tsdown: 0.23.9
     unplugin-macros: 0.23.4

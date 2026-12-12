@@ -8,12 +8,12 @@ index 165d2a2..f3bd319 100644
  import { parse } from "@projectwallace/css-parser/parse";
 -import { FUNCTION, IDENTIFIER, OPERATOR } from "@projectwallace/css-parser/nodes";
 +import { tokenize } from "@projectwallace/css-parser/tokenizer";
-+import { TOKEN_IDENT } from "@projectwallace/css-parser/token-types";
++import { TOKEN_COLON, TOKEN_FUNCTION, TOKEN_IDENT, TOKEN_LEFT_PAREN, TOKEN_RIGHT_PAREN, TOKEN_SEMICOLON } from "@projectwallace/css-parser/token-types";
 +import { FUNCTION, IDENTIFIER } from "@projectwallace/css-parser/nodes";
  import { DefinedUsed } from "@projectwallace/css-analyzer/utils/collections";
  import fs from "node:fs";
  // src/utils/import-from.ts
-@@ -23,29 +25,39 @@ function collect_usages_from_files(importFrom) {
+@@ -23,29 +25,47 @@ function collect_usages_from_files(importFrom) {
  		const file_path = get_file_path(entry);
  		const css = fs.readFileSync(file_path, "utf8");
  		const ast = parse(css, {
@@ -48,10 +48,18 @@ index 165d2a2..f3bd319 100644
 +		if (first !== null && first.type === IDENTIFIER && is_custom(first.text)) target.add(first.text);
 +	} else if (str_equals("style", node.name)) {
 +		const text = node.text;
++		let depth = 0, rhs_depth = -1;
 +		tokenize(text, (type, start, end) => {
-+			if (type !== TOKEN_IDENT) return;
-+			const ident = text.slice(start, end);
-+			if (is_custom(ident)) target.add(ident);
++			if (type === TOKEN_LEFT_PAREN || type === TOKEN_FUNCTION) depth++;
++			else if (type === TOKEN_RIGHT_PAREN) {
++				if (depth === rhs_depth) rhs_depth = -1;
++				depth--;
++			} else if (type === TOKEN_COLON && rhs_depth === -1) rhs_depth = depth;
++			else if (type === TOKEN_SEMICOLON && depth === rhs_depth) rhs_depth = -1;
++			else if (type === TOKEN_IDENT && rhs_depth === -1) {
++				const ident = text.slice(start, end);
++				if (is_custom(ident)) target.add(ident);
++			}
 +		});
 +	}
 +}
@@ -70,7 +78,7 @@ index 165d2a2..f3bd319 100644
  	return names;
  }
  // src/rules/no-unused-custom-properties/index.ts
-@@ -62,17 +74,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+@@ -62,17 +82,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
  		function collect_var_usages(decl) {
  			for (const name of get_var_names(decl.value)) tracker.use(name);
  		}

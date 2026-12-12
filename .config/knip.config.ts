@@ -49,6 +49,9 @@ const PackageManifest = Schema.fromJsonString(
     }),
 );
 
+const decodeNxConfig = Schema.decodeEffect(NxConfig);
+const decodePackageManifest = Schema.decodeEffect(PackageManifest);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const knip = () =>
@@ -56,7 +59,7 @@ const knip = () =>
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
         const tracked = (file: string) => run(['git', 'ls-files', '-z', '--', `:(glob)**/${file}`], { cwd: top }).pipe(Effect.map(({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)));
-        const [nxConfig, manifests, packages, hostings, tsconfigs] = yield* Effect.all([fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(Schema.decodeEffect(NxConfig))), tracked(Mod.manifest), tracked('package.json'), tracked('hosting.config.ts'), tracked('tsconfig.json')], { concurrency: 'unbounded' });
+        const [nxConfig, manifests, packages, hostings, tsconfigs] = yield* Effect.all([fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)), tracked(Mod.manifest), tracked('package.json'), tracked('hosting.config.ts'), tracked('tsconfig.json')], { concurrency: 'unbounded' });
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
@@ -86,12 +89,17 @@ const knip = () =>
             packages.filter((pkg) => !tsconfigRoots.has(dirname(pkg))),
             (pkg) =>
                 fs.readFileString(join(top, pkg)).pipe(
-                    Effect.flatMap(Schema.decodeEffect(PackageManifest)),
+                    Effect.flatMap(decodePackageManifest),
                     Effect.map((manifest) => Array.dedupe(Record.values(manifest.nx?.targets ?? {}).flatMap((target) => (target.inputs ?? []).flatMap((input) => (Predicate.isObject(input) ? (input.externalDependencies ?? []) : [])))).filter((dep) => !BUILTIN_IGNORED.has(dep))),
                     Effect.map((deps) => (Array.isReadonlyArrayNonEmpty(deps) ? Result.succeed([dirname(pkg), { ignoreDependencies: deps }] as const) : Result.failVoid)),
                 ),
             { concurrency: 'unbounded' },
         );
+        const optionOf = (key: 'oxlintConfig' | 'stylelintConfig') =>
+            typescript.pipe(
+                Option.flatMap((options) => Option.fromUndefinedOr(options[key])),
+                Option.toArray,
+            );
         return {
             exclude: ['catalog'],
             treatConfigHintsAsErrors: true,
@@ -100,18 +108,8 @@ const knip = () =>
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
-            oxlint: {
-                config: typescript.pipe(
-                    Option.flatMap(({ oxlintConfig }) => Option.fromUndefinedOr(oxlintConfig)),
-                    Option.toArray,
-                ),
-            },
-            stylelint: {
-                config: typescript.pipe(
-                    Option.flatMap(({ stylelintConfig }) => Option.fromUndefinedOr(stylelintConfig)),
-                    Option.toArray,
-                ),
-            },
+            oxlint: { config: optionOf('oxlintConfig') },
+            stylelint: { config: optionOf('stylelintConfig') },
             compilers: {
                 css: (text: string) =>
                     [...text.replaceAll(/\/\*[\s\S]*?\*\//gu, '').matchAll(/@import\s+(?:url\(\s*)?(?:['"](?<imp>[^'"]+)['"]|(?<impBare>[^'"\s)]+))\s*\)?|url\(\s*['"]?(?<asset>(?:@[^/'")\s]+\/|(?!data:|https?:|[./#])[^'"/)\s.:]+\/)[^'")\s]+)['"]?\s*\)/gu)]
