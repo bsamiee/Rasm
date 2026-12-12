@@ -391,7 +391,6 @@ export default defineConfig({
                 '**/tests/libs/typescript/web/**/*.ts',
                 '**/tests/products/{apps/chrome,developer/{oxlint,stylelint}}/**/*.ts',
             ],
-            excludeFiles: ['**/products/apps/chrome/varaq/**'],
             rules: strict.rules,
         },
     ],
