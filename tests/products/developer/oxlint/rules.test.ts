@@ -12,6 +12,7 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
             `import { join } from 'a'; import { join as joinText } from 'b'; export { join, joinText };`,
             `const { a: omitted, ...rest } = source; export { rest };`,
             `const read = (a) => { const { a: own } = other; return a === own; };`,
+            `type Target = State; const Target = make(State); type Names = keyof typeof table; type Listed = Set<string>;`,
         ],
         invalid: [
             {
@@ -23,11 +24,15 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
                     ['aliased', 4],
                 ],
             },
+            { code: `type Requirements = Registry.Service;\ntype Own<A> = Registry.Entry;`, errors: [['aliased', 1]] },
         ],
     },
     'no-packed-binding': {
         valid: [`const [head, ...tail] = list;`, `const [a, b] = [...left, ...right];`, `const [a, b] = yield$(run);`],
-        invalid: [{ code: `const [a, b] = [1, two()] as const;`, errors: [['packed', 1]], output: `const a = 1;\nconst b = two();` }],
+        invalid: [
+            { code: `const [a, b] = [1, two()] as const;`, errors: [['packed', 1]], output: `const a = 1;\nconst b = two();` },
+            { code: `const [name] = [reader.text(), reader.text()];`, errors: [['dropped', 1]] },
+        ],
     },
     'no-single-use-declaration': {
         valid: [

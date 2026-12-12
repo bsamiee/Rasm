@@ -7,7 +7,10 @@ const noPackedBinding = defineRule({
     meta: {
         type: 'suggestion',
         fixable: 'code',
-        messages: { packed: 'The array only groups {{count}} separate values to bind them at once, bind each with its own `const`' },
+        messages: {
+            packed: 'The array only groups {{count}} separate values to bind them at once, bind each with its own `const`',
+            dropped: 'The array runs {{count}} values and binds {{bound}}, bind each read value with its own `const` and keep every other call as a statement in its place',
+        },
     },
     create: (context) => ({
         'VariableDeclaration[declarations.length=1] > VariableDeclarator[id.type="ArrayPattern"]': (node: ESTree.VariableDeclarator & { readonly id: ESTree.ArrayPattern; readonly parent: ESTree.VariableDeclaration }) => {
@@ -18,8 +21,8 @@ const noPackedBinding = defineRule({
             }
             context.report({
                 node,
-                messageId: 'packed',
-                data: { count: values.elements.length },
+                messageId: id.elements.length < values.elements.length ? 'dropped' : 'packed',
+                data: { count: values.elements.length, bound: id.elements.length },
                 fix: (fixer) => {
                     const isConst = init?.type === 'TSAsExpression';
                     const pairs = id.elements.map((element, position) => ({ element, value: values.elements[position] ?? null }));

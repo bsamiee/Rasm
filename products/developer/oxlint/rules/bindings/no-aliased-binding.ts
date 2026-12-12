@@ -27,6 +27,12 @@ const noAliasedBinding = defineRule({
                 context.report({ node, messageId: 'aliased', data: { name, alias } });
             }
         },
+        'TSTypeAliasDeclaration[typeAnnotation.type="TSTypeReference"]': (node: ESTree.TSTypeAliasDeclaration & { readonly typeAnnotation: ESTree.TSTypeReference }) => {
+            const { id, typeAnnotation, typeParameters } = node;
+            if ((typeParameters ?? null) === null && (typeAnnotation.typeArguments ?? null) === null && context.sourceCode.getScope(node).set.get(id.name)?.defs.length === 1) {
+                context.report({ node, messageId: 'aliased', data: { name: context.sourceCode.getText(typeAnnotation), alias: id.name } });
+            }
+        },
         ExportSpecifier: (node) => {
             const name = Exports.name(node.local);
             const alias = Exports.name(node.exported);
