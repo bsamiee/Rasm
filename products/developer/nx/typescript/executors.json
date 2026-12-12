@@ -17,6 +17,11 @@
             "schema": "./executors/pack/schema.json",
             "description": "Packs a workspace package into a tarball using the workspace package manager"
         },
+        "typegen": {
+            "implementation": "./dist/executors/typegen/executor#typegen",
+            "schema": "./executors/typegen/schema.json",
+            "description": "Generates Cloudflare Worker binding declarations and optional workerd runtime types"
+        },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",

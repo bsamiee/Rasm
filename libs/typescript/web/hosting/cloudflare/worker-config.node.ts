@@ -1,5 +1,5 @@
+import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, type WorkerConfig } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
 import { Array, Function, Hash, Option, Predicate, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
 import { App } from '#/app';

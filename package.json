@@ -59,7 +59,6 @@
         "@vitest/browser-playwright": "catalog:",
         "@vitest/ui": "catalog:",
         "axe-core": "catalog:",
-        "cf": "catalog:",
         "effect": "catalog:",
         "eslint": "catalog:",
         "html-validate": "catalog:",

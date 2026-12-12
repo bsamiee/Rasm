@@ -14,6 +14,7 @@ import { emitFiles } from '#/emit-files';
 const DIRNAME_REFERENCE = /\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*\)/gu;
 const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...string[]])[]>> = {
     darwin: [
+        ['chmod', 'u+w'], // Node copies its executable's read-only store mode into the SEA.
         ['strip', '-x'],
         ['codesign', '--force', '--sign', '-'],
     ],

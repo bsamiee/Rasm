@@ -16,6 +16,10 @@
     };
     nixpkgs.follows = "forge/nixpkgs";
     flake-parts.follows = "forge/flake-parts";
+    aftereffects-reference = {
+      url = "github:AdobeDocs/uxp-after-effects";
+      flake = false;
+    };
   };
 
   outputs =
@@ -170,7 +174,7 @@
               }
             )
             // {
-              ci-apple = darwin (nodeShell ++ browserStack ++ [ "apple" ]);
+              ci-apple = darwin (nodeShell ++ browserStack ++ [ "cpp-llvm" "apple" ]);
               ci-dotnet-macos = darwin (nativeShell ++ dotnetStack ++ [ "cpp" ]);
             };
           blenderNative = with pkgs; [
@@ -334,6 +338,7 @@
                   DOPPLER_CONFIG = "dev";
                 }
                 // lib.optionalAttrs isDarwin {
+                  AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
                   MACOSX_DEPLOYMENT_TARGET = macosxDeploymentTarget;
                   SDKROOT.command = "${macosSdk} 2>/dev/null || true";
                   XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";

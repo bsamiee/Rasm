@@ -9,7 +9,6 @@
         "@rasm/nx-typescript": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
-        "cf": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
         "oxlint": "catalog:",

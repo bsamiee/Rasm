@@ -7,6 +7,7 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@cloudflare/config": "catalog:",
         "@cloudflare/vitest-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -14,7 +15,6 @@
         "@rasm/http": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
-        "cf": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"

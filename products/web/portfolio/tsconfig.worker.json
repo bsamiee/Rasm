@@ -8,7 +8,7 @@
         "customConditions": ["workerd"],
         "types": ["@cloudflare/workers-types", "vite/client"]
     },
-    "include": ["server"],
+    "include": ["server", ".cloudflare/types"],
     "references": [
         {
             "path": "./tsconfig.app.json"

@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineWorker } from 'cf/config';
+import { bindings, defineConfig, defineWorker } from '@cloudflare/config/public';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

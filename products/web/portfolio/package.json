@@ -46,6 +46,7 @@
         "validator": "catalog:"
     },
     "devDependencies": {
+        "@cloudflare/config": "catalog:",
         "@cloudflare/vite-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/ui-devtools": "catalog:",
@@ -55,7 +56,6 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/validator": "catalog:",
-        "cf": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:"
     }

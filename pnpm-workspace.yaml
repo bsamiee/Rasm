@@ -494,7 +494,6 @@ catalog:
     core-js: 3.51.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
     es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
     indesign-uxp-types: 2.0.0
-    uxp-after-effects: github:AdobeDocs/uxp-after-effects#7d1cd01b4c69a9e02b77d48b3f919a6145a90841 # After Effects UXP reference tables, its only declared object model
 
     # --- [BROWSER_EXTENSIONS]
 
@@ -546,7 +545,8 @@ catalog:
     # --- [BUILD]
 
     '@cloudflare/build-output-utils': 1.0.0 # Build Output tree reader for hosting programs
-    '@cloudflare/config': 1.0.0 # `loadConfig` the TypeScript Nx plugin reaches through `cf` for the files a `cloudflare.config.ts` imports
+    '@cloudflare/config': 1.1.1 # Worker configuration, binding types, and config import discovery
+    '@cloudflare/runtime-types': 1.0.3 # Generates workerd runtime declarations when a project does not depend on Workers types
     '@cloudflare/vite-plugin': 2.0.1
     '@cloudflare/workers-types': 5.20261208.1
     '@types/web-app-manifest': 1.0.9
@@ -556,7 +556,6 @@ catalog:
     '@vitejs/devtools-rolldown': 0.9.1
     '@vitejs/devtools-vite': 0.9.1
     '@vitejs/devtools-vitest': 0.9.1
-    cf: 1.0.0 # Worker configuration and binding definitions, Worker type generation, and R2 object commands
     lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
     miniflare: 5.20261207.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
     postcss: 8.5.34
@@ -655,6 +654,7 @@ catalogs:
         '@bufbuild/protobuf': ^2.17.0
         '@bufbuild/protovalidate': ^1.3.0
         '@cloudflare/build-output-utils': ^1.0.0-0
+        '@cloudflare/config': ^1.0.0
         '@effect/chat-discord': ^4.2.1
         '@effect/chat-slack': ^4.2.1
         '@effect/chat-teams': ^4.2.1
@@ -714,7 +714,6 @@ catalogs:
         '@videojs/html': ^10.8.0
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
-        cf: ^1.0.0-0
         dfx: ^1.1.2
         effect: ^4.2.1
         hls.js: ^1.7.4

@@ -78,6 +78,7 @@
     },
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
+        "@cloudflare/config": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -90,13 +91,13 @@
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
         "@types/web-app-manifest": "catalog:",
-        "cf": "catalog:",
         "effect": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
         "@cloudflare/build-output-utils": "catalog:peers",
+        "@cloudflare/config": "catalog:peers",
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@pulumi/cloudflare": "catalog:peers",
@@ -107,13 +108,15 @@
         "@rasm/object-storage": "workspace:^",
         "@rasm/telemetry": "workspace:^",
         "@types/web-app-manifest": "catalog:peers",
-        "cf": "catalog:peers",
         "effect": "catalog:peers",
         "miniflare": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@cloudflare/build-output-utils": {
+            "optional": true
+        },
+        "@cloudflare/config": {
             "optional": true
         },
         "@effect/platform-cloudflare": {
@@ -144,9 +147,6 @@
             "optional": true
         },
         "@types/web-app-manifest": {
-            "optional": true
-        },
-        "cf": {
             "optional": true
         },
         "miniflare": {

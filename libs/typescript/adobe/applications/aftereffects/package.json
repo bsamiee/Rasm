@@ -21,8 +21,7 @@
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/uxp": "workspace:*",
-        "uxp-after-effects": "catalog:"
+        "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

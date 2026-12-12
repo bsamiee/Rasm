@@ -38,6 +38,8 @@
         "access": "public"
     },
     "dependencies": {
+        "@cloudflare/config": "catalog:",
+        "@cloudflare/runtime-types": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",
@@ -46,7 +48,6 @@
         "yaml": "catalog:"
     },
     "devDependencies": {
-        "@cloudflare/config": "catalog:",
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "@types/npm-package-arg": "catalog:",

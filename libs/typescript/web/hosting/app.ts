@@ -1,6 +1,6 @@
+import type { RateLimitBindingOptions } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import type { RateLimitBindingOptions } from 'cf/config';
 import { type Array, Data, Duration, flow, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import type { Entity } from 'effect/cluster';
 import { HostingError } from '#/errors';

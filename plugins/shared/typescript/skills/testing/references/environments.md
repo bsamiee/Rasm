@@ -98,7 +98,7 @@ export default defineConfig({
 `config: true` reads the Worker from `cloudflare.config.ts`, where bindings are declared:
 
 ```ts
-import { bindings, defineConfig, defineWorker } from 'cf/config';
+import { bindings, defineConfig, defineWorker } from '@cloudflare/config/public';
 
 export default defineConfig({
     worker: defineWorker({ name: 'store', compatibilityDate: '<yyyy-mm-dd>', env: { DB: bindings.d1() } }),
@@ -129,5 +129,5 @@ layer(database, { buildPerTest: true, excludeTestServices: true })('d1', (it) =>
 ```
 
 - `createExecutionContext`, `createScheduledController`, and `createMessageBatch` of `cloudflare:test` call a handler directly
-- `cf workers types --include-runtime=false` writes binding types, read beside `@cloudflare/workers-types` in the project of these files
+- `pnpm exec nx run <project>:typegen` writes binding declarations next to the Worker config. Projects using `@cloudflare/workers-types` skip the bundled runtime.
 - Assertions shared with Node suites sit in a module that takes its platform layer as a parameter

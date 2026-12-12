@@ -1,9 +1,8 @@
 import { existsSync } from 'node:fs';
-import { createRequire, findPackageJSON } from 'node:module';
+import { createRequire } from 'node:module';
 import { dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import type { loadConfig } from '@cloudflare/config';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
 import { hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -37,8 +36,6 @@ class Options extends Schema.Opaque<Options>()(
         supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 ) {}
-
-const PackageExports = Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) });
 
 const KnipPlugins = Schema.Struct({
     Plugins: Schema.Record(
@@ -109,32 +106,28 @@ const walkEffect = <E, R>(pending: readonly string[], next: (at: string) => Effe
         onNonEmpty: (fresh) => Effect.forEach(fresh, next, { concurrency: 'unbounded' }).pipe(Effect.flatMap((nexts) => walkEffect(nexts.flat(), next, new Set([...seen, ...fresh])))),
     });
 
-const readCloudflareTarget = (file: string, { workspaceRoot, exec, relativize, readJson }: Plugin<Options>) => {
-    const cfFile = posix.join(posix.dirname(file), CLOUDFLARE);
+const readCloudflareTarget = (root: string, { workspaceRoot, executor, relativize }: Plugin<Options>) => {
+    const cfFile = posix.join(root, CLOUDFLARE);
     const at = join(workspaceRoot, cfFile);
-    const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${cfFile} resolves no @cloudflare/config through cf`);
-    return existsSync(at) && NxWorkspace.findManifest('cf', join(workspaceRoot, file)) !== undefined
+    return existsSync(at)
         ? Effect.asSome(
               Effect.gen(function* () {
-                  const manifest = yield* Effect.try({ try: () => findPackageJSON('@cloudflare/config', createRequire(at).resolve('cf/package.json')), catch: unresolved }).pipe(Effect.flatMap(Effect.fromNullishOr));
-                  const { exports } = yield* Effect.fromOption(readJson(manifest, PackageExports), () => unresolved(manifest));
-                  const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(manifest), exports['.'].import)).href), catch: unresolved });
-                  const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${cfFile} does not load as a Cloudflare config`) });
-                  const sources = Array.dedupe([cfFile, ...[...dependencies].map(relativize)]).filter(NxWorkspace.isContained);
-                  const typed = NxWorkspace.findManifest('@cloudflare/workers-types', join(workspaceRoot, file)) !== undefined;
+                  const { dependencies } = yield* Effect.tryPromise({
+                      try: () => import('@cloudflare/config').then(({ loadConfig }) => loadConfig(at)),
+                      catch: (cause) => new Cause.UnknownError(cause, `${cfFile} does not load as a Cloudflare config`),
+                  });
+                  const sources = Array.dedupe([cfFile, ...dependencies.values().map(relativize).filter(NxWorkspace.isContained)]);
+                  const includeRuntime = NxWorkspace.findManifest('@cloudflare/workers-types', at) === undefined;
                   return {
                       sources,
-                      installed: [...Array.fromNullishOr(NxWorkspace.findManifest('cf', at)), manifest],
+                      installed: Array.dedupe([at, import.meta.url].flatMap((from) => Array.fromNullishOr(NxWorkspace.findManifest('@cloudflare/config', from)))),
                       target: {
-                          command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
-                          options: { cwd: posix.dirname(file) },
+                          executor: executor('typegen'),
+                          options: { outputPath: posix.join(root, '.cloudflare/types/index.d.ts'), includeRuntime },
                           cache: true,
-                          inputs: [...sources.map((source) => NxWorkspace.fileset(source)), { externalDependencies: ['cf'] }],
-                          outputs: ['{projectRoot}/.cloudflare/types'],
-                          metadata: {
-                              description: typed ? 'Generates Worker binding types, runtime types coming from @cloudflare/workers-types' : 'Generates Worker binding and runtime types',
-                              help: { command: `${exec()} cf workers types --help`, example: { args: ['--mode', 'production'] } },
-                          },
+                          inputs: [...sources.map((source) => NxWorkspace.fileset(source)), { externalDependencies: ['@cloudflare/config', '@cloudflare/runtime-types'] }],
+                          outputs: ['{options.outputPath}'],
+                          metadata: { description: 'Generates Worker binding types with optional workerd runtime types' },
                       } satisfies TargetConfiguration,
                   };
               }),
@@ -649,7 +642,7 @@ const plugin = Plugin({
             }),
             manifestedProject: (file: string, root: string) => Effect.succeed({ sources: [escapeGlob(file)], listings: [escapeGlob(posix.join(root, MANIFEST))] }),
             project: (file: string, root: string) =>
-                readCloudflareTarget(file, context).pipe(
+                readCloudflareTarget(root, context).pipe(
                     Effect.map((worker) => {
                         const stylelint = tsRoots.has(root) ? emptyStylelint : stylelintTargets(root);
                         const targets = [...Option.toArray(worker).map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })), ...stylelint.targets];
@@ -826,7 +819,7 @@ const plugin = Plugin({
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
                 const stylelint = hasTs ? emptyStylelint : stylelintTargets(root);
-                const worker = yield* readCloudflareTarget(file, context);
+                const worker = yield* readCloudflareTarget(root, context);
                 const targets = [
                     ...(publishable
                         ? [

@@ -150,6 +150,10 @@
         },
         "build": [
             {
+                "filter": { "projects": ["@rasm/atelier"] },
+                "inputs": ["...", { "env": "AFTER_EFFECTS_REFERENCE" }]
+            },
+            {
                 "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] },
                 "outputs": ["...", "{options.outputs.0}.dSYM"]
             }
