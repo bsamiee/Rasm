@@ -27,7 +27,7 @@ const runFrameAxe = async (frame: Frame, { opaque = false }: { readonly opaque?:
         const raw: unknown = await frame.evaluate(
             ([ctx, opts]) => {
                 const axe: unknown = Reflect.get(globalThis, 'axe');
-                return typeof axe === 'object' && axe !== null && 'run' in axe && typeof axe.run === 'function' ? Promise.resolve(Reflect.apply(axe.run, axe, [ctx, opts])) : Promise.reject(new TypeError('axe-core was not injected into switcher frame'));
+                return typeof axe === 'object' && axe !== null && 'run' in axe && typeof axe.run === 'function' ? Promise.resolve(Reflect.apply(axe.run, axe, [ctx ?? document, opts])) : Promise.reject(new TypeError('axe-core was not injected into switcher frame'));
             },
             [contextArg, options] as const,
         );
@@ -84,7 +84,8 @@ const assertGlassBarContrast = async (frame: Frame, monolithBackgroundImage: str
         const { backgroundImage } = await monolith(page);
         await auditOverlayAndFrame(page, panel);
         await assertGlassBarContrast(panel, backgroundImage);
-        await page.keyboard.press('Escape');
+        await page.keyboard.down('Escape');
+        await page.keyboard.up('Escape').catch(() => undefined);
         await waitClosed(page);
 
         await page.goto('chrome://version/');

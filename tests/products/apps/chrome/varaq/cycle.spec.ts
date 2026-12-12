@@ -103,7 +103,7 @@ it('relays keyup release from a cross-origin subframe to commit the selected tab
 
 it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/Ctrl+1..9 jump, and Cmd/Ctrl+K Action Sheet', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
     const t1 = await openSite('https://first.example/', 'First Tab');
-    const t2 = await openSite('https://second.example/', 'Second Tab');
+    await openSite('https://second.example/', 'Second Tab');
     const t3 = await openSite('https://third.example/', 'Third Tab');
     const t4 = await openSite('https://fourth.example/', 'Fourth Tab');
     await page.goto(fixtures.url('/'));
@@ -111,6 +111,7 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
 
     const panel = await openOverlay(page);
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Fourth Tab');
+    await page.keyboard.down('Alt');
     await page.keyboard.press('Backspace');
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Third Tab');
     expect(t4.isClosed()).toBe(true);
@@ -130,6 +131,7 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
 
     await page.keyboard.press('ControlOrMeta+k');
     await expect(panel.locator('.action-sheet')).toBeVisible();
+    await page.keyboard.up('Alt');
     await expect(panel.locator('.action-input')).toBeFocused();
     await page.keyboard.type('unpin');
     await page.keyboard.press('Enter');
@@ -137,12 +139,17 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
     await expect(panel.locator('.query-input')).toBeFocused();
     await expect(panel.locator('.card[aria-selected="true"] .inline-pin')).toHaveCount(0);
 
-    await page.keyboard.press('ControlOrMeta+1');
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await page.keyboard.down(mod);
+    await page.keyboard.down('Digit1');
+    await page.keyboard.up('Digit1').catch(() => undefined);
+    await page.keyboard.up(mod).catch(() => undefined);
     await waitClosed(page);
     expect(await activeTabUrl()).toBe(fixtures.url('/'));
-    expect(t1.isClosed() || t2.isClosed()).toBe(false);
 
     const worker = await extension.liveWorker();
+    expect(t1.isClosed()).toBe(false);
+    expect(await worker.evaluate(() => browser.tabs.query({ url: 'https://second.example/*' }).then((tabs) => tabs.some((tab) => tab.discarded)))).toBe(true);
     const total = await worker.evaluate(() => browser.tabs.query({}).then((tabs) => tabs.length));
     expect(total).toBeGreaterThanOrEqual(4);
 });
