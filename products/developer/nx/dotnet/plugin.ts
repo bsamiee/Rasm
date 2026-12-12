@@ -5,7 +5,7 @@ import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNod
 import { isCI, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -101,10 +101,13 @@ const plugin = Plugin({
                     const error = new Cause.UnknownError(reason, `no MSBuild project: ${reason}`);
                     return (
                         context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))
-                            ? Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(
-                                  Config.withDefault(false),
-                                  Effect.filterOrFail((required) => !required, Function.constant(error)),
-                                  Effect.andThen(Effect.logWarning(error.message)),
+                            ? Config.option(Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH')).pipe(
+                                  Effect.flatMap(
+                                      Option.match({
+                                          onNone: () => Effect.logWarning(error.message),
+                                          onSome: (required) => (required ? Effect.fail(error) : Effect.void),
+                                      }),
+                                  ),
                               )
                             : Effect.void
                     ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(ANALYZER))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));

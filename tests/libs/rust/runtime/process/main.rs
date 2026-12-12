@@ -18,12 +18,16 @@ const BOUND: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy)]
 enum Missing {
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     LeaderPid,
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     GrandchildPid,
     Pid,
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     OwnerPid,
     Stdout,
     Stdin,
+    #[cfg(unix)]
     User,
 }
 
