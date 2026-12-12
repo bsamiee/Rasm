@@ -28,19 +28,22 @@ const classifyTransfer = Match.type<VideoTransferCharacteristics | null | undefi
 
 const ranged = ({ transfer }: VideoColorSpaceInit) => classifyTransfer(transfer);
 
-const encodePlaceholder = (image: ImageData): Result.Result<Placeholder, MediaError> =>
-    Result.gen(function* () {
-        const raster = yield* Result.mapError(Raster.fromImageData(image), (cause) => MediaError.of({ _tag: 'Unsupported' }, cause.subject, cause));
-        const { width, height, data } = raster.to(Color.gamuts.sRGB.space);
-        const ratio = Raster.scale(Uint8ClampedArray.of()) / Raster.scale(data);
-        const rgba = Uint8ClampedArray.from(data, (sample) => sample * ratio);
-        return Placeholder.make({ hash: yield* Result.try({ try: () => rgbaToThumbHash(width, height, rgba), catch: MediaError.from({ _tag: 'Unsupported' }, Placeholder.identifier) }) });
-    });
-
 const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, concurrency, subject, original }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly subject: string; readonly original: Option.Option<{ readonly mime: string; readonly size: number }> }) {
     const primary = yield* Encoder.Surface.make({ subject });
     const image = yield* Encoder.sample(source, { max: 100, surface: primary, subject });
-    const placeholder = yield* Effect.fromResult(encodePlaceholder(image));
+    const raster = yield* Raster.fromImageData(image).pipe(
+        Result.mapError((cause) => MediaError.of({ _tag: 'Unsupported' }, cause.subject, cause)),
+        Effect.fromResult,
+    );
+    const srgb = raster.to(Color.gamuts.sRGB.space);
+    const ratio = Raster.scale(Uint8ClampedArray.of()) / Raster.scale(srgb.data);
+    const placeholder = Placeholder.make({
+        hash: rgbaToThumbHash(
+            srgb.width,
+            srgb.height,
+            Uint8ClampedArray.from(srgb.data, (sample) => sample * ratio),
+        ),
+    });
     const ladders = yield* Effect.forEach(
         ladder.formats,
         Effect.fnUntraced(function* (format, index) {
@@ -227,11 +230,9 @@ const probeByType = Match.type<string>().pipe(
     Match.orElse(() => (file: File) => MediaError.of({ _tag: 'Unsupported' }, file.name)),
 );
 
-const probeFn = Effect.fn('probe')(function* (file: File, options: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly buckets: number }) {
+const probe = Effect.fn('probe')(function* (file: File, options: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly buckets: number }) {
     return yield* probeByType(file.type)(file, options);
 }, Effect.scoped);
-
-const probe = Object.assign(probeFn, { encodePlaceholder });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

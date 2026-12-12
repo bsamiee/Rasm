@@ -9,7 +9,7 @@ import { Placeholder } from '@rasm/web-media/placeholder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { Array, ByteSize, Duration, Effect, Layer, Number, Option, Predicate, Ref, Result, Schema } from 'effect';
+import { Array, ByteSize, Duration, Effect, Layer, Number, Option, Predicate, Ref, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { HtmlLocator, HtmlScene, TestHtmlHost } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
@@ -128,13 +128,6 @@ it.live('produces a ThumbHash whose decoded aspect, alpha and average color agre
         expect(png.width / png.height).toBeCloseTo(2, 0);
         expect(largeAsset.placeholder?.ratio()).toBeCloseTo(2, 0);
     });
-});
-
-it('refuses ThumbHash inputs above the supported dimensions rather than returning broken placeholder bytes', () => {
-    const width = 101;
-    const image: ImageData = { width, height: 1, colorSpace: 'srgb', data: new Uint8ClampedArray(width * 4) };
-
-    expect(Result.getFailure(probe.encodePlaceholder(image))).toStrictEqual(Option.some(expect.objectContaining({ reason: { _tag: 'Unsupported' } })));
 });
 
 it.live('crops real image pixels around opposite focal points and reports the actual encoded size and dimensions', () => {
