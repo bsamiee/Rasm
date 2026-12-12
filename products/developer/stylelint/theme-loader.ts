@@ -1,7 +1,11 @@
-import { Effect } from 'effect';
 import { type Plugin, type Root, root } from 'postcss';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const applyNodes = (ast: Root, cached: Root): void => {
+    ast.removeAll();
+    ast.append(cached.nodes.map((node) => node.clone()));
+};
 
 const themeReference = (
     file: string,
@@ -19,17 +23,19 @@ const themeReference = (
         loader: {
             postcssPlugin: 'rasm-theme-loader',
             Once: (ast, { postcss }) =>
-                Effect.runPromise(
-                    Effect.promise(() => rendered.getOrInsertComputed(file, render)).pipe(
-                        Effect.andThen((css) =>
-                            Effect.sync(() => {
-                                const cached = parsed.getOrInsertComputed(file, () => postcss.parse(css, { from: file }));
-                                ast.removeAll();
-                                ast.append(cached.nodes.map((node) => node.clone()));
-                            }),
+                rendered
+                    .getOrInsertComputed(file, (target) =>
+                        Promise.try(render, target).catch((error: unknown) => {
+                            rendered.delete(target);
+                            throw error;
+                        }),
+                    )
+                    .then((css) =>
+                        applyNodes(
+                            ast,
+                            parsed.getOrInsertComputed(file, () => postcss.parse(css, { from: file })),
                         ),
                     ),
-                ),
         },
     };
 };

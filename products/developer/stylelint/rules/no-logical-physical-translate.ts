@@ -1,6 +1,6 @@
 import { type ComponentValue, isFunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Schema } from 'effect';
+import { Array, Filter, Option, Schema } from 'effect';
 import type { Declaration, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
@@ -49,7 +49,13 @@ const noLogicalPhysicalTranslate = defineRule({
             return hasInset && decls.some(hasPhysical) && Option.isNone(dirPseudoInRule(rule));
         });
 
-        const dirOverrides = candidates.length === 0 ? [] : sheet.rules.flatMap((rule) => (Sheet.ruleDeclarations(rule).some((decl) => OVERRIDE_PROP.test(decl.prop)) ? Option.toArray(dirPseudoInRule(rule).pipe(Option.map(([ast, pseudo]) => ({ rule, baseSelector: Sheet.replaceSelectorNode(ast, pseudo, '') })))) : []));
+        const dirOverrides =
+            candidates.length === 0
+                ? []
+                : Array.filterMap(
+                      sheet.rules,
+                      Filter.fromPredicateOption((rule) => (Sheet.ruleDeclarations(rule).some((decl) => OVERRIDE_PROP.test(decl.prop)) ? dirPseudoInRule(rule).pipe(Option.map(([ast, pseudo]) => ({ rule, baseSelector: Sheet.replaceSelectorNode(ast, pseudo, '') }))) : Option.none())),
+                  );
         const overriddenSelectors = new Set(dirOverrides.map(({ baseSelector }) => baseSelector));
         const overriddenAncestors = new Set(dirOverrides.flatMap(({ rule }) => Sheet.ancestors(rule)));
 

@@ -5,11 +5,12 @@ import { Nodes } from '#/ast/nodes';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILDERS = new Set(['logic', 'make']);
+const definitionCache = new WeakMap<ESTree.Program, readonly ESTree.Node[]>();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Components = {
-    definitions: (sourceCode: SourceCode): readonly ESTree.Node[] => Members.uses(sourceCode, { Component: ['define'], Html: ['component'], OpenTui: ['component'] }),
+    definitions: (sourceCode: SourceCode): readonly ESTree.Node[] => definitionCache.getOrInsertComputed(sourceCode.ast, () => Members.uses(sourceCode, { Component: ['define'], Html: ['component'], OpenTui: ['component'] })),
     callbacks: (sourceCode: SourceCode, names: readonly string[]): readonly { readonly callback: string; readonly value: ESTree.Node }[] =>
         Components.definitions(sourceCode).flatMap((member) => {
             const builder = member.parent?.parent;

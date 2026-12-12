@@ -56,4 +56,76 @@ describe('@rasm/stylelint presets', () => {
 
         expect(new Set(result.results[0]?.warnings.map(({ rule }) => rule))).toStrictEqual(new Set(['rasm/no-logical-physical-translate', 'rasm/no-repeated-if-expression', 'rasm/require-ellipsis-contract', 'rasm/require-layer']));
     });
+
+    it('accepts Chrome 158 @function calls alongside stylelint-config-standard while still rejecting invalid values', async () => {
+        const validResult = await stylelint.lint({
+            code: [
+                '@function --step(--n <number>) returns <length> {',
+                '    result: calc(var(--n) * 0.5rem);',
+                '}',
+                '',
+                '@function --double(--n <number>) returns <number> {',
+                '    result: calc(var(--n) * 2);',
+                '}',
+                '',
+                '@function --tint(--base <color>, --pct <percentage>) returns <color> {',
+                '    result: color-mix(in oklch, var(--base) var(--pct), transparent);',
+                '}',
+                '',
+                '@layer components {',
+                '    .card {',
+                '        padding: --step(2);',
+                '        z-index: --double(2);',
+                '        color: --tint(currentcolor, 50%);',
+                '    }',
+                '}',
+            ].join('\n'),
+            config: {
+                extends: ['stylelint-config-standard', recommended],
+            },
+        });
+
+        expect(validResult.results[0]?.invalidOptionWarnings).toStrictEqual([]);
+        expect(validResult.results[0]?.warnings).toStrictEqual([]);
+
+        const invalidResult = await stylelint.lint({
+            code: ['@layer components {', '    .card {', '        width: bogus-value;', '    }', '}'].join('\n'),
+            config: {
+                extends: ['stylelint-config-standard', recommended],
+            },
+        });
+
+        expect(invalidResult.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['declaration-property-value-no-unknown']);
+    });
+
+    it('tracks style() custom property reads in patched projectwallace/no-unused-custom-properties', async () => {
+        const result = await stylelint.lint({
+            code: [
+                '@layer tokens {',
+                '    :root {',
+                '        --mode: compact;',
+                '        --tone: dark;',
+                '        --unused-token: 1rem;',
+                '    }',
+                '}',
+                '',
+                '@layer components {',
+                '    .card {',
+                '        padding: if(style(--mode: compact): 0.5rem; else: 1rem);',
+                '    }',
+                '',
+                '    @container style(--tone: dark) {',
+                '        .card {',
+                '            color: currentcolor;',
+                '        }',
+                '    }',
+                '}',
+            ].join('\n'),
+            config: {
+                extends: ['@projectwallace/stylelint-plugin/configs/correctness', recommended],
+            },
+        });
+
+        expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, hasUnused: text.includes('--unused-token') }))).toStrictEqual([{ rule: 'projectwallace/no-unused-custom-properties', hasUnused: true }]);
+    });
 });

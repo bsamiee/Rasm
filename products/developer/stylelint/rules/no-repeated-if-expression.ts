@@ -8,7 +8,7 @@ import { defineRule } from '#/define';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const IF_HINT = /if\(/iu;
-const ELSE_COND = /^else$/iu;
+const WHITESPACE = /\s+/gu;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ const noRepeatedIfExpression = defineRule({
         const hits = Sheet.index(root)
             .declarations.filter((decl): decl is Declaration & { readonly parent: Rule } => decl.parent instanceof Rule && IF_HINT.test(decl.value))
             .flatMap((decl) => {
-                const ifNodes = Values.collect(Values.parseDecl(decl), (node) => (isFunctionNode(node) && /^if$/iu.test(node.getName()) ? { emit: [node] } : {}));
+                const ifNodes = Values.collect(Values.parseDecl(decl), (node) => (isFunctionNode(node) && node.getName().toLowerCase() === 'if' ? { emit: [node] } : {}));
                 const conditions = new Set(
                     ifNodes
                         .flatMap(Values.ifClauses)
@@ -36,22 +36,26 @@ const noRepeatedIfExpression = defineRule({
                                 .filter((part) => part.type !== ComponentValueType.Comment)
                                 .map((part) => part.toString())
                                 .join('')
-                                .replaceAll(/\s+/gu, ' ')
+                                .replaceAll(WHITESPACE, ' ')
                                 .trim(),
                         )
-                        .filter((text) => text.length > 0 && !ELSE_COND.test(text)),
+                        .filter((text) => text.length > 0 && text.toLowerCase() !== 'else'),
                 );
                 return [...conditions].map((condition) => ({ rule: decl.parent, condition, decl }));
             });
 
-        return [...Map.groupBy(hits, ({ rule }) => rule).values()].flatMap((ruleHits) =>
-            ruleHits.length < config.threshold
-                ? []
-                : [...Map.groupBy(ruleHits, ({ condition }) => condition).entries()].flatMap(([condition, group]) => {
-                      const [first] = group;
-                      return group.length >= config.threshold && first !== undefined ? [{ node: first.decl, message: 'rejected' as const, args: [group.length, condition] as const }] : [];
-                  }),
-        );
+        return Map.groupBy(hits, ({ rule }) => rule)
+            .values()
+            .filter((ruleHits) => ruleHits.length >= config.threshold)
+            .flatMap((ruleHits) =>
+                Map.groupBy(ruleHits, ({ condition }) => condition)
+                    .entries()
+                    .flatMap(([condition, group]) => {
+                        const [first] = group;
+                        return group.length >= config.threshold && first !== undefined ? [{ node: first.decl, message: 'rejected' as const, args: [group.length, condition] as const }] : [];
+                    }),
+            )
+            .toArray();
     },
 });
 

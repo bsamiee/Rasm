@@ -1,4 +1,8 @@
-import type { ESTree } from '@oxlint/plugins';
+import type { ESTree, SourceCode } from '@oxlint/plugins';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isAstNode = (value: unknown): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -40,6 +44,12 @@ const Nodes = {
         const [statement, ...rest] = node.body.body;
         return rest.length === 0 && statement?.type === 'ReturnStatement' ? (statement.argument ?? undefined) : undefined;
     },
+    hasType: (sourceCode: SourceCode, node: ESTree.Node, target: ESTree.Node['type']): boolean =>
+        node.type === target ||
+        (sourceCode.visitorKeys[node.type] ?? []).some((key) => {
+            const value: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
+            return Array.isArray(value) ? value.some((item) => isAstNode(item) && Nodes.hasType(sourceCode, item, target)) : isAstNode(value) && Nodes.hasType(sourceCode, value, target);
+        }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

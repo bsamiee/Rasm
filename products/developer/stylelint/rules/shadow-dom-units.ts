@@ -25,8 +25,12 @@ const compileEntries = (table: Record.ReadonlyRecord<string, readonly string[]>)
 
 const buildPolicy = (entries: readonly { readonly matchProp: Predicate.Predicate<string>; readonly units: ReadonlySet<string> }[]) => {
     const cache = new Map<string, ReadonlySet<string>>();
-    const allUnits = new Set(entries.flatMap(({ units }) => [...units]));
-    const escaped = [...allUnits].filter((unit) => unit.length > 0).map((unit) => RegExp.escape(unit));
+    const allUnits = new Set(Iterator.from(entries).flatMap(({ units }) => units));
+    const escaped = allUnits
+        .values()
+        .filter((unit) => unit.length > 0)
+        .map((unit) => RegExp.escape(unit))
+        .toArray();
     return {
         isEmpty: entries.length === 0 || allUnits.size === 0,
         allUnits,
@@ -35,7 +39,7 @@ const buildPolicy = (entries: readonly { readonly matchProp: Predicate.Predicate
             cache.getOrInsertComputed(prop, (key) => {
                 const matched = entries.filter(({ matchProp }) => matchProp(key));
                 const [only] = matched;
-                return matched.length === 1 && only !== undefined ? only.units : new Set(matched.flatMap(({ units }) => [...units]));
+                return matched.length === 1 && only !== undefined ? only.units : new Set(Iterator.from(matched).flatMap(({ units }) => units));
             }),
     };
 };
@@ -43,7 +47,7 @@ const buildPolicy = (entries: readonly { readonly matchProp: Predicate.Predicate
 const collectBannedDimensions = (nodes: readonly ComponentValue[], banned: ReadonlySet<string>): readonly { readonly unit: string; readonly start: number; readonly end: number }[] =>
     Values.collect(nodes, (node) =>
         Values.matchNode(node, {
-            onFunction: (fn) => (/^url$/iu.test(fn.getName()) ? { recurse: false } : {}),
+            onFunction: (fn) => (fn.getName().toLowerCase() === 'url' ? { recurse: false } : {}),
             onToken: (token) => (isTokenDimension(token.value) && banned.has(token.value[4].unit.toLowerCase()) ? { emit: [{ unit: token.value[4].unit.toLowerCase(), ...Values.span(token) }], recurse: false } : {}),
             onOther: () => ({}),
         }),
@@ -94,7 +98,7 @@ const shadowDomUnits = defineRule({
             isShadow && !config.isolatedPolicy.isEmpty
                 ? sheet.atRules
                       .filter((atRule) => QUERY_AT_RULES.test(atRule.name) && config.isolatedPolicy.unitHint.test(atRule.params))
-                      .flatMap((atRule) => reportHits(collectBannedDimensions(Values.parse(atRule.params), config.isolatedPolicy.allUnits), { node: atRule, message: 'rejectedQuery', arg: atRule.name, offset: Values.atRuleParamOffset(atRule) }))
+                      .flatMap((atRule) => reportHits(collectBannedDimensions(Values.parseParams(atRule), config.isolatedPolicy.allUnits), { node: atRule, message: 'rejectedQuery', arg: atRule.name, offset: Values.atRuleParamOffset(atRule) }))
                 : [];
         return [...declFindings, ...queryFindings];
     },

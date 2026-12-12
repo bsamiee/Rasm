@@ -9,6 +9,7 @@ import { Scopes } from '#/ast/scopes';
 const LIFECYCLE = ['head', 'init', 'onPropsChange', 'parts', 'subscriptions', 'update', 'view'];
 const RENDER = new Set(['parts', 'view']);
 const BROWSER = new Set(['IntersectionObserver', 'MutationObserver', 'ResizeObserver', 'cancelAnimationFrame', 'customElements', 'document', 'getComputedStyle', 'history', 'localStorage', 'location', 'matchMedia', 'navigator', 'requestAnimationFrame', 'sessionStorage', 'window']);
+const EFFECT_RUN = /^run/u;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,33 +28,35 @@ const pureUiCallback = defineRule({
         const { sourceCode } = context;
         return {
             Program: () => {
+                const definitions = Components.definitions(sourceCode);
                 const callbacks = Components.callbacks(sourceCode, LIFECYCLE);
-                const report = (nodes: readonly ESTree.Node[], messageId: 'definition' | 'global' | 'run') => nodes.forEach((node) => callbacks.filter(({ value }) => Nodes.contains(value, node)).forEach(({ callback }) => context.report({ node, messageId, data: { name: sourceCode.getText(node), callback } })));
-                Components.definitions(sourceCode).forEach((node) => {
-                    if (callbacks.some(({ value }) => Nodes.contains(value, node))) {
-                        return;
-                    }
-                    const enclosing = Nodes.closest(node, Nodes.isCallable);
-                    if (enclosing !== undefined && (enclosing.typeParameters ?? null) === null) {
-                        context.report({ node, messageId: 'factory', data: { name: sourceCode.getText(node) } });
-                    }
+                const inCallback = (nodes: readonly ESTree.Node[], messageId: 'definition' | 'global' | 'run') => nodes.flatMap((node) => callbacks.filter(({ value }) => Nodes.contains(value, node)).map(({ callback }) => ({ node, messageId, data: { name: sourceCode.getText(node), callback } })));
+
+                const factoryFindings = definitions.flatMap((node) => {
+                    const enclosing = callbacks.some(({ value }) => Nodes.contains(value, node)) ? undefined : Nodes.closest(node, Nodes.isCallable);
+                    return enclosing !== undefined && (enclosing.typeParameters ?? null) === null ? [{ node, messageId: 'factory' as const, data: { name: sourceCode.getText(node) } }] : [];
                 });
-                if (callbacks.length > 0) {
-                    report(Scopes.globals(sourceCode, BROWSER), 'global');
-                    report(Members.uses(sourceCode, { Component: ['define', 'lazy'], Html: ['component', 'customElement'], Mount: ['make', 'makeStream'], OpenTui: ['component'] }), 'definition');
-                    report(Members.uses(sourceCode, { Effect: /^run/u }), 'run');
-                    Members.uses(sourceCode, { HtmlKeyboard: ['shortcuts'] }).forEach((member) => {
-                        const call = member.parent;
-                        const table = call?.type === 'CallExpression' && call.callee === member ? call.arguments[0] : undefined;
-                        if (call === null || table?.type !== 'ArrayExpression' || table.elements.length === 0 || /\bthis\b/u.test(sourceCode.getText(table))) {
-                            return;
-                        }
-                        callbacks
-                            .filter(({ callback, value }) => RENDER.has(callback) && Nodes.contains(value, call))
-                            .filter(({ value }) => !Scopes.references(sourceCode, table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Nodes.contains(value, identifier) && !Nodes.contains(table, identifier)) === true))
-                            .forEach(({ callback }) => context.report({ node: call, messageId: 'shortcuts', data: { callback } }));
-                    });
-                }
+
+                const callbackFindings =
+                    callbacks.length === 0
+                        ? []
+                        : [
+                              ...inCallback(Scopes.globals(sourceCode, BROWSER), 'global'),
+                              ...inCallback([...definitions, ...Members.uses(sourceCode, { Component: ['lazy'], Html: ['customElement'], Mount: ['make', 'makeStream'] })], 'definition'),
+                              ...inCallback(Members.uses(sourceCode, { Effect: EFFECT_RUN }), 'run'),
+                              ...Members.uses(sourceCode, { HtmlKeyboard: ['shortcuts'] }).flatMap((member) => {
+                                  const call = member.parent;
+                                  const table = call?.type === 'CallExpression' && call.callee === member ? call.arguments[0] : undefined;
+                                  return call !== null && table?.type === 'ArrayExpression' && table.elements.length > 0 && !Nodes.hasType(sourceCode, table, 'ThisExpression')
+                                      ? callbacks
+                                            .filter(({ callback, value }) => RENDER.has(callback) && Nodes.contains(value, call))
+                                            .filter(({ value }) => !Scopes.references(sourceCode, table).some(({ resolved }) => resolved?.identifiers.some((identifier) => Nodes.contains(value, identifier) && !Nodes.contains(table, identifier)) === true))
+                                            .map(({ callback }) => ({ node: call, messageId: 'shortcuts' as const, data: { callback } }))
+                                      : [];
+                              }),
+                          ];
+
+                [...factoryFindings, ...callbackFindings].forEach((finding) => context.report(finding));
             },
         };
     },

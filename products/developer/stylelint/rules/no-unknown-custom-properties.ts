@@ -3,10 +3,6 @@ import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
 import { defineRule } from '#/define';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CONTAINER_AT_RULE = /^container$/iu;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noUnknownCustomProperties = defineRule({
@@ -21,7 +17,7 @@ const noUnknownCustomProperties = defineRule({
         const resolved = Sheet.resolve(root, result.stylelint.referenceRoots);
         return [
             ...sheet.declarations.filter((decl) => decl.value.includes('--')).map((decl) => [decl, Values.varReads(Values.parseDecl(decl)), () => Values.declarationOffset(decl)] as const),
-            ...sheet.atRules.filter((atRule) => CONTAINER_AT_RULE.test(atRule.name) && atRule.params.includes('--') && /style\(/iu.test(atRule.params)).map((atRule) => [atRule, Values.styleReads(Values.parse(atRule.params)), () => Values.atRuleParamOffset(atRule)] as const),
+            ...sheet.atRules.filter((atRule) => atRule.name.toLowerCase() === 'container' && atRule.params.includes('--') && atRule.params.toLowerCase().includes('style(')).map((atRule) => [atRule, Values.styleReads(Values.parseParams(atRule)), () => Values.atRuleParamOffset(atRule)] as const),
         ].flatMap(([node, refs, getOffset]) =>
             Array.match(
                 refs.filter((ref) => !resolved.hasCustomProperty(ref.name) && !config.ignoreProperty(ref.name)),

@@ -43,7 +43,7 @@ import { pureUiCallback } from '#/rules/web/pure-ui-callback';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default definePlugin({
+const plugin = definePlugin({
     meta: { name: 'rasm' },
     rules: {
         'error-class-name': errorClassName,
@@ -89,3 +89,7 @@ export default definePlugin({
         'single-export': singleExport,
     },
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export default plugin;

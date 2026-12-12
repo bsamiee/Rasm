@@ -8,7 +8,7 @@ const STRICT = new Set(['no-if-return-ladder', 'no-local-array-mutation', 'no-ma
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({
+const recommended = defineConfig({
     jsPlugins: [fileURLToPath(import.meta.resolve('#/plugin'))],
     rules: Object.fromEntries(
         Object.keys(plugin.rules)
@@ -16,3 +16,7 @@ export default defineConfig({
             .map((name) => [`rasm/${name}`, 'error']),
     ),
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export default recommended;

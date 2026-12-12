@@ -1,6 +1,6 @@
 import { type ComponentValue, isFunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenIdent, isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Record, Schema } from 'effect';
+import { Array, Filter, Option, Record, Schema } from 'effect';
 import { type Declaration, type Node, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
@@ -14,6 +14,9 @@ const ISOLATING_WILL_CHANGE = new Set(['transform', 'opacity', 'filter']);
 const ISOLATING_CONTAIN = new Set(['paint', 'strict', 'content']);
 const MAX_SIZE_PROPS = new Set(['max-inline-size', 'max-block-size', 'max-width', 'max-height']);
 const BOUNDABLE_SIZE_PROPS = new Set(['inline-size', 'block-size', 'width', 'height']);
+const BOUNDING_MATH_FNS = new Set(['min', 'clamp']);
+const SCROLL_STATE_FNS = new Set(['scroll-state']);
+const TRANSITION_PROPS = new Set(['transition', 'transition-property']);
 const DISCRETE_TRANSITION_PROPS = new Set(['display', 'overlay', 'content-visibility']);
 const CONTAINER_QUERY_KEYWORDS = new Set(['not', 'and', 'or']);
 const DEFAULT_TRAPS = { nestedBackdropFilter: true, shadowRootAtProperty: true, unboundedFieldSizing: true, startingStyleDiscrete: true, scrollStateWithoutContainer: true } as const;
@@ -23,8 +26,8 @@ const DEFAULT_TRAPS = { nestedBackdropFilter: true, shadowRootAtProperty: true, 
 const identLower = (node: ComponentValue): Option.Option<string> => (isTokenNode(node) && isTokenIdent(node.value) ? Option.some(node.value[4].value.toLowerCase()) : Option.none());
 const hasMatchingIdent = (decl: Declaration, predicate: (value: string) => boolean): boolean => Values.parseDecl(decl).some((item) => Option.exists(identLower(item), predicate));
 const isNonKeyword = (decl: Declaration): boolean => !CSS_WIDE_OR_NONE.test(decl.value.trim());
-const isOpacityTransition = (decl: Declaration): boolean => /opacity/iu.test(decl.value) && hasMatchingIdent(decl, (value) => value === 'opacity');
-const hasFunction = (nodes: readonly ComponentValue[], pattern: RegExp): boolean => Values.collect(nodes, (node) => (isFunctionNode(node) && pattern.test(node.getName()) ? { emit: [true], recurse: false } : {})).length > 0;
+const isOpacityTransition = (decl: Declaration): boolean => decl.value.toLowerCase().includes('opacity') && hasMatchingIdent(decl, (value) => value === 'opacity');
+const hasFunction = (nodes: readonly ComponentValue[], names: ReadonlySet<string>): boolean => Values.collect(nodes, (node) => (isFunctionNode(node) && names.has(node.getName().toLowerCase()) ? { emit: [true], recurse: false } : {})).length > 0;
 const ancestorRules = (node: Node): readonly Rule[] => Sheet.ancestors(node).filter((ancestor): ancestor is Rule => ancestor instanceof Rule);
 const siblingRules = (sheet: ReturnType<typeof Sheet.index>, rule: Rule): readonly Rule[] => (sheet.rulesByCanonicalSelector().get(Sheet.canonicalSelector(rule)) ?? []).filter((other) => other !== rule);
 
@@ -60,49 +63,53 @@ const blinkCompositorTraps = defineRule({
         const sheet = Sheet.index(root);
         const filePath = root.source?.input.file ?? '';
         const backdropFindings = config.nestedBackdropFilter
-            ? sheet.declarations
-                  .filter((decl) => /^backdrop-filter$/iu.test(decl.prop) && isNonKeyword(decl))
-                  .flatMap((declaration) => {
+            ? Array.filterMap(
+                  sheet.declarations.filter((decl) => decl.prop.toLowerCase() === 'backdrop-filter' && isNonKeyword(decl)),
+                  Filter.fromPredicateOption((declaration) => {
                       const ancestorDecls = ancestorRules(declaration.parent ?? declaration)
                           .filter((node) => !Sheet.selectorPseudos(node).some((pseudo) => PSEUDO_ELEMENT_WORKAROUND.has(pseudo.value.toLowerCase())))
                           .flatMap(Sheet.ruleDeclarations);
-                      return Option.toArray(Array.findFirst(ancestorDecls, (decl) => ISOLATING_CHECKS[decl.prop.toLowerCase()]?.(decl) === true).pipe(Option.map((decl) => ({ node: declaration, message: 'nestedBackdropFilter' as const, args: [decl.prop] as const }))));
-                  })
+                      return Array.findFirst(ancestorDecls, (decl) => ISOLATING_CHECKS[decl.prop.toLowerCase()]?.(decl) === true).pipe(Option.map((decl) => ({ node: declaration, message: 'nestedBackdropFilter' as const, args: [decl.prop] as const })));
+                  }),
+              )
             : [];
         const shadowPropertyFindings =
             config.shadowRootAtProperty && sheet.hasShadowScope && !(filePath.length > 0 && config.isAllowedSharedSheet(filePath))
-                ? sheet.atRules.filter((atRule) => /^property$/iu.test(atRule.name)).map((atRule) => ({ node: atRule, message: 'shadowRootAtProperty' as const, args: [Option.getOrElse(Sheet.propertyName(atRule), () => atRule.params.trim())] as const }))
+                ? sheet.atRules.filter((atRule) => atRule.name.toLowerCase() === 'property').map((atRule) => ({ node: atRule, message: 'shadowRootAtProperty' as const, args: [Option.getOrElse(Sheet.propertyName(atRule), () => atRule.params.trim())] as const }))
                 : [];
         const fieldSizingFindings = config.unboundedFieldSizing
             ? sheet.declarations
-                  .filter((decl): decl is Declaration & { readonly parent: Rule } => /^field-sizing$/iu.test(decl.prop) && /^content$/iu.test(decl.value.trim()) && decl.parent instanceof Rule)
+                  .filter((decl): decl is Declaration & { readonly parent: Rule } => decl.prop.toLowerCase() === 'field-sizing' && decl.value.trim().toLowerCase() === 'content' && decl.parent instanceof Rule)
                   .flatMap((declaration) => {
                       const rule = declaration.parent;
                       const hasNestedRef = rule.parent instanceof Rule || Option.exists(Sheet.parseSelector(rule), (ast) => Sheet.selectorNodes(ast).some((node) => node.type === 'nesting'));
                       const candidateDecls = [rule, ...(hasNestedRef ? ancestorRules(rule) : []), ...siblingRules(sheet, rule)].flatMap(Sheet.ruleDeclarations);
-                      const bounded = candidateDecls.some(
-                          (decl) => (MAX_SIZE_PROPS.has(decl.prop.toLowerCase()) && isNonKeyword(decl)) || (BOUNDABLE_SIZE_PROPS.has(decl.prop.toLowerCase()) && (hasFunction(Values.parseDecl(decl), /^(?:min|clamp)$/iu) || Values.parseDecl(decl).some((node) => isTokenNode(node) && isTokenPercentage(node.value)))),
-                      );
+                      const bounded = candidateDecls.some((decl) => {
+                          const lower = decl.prop.toLowerCase();
+                          const parsed = BOUNDABLE_SIZE_PROPS.has(lower) ? Values.parseDecl(decl) : [];
+                          return (MAX_SIZE_PROPS.has(lower) && isNonKeyword(decl)) || (parsed.length > 0 && (hasFunction(parsed, BOUNDING_MATH_FNS) || parsed.some((node) => isTokenNode(node) && isTokenPercentage(node.value))));
+                      });
                       return bounded ? [] : [{ node: declaration, message: 'unboundedFieldSizing' as const, args: [] as const }];
                   })
             : [];
         const startingStyleFindings = config.startingStyleDiscrete
-            ? sheet.atRules
-                  .filter((atRule) => /^starting-style$/iu.test(atRule.name))
-                  .flatMap((atRule) => {
+            ? Array.filterMap(
+                  sheet.atRules.filter((atRule) => atRule.name.toLowerCase() === 'starting-style'),
+                  Filter.fromPredicateOption((atRule) => {
                       const targetRules = atRule.parent instanceof Rule ? [atRule.parent] : (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule).flatMap((nested) => siblingRules(sheet, nested));
                       const transitionDecls = targetRules.flatMap((rule) => {
                           const decls = Sheet.ruleDeclarations(rule);
-                          return Values.hasAllowDiscrete(decls) ? [] : decls.filter((decl) => /^transition(?:-property)?$/iu.test(decl.prop) && !hasMatchingIdent(decl, (value) => value === 'allow-discrete'));
+                          return Values.hasAllowDiscrete(decls) ? [] : decls.filter((decl) => TRANSITION_PROPS.has(decl.prop.toLowerCase()) && !hasMatchingIdent(decl, (value) => value === 'allow-discrete'));
                       });
-                      return Option.toArray(Array.findFirst(transitionDecls.flatMap(Values.parseDecl), (item) => Option.filter(identLower(item), (value) => DISCRETE_TRANSITION_PROPS.has(value))).pipe(Option.map((prop) => ({ node: atRule, message: 'startingStyleDiscrete' as const, args: [prop] as const }))));
-                  })
+                      return Array.findFirst(transitionDecls.flatMap(Values.parseDecl), (item) => Option.filter(identLower(item), (value) => DISCRETE_TRANSITION_PROPS.has(value))).pipe(Option.map((prop) => ({ node: atRule, message: 'startingStyleDiscrete' as const, args: [prop] as const })));
+                  }),
+              )
             : [];
         const unnamedScrollQueries = config.scrollStateWithoutContainer
             ? sheet.atRules.filter((atRule) => {
-                  const parsed = /^container$/iu.test(atRule.name) && /scroll-state\(/iu.test(atRule.params) ? Values.parse(atRule.params) : [];
+                  const parsed = atRule.name.toLowerCase() === 'container' && atRule.params.toLowerCase().includes('scroll-state(') ? Values.parseParams(atRule) : [];
                   const firstSignificant = parsed.find((item) => !isWhiteSpaceOrCommentNode(item));
-                  return hasFunction(parsed, /^scroll-state$/iu) && !(firstSignificant !== undefined && Option.exists(identLower(firstSignificant), (value) => !CONTAINER_QUERY_KEYWORDS.has(value)));
+                  return hasFunction(parsed, SCROLL_STATE_FNS) && !(firstSignificant !== undefined && Option.exists(identLower(firstSignificant), (value) => !CONTAINER_QUERY_KEYWORDS.has(value)));
               })
             : [];
         const scrollStateFindings = unnamedScrollQueries.length === 0 || Sheet.resolve(root, result.stylelint.referenceRoots).hasScrollStateContainer ? [] : unnamedScrollQueries.map((atRule) => ({ node: atRule, message: 'scrollStateWithoutContainer' as const, args: [] as const }));

@@ -1,4 +1,4 @@
-import { Array, Number, Option, Record, Schema } from 'effect';
+import { Array, Filter, Number, Option, Record, Schema } from 'effect';
 import { type Container, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { defineRule } from '#/define';
@@ -13,7 +13,7 @@ const BEM_MODIFIER = /^(?<block>[a-z][a-z0-9-]*)--(?<mod>[a-z0-9-]+)$/iu;
 const extractVariant = (rule: Rule, minSharedProperties: number) => {
     const decls = Sheet.ruleDeclarations(rule);
     const standardProps = new Set(decls.filter((decl) => !decl.prop.startsWith('--')).map((decl) => decl.prop.toLowerCase()));
-    const displayValue = Array.findFirst(decls, (decl) => /^display$/iu.test(decl.prop)).pipe(Option.map((decl) => decl.value.trim().toLowerCase()));
+    const displayValue = Array.findFirst(decls, (decl) => decl.prop.toLowerCase() === 'display').pipe(Option.map((decl) => decl.value.trim().toLowerCase()));
     return (standardProps.size < minSharedProperties ? Option.none() : Sheet.parseSelector(rule)).pipe(
         Option.filter((ast) => ast.nodes.length === 1),
         Option.flatMap((ast) => {
@@ -26,26 +26,35 @@ const extractVariant = (rule: Rule, minSharedProperties: number) => {
             const bemHit = attrHit === undefined && bem !== undefined && groups?.['block'] !== undefined && groups['mod'] !== undefined ? { family: Sheet.replaceSelectorNode(ast, bem, `.${groups['block']}--*`), variantValue: groups['mod'] } : undefined;
             return Option.fromNullishOr(attrHit ?? bemHit).pipe(Option.map((match) => ({ ...match, standardProps, displayValue, rule })));
         }),
-        Option.toArray,
     );
 };
 
 const containerFindings = (container: Container, config: { readonly minVariants: number; readonly minSharedProperties: number; readonly minSimilarity: number; readonly tokenLayers: ReadonlySet<string> }) => {
-    const variants = (container.nodes ?? [])
-        .filter((child): child is Rule => child instanceof Rule && child.nodes.length >= config.minSharedProperties && (child.selector.includes('[') || child.selector.includes('--')) && !Sheet.isWithinLayer(child, config.tokenLayers))
-        .flatMap((rule) => extractVariant(rule, config.minSharedProperties));
-    return Record.values(Array.groupBy(variants, ({ family }) => family))
-        .filter((group) => group.length >= config.minVariants)
-        .flatMap((group) =>
+    const variants = Array.filterMap(
+        (container.nodes ?? []).filter((child): child is Rule => child instanceof Rule && child.nodes.length >= config.minSharedProperties && (child.selector.includes('[') || child.selector.includes('--')) && !Sheet.isWithinLayer(child, config.tokenLayers)),
+        Filter.fromPredicateOption((rule) => extractVariant(rule, config.minSharedProperties)),
+    );
+    return Array.filterMap(
+        Record.values(Array.groupBy(variants, ({ family }) => family)).filter((group) => group.length >= config.minVariants),
+        Filter.fromPredicateOption((group) =>
             Array.findFirst(group, (seed) => {
                 const matching = group.filter((candidate) => {
                     const shared = seed.standardProps.intersection(candidate.standardProps).size;
                     return shared >= config.minSharedProperties && Option.exists(Number.divide(shared, seed.standardProps.size + candidate.standardProps.size - shared), (ratio) => ratio >= config.minSimilarity);
                 });
                 const distinctVariants = new Set(matching.map(({ variantValue }) => variantValue));
-                return distinctVariants.size >= config.minVariants && new Set(matching.flatMap(({ displayValue }) => Option.toArray(displayValue))).size <= 1 ? Option.some({ node: matching[0]?.rule ?? seed.rule, message: 'rejected' as const, args: [distinctVariants.size, seed.family] as const }) : Option.none();
-            }).pipe(Option.toArray),
-        );
+                return distinctVariants.size >= config.minVariants &&
+                    new Set(
+                        Array.filterMap(
+                            matching,
+                            Filter.fromPredicateOption(({ displayValue }) => displayValue),
+                        ),
+                    ).size <= 1
+                    ? Option.some({ node: matching[0]?.rule ?? seed.rule, message: 'rejected' as const, args: [distinctVariants.size, seed.family] as const })
+                    : Option.none();
+            }),
+        ),
+    );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

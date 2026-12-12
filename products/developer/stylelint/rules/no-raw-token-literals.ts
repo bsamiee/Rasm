@@ -1,7 +1,7 @@
 import { color, SyntaxFlag } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenIdent } from '@csstools/css-tokenizer';
-import { Option, type Record, Schema } from 'effect';
+import { Option, type Record, Schema, UndefinedOr } from 'effect';
 import { AtRule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
@@ -26,13 +26,13 @@ const findRawLiterals = (nodes: readonly ComponentValue[], options: { readonly a
         Values.matchNode(node, {
             onFunction: (fn) => {
                 const name = fn.getName().toLowerCase();
-                return Option.match(Option.fromNullishOr(FN_HANDLERS[name]), {
-                    onSome: (handle) => handle(fn, options, lexer),
-                    onNone: () => {
+                return UndefinedOr.match(FN_HANDLERS[name], {
+                    onDefined: (handle) => handle(fn, options, lexer),
+                    onUndefined: () => {
                         const parsedColor = color(fn);
                         const isCombinator = parsedColor !== false && (parsedColor.syntaxFlags.has(SyntaxFlag.ColorMix) || parsedColor.syntaxFlags.has(SyntaxFlag.ColorMixVariadic) || parsedColor.syntaxFlags.has(SyntaxFlag.ContrastColor));
                         const firstNonWs = fn.value.find((item) => !isWhiteSpaceOrCommentNode(item));
-                        const hasFromOrigin = parsedColor === false && firstNonWs !== undefined && isTokenNode(firstNonWs) && isTokenIdent(firstNonWs.value) && /^from$/iu.test(firstNonWs.value[4].value);
+                        const hasFromOrigin = parsedColor === false && firstNonWs !== undefined && isTokenNode(firstNonWs) && isTokenIdent(firstNonWs.value) && firstNonWs.value[4].value.toLowerCase() === 'from';
                         const isRelative = parsedColor === false ? hasFromOrigin && !name.includes('gradient') : parsedColor.syntaxFlags.has(SyntaxFlag.RelativeColorSyntax) || parsedColor.syntaxFlags.has(SyntaxFlag.RelativeAlphaSyntax);
                         const matchesType = (type: string) => Option.exists(lexer, (entry) => entry.matchType(type, fn.toString()).error === null);
                         const isFallbackLiteral = parsedColor === false && !isRelative && (EASING_FUNCTIONS.has(name) || matchesType('easing-function') || (name !== 'color-mix' && name !== 'contrast-color' && matchesType('color')));
@@ -75,7 +75,7 @@ const noRawTokenLiterals = defineRule({
     check: ({ root, result, config }) => {
         const lexer = Values.lexer(result);
         return Sheet.index(root)
-            .declarations.filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, config.tokenLayers) && !(decl.parent instanceof AtRule && /^property$/iu.test(decl.parent.name)))
+            .declarations.filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, config.tokenLayers) && !(decl.parent instanceof AtRule && decl.parent.name.toLowerCase() === 'property'))
             .flatMap((declaration) => {
                 const offset = Values.declarationOffset(declaration);
                 return findRawLiterals(Values.parseDecl(declaration), config, lexer).map((literal) => ({

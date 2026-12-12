@@ -3,7 +3,7 @@ import recommended from '#/configs/recommended.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({
+const strict = defineConfig({
     extends: [recommended],
     rules: {
         'rasm/no-if-return-ladder': 'error',
@@ -12,3 +12,7 @@ export default defineConfig({
         'rasm/no-single-use-declaration': ['error', { strict: true }],
     },
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export default strict;

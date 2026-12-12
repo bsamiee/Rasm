@@ -5,10 +5,6 @@ import { Sheet } from '#/ast/sheet';
 import { Values } from '#/ast/values';
 import { defineRule } from '#/define';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MEDIA_AT_RULE = /^media$/iu;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const collectMediaFeatures: (node: unknown) => readonly MediaFeature[] = Match.type<unknown>().pipe(
@@ -51,9 +47,9 @@ const noUnknownCustomMedia = defineRule({
         const sheet = Sheet.index(root);
         const resolved = Sheet.resolve(root, result.stylelint.referenceRoots);
         return [
-            ...sheet.atRules.filter((atRule) => MEDIA_AT_RULE.test(atRule.name) && atRule.params.includes('--')).map((atRule) => [atRule, Values.atRuleParamOffset(atRule), extractCustomMediaFromQueries(parse(atRule.params))] as const),
+            ...sheet.atRules.filter((atRule) => atRule.name.toLowerCase() === 'media' && atRule.params.includes('--')).map((atRule) => [atRule, Values.atRuleParamOffset(atRule), extractCustomMediaFromQueries(parse(atRule.params))] as const),
             ...sheet.declarations
-                .filter((decl) => decl.value.includes('--') && /media\(/iu.test(decl.value))
+                .filter((decl) => decl.value.includes('--') && decl.value.toLowerCase().includes('media('))
                 .map((decl) => [decl, Values.declarationOffset(decl), Values.collect(Values.parseDecl(decl), (node) => (isFunctionNode(node) && node.getName().toLowerCase() === 'media' ? { emit: inlineMediaRefs(node), recurse: false } : {}))] as const),
         ].flatMap(([node, offset, refs]) => refs.filter((ref) => !resolved.hasCustomMedia(ref.name) && !config.ignoreMedia(ref.name)).map((ref) => ({ node, message: 'rejected' as const, args: [ref.name] as const, span: { start: offset + ref.start, end: offset + ref.end } })));
     },

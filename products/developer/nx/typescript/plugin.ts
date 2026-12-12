@@ -11,13 +11,6 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import type { API, ParsedCommandLine } from '@typescript/native/async';
 import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type PackageManifest = Partial<PackageJson> & {
-    readonly os?: readonly string[];
-    readonly jscpd?: unknown;
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'package.json';
@@ -89,9 +82,9 @@ const StylelintConfig = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPublishable = (manifest: PackageManifest): boolean => manifest.version !== undefined && manifest.private !== true;
+const isPublishable = (manifest: Partial<PackageJson>): boolean => manifest.version !== undefined && manifest.private !== true;
 
-const isForeign = ({ os = [] }: PackageManifest): boolean => os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')));
+const isForeign = ({ os = [] }: { readonly os?: readonly string[] }): boolean => os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')));
 
 const walkEffect = <E, R>(pending: readonly string[], next: (at: string) => Effect.Effect<readonly string[], E, R>, seen: ReadonlySet<string>): Effect.Effect<ReadonlySet<string>, E, R> =>
     Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), {
@@ -169,8 +162,8 @@ const plugin = Plugin({
         const rootTsconfig = ['tsconfig.base.json', 'tsconfig.json'].find((at) => existsSync(join(workspaceRoot, at)));
         const viteConfigCache = new Map<string, boolean>();
         const hasViteConfig = (root: string): boolean => viteConfigCache.getOrInsertComputed(root, (at) => NxWorkspace.hasConfig(join(workspaceRoot, at), 'vite'));
-        const manifests = new Map<string, PackageManifest>();
-        const manifestOf = (root: string): PackageManifest => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
+        const manifests = new Map<string, Partial<PackageJson> & { readonly os?: readonly string[]; readonly jscpd?: unknown }>();
+        const manifestOf = (root: string): Partial<PackageJson> & { readonly os?: readonly string[]; readonly jscpd?: unknown } => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
         const namedInputs = context.nxJsonConfiguration.namedInputs ?? {};
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;

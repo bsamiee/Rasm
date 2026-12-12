@@ -1,5 +1,6 @@
-import { defineRule, type ESTree } from '@oxlint/plugins';
+import { defineRule, type ESTree, type SourceCode } from '@oxlint/plugins';
 import { Components } from '#/ast/components';
+import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
@@ -12,15 +13,15 @@ const INTL = new Set(['Intl', 'globalThis']);
 
 const intlAllocation = (global: ESTree.Node): ESTree.NewExpression | undefined => {
     const isGlobalThis = global.type === 'Identifier' && global.name === 'globalThis';
-    if (isGlobalThis && (global.parent.type !== 'MemberExpression' || global.parent.object !== global || Nodes.key(global.parent) !== 'Intl')) {
-        return undefined;
-    }
-    const root = isGlobalThis ? global.parent : global;
-    const member = root.parent;
-    if (member?.type === 'MemberExpression' && member.object === root && member.parent.type === 'NewExpression' && member.parent.callee === member) {
-        return member.parent;
-    }
-    return undefined;
+    const globalIntl = global.parent?.type === 'MemberExpression' && global.parent.object === global && Nodes.key(global.parent) === 'Intl' ? global.parent : undefined;
+    const root = isGlobalThis ? globalIntl : global;
+    const member = root?.parent;
+    return member?.type === 'MemberExpression' && member.object === root && member.parent.type === 'NewExpression' && member.parent.callee === member ? member.parent : undefined;
+};
+
+const isModuleMapCache = (sourceCode: SourceCode, call: ESTree.CallExpression, allocation: ESTree.NewExpression): boolean => {
+    const receiver = call.callee.type === 'MemberExpression' && Nodes.key(call.callee) === 'getOrInsertComputed' ? Scopes.resolve(sourceCode, call.callee.object) : undefined;
+    return receiver !== undefined && Scopes.isModuleLevel(receiver) && call.arguments[1] !== undefined && Nodes.contains(call.arguments[1], allocation);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -37,31 +38,19 @@ const noRenderIntlAllocation = defineRule({
         return {
             Program: () => {
                 const callbacks = Components.callbacks(sourceCode, LIFECYCLE);
-                if (callbacks.length === 0) {
-                    return;
-                }
-                Scopes.globals(sourceCode, INTL).forEach((global) => {
-                    const allocation = intlAllocation(global);
-                    if (allocation === undefined) {
-                        return;
-                    }
-                    const isCached =
-                        Nodes.closest(allocation, (ancestor): ancestor is ESTree.CallExpression => {
-                            if (ancestor.type !== 'CallExpression' || ancestor.callee.type !== 'MemberExpression' || Nodes.key(ancestor.callee) !== 'getOrInsertComputed') {
-                                return false;
-                            }
-                            const [, factory] = ancestor.arguments;
-                            if (factory === undefined || !Nodes.contains(factory, allocation)) {
-                                return false;
-                            }
-                            const receiver = Scopes.resolve(sourceCode, ancestor.callee.object);
-                            return receiver !== undefined && Scopes.isModuleLevel(receiver);
-                        }) !== undefined;
-                    if (isCached) {
-                        return;
-                    }
-                    callbacks.filter(({ value }) => Nodes.contains(value, allocation)).forEach(({ callback }) => context.report({ node: allocation, messageId: 'allocated', data: { name: sourceCode.getText(allocation.callee), callback } }));
-                });
+                (callbacks.length === 0 ? [] : Scopes.globals(sourceCode, INTL))
+                    .flatMap((global) => {
+                        const allocation = intlAllocation(global);
+                        const isCached =
+                            allocation !== undefined &&
+                            Nodes.closest(
+                                allocation,
+                                (ancestor): ancestor is ESTree.CallExpression =>
+                                    ancestor.type === 'CallExpression' && (isModuleMapCache(sourceCode, ancestor, allocation) || (Members.is(sourceCode, ancestor.callee, { Function: ['memoize'] }) && ancestor.arguments[0] !== undefined && Nodes.contains(ancestor.arguments[0], allocation))),
+                            ) !== undefined;
+                        return allocation === undefined || isCached ? [] : callbacks.filter(({ value }) => Nodes.contains(value, allocation)).map(({ callback }) => ({ node: allocation, callback }));
+                    })
+                    .forEach(({ node, callback }) => context.report({ node, messageId: 'allocated', data: { name: sourceCode.getText(node.callee), callback } }));
             },
         };
     },

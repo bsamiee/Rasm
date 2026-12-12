@@ -7,19 +7,23 @@ const MINIMUM = 3;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isValueReturnIf = (statement: ESTree.Statement): statement is ESTree.IfStatement => {
-    if (statement.type !== 'IfStatement' || statement.alternate !== null) {
-        return false;
-    }
-    if (statement.consequent.type === 'BlockStatement') {
-        const [only, ...rest] = statement.consequent.body;
-        return rest.length === 0 && only?.type === 'ReturnStatement' && only.argument !== null && only.argument.type !== 'YieldExpression';
-    }
-    return statement.consequent.type === 'ReturnStatement' && statement.consequent.argument !== null && statement.consequent.argument.type !== 'YieldExpression';
+    const consequent = statement.type === 'IfStatement' && statement.alternate === null ? statement.consequent : undefined;
+    const blockSingle = consequent?.type === 'BlockStatement' && consequent.body.length === 1 ? consequent.body[0] : undefined;
+    const body = consequent?.type === 'BlockStatement' ? blockSingle : consequent;
+    return body?.type === 'ReturnStatement' && body.argument !== null && body.argument.type !== 'YieldExpression';
 };
 
-const runLength = (statements: readonly ESTree.Statement[], start: number): number => {
-    const current = statements[start];
-    return current !== undefined && isValueReturnIf(current) ? 1 + runLength(statements, start + 1) : 0;
+const groupLadders = (statements: readonly ESTree.Statement[]) => {
+    const [runs, active] = statements.reduce<readonly [readonly { readonly node: ESTree.IfStatement; readonly count: number }[], { readonly node: ESTree.IfStatement; readonly count: number } | undefined]>(
+        ([completed, current], statement) => {
+            const hit = isValueReturnIf(statement) ? statement : undefined;
+            const flush = current !== undefined && current.count >= MINIMUM ? completed.concat(current) : completed;
+            const extended = current === undefined ? undefined : { ...current, count: current.count + 1 };
+            return hit === undefined ? [flush, undefined] : [completed, extended ?? { node: hit, count: 1 }];
+        },
+        [[], undefined],
+    );
+    return active !== undefined && active.count >= MINIMUM ? runs.concat(active) : runs;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -32,17 +36,7 @@ const noIfReturnLadder = defineRule({
         },
     },
     create: (context) => ({
-        BlockStatement: ({ body }) =>
-            body.forEach((statement, index) => {
-                const prior = body[index - 1];
-                if (!isValueReturnIf(statement) || (prior !== undefined && isValueReturnIf(prior))) {
-                    return;
-                }
-                const count = runLength(body, index);
-                if (count >= MINIMUM) {
-                    context.report({ node: statement, messageId: 'ladder', data: { count } });
-                }
-            }),
+        BlockStatement: ({ body }) => groupLadders(body).forEach(({ node, count }) => context.report({ node, messageId: 'ladder', data: { count } })),
     }),
 });
 

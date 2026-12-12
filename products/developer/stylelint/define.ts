@@ -1,22 +1,10 @@
-import { Array, Option, Predicate, Record, Schema } from 'effect';
+import { Option, Predicate, Record, Schema } from 'effect';
 import type { Node, Root } from 'postcss';
 import stylelint, { type Plugin, type PostcssResult, type Rule, type RuleContext, type RuleMessages, type RuleMeta } from 'stylelint';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Finding<M extends RuleMessages> = {
-    readonly node: Node;
-    readonly message: keyof M;
-    readonly args: readonly (string | number)[];
-    readonly span?: { readonly start: number; readonly end: number };
-    readonly fix?: { readonly apply: () => void; readonly node?: Node };
-};
-
-type SyncSchema = Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const defineRule = <const M extends RuleMessages, P extends SyncSchema, S extends Record.ReadonlyRecord<string, SyncSchema>, C>(spec: {
+const defineRule = <const M extends RuleMessages, P extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }, S extends Record.ReadonlyRecord<string, Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>, C>(spec: {
     readonly name: string;
     readonly messages: M;
     readonly meta: RuleMeta;
@@ -24,7 +12,12 @@ const defineRule = <const M extends RuleMessages, P extends SyncSchema, S extend
     readonly secondary: S;
     readonly primaryOptionArray?: boolean;
     readonly prepare: (primary: P['Type'], secondary: Schema.Struct<S>['Type']) => C;
-    readonly check: (ctx: { readonly root: Root; readonly result: PostcssResult; readonly config: C; readonly context: RuleContext }) => readonly Finding<M>[];
+    readonly check: (ctx: {
+        readonly root: Root;
+        readonly result: PostcssResult;
+        readonly config: C;
+        readonly context: RuleContext;
+    }) => readonly { readonly node: Node; readonly message: keyof M; readonly args: readonly (string | number)[]; readonly span?: { readonly start: number; readonly end: number }; readonly fix?: { readonly apply: () => void; readonly node?: Node } }[];
 }): Plugin => {
     const messages = stylelint.utils.ruleMessages(spec.name, spec.messages);
     const decodePrimary = Schema.decodeUnknownOption(spec.primary);
@@ -34,13 +27,12 @@ const defineRule = <const M extends RuleMessages, P extends SyncSchema, S extend
     const rule: Rule = Object.assign(
         (primary: unknown, secondary: unknown, context: RuleContext) => {
             const decodedPrimary = decodePrimary(primary);
-            const decodedSecondary =
-                secondary === undefined ? decodeSecondary({}) : Option.liftPredicate(secondary, (value): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)).pipe(Option.flatMap(decodeSecondary));
+            const decodedSecondary = secondary === undefined ? decodeSecondary({}) : Option.liftPredicate(secondary, Predicate.isReadonlyObject).pipe(Option.flatMap(decodeSecondary));
             const compiled = Option.all([decodedPrimary, decodedSecondary]).pipe(Option.map(([validPrimary, validSecondary]) => spec.prepare(validPrimary, validSecondary)));
 
             return (root: Root, result: PostcssResult) => {
                 const valid = stylelint.utils.validateOptions(result, spec.name, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: secondaryKeys, optional: true }, { actual: secondary, possible: () => Option.isSome(decodedSecondary), optional: true });
-                const findings = valid ? Option.map(compiled, (config) => spec.check({ root, result, config, context })).pipe(Option.getOrElse(Array.empty<Finding<M>>)) : Array.empty<Finding<M>>();
+                const findings = valid ? Option.map(compiled, (config) => spec.check({ root, result, config, context })).pipe(Option.getOrElse(() => [])) : [];
 
                 findings.forEach(({ node, message, args, span, fix }) =>
                     stylelint.utils.report({ ruleName: spec.name, result, node, message: messages[message], messageArgs: [...args], ...(span !== undefined && { index: span.start, endIndex: span.end }), ...(fix !== undefined && { fix: { apply: fix.apply, node: fix.node ?? node } }) }),

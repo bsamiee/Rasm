@@ -90,6 +90,13 @@ const CASES: Record.ReadonlyRecord<
                     ['singleUse', 5],
                 ],
             },
+            {
+                code: `interface CommentThis { /* this */ readonly a: string }\ninterface LiteralThis { readonly word: 'this' }\nexport const a = (x: CommentThis, y: LiteralThis) => [x, y];`,
+                errors: [
+                    ['singleUse', 1],
+                    ['singleUse', 2],
+                ],
+            },
         ],
     },
     'no-dedupe-by-index-of': {
@@ -186,7 +193,7 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `const xs: number[] = [];\nxs.push(1);\nxs.pop();\nxs.shift();\nxs.unshift(0);\nxs.splice(0, 1);\nxs.sort();\nxs.reverse();\nconst ys = new Array<number>();\nys.push(2);`,
+                code: `const xs: number[] = [];\nxs.push(1);\nxs.pop();\nxs.shift();\nxs.unshift(0);\nxs.splice(0, 1);\nxs.sort();\nxs.reverse();\nxs.fill(0);\nxs.copyWithin(0, 1);\nconst ys = new Array<number>();\nys.push(2);\nconst fromArr = Array.from(src);\nfromArr.push(1);\nconst spreadArr = [...src];\nspreadArr.sort();\nconst slicedArr = src.slice();\nslicedArr.reverse();\nconst mappedArr = src.map((x) => x);\nmappedArr.push(1);`,
                 errors: [
                     ['mutation', 2],
                     ['mutation', 3],
@@ -195,7 +202,13 @@ const CASES: Record.ReadonlyRecord<
                     ['mutation', 6],
                     ['mutation', 7],
                     ['mutation', 8],
+                    ['mutation', 9],
                     ['mutation', 10],
+                    ['mutation', 12],
+                    ['mutation', 14],
+                    ['mutation', 16],
+                    ['mutation', 18],
+                    ['mutation', 20],
                 ],
             },
         ],
@@ -411,6 +424,7 @@ const CASES: Record.ReadonlyRecord<
         valid: [
             `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); Html.component('a').make({ update: (m) => m, view: (h, m) => h.span(fmt.format(m)) });`,
             `import { Html } from 'effect/ui/html'; const cache = new Map(); Html.component('a').make({ update: (m) => m, view: (h) => cache.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag)) });`,
+            `import { Function } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ update: (m) => m, view: (h) => Function.memoize((opts: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
             `import { Html } from 'effect/ui/html'; Html.component('a').make({ init: () => new Intl.NumberFormat('en'), update: (m) => m, view: (h) => h.div() });`,
         ],
         invalid: [
@@ -448,6 +462,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; const KEYS = HtmlKeyboard.shortcuts([{ key: 'Escape', message: Msg.Close() }]); Html.component('a').make({ view: (h) => h.div.on('keydown', KEYS) });`,
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: (h, model) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: model.id }) }])) });`,
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ parts: (p, model) => { const active = model.id; return { root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: active }) }]))) }; } });`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: function (h) { return h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Escape', message: this.close() }])); } });`,
         ],
         invalid: [
             {
@@ -472,6 +487,10 @@ const CASES: Record.ReadonlyRecord<
                     ['shortcuts', 3],
                     ['shortcuts', 4],
                 ],
+            },
+            {
+                code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ /* this */ key: 'Escape', message: Msg.Note({ text: 'this' }) }])) });`,
+                errors: [['shortcuts', 3]],
             },
         ],
     },

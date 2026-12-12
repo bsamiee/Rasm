@@ -13,18 +13,16 @@ const SKIP_DECISIONS: Record.ReadonlyRecord<string, { readonly recurse: false }>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const checkCall = (fn: FunctionNode, resolved: ReturnType<typeof Sheet.resolve>, ctx: { readonly node: Declaration; readonly offset: number }) => {
-    const name = fn.getName();
+const checkCall = (fn: FunctionNode, resolved: ReturnType<typeof Sheet.resolve>, ctx: { readonly name: string; readonly node: Declaration; readonly offset: number }) => {
     const raw = Values.span(fn);
     const report = (message: 'unknown' | 'invalidArgs' | 'invalidArity', ...args: (string | number)[]) => [{ node: ctx.node, message, args, span: { start: ctx.offset + raw.start, end: ctx.offset + raw.end } }];
-    return Option.match(resolved.getFunction(name), {
-        onNone: () => report('unknown', name),
+    return Option.match(resolved.getFunction(ctx.name), {
+        onNone: () => report('unknown', ctx.name),
         onSome: ({ minArgs, maxArgs }) => {
             const parsed = fn.value.some((item) => !isWhiteSpaceOrCommentNode(item)) ? parseDashedFunctionArguments([...fn.value]) : [];
-            return Option.match(Option.fromNullishOr(parsed === false ? undefined : parsed), {
-                onNone: () => report('invalidArgs', name),
-                onSome: (args) => (Number.between(args.length, { minimum: minArgs, maximum: maxArgs }) ? [] : report('invalidArity', name, args.length, minArgs === maxArgs ? minArgs : `${minArgs}..${maxArgs}`)),
-            });
+            const expected = minArgs === maxArgs ? minArgs : `${minArgs}..${maxArgs}`;
+            const arityReport = parsed !== false && !Number.between(parsed.length, { minimum: minArgs, maximum: maxArgs }) ? report('invalidArity', ctx.name, parsed.length, expected) : [];
+            return parsed === false ? report('invalidArgs', ctx.name) : arityReport;
         },
     });
 };
@@ -46,11 +44,18 @@ const noUnknownFunctions = defineRule({
         const resolved = Sheet.resolve(root, result.stylelint.referenceRoots);
         return Sheet.index(root)
             .declarations.filter((decl) => DASHED_FN_CALL.test(decl.value))
-            .flatMap((node) =>
-                Values.collect(Values.parseDecl(node), (item) =>
-                    Values.matchNode(item, { onFunction: (fn) => SKIP_DECISIONS[fn.getName().toLowerCase()] ?? (fn.getName().startsWith('--') && !config.ignoreFunction(fn.getName()) ? { emit: checkCall(fn, resolved, { node, offset: Values.declarationOffset(node) }), recurse: true } : {}), onOther: () => ({}) }),
-                ),
-            );
+            .flatMap((node) => {
+                const offset = Values.declarationOffset(node);
+                return Values.collect(Values.parseDecl(node), (item) =>
+                    Values.matchNode(item, {
+                        onFunction: (fn) => {
+                            const name = fn.getName();
+                            return SKIP_DECISIONS[name.toLowerCase()] ?? (name.startsWith('--') && !config.ignoreFunction(name) ? { emit: checkCall(fn, resolved, { name, node, offset }), recurse: true } : {});
+                        },
+                        onOther: () => ({}),
+                    }),
+                );
+            });
     },
 });
 
