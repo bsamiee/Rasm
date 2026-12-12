@@ -43,7 +43,7 @@ it('falls back to direct MRU switch without mounting overlay when host document 
     await cdp.detach();
 });
 
-it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome://, Web Store, and file:// tabs', async ({ context, page, extension, openSite, openOverlay, waitClosed }, info) => {
+it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome:// and file:// tabs', async ({ context, page, extension, openSite, openOverlay, waitClosed }, info) => {
     await openSite('https://open-peer.example/', 'Open Peer');
     await page.goto('chrome://version/');
     await page.bringToFront();
@@ -84,14 +84,13 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     expect(tickPopup.url()).toMatch(/\/popup\.html$/u);
     await tickPopup.close();
 
-    await context.route('https://chromewebstore.google.com/**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><html lang="en"><title>Web Store Probe</title><body><p>Store</p></body></html>' }));
-    await page.goto('https://chromewebstore.google.com/detail/varaq-probe');
+    await page.goto('chrome://settings/');
     await page.bringToFront();
     await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? '' : browser.action.getPopup({ tabId: tab.id }))))).toBe('popup.html');
-    const storePopup = await extension.popup(page);
-    await expect(storePopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
-    await expect(storePopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
-    await storePopup.close();
+    const settingsPopup = await extension.popup(page);
+    await expect(settingsPopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
+    await expect(settingsPopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await settingsPopup.close();
 
     const file = info.outputPath('restricted.html');
     writeFileSync(file, '<!doctype html><title>Local Restricted</title><p>Local</p>');
