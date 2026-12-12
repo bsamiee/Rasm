@@ -1,17 +1,20 @@
 {
     "name": "@rasm/bench-adobe",
     "private": true,
-    "description": "Adobe Creative Cloud host benchmarks over Photoshop, InDesign, Illustrator, and Acrobat through Atelier",
+    "description": "Photoshop, InDesign, Illustrator, and Acrobat host benchmarks through Atelier",
     "os": [
         "darwin"
     ],
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@rasm/testing": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
-        "effect": "catalog:",
-        "vitest": "catalog:"
+        "effect": "catalog:"
     },
     "nx": {
         "tags": [
@@ -19,6 +22,28 @@
         ],
         "metadata": {
             "host": "adobe"
+        },
+        "targets": {
+            "bench": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts"
+                },
+                "configurations": {
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            }
         }
     }
 }

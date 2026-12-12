@@ -7,86 +7,51 @@ import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Console, Effect, FileSystem, Formatter, Match, Schema, Struct } from 'effect';
+import { ProbeFixture } from '@rasm/testing/nx/probe';
+import { Effect, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
-import type { Context } from '#/context';
-import { Mode } from '#/mode';
-import { policies } from '#/policies';
-import { affectedSuite } from '#/suites/affected';
-import { cacheSuite } from '#/suites/cache';
-import { conformanceSuite } from '#/suites/conformance';
-import { daemonHasherSuite } from '#/suites/daemon-hasher';
-import { graphSuite } from '#/suites/graph';
-import { microSuite } from '#/suites/micro';
-import { pluginsSuite } from '#/suites/plugins';
-import { runnerSuite } from '#/suites/runner';
+import { suites } from '#/suites';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WORKSPACE = resolve(import.meta.dirname, '../../../..');
-const SUITES = {
-    graph: { _tag: 'Standalone', run: graphSuite.run, thresholds: policies.cli },
-    plugins: { _tag: 'Graph', run: pluginsSuite.run, thresholds: policies.cli },
-    'daemon-hasher': { _tag: 'Graph', run: daemonHasherSuite.run, thresholds: policies.cli },
-    cache: { _tag: 'Graph', run: cacheSuite.run, thresholds: policies.cli },
-    affected: { _tag: 'Graph', run: affectedSuite.run, thresholds: policies.cli },
-    runner: { _tag: 'Graph', run: runnerSuite.run, thresholds: policies.cli },
-    conformance: { _tag: 'Graph', run: conformanceSuite.run, thresholds: policies.cli },
-    micro: { _tag: 'Standalone', run: microSuite.run, thresholds: policies.micro },
-} as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const runner = Command.make(
-    'nx-bench',
-    {
-        suite: Flag.Literals('suite', ['all', ...Struct.keys(SUITES)]).pipe(Flag.withDefault('all'), Flag.withDescription('Benchmark suite to execute (all suites run serially)')),
-        mode: Flag.Literals('mode', Mode.literals).pipe(Flag.withDefault('default'), Flag.withDescription('Capture, compare, ratchet, profile, or smoke mode')),
-        compareUnbatched: Flag.Boolean('compare-unbatched').pipe(Flag.withDefault(false), Flag.withDescription('Measure the unbatched executor control as well')),
-    },
-    Effect.fnUntraced(function* ({ suite, mode, compareUnbatched }) {
-        yield* Effect.sync(() => chdir(WORKSPACE));
-        const fs = yield* FileSystem.FileSystem;
-        const artifactDir = join(WORKSPACE, '.artifacts/bench/nx');
-        yield* fs.makeDirectory(artifactDir, { recursive: true });
-        const profileDir = join(artifactDir, 'profiles');
-        if (mode === 'profile') {
-            yield* fs.makeDirectory(profileDir, { recursive: true });
-        }
-        const base = { workspaceRoot: WORKSPACE, mode, compareUnbatched, ...(mode === 'profile' && { profileDir }) } as const;
-        const context = yield* Effect.cached(
-            Effect.gen(function* () {
-                const graph = yield* Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: NxError.from({ _tag: 'Refused', detail: 'could not construct benchmark project graph' }, WORKSPACE) });
-                return { ...base, graph, nxJson: readNxJson(WORKSPACE) } satisfies Context;
-            }),
-        );
-        const committed = NxWorkspace.benchmarkPaths({ root: NxWorkspace.relativize(WORKSPACE, import.meta.dirname) });
-        const selected = yield* Effect.forEach(suite === 'all' ? Struct.keys(SUITES) : [suite], (name) =>
-            BenchGate.open({ root: WORKSPACE, ecosystem: 'nx', suite: name, diagnostic: mode === 'profile' || mode === 'smoke', artifact: join(artifactDir, `${name}.json`), ...committed, ...SUITES[name].thresholds, updateBaseline: mode === 'update' }).pipe(Effect.map((gate) => ({ name, gate }))),
-        );
-        yield* Effect.forEach(
-            selected,
-            Effect.fnUntraced(function* ({ name, gate }) {
-                const result = yield* Match.value(SUITES[name]).pipe(
-                    Match.tag('Standalone', ({ run }) => run(base)),
-                    Match.tag('Graph', ({ run }) =>
-                        Effect.gen(function* () {
-                            return yield* run(yield* context);
-                        }),
-                    ),
-                    Match.exhaustive,
-                );
-                yield* fs.writeFileString(join(artifactDir, `${name}.details.json`), `${Formatter.formatJson(result.details, { space: 4 })}\n`);
-                const benchmarks = result.benchmarks.map((entry) => (entry.digest === undefined || entry.digest.length === 0 ? { error: 'no verification digest', ...entry } : entry));
-                yield* Schema.decodeEffect(Suite)({ ecosystem: 'nx', suite: name, benchmarks }).pipe(Effect.flatMap(gate.check));
-                yield* Console.log(`${name}: ${benchmarks.length} workloads (${mode})`);
-            }),
-            { discard: true },
-        );
-    }, Effect.scoped),
-).pipe(Command.withDescription('Measure Nx graph, plugin, daemon, cache, affected, batch, conformance and in-process workloads'), Command.run({ version: '0.1.0' }));
+const THRESHOLDS = { alpha: 0.05, minDeltaRatio: 0.08, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.05, allocToleranceBytes: 4_194_304 };
 
 // --- [ENTRY] ---------------------------------------------------------------------------
 
-runMain(runner.pipe(Effect.provide(layer)));
+runMain(
+    Command.make(
+        'nx-bench',
+        {
+            suite: Flag.Literals('suite', ['all', ...Struct.keys(suites)]).pipe(Flag.withDefault('all'), Flag.withDescription('Suite to measure')),
+            mode: Flag.Literals('mode', ['default', 'update', 'profile', 'smoke']).pipe(Flag.withDefault('default'), Flag.withDescription('Compare with the baseline, record one, write CPU profiles and task traces, or run each workload once')),
+            forceBaselineReset: Flag.Boolean('forceBaselineReset').pipe(Flag.withDefault(false), Flag.withDescription('Record a baseline looser than the committed one')),
+        },
+        Effect.fnUntraced(function* ({ suite, mode, forceBaselineReset }) {
+            yield* Effect.sync(() => chdir(WORKSPACE));
+            const artifacts = join(WORKSPACE, '.artifacts/bench/nx');
+            const graph = yield* Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, WORKSPACE) });
+            const context = { workspace: WORKSPACE, graph, nxJson: readNxJson(WORKSPACE), probes: yield* ProbeFixture.select(graph), mode, profiles: join(artifacts, 'profiles') };
+            yield* Effect.forEach(
+                suite === 'all' ? Struct.keys(suites) : [suite],
+                Effect.fnUntraced(function* (name) {
+                    const gate = yield* BenchGate.open({
+                        root: WORKSPACE,
+                        ecosystem: 'nx',
+                        suite: name,
+                        diagnostic: mode === 'profile' || mode === 'smoke',
+                        artifact: join(artifacts, `${name}.json`),
+                        ...NxWorkspace.benchmarkPaths({ root: NxWorkspace.relativize(WORKSPACE, import.meta.dirname) }),
+                        ...THRESHOLDS,
+                        updateBaseline: mode === 'update',
+                        forceBaselineReset,
+                    });
+                    const benchmarks = yield* suites[name](context);
+                    yield* Schema.decodeEffect(Suite)({ ecosystem: 'nx', suite: name, benchmarks }).pipe(Effect.flatMap(gate.check));
+                }),
+                { discard: true },
+            );
+        }),
+    ).pipe(Command.withDescription('Measure the Nx graph, cache, batch executors, and conformance rules of this workspace'), Command.run({ version: '0.1.0' }), Effect.provide(layer)),
+);

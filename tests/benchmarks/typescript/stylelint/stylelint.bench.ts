@@ -1,121 +1,87 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { findPackageJSON } from 'node:module';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { Array, Formatter, Option, Record } from 'effect';
-import stylelint, { type Plugin } from 'stylelint';
-import { Bench } from 'tinybench';
+import plugins from '@rasm/stylelint';
+import modern from '@rasm/stylelint/configs/modern';
+import { BenchmarkCase } from '@rasm/testing/bench/case';
+import { Oracle } from '@rasm/testing/bench/oracle';
+import { Array, Formatter, Option, Predicate, Record, String, Struct } from 'effect';
+import stylelint, { type Config, type LinterResult } from 'stylelint';
+import { describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TOP = resolve(import.meta.dirname, '../../../..');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const ruleSetting = (ruleName: string): unknown => (ruleName === 'rasm/shadow-dom-units' ? [{ '/^(font|font-size|line-height)$/i': ['px'] }, { isolated: { '/.*/': ['rem', 'rlh'] } }] : true);
-
-const measureColdImportMs = (specifier: string): number => Number(execFileSync(process.execPath, ['--input-type=module', '-e', `const start = performance.now(); await import(${Formatter.formatJson(specifier)}); process.stdout.write((performance.now() - start).toFixed(2));`], { cwd: TOP, encoding: 'utf-8' }).trim());
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const coldPluginMs = measureColdImportMs('@rasm/stylelint');
-const coldThemeLoaderMs = measureColdImportMs('@rasm/stylelint/theme-loader');
-const loaded: { readonly default: readonly Plugin[] } = await import('@rasm/stylelint');
-const loadedPlugins = loaded.default;
-
-const repoSheets = execFileSync('git', ['ls-files', '-z', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' })
-    .split('\0')
-    .filter((file) => file.length > 0)
-    .map((file) => join(TOP, file))
-    .filter(existsSync)
-    .map((file) => ({
-        file,
-        owner: findPackageJSON(pathToFileURL(file)) ?? file,
-        code: readFileSync(file, 'utf-8'),
-    }));
-
-const sheetsByOwner = Array.groupBy(repoSheets, ({ owner }) => owner);
-
-const stressSheet = [
+const REPO_CONFIG = join(TOP, '.config/stylelint.config.ts');
+const ENTRIES = ['@rasm/stylelint', '@rasm/stylelint/theme-loader'];
+const STRESS = { file: join(import.meta.dirname, 'stress.css'), rules: 500 };
+const STRESS_SHEET = [
     '@layer tokens, components;',
     '@custom-media --wide (width >= 48rem);',
     '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }',
     '@function --step(--n <number>) returns <length> { result: calc(var(--n) * 4px); }',
     '@layer tokens { :root { --ink: oklch(24% 0.02 260deg); --surface: oklch(98% 0.01 260deg); } }',
     '@layer components {',
-    ...Array.makeBy(500, (index) => `  .card-${index} { color: var(--ink); background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr); padding: --step(2); }`),
+    ...Array.makeBy(STRESS.rules, (index) => `  .card-${index} { color: var(--ink); background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr); padding: --step(2); }`),
     '}',
 ].join('\n');
 
-const ruleEntries = loadedPlugins.flatMap((plugin) => Option.toArray('ruleName' in plugin ? Option.some(plugin.ruleName) : Option.map(Option.fromUndefinedOr(plugin.default), ({ ruleName }) => ruleName)).map((name) => ({ plugin, name })));
-const allRules = Record.fromEntries(ruleEntries.map(({ name }) => [name, ruleSetting(name)] as const));
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bench = new Bench({ time: 500, warmupIterations: 2 });
+const lint = <S extends { readonly file: string; readonly code: string }>(sheets: readonly S[], config: (sheet: S) => Config) => Promise.all(Array.map(sheets, (sheet) => stylelint.lint({ code: sheet.code, codeFilename: sheet.file, config: config(sheet) })));
 
-bench.add(`all 12 rules (${repoSheets.length} repo CSS files)`, () =>
-    Promise.all(
-        repoSheets.map(({ code, file }) =>
-            stylelint.lint({
-                code,
-                codeFilename: file,
-                config: { plugins: [...loadedPlugins], rules: allRules },
-            }),
-        ),
-    ),
-);
+const linted = {
+    validate: (runs: readonly LinterResult[]) => Array.every(runs, ({ results }) => results.length === 1 && Array.every(results, ({ invalidOptionWarnings, parseErrors }) => invalidOptionWarnings.length === 0 && parseErrors.length === 0)),
+    fingerprint: (runs: readonly LinterResult[]) => Array.flatMap(runs, ({ results }) => Array.flatMap(results, ({ warnings }) => Array.map(warnings, ({ rule, line, column }) => `${rule}:${line}:${column}`))),
+};
 
-bench.add(`all 12 rules + sibling referenceFiles (${repoSheets.length} repo CSS files)`, () =>
-    Promise.all(
-        repoSheets.map(({ code, file, owner }) =>
-            stylelint.lint({
-                code,
-                codeFilename: file,
-                config: {
-                    plugins: [...loadedPlugins],
-                    referenceFiles: (sheetsByOwner[owner] ?? []).filter((other) => other.file !== file).map((other) => other.file),
-                    rules: allRules,
-                },
-            }),
-        ),
-    ),
-);
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-bench.add('all 12 rules (synthetic 500-rule stress sheet)', () =>
-    stylelint.lint({
-        code: stressSheet,
-        config: { plugins: [...loadedPlugins], rules: allRules },
-    }),
-);
-
-ruleEntries.forEach(({ plugin, name }) => {
-    bench.add(`rule: ${name} (${repoSheets.length} repo CSS files)`, () =>
-        Promise.all(
-            repoSheets.map(({ code, file }) =>
-                stylelint.lint({
-                    code,
-                    codeFilename: file,
-                    config: { plugins: [plugin], rules: { [name]: ruleSetting(name) } },
+describe('@rasm/stylelint cold import, preset, and rule latency', () => {
+    it('imports each entry in a fresh Node process', async ({ bench }) => {
+        const exported = await Promise.all(Array.map(ENTRIES, (specifier) => import(specifier).then((module: Record.ReadonlyRecord<string, unknown>) => Record.keys(module).join(','))));
+        await bench.compare(
+            ...Array.map(Array.zip(ENTRIES, exported), ([specifier, names]) =>
+                BenchmarkCase.sync(bench, `cold import ${specifier}`, {
+                    work: () => execFileSync(process.execPath, ['--input-type=module', '--eval', `process.stdout.write(Object.keys(await import(${Formatter.formatJson(specifier)})).join())`], { cwd: import.meta.dirname, encoding: 'utf-8' }),
+                    validate: (printed) => printed === names,
+                    fingerprint: (printed) => printed,
                 }),
             ),
-        ),
-    );
+        );
+    });
+
+    it('lints repo sheets with the modern preset and each rule alone', async ({ bench }) => {
+        const files = Array.filter(
+            Array.map(Array.filter(execFileSync('git', ['ls-files', '-z', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' }).split('\0'), String.isNonEmpty), (file) => join(TOP, file)),
+            existsSync,
+        );
+        const sheets = Array.getSomes(
+            await Promise.all(
+                Array.map(files, async (file) => {
+                    const [code, scope] = await Promise.all([readFile(file, 'utf-8'), stylelint.resolveConfig(file, { configFile: REPO_CONFIG })]);
+                    return Option.map(Option.fromUndefinedOr(scope), (resolved) => ({ file, code, references: Struct.pick(resolved, ['referenceFiles']) }));
+                }),
+            ),
+        );
+        const stress = { file: STRESS.file, code: STRESS_SHEET };
+        const { rules = {} } = (await stylelint.resolveConfig(stress.file, { config: modern })) ?? {};
+        const named = Array.getSomes(Array.map(plugins, (plugin) => ('ruleName' in plugin ? Option.some(plugin) : Option.fromUndefinedOr(plugin.default))));
+        Oracle.verify('every plugin names its rule', named.length === plugins.length);
+        Oracle.verify(
+            'the modern preset sets every rule',
+            Array.every(named, ({ ruleName }) => Predicate.isNotNullish(rules[ruleName])),
+        );
+        Oracle.verify(
+            'the repo config gives sheets reference files',
+            Array.some(sheets, ({ references }) => references.referenceFiles !== undefined),
+        );
+        await bench.compare(
+            BenchmarkCase.async(bench, `modern preset over ${sheets.length} repo sheets`, { work: () => lint(sheets, () => modern), ...linted }),
+            BenchmarkCase.async(bench, `modern preset with repo reference files over ${sheets.length} repo sheets`, { work: () => lint(sheets, ({ references }) => ({ ...modern, ...references })), ...linted }),
+            BenchmarkCase.async(bench, `modern preset over a ${STRESS.rules}-rule sheet`, { work: () => lint([stress], () => modern), ...linted }),
+            ...Array.map(named, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over ${sheets.length} repo sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: Struct.pick(rules, [plugin.ruleName]) })), ...linted })),
+        );
+    });
 });
-
-await bench.run();
-
-const rows = bench.tasks.map((task) =>
-    task.result.state === 'completed'
-        ? {
-              task: task.name,
-              medianMs: Number(task.result.latency.p50.toFixed(3)),
-              meanMs: Number(task.result.latency.mean.toFixed(3)),
-              p99Ms: Number(task.result.latency.p99.toFixed(3)),
-              opsPerSec: Number(task.result.throughput.mean.toFixed(1)),
-          }
-        : { task: task.name, state: task.result.state },
-);
-process.stdout.write(`True cold start (subprocess) import('@rasm/stylelint'): ${coldPluginMs.toFixed(2)} ms\n`);
-process.stdout.write(`True cold start (subprocess) import('@rasm/stylelint/theme-loader'): ${coldThemeLoaderMs.toFixed(2)} ms\n`);
-process.stdout.write(`Repo CSS files benchmarked: ${repoSheets.length}\n`);
-process.stdout.write(`${Formatter.formatJson(rows)}\n`);

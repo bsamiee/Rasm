@@ -3,22 +3,7 @@
     "files": [],
     "references": [
         {
-            "path": "../../../libs/typescript/adobe/applications/acrobat"
-        },
-        {
-            "path": "../../../libs/typescript/adobe/applications/illustrator"
-        },
-        {
-            "path": "../../../libs/typescript/adobe/platform/extendscript"
-        },
-        {
-            "path": "../../../libs/typescript/adobe/platform/uxp"
-        },
-        {
             "path": "../../../libs/typescript/developer/nx"
-        },
-        {
-            "path": "../../../libs/typescript/system/process"
         },
         {
             "path": "./tsconfig.node.json"

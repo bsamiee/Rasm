@@ -5,18 +5,18 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
     test: {
-        name: '@rasm/bench-nx',
+        name: '@rasm/bench-stylelint',
         root: import.meta.dirname,
-        pool: 'forks',
-        isolate: true,
-        maxWorkers: 1,
+        allowOnly: false,
         fileParallelism: false,
+        experimental: { viteModuleRunner: false },
         testTimeout: 600_000,
-        execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1', '--disable-warning=ExperimentalWarning'],
-        env: { CI: 'false', NX_DAEMON: 'false', NX_TUI: 'false', NX_NO_CLOUD: 'true' },
+        hookTimeout: 120_000,
+        execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'],
+        env: { CI: 'false' },
         injectCjsGlobals: false,
         benchmark: {
-            include: ['micro/**/*.bench.ts'],
+            include: ['*.bench.ts'],
             retainSamples: true,
             provider: fileURLToPath(import.meta.resolve('@rasm/testing/bench/provider.config')),
         },

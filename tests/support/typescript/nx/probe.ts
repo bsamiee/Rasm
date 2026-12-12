@@ -7,8 +7,8 @@ import { Invalidation } from '#/nx/invalidation';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ECOSYSTEMS = ['typescript', 'python', 'rust', 'dotnet', 'cpp', 'swift'] as const;
-const SPECIAL_PROBES = ['LeafSource', 'SharedLib', 'TestFile', 'Readme', 'BenchOnlyEdit', 'TestOnlyEdit', 'SharedFile'] as const;
-const LAYOUT = { testRoot: 'tests', shared: { ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts' } } as const;
+const SPECIAL_PROBES = ['LeafSource', 'SharedLib', 'Manifest', 'TestFile', 'Readme', 'BenchOnlyEdit', 'TestOnlyEdit', 'SharedFile'] as const;
+const LAYOUT = { testRoot: 'tests', sharedFile: { ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts' } } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const ProbeFixture = {
                             expected: 'cache invalidation probes for every ecosystem and specialized probe case',
                             searched: probes.map((probe) => `${probe._tag}:${'ecosystem' in probe ? `${probe.ecosystem}:` : ''}${probe.file}`),
                         },
-                        'cache:invalidation-matrix',
+                        'cache:invalidation',
                     ),
             ),
         ),

@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob, type NxJsonConfiguration, type ProjectFileMap, type ProjectGraph } from '@nx/devkit';
 import { isCacheableTask } from '@nx/devkit/internal';
-import { Array, Cause, type Data, Effect, Graph, Match, Number, Option, Order, pipe, Predicate, Record, Struct } from 'effect';
+import { Array, Cause, type Data, Effect, Function, Graph, Match, Number, Option, Order, pipe, Predicate, Record, Struct } from 'effect';
 import { expandNamedInput, extractPatternsFromFileSets, filterUsingGlobPatterns, getInputs, getNamedInputs } from 'nx/src/hasher/task-hasher';
 import { createTaskPlanningContext } from 'nx/src/hasher/task-planning-context';
 import { formatAffectedReason, hydrateExplanation } from 'nx/src/project-graph/affected/affected-reasons';
@@ -12,7 +12,7 @@ import { findMatchingProjects } from 'nx/src/utils/find-matching-projects';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Invalidation = Data.TaggedEnum<
-    Record.ReadonlyRecord<'LeafSource' | 'TestFile' | 'SharedLib' | 'BenchOnlyEdit' | 'TestOnlyEdit' | 'SharedFile', { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string; readonly allowedProjects: readonly string[] }> & {
+    Record.ReadonlyRecord<'LeafSource' | 'TestFile' | 'SharedLib' | 'Manifest' | 'BenchOnlyEdit' | 'TestOnlyEdit' | 'SharedFile', { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string; readonly allowedProjects: readonly string[] }> & {
         readonly Readme: { readonly project: string; readonly file: string };
     }
 >;
@@ -21,14 +21,15 @@ type Invalidation = Data.TaggedEnum<
 
 const TARGETS = ['check', 'build', 'test'];
 const CATCH_ALL = new Set(['*', '**']);
+const FIXTURE = /(?:^|\/)fixtures\//u;
 
 const ECOSYSTEMS = {
-    typescript: { technologies: new Set(['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare']), source: /\.[cm]?ts$/u, test: /\.(?:test|spec|bench|media)\.[cm]?ts$/u },
-    python: { technologies: new Set(['python', 'uv', 'blender', 'pixi']), source: /\.py$/u, test: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u },
-    rust: { technologies: new Set(['rust', 'cargo']), source: /\.rs$/u, test: /(?:^|\/)(?:tests|benches)\//u },
-    dotnet: { technologies: new Set(['dotnet', 'csharp']), source: /\.cs$/u, test: /(?:Tests?|Benchmarks?)\.cs$/u },
-    cpp: { technologies: new Set(['cpp', 'cmake']), source: /\.(?:cpp|cc|cxx|hpp|h|mm|m)$/u, test: /(?:test|bench)[^/]*\.(?:cpp|cc|cxx|mm)$/iu },
-    swift: { technologies: new Set(['swift', 'xcode', 'apple']), source: /\.swift$/u, test: /(?:Tests?|Benchmarks?)\.swift$/u },
+    typescript: { technologies: new Set(['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare']), source: /\.[cm]?ts$/u, test: /\.(?:test|spec|bench|media)\.[cm]?ts$/u, manifest: /(?:^|\/)package\.json$/u },
+    python: { technologies: new Set(['python', 'uv', 'blender', 'pixi']), source: /\.py$/u, test: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u, manifest: /(?:^|\/)pyproject\.toml$/u },
+    rust: { technologies: new Set(['rust', 'cargo']), source: /\.rs$/u, test: /(?:^|\/)(?:tests|benches)\//u, manifest: /(?:^|\/)Cargo\.toml$/u },
+    dotnet: { technologies: new Set(['dotnet', 'csharp']), source: /\.cs$/u, test: /(?:Tests?|Benchmarks?)\.cs$/u, manifest: /\.csproj$/u },
+    cpp: { technologies: new Set(['cpp', 'cmake']), source: /\.(?:cpp|cc|cxx|hpp|h|mm|m)$/u, test: /(?:test|bench)[^/]*\.(?:cpp|cc|cxx|mm)$/iu, manifest: /(?:^|\/)CMakeLists\.txt$/u },
+    swift: { technologies: new Set(['swift', 'xcode', 'apple']), source: /\.swift$/u, test: /(?:Tests?|Benchmarks?)\.swift$/u, manifest: /(?:^|\/)Package\.swift$/u },
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,7 +54,7 @@ const closure = (graph: ProjectGraph) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Invalidation = {
-    select: (graph: ProjectGraph, files: ProjectFileMap, { testRoot, shared }: { readonly testRoot: string; readonly shared: { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string } }): readonly Invalidation[] => {
+    select: (graph: ProjectGraph, files: ProjectFileMap, { testRoot, sharedFile }: { readonly testRoot: string; readonly sharedFile: { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string } }): readonly Invalidation[] => {
         const within = closure(graph);
         const isTestTree = (path: string) => path.startsWith(`${testRoot}/`);
         const projects = Record.toEntries(graph.nodes)
@@ -81,33 +82,40 @@ const Invalidation = {
         const tsProjects = belongsTo('typescript');
         const tsTestProjects = tsProjects.filter(({ data }) => isTestTree(data.root));
         return [
-            ...Record.toEntries(ECOSYSTEMS).flatMap(([ecosystem, { source, test }]) => {
+            ...Record.toEntries(ECOSYSTEMS).flatMap(([ecosystem, { source, test, manifest }]) => {
                 const owned = belongsTo(ecosystem);
+                const shared = owned.filter(({ allowedProjects, data }) => allowedProjects.length > 1 && !isTestTree(data.root)).toSorted(Order.flip(dependents));
                 return Array.getSomes([
                     selectFirst({
                         _tag: 'LeafSource',
                         ecosystem,
                         candidates: owned.filter(({ allowedProjects, data }) => allowedProjects.length === 1 && !isTestTree(data.root)),
-                        accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file) && !/(?:^|\/)fixtures\//u.test(file) && !/\.fuzz\./u.test(file) && !/(?:^|\/)(?:Package\.swift|build\.rs|setup\.py)$|\.config\.[cm]?ts$/u.test(file),
+                        accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file) && !FIXTURE.test(file) && !/\.fuzz\./u.test(file) && !/(?:^|\/)(?:Package\.swift|build\.rs|setup\.py)$|\.config\.[cm]?ts$/u.test(file),
                     }),
                     selectFirst({
                         _tag: 'TestFile',
                         ecosystem,
                         candidates: owned.filter(({ data }) => Record.keys(data.targets ?? {}).some((target) => verb(target, 'test'))).toSorted(dependents),
-                        accept: (file) => source.test(file) && test.test(file),
+                        accept: (file) => source.test(file) && test.test(file) && !FIXTURE.test(file),
                     }),
                     selectFirst({
                         _tag: 'SharedLib',
                         ecosystem,
-                        candidates: owned.filter(({ allowedProjects, data }) => allowedProjects.length > 1 && !isTestTree(data.root)).toSorted(Order.flip(dependents)),
+                        candidates: shared,
                         accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file),
+                    }),
+                    selectFirst({
+                        _tag: 'Manifest',
+                        ecosystem,
+                        candidates: shared,
+                        accept: (file) => manifest.test(file),
                     }),
                 ]);
             }),
             ...Array.getSomes([
                 selectFirst({ _tag: 'BenchOnlyEdit', ecosystem: 'typescript', candidates: tsTestProjects, accept: (file) => isTestTree(file) && file.endsWith('.bench.ts') }),
                 selectFirst({ _tag: 'TestOnlyEdit', ecosystem: 'typescript', candidates: tsTestProjects, accept: (file) => isTestTree(file) && file.endsWith('.test.ts') }),
-                Array.findFirst(projects, ({ project, held, allowedProjects }) => (project === shared.project && held.includes(shared.file) ? Option.some({ _tag: 'SharedFile', ...shared, allowedProjects } satisfies Invalidation) : Option.none())),
+                Array.findFirst(projects, ({ project, held, allowedProjects }) => (project === sharedFile.project && held.includes(sharedFile.file) ? Option.some({ _tag: 'SharedFile', ...sharedFile, allowedProjects } satisfies Invalidation) : Option.none())),
                 Array.findFirst(projects, ({ project, data, held }) =>
                     Option.map(
                         Array.findFirst(held, (file) => file === posix.join(data.root, 'README.md')),
@@ -187,15 +195,12 @@ const Invalidation = {
                         const isRootCheck = graph.nodes[task.target.project]?.data.root === '.' && verb(task.target.target, 'check');
                         const outsideAllowed = (allowedProjects: readonly string[]) => !isRootCheck && !allowedProjects.includes(task.target.project) && !isAccounted(task.id, new Set(), allowedProjects);
                         return Match.value(probe).pipe(
-                            Match.tagsExhaustive({
-                                Readme: () => true,
-                                LeafSource: ({ allowedProjects }) => outsideAllowed(allowedProjects),
-                                SharedLib: ({ allowedProjects }) => outsideAllowed(allowedProjects),
-                                SharedFile: ({ allowedProjects }) => outsideAllowed(allowedProjects),
-                                TestFile: ({ allowedProjects }) => outsideAllowed(allowedProjects) || (excluded && verb(task.target.target, 'build') && (production || !required.has(task.id))),
-                                BenchOnlyEdit: ({ allowedProjects }) => verb(task.target.target, 'build') || verb(task.target.target, 'test') || outsideAllowed(allowedProjects),
-                                TestOnlyEdit: ({ allowedProjects }) => verb(task.target.target, 'build') || outsideAllowed(allowedProjects),
-                            }),
+                            Match.tag('Readme', Function.constTrue),
+                            Match.tag('LeafSource', 'SharedLib', 'Manifest', 'SharedFile', ({ allowedProjects }) => outsideAllowed(allowedProjects)),
+                            Match.tag('TestFile', ({ allowedProjects }) => outsideAllowed(allowedProjects) || (excluded && verb(task.target.target, 'build') && (production || !required.has(task.id)))),
+                            Match.tag('BenchOnlyEdit', ({ allowedProjects }) => verb(task.target.target, 'build') || verb(task.target.target, 'test') || outsideAllowed(allowedProjects)),
+                            Match.tag('TestOnlyEdit', ({ allowedProjects }) => verb(task.target.target, 'build') || outsideAllowed(allowedProjects)),
+                            Match.exhaustive,
                         );
                     })
                     .map((task) => ({

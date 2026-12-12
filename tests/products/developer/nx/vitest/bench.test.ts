@@ -54,7 +54,7 @@ describe('benchmark runs', () => {
             .graph(plugin);
 
         expect(graph.nodes['headless']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
-        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv', suiteArtifactsDir: '.artifacts/bench/fixture', ecosystem: 'fixture' });
+        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv', ecosystem: 'fixture' });
     });
 
     it('runs only the named project benchmark files without executing regular tests or sibling benchmarks', async ({ workspace }) => {

@@ -3732,18 +3732,18 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/testing':
+      '@rasm/nx':
         specifier: workspace:*
-        version: link:../../../support/typescript
+        version: link:../../../../libs/typescript/developer/nx
+      '@rasm/uxp':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
-      vitest:
-        specifier: 'catalog:'
-        version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
 
   tests/benchmarks/typescript/libraries:
     devDependencies:
@@ -3882,9 +3882,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
-      '@rasm/conformance':
-        specifier: workspace:*
-        version: link:../../../../tools/conformance
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3903,15 +3900,15 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2)
-      vitest:
-        specifier: 'catalog:'
-        version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
 
   tests/benchmarks/typescript/stylelint:
     devDependencies:
       '@rasm/stylelint':
         specifier: workspace:*
         version: link:../../../../products/developer/stylelint
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../support/typescript
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -3921,9 +3918,9 @@ importers:
       stylelint:
         specifier: 'catalog:'
         version: 18.2.0
-      tinybench:
+      vitest:
         specifier: 'catalog:'
-        version: 6.2.5
+        version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
 
   tests/e2e/portfolio:
     devDependencies:
@@ -6034,24 +6031,9 @@ importers:
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.66.0-alpha-2026-12-10
-      '@rasm/acrobat':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/adobe/applications/acrobat
-      '@rasm/extendscript':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/adobe/platform/extendscript
-      '@rasm/illustrator':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/adobe/applications/illustrator
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/system/process
-      '@rasm/uxp':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/adobe/platform/uxp
       '@types/chrome':
         specifier: 'catalog:'
         version: 0.3.10
@@ -6106,6 +6088,9 @@ importers:
 
   tools/conformance:
     dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@nx/conformance':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(@nx/js@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
@@ -6115,6 +6100,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../libs/typescript/developer/nx
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../libs/typescript/system/process
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.1.1-rc

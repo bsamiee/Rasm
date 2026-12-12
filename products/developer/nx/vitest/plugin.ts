@@ -179,8 +179,7 @@ const plugin = Plugin({
                                       const testProjects = Array.dedupe(Option.match(benchmarkProject, { onNone: () => tests, onSome: () => tested }).map(Struct.get('project')));
                                       const benchOutputDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'bench'));
                                       const benchTag = host !== undefined || declaredTags.includes('bench:host') ? 'bench:host' : 'bench:headless';
-                                      const durable = declaredTags.includes(benchTag);
-                                      const suiteArtifactsDir = UndefinedOr.map(options.suiteArtifactsPath, (template) => resolveOutput(template, root)) ?? (durable && host !== undefined ? posix.join('.artifacts', 'bench', host) : undefined);
+                                      const suiteArtifactsDir = UndefinedOr.map(options.suiteArtifactsPath, (template) => resolveOutput(template, root));
                                       return {
                                           root,
                                           node: {
