@@ -28,7 +28,7 @@ declare global {
             readonly Scope: typeof Scope;
             readonly Stream: typeof Stream;
             readonly connect: (name: string) => Parameters<typeof Scripting.port>[0];
-            readonly openUi: <K extends keyof HTMLElementTagNameMap>(options: Parameters<typeof ContentUi.open<K>>[0]) => ContentUi<K>;
+            readonly openUi: <K extends keyof HTMLElementTagNameMap>(options: Parameters<typeof ContentUi.open<K>>[0]) => Option.Option.Value<ReturnType<typeof ContentUi.open<K>>>;
             readonly hasLocalStorageListeners: () => boolean;
             readonly setSessionStorage: (items: Record.ReadonlyRecord<string, unknown>) => Promise<void>;
             readonly setLocalStorage: (items: Record.ReadonlyRecord<string, unknown>) => Promise<void>;
@@ -80,8 +80,9 @@ const hasLocalStorageListeners = () => browser.storage.local.onChanged.hasListen
 const setSessionStorage = (items) => browser.storage.session.set(items);
 const setLocalStorage = (items) => browser.storage.local.set(items);
 Object.assign(globalThis, { fixture: { ContentUi, ExtensionError, Scripting, Storage, Effect, Exit, Fiber, KeyValueStore, Option, Schema, Scope, Stream, connect, openUi, hasLocalStorageListeners, setSessionStorage, setLocalStorage, setZoom, whenAborted, closeAnimated } });`,
-    'worker.ts': `import { Zoom } from '@rasm/web-extension/zoom';
-browser.tabs.onZoomChange.addListener(Zoom.forward);
+    'worker.ts': `import { Scripting } from '@rasm/web-extension/scripting';
+import { Effect } from 'effect';
+Scripting.forwardZoom().pipe(Effect.andThen(Effect.never), Effect.scoped, Effect.runFork);
 browser.runtime.onConnect.addListener((port) => { if (port.name === 'echo') { port.onMessage.addListener((message) => { port.postMessage({ echo: message }); port.disconnect(); }); } });`,
     'content.ts': `import { ContentUi } from '@rasm/web-extension/content-ui';
 import { Option } from 'effect';
@@ -219,6 +220,33 @@ it('layers its base reset below consumer layers, defers reveal until ready, reus
     expect(result).toStrictEqual({ beforeReveal: { inert: true, opened: false }, afterReveal: { inert: false, opened: true, scheme: 'dark' }, reusedBase: true, updatedScheme: 'light', detachedAfterReveal: true });
 });
 
+it('updates zoom and stylesheets on repeat ContentUi.open without leaving an open popover inert', async ({ page }) => {
+    const result = await page.evaluate((options) => {
+        const { fixture } = globalThis.window;
+        const first = fixture.openUi({ ...options, zoom: 1.25, css: '@layer components { :host > [popover] { color-scheme: dark; } }' });
+        const root = fixture.Option.liftPredicate(first.surface.getRootNode(), (node): node is ShadowRoot => node instanceof ShadowRoot).pipe(fixture.Option.getOrThrowWith(() => new TypeError('Content UI is not shadow mounted')));
+        const [baseSheet] = root.adoptedStyleSheets;
+        const before = { zoom: first.surface.style.getPropertyValue('--page-zoom'), scheme: getComputedStyle(first.surface).colorScheme, inert: first.surface.inert, opened: first.surface.matches(':popover-open') };
+        const second = fixture.openUi({ ...options, zoom: 2, css: '@layer components { :host > [popover] { color-scheme: light; } }', deferred: true });
+        const after = {
+            sameSurface: first.surface === second.surface,
+            sameSignal: first.signal === second.signal,
+            reusedBase: root.adoptedStyleSheets[0] === baseSheet,
+            zoom: second.surface.style.getPropertyValue('--page-zoom'),
+            scheme: getComputedStyle(second.surface).colorScheme,
+            inert: second.surface.inert,
+            opened: second.surface.matches(':popover-open'),
+        };
+        fixture.ContentUi.close(second.surface);
+        return { before, after };
+    }, OPTIONS);
+
+    expect(result).toStrictEqual({
+        before: { zoom: '1.25', scheme: 'dark', inert: false, opened: true },
+        after: { sameSurface: true, sameSignal: true, reusedBase: true, zoom: '2', scheme: 'light', inert: false, opened: true },
+    });
+});
+
 it('returns Option.none() without throwing on non-HTML image/svg+xml documents', async ({ extension: { context } }) => {
     const svgPage = await context.newPage();
     onTestFinished(() => svgPage.close());
@@ -290,7 +318,7 @@ it('executes script files, 0-arg, static-arg, and zoom-callback injections via S
     await expect(host.evaluate(() => document.documentElement.dataset['scriptRuns'])).resolves.toBe('1');
 });
 
-it('forwards native tab zoom changes through Zoom.forward until close detaches the listener', async ({ extension: { context }, page }) => {
+it('forwards native tab zoom changes through Scripting.forwardZoom until close detaches the listener', async ({ extension: { context }, page }) => {
     const host = await context.newPage();
     onTestFinished(() => host.close());
     await host.goto(HOST);

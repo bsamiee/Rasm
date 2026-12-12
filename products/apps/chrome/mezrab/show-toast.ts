@@ -1,5 +1,5 @@
 import { ContentUi } from '@rasm/web-extension/content-ui';
-import { Array, Option, UndefinedOr } from 'effect';
+import { Array, Function, Option, UndefinedOr } from 'effect';
 import stylesheet from '#/toast.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,13 +23,21 @@ const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom
                             ariaLabel: offered.label,
                             onclick: () => {
                                 surface.getAnimations().forEach((animation) => animation.pause());
-                                navigator.share(data).then(hide).catch(hide);
+                                navigator.share(data).finally(hide).catch(Function.constVoid);
                             },
                         } satisfies Partial<HTMLButtonElement>);
                     }),
                 ),
             );
-            Object.assign(surface, { ariaLive: 'off', onanimationend: hide, onkeydown: ({ key }) => (key === 'Escape' ? hide() : undefined) } satisfies Partial<HTMLOutputElement>);
+            Object.assign(surface, {
+                ariaLive: 'off',
+                onanimationend: hide,
+                onkeydown: ({ key }) => {
+                    if (key === 'Escape') {
+                        hide();
+                    }
+                },
+            } satisfies Partial<HTMLOutputElement>);
             surface
                 .getAnimations()
                 .filter((animation) => animation instanceof CSSAnimation)

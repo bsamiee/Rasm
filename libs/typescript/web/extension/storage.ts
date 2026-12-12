@@ -1,14 +1,7 @@
-import { Array, Effect, Layer, Option, Predicate, Queue, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema, Stream, UndefinedOr } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { ExtensionError } from '#/errors';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type WritableArea = Exclude<chrome.storage.AreaName, 'managed'>;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const failed = (area: WritableArea, method: string, key?: string) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ method, ...UndefinedOr.map(key, (value) => ({ key: value })), message: `storage.${area} ${method}${key === undefined ? '' : ` ${key}`} failed`, cause });
+import { ExtensionEvents } from '#/events';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,52 +15,71 @@ const Storage = {
                 }),
             ),
         ),
-    getMany: <T extends Record.ReadonlyRecord<string, unknown>, S extends Schema.ConstraintDecoder<T, unknown> = Schema.ConstraintDecoder<T, never>>(area: chrome.storage.AreaName, defaults: T, schema?: S): Effect.Effect<T, ExtensionError, S['DecodingServices']> =>
-        ExtensionError.call(`storage.${area} getMany`, () => browser.storage[area].get<T>(defaults), { _tag: 'Unreadable' }).pipe(
-            Effect.flatMap((items) =>
-                UndefinedOr.match(schema, {
-                    onUndefined: () => Effect.succeed(items),
-                    onDefined: (decoder) => Schema.decodeUnknownEffect(decoder)(items).pipe(Effect.orElseSucceed(() => defaults)),
-                }),
-            ),
-        ),
-    set: (area: WritableArea, entries: Record.ReadonlyRecord<string, unknown>): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} set`, () => browser.storage[area].set(entries)),
-    remove: (area: WritableArea, keys: string | readonly string[]): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} remove`, () => browser.storage[area].remove(Predicate.isString(keys) ? keys : [...keys])),
-    clear: (area: WritableArea): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} clear`, () => browser.storage[area].clear()),
-    keyValueStore: (area: WritableArea): Layer.Layer<KeyValueStore.KeyValueStore> =>
+    getMany: <S extends Schema.Top>(area: chrome.storage.AreaName, defaults: S['Type'] & Record.ReadonlyRecord<string, unknown>, schema: S): Effect.Effect<S['Type'], ExtensionError, S['DecodingServices']> =>
+        ExtensionError.call<unknown>(`storage.${area} getMany`, () => browser.storage[area].get(defaults), { _tag: 'Unreadable' }).pipe(Effect.flatMap((items) => Schema.decodeUnknownEffect(schema)(items).pipe(Effect.orElseSucceed(() => defaults)))),
+    set: (area: Exclude<chrome.storage.AreaName, 'managed'>, entries: Record.ReadonlyRecord<string, unknown>): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} set`, () => browser.storage[area].set(entries)),
+    remove: (area: Exclude<chrome.storage.AreaName, 'managed'>, keys: string | readonly string[]): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} remove`, () => browser.storage[area].remove(Array.ensure(keys))),
+    clear: (area: Exclude<chrome.storage.AreaName, 'managed'>): Effect.Effect<void, ExtensionError> => ExtensionError.call(`storage.${area} clear`, () => browser.storage[area].clear()),
+    keyValueStore: (area: Exclude<chrome.storage.AreaName, 'managed'>): Layer.Layer<KeyValueStore.KeyValueStore> =>
         Layer.sync(KeyValueStore.KeyValueStore, () => {
             const storage = browser.storage[area];
-            const keys = (method: string, key?: string) => Effect.tryPromise({ try: () => storage.getKeys(), catch: failed(area, method, key) });
-            const clear = (method: string, key?: string) => Effect.tryPromise({ try: () => storage.clear(), catch: failed(area, method, key) });
+            const call = <A>(method: string, run: () => Promise<A>, key?: string) =>
+                Effect.tryPromise({
+                    try: run,
+                    catch: (cause) =>
+                        new KeyValueStore.KeyValueStoreError({
+                            method,
+                            ...UndefinedOr.map(key, (value) => ({ key: value })),
+                            message: `storage.${area} ${method}${UndefinedOr.match(key, { onUndefined: () => '', onDefined: (value) => ` ${value}` })} failed`,
+                            cause,
+                        }),
+                });
             return KeyValueStore.makeStringOnly({
-                get: (key) => Effect.tryPromise({ try: () => storage.get<Record.ReadonlyRecord<string, unknown>>(key), catch: failed(area, 'get', key) }).pipe(Effect.map((items) => (Predicate.isString(items[key]) ? items[key] : undefined))),
-                set: (key, value) => Effect.tryPromise({ try: () => storage.set({ [key]: value }), catch: failed(area, 'set', key) }),
-                remove: (key) => Effect.tryPromise({ try: () => storage.remove(key), catch: failed(area, 'remove', key) }),
-                clear: clear('clear'),
+                get: (key) => call('get', () => storage.get<Record.ReadonlyRecord<string, unknown>>(key), key).pipe(Effect.map((items) => (Predicate.isString(items[key]) ? items[key] : undefined))),
+                set: (key, value) => call('set', () => storage.set({ [key]: value }), key),
+                remove: (key) => call('remove', () => storage.remove(key), key),
+                clear: call('clear', () => storage.clear()),
                 clearPrefix: (prefix) =>
                     prefix === ''
-                        ? clear('clearPrefix', prefix)
-                        : Effect.flatMap(keys('clearPrefix', prefix), (names) =>
-                              Array.match(
-                                  names.filter((name) => name.startsWith(prefix)),
-                                  { onEmpty: () => Effect.void, onNonEmpty: (matched) => Effect.tryPromise({ try: () => storage.remove(matched), catch: failed(area, 'clearPrefix', prefix) }) },
-                              ),
+                        ? call('clearPrefix', () => storage.clear(), prefix)
+                        : Effect.flatMap(
+                              call('clearPrefix', () => storage.getKeys(), prefix),
+                              (names) =>
+                                  Array.match(
+                                      names.filter((name) => name.startsWith(prefix)),
+                                      { onEmpty: () => Effect.void, onNonEmpty: (matched) => call('clearPrefix', () => storage.remove(matched), prefix) },
+                                  ),
                           ),
-                keys: keys('keys'),
-                size: Effect.map(keys('size'), (names) => names.length),
+                keys: call('keys', () => storage.getKeys()),
+                size: Effect.map(
+                    call('size', () => storage.getKeys()),
+                    (names) => names.length,
+                ),
             });
         }),
-    changes: <S extends Schema.Top>(area: chrome.storage.AreaName, schema: S): Stream.Stream<S['Type'], Schema.SchemaError, S['DecodingServices']> => {
+    changes: <S extends Schema.Top>(
+        area: chrome.storage.AreaName,
+        schema: S,
+        {
+            onDecodeError,
+        }: {
+            readonly onDecodeError?: (changes: Record.ReadonlyRecord<string, chrome.storage.StorageChange>, cause: Schema.SchemaError) => void;
+        } = {},
+    ): Stream.Stream<S['Type'], never, S['DecodingServices']> => {
         const decode = Schema.decodeUnknownEffect(schema);
-        return Stream.callback<Record.ReadonlyRecord<string, chrome.storage.StorageChange>>((queue) => {
-            const listener = (changes: Record.ReadonlyRecord<string, chrome.storage.StorageChange>): void => {
-                Queue.offerUnsafe(queue, changes);
-            };
-            return Effect.acquireRelease(
-                Effect.sync(() => browser.storage[area].onChanged.addListener(listener)),
-                () => Effect.sync(() => browser.storage[area].onChanged.removeListener(listener)),
-            );
-        }).pipe(Stream.mapEffect((changes) => decode(changes)));
+        return ExtensionEvents.stream(browser.storage[area].onChanged).pipe(
+            Stream.filterMapEffect(([changes]) =>
+                decode(changes).pipe(
+                    Effect.map(Result.succeed),
+                    Effect.catch((error) =>
+                        UndefinedOr.match(onDecodeError, {
+                            onUndefined: () => Effect.logWarning('Dropped malformed storage change').pipe(Effect.annotateLogs({ area, error })),
+                            onDefined: (report) => Effect.sync(() => report(changes, error)),
+                        }).pipe(Effect.as(Result.failVoid)),
+                    ),
+                ),
+            ),
+        );
     },
 } as const;
 

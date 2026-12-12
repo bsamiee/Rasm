@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
@@ -8,13 +7,11 @@ import { Array, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'] as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Inspected = Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
+const decodeInspected = Schema.decodeEffect(Inspected);
+const isManifest = Schema.is(Manifest);
 
 const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...NxWorkspace.Dependencies.fields });
 
@@ -35,22 +32,33 @@ const plugin = Plugin({
         const jsonCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
         const members = yield* Effect.cached(
             context.glob(['**/package.json']).pipe(
-                Effect.map(([files = []]) =>
-                    files
-                        .map(posix.dirname)
-                        .filter(isProject)
-                        .map((root) => {
-                            const summary = readJson(posix.join(root, 'package.json'), PackageSummary);
-                            return { root, projectName: readProjectName(root), packageName: summary.pipe(Option.flatMapNullishOr(Struct.get('name')), Option.getOrUndefined), names: Option.match(summary, { onNone: Array.empty, onSome: NxWorkspace.Dependencies.names }) };
-                        }),
+                Effect.map(
+                    ([files = []]) =>
+                        new Map(
+                            files
+                                .map(posix.dirname)
+                                .filter(isProject)
+                                .map((root) => {
+                                    const summary = readJson(posix.join(root, 'package.json'), PackageSummary);
+                                    return [
+                                        root,
+                                        {
+                                            root,
+                                            projectName: readProjectName(root),
+                                            packageName: summary.pipe(Option.flatMapNullishOr(Struct.get('name')), Option.getOrUndefined),
+                                            names: Option.match(summary, { onNone: Array.empty, onSome: NxWorkspace.Dependencies.names }),
+                                        },
+                                    ] as const;
+                                }),
+                        ),
                 ),
             ),
         );
         return Effect.fnUntraced(function* (file: string) {
             const root = posix.dirname(file);
             const listing = posix.join(root, Listing.file);
-            const decoded = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => Effect.mapError(Schema.decodeEffect(Inspected)(text), NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
-            if (!Schema.is(Manifest)(decoded)) {
+            const decoded = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => Effect.mapError(decodeInspected(text), NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
+            if (!isManifest(decoded)) {
                 return { sources: [escapeGlob(file)] };
             }
             yield* fs.readFileString(join(workspaceRoot, listing)).pipe(
@@ -60,15 +68,17 @@ const plugin = Plugin({
             const requirements = yield* members;
             const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
             const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, jsonCache);
-            const hasVite = VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
+            const hasVite = NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
             const buildDependency = tsEmit.emitting && hasVite ? context.targetName('build', 'vite') : context.targetGlob('build');
             const packTargetName = context.targetName('pack');
             const deployTargetName = context.targetName('deploy');
             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
-            const packageName = requirements.find((member) => member.root === root)?.packageName;
+            const packageName = requirements.get(root)?.packageName;
             const dependents = requirements
+                .values()
                 .filter((member) => member.root !== root && Array.contains(member.names, packageName))
                 .map(Struct.get('projectName'))
+                .toArray()
                 .toSorted();
             const mediaDependsOn = Array.isReadonlyArrayNonEmpty(dependents) ? [{ projects: dependents, target: packTargetName }] : [];
             return {

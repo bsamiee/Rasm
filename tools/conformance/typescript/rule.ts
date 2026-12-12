@@ -5,6 +5,19 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { API, type CompilerOptions, ModuleKind, type ParsedCommandLine, ScriptTarget } from '@typescript/native/async';
 import { Array, Effect, Equal, Formatter, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface ManifestEntry {
+    readonly node: ProjectGraphProjectNode;
+    readonly file: string;
+    readonly manifest: PackageManifest;
+}
+
+interface Options {
+    readonly libraries: readonly string[];
+    readonly names: Record.ReadonlyRecord<string, string>;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
@@ -12,8 +25,15 @@ const TS_DEFAULT_EXCLUDES = ['node_modules', 'bower_components', 'jspm_packages'
 const PASSTHROUGH_EXPORTS = new Set(['./package.json', './tsconfig.base.json', './executors.json', './generators.json', './*.css', './**/*.css']);
 const FORBIDDEN_PATH_REF = /(?:^|\/)(?:src|internal)(?:\/|$)|(?:^|\/)index\.ts$/u;
 const ARTICLE_OPENER = /^(?:a|an|the)\s/iu;
+const TRAILING_PERIOD = /\.\s*$/u;
+const TRAILING_GLOBSTAR = /\/\*\*$/u;
 const NODE_CODEGEN = /\b(?:node|tsdown)\b/u;
 const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?<ext>[cm]?ts|tsx)$/u;
+const CSS_EXPORT = /^\.\/[^*]+\.css$/u;
+const WASM_TYPES_EXPORT = /^\.\/dist\/.+\.d\.mts$/u;
+const WASM_DEFAULT_EXPORT = /^\.\/dist\/.+\.mjs$/u;
+const ROOT_SOURCE_EXPORT = /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u;
+const SUBPATH_EXPORT = /^\.\/[^*]+$/u;
 const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/u;
 const LEGACY_ENTRY_FIELDS = ['main', 'module', 'types', 'typings'] as const;
 const STRICT_SUB_OPTIONS = ['alwaysStrict', 'noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictFunctionTypes', 'strictNullChecks', 'strictPropertyInitialization', 'useUnknownInCatchVariables'] as const;
@@ -43,17 +63,6 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 
 const CompilerOptionsRecord = Schema.Record(Schema.String, Schema.Unknown);
 
-interface ManifestEntry {
-    readonly node: ProjectGraphProjectNode;
-    readonly file: string;
-    readonly manifest: PackageManifest;
-}
-
-interface Options {
-    readonly libraries: readonly string[];
-    readonly names: Record.ReadonlyRecord<string, string>;
-}
-
 class TsConfigRaw extends Schema.Opaque<TsConfigRaw>()(
     Schema.Struct({
         extends: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
@@ -63,6 +72,10 @@ class TsConfigRaw extends Schema.Opaque<TsConfigRaw>()(
         compilerOptions: Schema.optionalKey(CompilerOptionsRecord),
     }),
 ) {}
+
+const decodePackageManifest = Schema.decodeUnknownResult(PackageManifest);
+const decodeCompilerOptions = Schema.decodeUnknownOption(CompilerOptionsRecord);
+const decodeTsConfigRaw = Schema.decodeResult(TsConfigRaw);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -87,16 +100,15 @@ const TS_DEFAULT_OPTIONS: Record.ReadonlyRecord<string, (value: unknown, effecti
 
 const isPlainRecord = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isReadonlyObject(value) && !Array.isArray(value);
 
-const collectStrings = (value: unknown): readonly string[] =>
-    Match.value(value).pipe(
-        Match.when(Predicate.isString, (text) => [text]),
-        Match.when(
-            (held: unknown): held is readonly unknown[] => Array.isArray(held),
-            (items) => items.flatMap(collectStrings),
-        ),
-        Match.when(Predicate.isReadonlyObject, (record) => Record.values(record).flatMap(collectStrings)),
-        Match.orElse(Array.empty<string>),
-    );
+const collectStrings: (value: unknown) => readonly string[] = Match.type<unknown>().pipe(
+    Match.when(Predicate.isString, (text) => [text]),
+    Match.when(
+        (held: unknown): held is readonly unknown[] => Array.isArray(held),
+        (items) => items.flatMap((item) => collectStrings(item)),
+    ),
+    Match.when(Predicate.isReadonlyObject, (record) => Record.values(record).flatMap((item) => collectStrings(item))),
+    Match.orElse(Array.empty<string>),
+);
 
 const toDistPath = (sourcePath: string): Option.Option<string> =>
     Option.fromNullishOr(SOURCE_EXPORT.exec(sourcePath)?.groups).pipe(
@@ -104,7 +116,7 @@ const toDistPath = (sourcePath: string): Option.Option<string> =>
         Option.map(({ stem, mapped }) => `./dist/${stem}.${mapped}`),
     );
 
-const isPassthroughExport = (key: string): boolean => PASSTHROUGH_EXPORTS.has(key) || /^\.\/[^*]+\.css$/u.test(key);
+const isPassthroughExport = (key: string): boolean => PASSTHROUGH_EXPORTS.has(key) || CSS_EXPORT.test(key);
 
 const isConditionalSubpath = (subpath: string, target: unknown): target is Record.ReadonlyRecord<string, string> => {
     const prefix = `${subpath}/`;
@@ -114,6 +126,52 @@ const isConditionalSubpath = (subpath: string, target: unknown): target is Recor
 const isTypesSubpath = (subpath: string, target: unknown): target is { readonly types: string } => isPlainRecord(target) && Record.keys(target).length === 1 && target['types'] === `${subpath}.d.ts`;
 
 const failing = (rows: readonly (readonly [failed: boolean, message: string])[]): readonly string[] => rows.flatMap(([failed, message]) => (failed ? [message] : []));
+
+const checkDescription = Match.type<string | undefined>().pipe(
+    Match.when(
+        (text): text is string => Predicate.isString(text) && text.trim().length > 0,
+        (text) =>
+            failing([
+                [TRAILING_PERIOD.test(text), 'description must not end with a period'],
+                [ARTICLE_OPENER.test(text.trimStart()), 'description must not open with an article'],
+            ]),
+    ),
+    Match.orElse(() => ['omits package description']),
+);
+
+const isValidWasmExport = Match.type<{ readonly key: string; readonly target: unknown }>().pipe(
+    Match.when({ key: './package.json' }, ({ target }) => target === './package.json'),
+    Match.when({ key: Match.is('./dist/*.json', './dist/*.wasm') }, ({ key, target }) => target === key),
+    Match.orElse(({ target }) => isPlainRecord(target) && Record.keys(target).length === 2 && Predicate.isString(target['types']) && WASM_TYPES_EXPORT.test(target['types']) && Predicate.isString(target['default']) && WASM_DEFAULT_EXPORT.test(target['default'])),
+);
+
+const isValidSourceExport = Match.type<{ readonly key: string; readonly target: unknown; readonly manifest: PackageManifest; readonly nonManifestExportCount: number }>().pipe(
+    Match.when({ key: isPassthroughExport }, ({ key, target }) => target === key),
+    Match.when({ key: '.' }, ({ target, nonManifestExportCount }) => target === './plugin.ts' || (nonManifestExportCount === 1 && Predicate.isString(target) && ROOT_SOURCE_EXPORT.test(target))),
+    Match.when({ key: './executors/*/executor' }, ({ target, manifest }) => manifest.executors !== undefined && target === './executors/*/executor.ts'),
+    Match.when({ key: './generators/*/generator' }, ({ target, manifest }) => manifest.generators !== undefined && target === './generators/*/generator.ts'),
+    Match.orElse(({ key, target }) => SUBPATH_EXPORT.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target) || isTypesSubpath(key, target))),
+);
+
+const matchesPublishedExport = Match.type<{ readonly key: string; readonly target: unknown; readonly published: unknown }>().pipe(
+    Match.when({ key: isPassthroughExport }, ({ target, published }) => published === target),
+    Match.when({ target: Predicate.isString }, ({ target, published }) => Option.exists(toDistPath(target), (distPath) => published === distPath)),
+    Match.when(
+        (input): input is { readonly key: string; readonly target: { readonly types: string }; readonly published: unknown } => isTypesSubpath(input.key, input.target),
+        ({ target, published }) => Equal.equals(published, target),
+    ),
+    Match.when(
+        (input): input is { readonly key: string; readonly target: Record.ReadonlyRecord<string, string>; readonly published: unknown } => isConditionalSubpath(input.key, input.target),
+        ({ target, published }) => Option.exists(Option.all(Record.map(target, toDistPath)), (distTarget) => Equal.equals(published, distTarget)),
+    ),
+    Match.orElse(Function.constFalse),
+);
+
+const matchesPublishedImport = Match.type<{ readonly target: unknown; readonly published: unknown }>().pipe(
+    Match.when({ target: Predicate.isString }, ({ target, published }) => Option.match(toDistPath(target), { onSome: (distPath) => published === distPath, onNone: () => !target.endsWith('.ts') && published === target })),
+    Match.when({ target: isPlainRecord }, ({ target, published }) => Equal.equals(target, published)),
+    Match.orElse(Function.constFalse),
+);
 
 const check = {
     tsconfig: (
@@ -134,7 +192,7 @@ const check = {
         const normalizedOutDir = Option.map(Option.fromUndefinedOr(outDir), (folder) => normalizePath(resolve(treeRoot, folder)));
         return [
             ...Array.fromNullishOr(raw.exclude).flatMap((exclude) => {
-                const normalized = exclude.map((pattern) => normalizePath(resolve(configDir, pattern.replaceAll('${configDir}', configDir).replace(/\/\*\*$/u, ''))));
+                const normalized = exclude.map((pattern) => normalizePath(resolve(configDir, pattern.replaceAll('${configDir}', configDir).replace(TRAILING_GLOBSTAR, ''))));
                 const defaults = new Set([...TS_DEFAULT_EXCLUDES.map((folder) => normalizePath(resolve(configDir, folder))), ...Option.toArray(normalizedOutDir), ...Array.fromNullishOr(declarationDir).map((folder) => normalizePath(resolve(treeRoot, folder)))]);
                 return [
                     ...failing([
@@ -188,17 +246,7 @@ const check = {
             ...Option.toArray(named)
                 .filter((expected) => manifest.name !== undefined && manifest.name !== expected)
                 .map((expected) => `must be named ${expected} under ${root}`),
-            ...Match.value(manifest.description).pipe(
-                Match.when(
-                    (text): text is string => Predicate.isString(text) && text.trim().length > 0,
-                    (text) =>
-                        failing([
-                            [/\.\s*$/u.test(text), 'description must not end with a period'],
-                            [ARTICLE_OPENER.test(text.trimStart()), 'description must not open with an article'],
-                        ]),
-                ),
-                Match.orElse(() => ['omits package description']),
-            ),
+            ...checkDescription(manifest.description),
             ...failing([
                 [concreteConfigs.length > 0 && hasTypesNodeDev && concreteOmitsNode && !hasNodeCodegen, "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies"],
                 [concreteConfigs.length > 0 && !hasTypesNodeAny && !concreteOmitsNode, "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies"],
@@ -227,19 +275,7 @@ const check = {
             ...(exportsRecord === undefined
                 ? []
                 : Record.toEntries(exportsRecord).flatMap(([key, target]) => {
-                      const valid = isPrebuiltWasm
-                          ? Match.value(key).pipe(
-                                Match.when('./package.json', () => target === './package.json'),
-                                Match.when(Match.is('./dist/*.json', './dist/*.wasm'), () => target === key),
-                                Match.orElse(() => isPlainRecord(target) && Record.keys(target).length === 2 && Predicate.isString(target['types']) && /^\.\/dist\/.+\.d\.mts$/u.test(target['types']) && Predicate.isString(target['default']) && /^\.\/dist\/.+\.mjs$/u.test(target['default'])),
-                            )
-                          : Match.value(key).pipe(
-                                Match.when(isPassthroughExport, () => target === key),
-                                Match.when('.', () => target === './plugin.ts' || (nonManifestExportCount === 1 && Predicate.isString(target) && /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u.test(target))),
-                                Match.when('./executors/*/executor', () => manifest.executors !== undefined && target === './executors/*/executor.ts'),
-                                Match.when('./generators/*/generator', () => manifest.generators !== undefined && target === './generators/*/generator.ts'),
-                                Match.orElse(() => /^\.\/[^*]+$/u.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target) || isTypesSubpath(key, target))),
-                            );
+                      const valid = isPrebuiltWasm ? isValidWasmExport({ key, target }) : isValidSourceExport({ key, target, manifest, nonManifestExportCount });
                       return valid ? [] : [`export ${Formatter.formatJson(key)} violates closed 1:1 exports`];
                   })),
         ];
@@ -250,37 +286,8 @@ const check = {
         const importsRecord = isPlainRecord(manifest.imports) ? manifest.imports : undefined;
         const pubImportsRecord = isPlainRecord(manifest.publishConfig?.imports) ? manifest.publishConfig.imports : undefined;
         const parityChecks = [
-            {
-                field: 'exports',
-                stated: exportsRecord,
-                published: pubExportsRecord,
-                matches: (key: string, target: unknown, published: unknown) =>
-                    isPassthroughExport(key)
-                        ? published === target
-                        : Match.value(target).pipe(
-                              Match.when(Predicate.isString, (value) => Option.exists(toDistPath(value), (distPath) => published === distPath)),
-                              Match.when(
-                                  (held: unknown): held is { readonly types: string } => isTypesSubpath(key, held),
-                                  (record) => Equal.equals(published, record),
-                              ),
-                              Match.when(
-                                  (held: unknown): held is Record.ReadonlyRecord<string, string> => isConditionalSubpath(key, held),
-                                  (record) => Option.exists(Option.all(Record.map(record, toDistPath)), (distTarget) => Equal.equals(published, distTarget)),
-                              ),
-                              Match.orElse(Function.constFalse),
-                          ),
-            },
-            {
-                field: 'imports',
-                stated: importsRecord,
-                published: pubImportsRecord,
-                matches: (_key: string, target: unknown, published: unknown) =>
-                    Match.value(target).pipe(
-                        Match.when(Predicate.isString, (value) => Option.match(toDistPath(value), { onSome: (distPath) => published === distPath, onNone: () => !value.endsWith('.ts') && published === value })),
-                        Match.when(isPlainRecord, (record) => Equal.equals(record, published)),
-                        Match.orElse(Function.constFalse),
-                    ),
-            },
+            { field: 'exports', stated: exportsRecord, published: pubExportsRecord, matches: (key: string, target: unknown, published: unknown) => matchesPublishedExport({ key, target, published }) },
+            { field: 'imports', stated: importsRecord, published: pubImportsRecord, matches: (_key: string, target: unknown, published: unknown) => matchesPublishedImport({ target, published }) },
         ] as const;
         return [
             ...failing([
@@ -331,15 +338,15 @@ const rule = createConformanceRule<Options>({
                         const parsed = yield* Effect.tryPromise({ try: () => api.parseConfigFile(fullPath), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) });
                         const raw = yield* UndefinedOr.match(
                             parsed.errors.find((diag) => diag.code !== 18_003),
-                            { onDefined: (diag) => Effect.fail(diag.text), onUndefined: () => Effect.fromResult(Schema.decodeResult(TsConfigRaw)(parsed.raw ?? {}).pipe(Result.mapError((cause) => cause.message))) },
+                            { onDefined: (diag) => Effect.fail(diag.text), onUndefined: () => Effect.fromResult(decodeTsConfigRaw(parsed.raw ?? {}).pipe(Result.mapError((cause) => cause.message))) },
                         );
-                        const effectiveOptions = Schema.decodeUnknownOption(CompilerOptionsRecord)(parsed.options).pipe(Option.getOrElse(() => ({})));
+                        const effectiveOptions = decodeCompilerOptions(parsed.options).pipe(Option.getOrElse(() => ({})));
                         const inheritedOptions = yield* raw.extends !== undefined && Record.keys(raw.compilerOptions ?? {}).length > 0
                             ? Effect.tryPromise({
                                   try: () => api.parseJsonConfigFileContent({ extends: raw.extends }, { configDirectory: dirname(fullPath) }),
                                   catch: Function.constVoid,
                               }).pipe(
-                                  Effect.map((base) => Schema.decodeUnknownOption(CompilerOptionsRecord)(base.options)),
+                                  Effect.map((base) => decodeCompilerOptions(base.options)),
                                   Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
                               )
                             : Effect.succeedNone;
@@ -355,7 +362,7 @@ const rule = createConformanceRule<Options>({
                     return Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
                         Option.map((text) =>
                             Result.try({ try: (): unknown => parseJson(text), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(
-                                Result.flatMap((parsed) => Schema.decodeUnknownResult(PackageManifest)(parsed).pipe(Result.mapError((cause) => cause.message))),
+                                Result.flatMap((parsed) => decodePackageManifest(parsed).pipe(Result.mapError((cause) => cause.message))),
                                 Result.mapError((reason) => ({ sourceProject: node.name, file, message: `does not parse as a package manifest, ${reason}` })),
                                 Result.map((manifest) => ({ node, file, manifest })),
                             ),

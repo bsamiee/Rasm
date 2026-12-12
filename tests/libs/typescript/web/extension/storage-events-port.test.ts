@@ -143,7 +143,7 @@ it('reads, validates, writes, removes, and clears structured values across stora
         const cleared = yield* Storage.get('local', 'keep', Schema.String);
 
         const defaults = { seed: '#9580FF', accent: '#9580FF' };
-        const initial = yield* Storage.getMany('sync', defaults);
+        const initial = yield* Storage.getMany('sync', defaults, ColorsSchema);
         yield* Storage.set('sync', { seed: '#112233' });
         const merged = yield* Storage.getMany('sync', defaults, ColorsSchema);
         yield* Storage.set('sync', { seed: '' });
@@ -168,7 +168,7 @@ it('maps rejected storage calls into ExtensionError with Unreadable and Refused 
     stubStorage(new Error('quota exceeded'));
     const reasons = await Effect.all({
         get: Effect.flip(Storage.get('local', 'k', Schema.String)),
-        getMany: Effect.flip(Storage.getMany('sync', { seed: '#000' })),
+        getMany: Effect.flip(Storage.getMany('sync', { seed: '#000' }, Schema.Struct({ seed: Schema.String }))),
         set: Effect.flip(Storage.set('sync', { seed: '#000' })),
         remove: Effect.flip(Storage.remove('local', 'k')),
         clear: Effect.flip(Storage.clear('session')),
@@ -195,7 +195,7 @@ it('streams Chrome events with optional filters and detaches on stream end', asy
 
     const result = await Effect.gen(function* () {
         const tabFiber = yield* ExtensionEvents.stream(tabs.event).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
-        const winFiber = yield* ExtensionEvents.stream(windows.event, { windowTypes: ['normal'] }).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
+        const winFiber = yield* ExtensionEvents.stream(windows.event, { extra: [{ windowTypes: ['normal'] }] }).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
         yield* Effect.yieldNow;
         const activeCounts = { tabs: tabs.size(), windows: windows.size() };
         tabs.emit(1, 'https://a.test');
@@ -346,27 +346,34 @@ it('survives malformed incoming frames on Scripting.port with and without onDeco
     expect(withHook.listenerCounts()).toStrictEqual({ message: 0, disconnect: 0 });
 });
 
-it('fast-paths identity-encoded outgoing payloads, encodes transforming schemas, and validates when requested', async () => {
+it('encodes and validates outgoing payloads when outgoing schema is supplied, preserves binary instances, and passes through when omitted', async () => {
     const binary = makePort('binary');
     const encoded = makePort('encoded');
     const checked = makePort('checked');
+    const raw = makePort('raw');
     const blob = new Blob(['pixel-data'], { type: 'image/webp' });
     const thumb = BinaryOutgoing.cases.Thumb.make({ url: 'https://example.test', blob });
 
     const result = await Effect.gen(function* () {
         const binaryChannel = yield* Scripting.port(binary.port, IncomingFrame, { outgoing: BinaryOutgoing });
         const encodedChannel = yield* Scripting.port(encoded.port, IncomingFrame, { outgoing: EncodedOutgoing });
-        const checkedChannel = yield* Scripting.port(checked.port, IncomingFrame, { outgoing: CheckedOutgoing, validateOutgoing: true });
+        const checkedChannel = yield* Scripting.port(checked.port, IncomingFrame, { outgoing: CheckedOutgoing });
+        const rawChannel = yield* Scripting.port(raw.port, IncomingFrame);
 
         yield* binaryChannel.send(thumb);
         yield* encodedChannel.send({ count: 42 });
         yield* checkedChannel.send({ count: 7 });
         const invalidOutgoing = yield* Effect.flip(checkedChannel.send({ count: 1.5 }));
+        const ping = IncomingFrame.cases.Ping.make({ id: 9 });
+        yield* rawChannel.send(ping);
         binary.closeRemote();
         const disconnectedSend = yield* Effect.flip(binaryChannel.send(thumb));
+        const [postedBinary] = binary.posted();
+        const decodedBinary = yield* Schema.decodeUnknownEffect(BinaryOutgoing)(postedBinary);
 
         return {
-            sameReference: binary.posted()[0] === thumb,
+            sameBlob: decodedBinary.blob === blob,
+            sameRawReference: raw.posted()[0] === ping,
             encodedPosted: encoded.posted(),
             checkedPosted: checked.posted(),
             invalidIsSchemaError: Schema.isSchemaError(invalidOutgoing),
@@ -375,10 +382,77 @@ it('fast-paths identity-encoded outgoing payloads, encodes transforming schemas,
     }).pipe(Effect.scoped, Effect.runPromise);
 
     expect(result).toStrictEqual({
-        sameReference: true,
+        sameBlob: true,
+        sameRawReference: true,
         encodedPosted: [{ count: '42' }],
         checkedPosted: [{ count: 7 }],
         invalidIsSchemaError: true,
         disconnectedReason: Option.some('Unavailable'),
     });
+});
+
+it('delivers bursts exceeding 64 synchronous frames over Scripting.port with zero dropped messages', async () => {
+    const burst = makePort('burst');
+    const count = 200;
+    const expected = Array.makeBy(count, (id) => ({ _tag: 'Ping' as const, id }));
+
+    const received = await Effect.gen(function* () {
+        const channel = yield* Scripting.port(burst.port, IncomingFrame);
+        expected.forEach((frame) => burst.deliver(frame));
+        burst.closeRemote();
+        return yield* Stream.runCollect(channel.messages);
+    }).pipe(Effect.scoped, Effect.runPromise);
+
+    expect(received).toStrictEqual(expected);
+});
+
+it('survives unrelated or malformed storage changes on Storage.changes without terminating the stream', async () => {
+    const onChanged = makeEvent<[changes: Record.ReadonlyRecord<string, chrome.storage.StorageChange>]>();
+    const rejected = MutableRef.make<readonly unknown[]>([]);
+    vi.stubGlobal('browser', { storage: { sync: { onChanged: onChanged.event } } });
+    onTestFinished(() => {
+        vi.unstubAllGlobals();
+    });
+
+    const TargetChange = Schema.Struct({ seed: Schema.Struct({ newValue: Schema.NonEmptyString }) });
+    const received = await Effect.gen(function* () {
+        const fiber = yield* Storage.changes('sync', TargetChange, {
+            onDecodeError: (changes) => {
+                MutableRef.update(rejected, Array.append(changes));
+            },
+        }).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
+        yield* Effect.yieldNow;
+        onChanged.emit({ unrelated: { newValue: 123 } });
+        onChanged.emit({ seed: { newValue: '#112233' } });
+        onChanged.emit({ seed: { newValue: '' } });
+        onChanged.emit({ seed: { newValue: '#445566' } });
+        return yield* Fiber.join(fiber);
+    }).pipe(Effect.scoped, Effect.runPromise);
+
+    expect(received).toStrictEqual([{ seed: { newValue: '#112233' } }, { seed: { newValue: '#445566' } }]);
+    expect(MutableRef.get(rejected)).toStrictEqual([{ unrelated: { newValue: 123 } }, { seed: { newValue: '' } }]);
+    expect(onChanged.size()).toBe(0);
+});
+
+it('forwards bufferSize and strategy options on ExtensionEvents.stream and captures sync failures via ExtensionError.try', async () => {
+    const source = makeEvent<[value: number]>();
+    const result = await Effect.gen(function* () {
+        const fiber = yield* ExtensionEvents.stream(source.event, { bufferSize: 2, strategy: 'dropping' }).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
+        yield* Effect.yieldNow;
+        [1, 2, 3, 4].forEach((value) => source.emit(value));
+        const dropped = yield* Fiber.join(fiber);
+        const ok = yield* ExtensionError.try('parse', () => 42);
+        const failed = yield* Effect.flip(
+            ExtensionError.try(
+                'port',
+                () => {
+                    throw new Error('closed');
+                },
+                { _tag: 'Unavailable' },
+            ),
+        );
+        return { dropped, ok, reason: failed.reason._tag };
+    }).pipe(Effect.scoped, Effect.runPromise);
+
+    expect(result).toStrictEqual({ dropped: [[1], [2]], ok: 42, reason: 'Unavailable' });
 });

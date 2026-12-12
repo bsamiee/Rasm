@@ -1,5 +1,4 @@
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
@@ -14,10 +13,15 @@ const NAME = '@rasm/web-extension/vite.node';
 const INJECTED = 'injected';
 const LAYOUT = { manifest: 'manifest.json', locales: '_locales', messages: 'messages.json', icons: 'icons', mark: 'mark', package: 'package.json' } as const;
 const QUERY = /\?.*$/u;
+const LEADING_SLASHES = /^\/+/u;
+const HTML_RESOURCE = /^[^*]+\.html$/u;
+const SCRIPT_QUERY = /\?(?:injection|script)$/u;
+const VIRTUAL_SCRIPT = /^\0.*\?(?:injection|script)$/u;
+const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ManifestPath = Schema.NonEmptyString.pipe(Schema.decode({ decode: SchemaGetter.transform((path) => posix.normalize(path.replace(/^\/+/u, ''))), encode: SchemaGetter.passthrough() }));
+const ManifestPath = Schema.NonEmptyString.pipe(Schema.decode({ decode: SchemaGetter.transform((path) => posix.normalize(path.replace(LEADING_SLASHES, ''))), encode: SchemaGetter.passthrough() }));
 const Chunk = Schema.Struct({ id: Schema.NonEmptyString });
 const Page = ManifestPath.pipe(Schema.decodeTo(Chunk, { decode: SchemaGetter.transform((id) => ({ id })), encode: SchemaGetter.transform(({ id }) => id) }));
 const Worker = ManifestPath.pipe(
@@ -28,12 +32,13 @@ const Worker = ManifestPath.pipe(
 );
 const Resource = ManifestPath.pipe(
     Schema.decodeTo(Schema.Option(Chunk), {
-        decode: SchemaGetter.transform((resource) => Option.liftPredicate({ id: resource }, ({ id }) => /^[^*]+\.html$/u.test(id))),
+        decode: SchemaGetter.transform((resource) => Option.liftPredicate({ id: resource }, ({ id }) => HTML_RESOURCE.test(id))),
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
 const Icons = Schema.Record(Schema.String, ManifestPath).check(Schema.isMinProperties(1));
 const PackageBrand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.NonEmptyString }) }));
+const decodePackageBrand = Schema.decodeEffect(PackageBrand);
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
@@ -54,19 +59,19 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 }) {
     // --- [READING]
 
-    static readonly #text = (root: string) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, LAYOUT.manifest)));
+    static readonly #text = (root: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, LAYOUT.manifest)));
     static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(Manifest));
     static readonly #inspect = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Never) })])));
     static readonly read = (root: string) => Effect.flatMap(Manifest.#text(root), Manifest.#decode);
     static readonly inspect = (root: string) =>
         Effect.flatMap(Manifest.#text(root), Manifest.#inspect).pipe(
-            Effect.map(Option.liftPredicate(Schema.is(Manifest))),
+            Effect.map(Option.liftPredicate(isManifest)),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
 
     // --- [ENTRIES]
 
-    get chunks() {
+    chunks() {
         return Array.dedupe([
             ...Array.fromNullishOr(this.background?.service_worker),
             ...Array.fromNullishOr(this.action?.default_popup),
@@ -82,7 +87,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     }
 }
 
-const ManifestModule = Schema.Struct({ default: Manifest });
+const isManifest = Schema.is(Manifest);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -113,6 +118,32 @@ const compileIife = (
         Effect.map(({ output }) => output[0]),
         Effect.tap(({ moduleIds }) => Effect.sync(() => moduleIds.filter((module) => !module.startsWith('\0')).forEach((module) => context.addWatchFile(module.replace(QUERY, ''))))),
     );
+
+const SCRIPT_MODES = {
+    injection: (context: Parameters<typeof compileIife>[0], { entry, plugins }: { readonly id: string; readonly entry: string; readonly plugins: readonly PluginOption[]; readonly scripts: Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }> }) =>
+        compileIife(context, { entry, plugins, name: INJECTED, exports: 'named' }).pipe(
+            Effect.map(({ code, exports }) => ({
+                code: exports.map((name) => `${name === 'default' ? 'export default function' : `export const ${name} = function`} (...args) { ${code}; return ${INJECTED}.${name}(...args); }`).join('\n'),
+                moduleType: 'js' as const,
+            })),
+            Effect.runPromise,
+        ),
+    script: (context: Parameters<typeof compileIife>[0], { id, entry, plugins, scripts }: { readonly id: string; readonly entry: string; readonly plugins: readonly PluginOption[]; readonly scripts: Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }> }) => {
+        const rel = normalizePath(relative(context.environment.config.root, entry));
+        if (rel === '' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
+            return context.error(`?script entry ${entry} must be inside root ${context.environment.config.root}`);
+        }
+        const fileName = posix.join('scripts', rel.replace(SOURCE_EXT, '.js'));
+        return compileIife(context, { entry, plugins }).pipe(
+            Effect.map(({ code }) => {
+                scripts.set(id, { fileName, entry, code });
+                return { code: `export const path = ${encodeJsonString(fileName)};`, moduleType: 'js' as const };
+            }),
+            Effect.runPromise,
+        );
+    },
+} as const;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const chromeExtension = Object.assign(
@@ -128,46 +159,29 @@ const chromeExtension = Object.assign(
                     sharedDuringBuild: true,
                     resolveId: {
                         order: 'pre',
-                        filter: { id: /\?(?:injection|script)$/u },
+                        filter: { id: SCRIPT_QUERY },
                         handler(source, importer, options) {
                             return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? `\0${resolved.id}` : resolved));
                         },
                     },
                     load: {
-                        filter: { id: /^\0.*\?(?:injection|script)$/u },
+                        filter: { id: VIRTUAL_SCRIPT },
                         handler(id) {
-                            const entry = id.slice(1).replace(QUERY, '');
-                            if (id.endsWith('?injection')) {
-                                return compileIife(this, { entry, plugins, name: INJECTED, exports: 'named' }).pipe(
-                                    Effect.map(({ code, exports }) => ({ code: exports.map((name) => `${name === 'default' ? 'export default function' : `export const ${name} = function`} (...args) { ${code}; return ${INJECTED}.${name}(...args); }`).join('\n'), moduleType: 'js' as const })),
-                                    Effect.runPromise,
-                                );
-                            }
-                            const rel = normalizePath(relative(this.environment.config.root, entry));
-                            if (rel === '' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
-                                return this.error(`?script entry ${entry} must be inside root ${this.environment.config.root}`);
-                            }
-                            const fileName = posix.join('scripts', rel.replace(/\.[cm]?[jt]sx?$/u, '.js'));
-                            return compileIife(this, { entry, plugins }).pipe(
-                                Effect.map(({ code }) => {
-                                    scripts.set(id, { fileName, entry, code });
-                                    return { code: `export const path = ${encodeJsonString(fileName)};`, moduleType: 'js' as const };
-                                }),
-                                Effect.runPromise,
-                            );
+                            return SCRIPT_MODES[id.endsWith('?injection') ? 'injection' : 'script'](this, { id, entry: id.slice(1).replace(QUERY, ''), plugins, scripts });
                         },
                     },
                     generateBundle() {
-                        const emitted = new Map<string, string>();
+                        const emitted = new Map<string, { readonly entry: string; readonly code: string }>();
                         scripts.forEach(({ fileName, entry, code }, id) => {
                             if (this.getModuleInfo(id) === null) {
                                 return;
                             }
-                            const prior = emitted.get(fileName);
-                            if (prior !== undefined && prior !== entry) {
-                                this.error(`?script output collision on ${fileName}: ${prior} and ${entry}`);
+                            const prior = emitted.getOrInsert(fileName, { entry, code });
+                            if (prior.entry !== entry) {
+                                this.error(`?script output collision on ${fileName}: ${prior.entry} and ${entry}`);
                             }
-                            emitted.set(fileName, entry);
+                        });
+                        emitted.forEach(({ code }, fileName) => {
                             this.emitFile({ type: 'asset', fileName, source: code });
                         });
                     },
@@ -177,12 +191,9 @@ const chromeExtension = Object.assign(
                     apply: 'build',
                     sharedDuringBuild: true,
                     config: ({ root = '.' }) =>
-                        Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(join(resolve(root), LAYOUT.manifest)).href, { with: { type: 'json' } }), catch: ExtensionError.from({ _tag: 'Unreadable' }, LAYOUT.manifest) }).pipe(
-                            Effect.flatMap(Schema.decodeUnknownEffect(ManifestModule)),
-                            Effect.map(
-                                ({ default: { minimum_chrome_version } }) =>
-                                    ({ build: { ...UndefinedOr.map(minimum_chrome_version, (version) => ({ target: `chrome${version}` })), assetsInlineLimit: () => true, modulePreload: { polyfill: false }, sourcemap: true, rolldownOptions: { input: [] } } }) satisfies UserConfig,
-                            ),
+                        Manifest.read(resolve(root)).pipe(
+                            Effect.map(({ minimum_chrome_version }) => ({ build: { ...UndefinedOr.map(minimum_chrome_version, (version) => ({ target: `chrome${version}` })), assetsInlineLimit: () => true, modulePreload: { polyfill: false }, sourcemap: true, rolldownOptions: { input: [] } } }) satisfies UserConfig),
+                            Effect.provide(layer),
                             Effect.runPromise,
                         ),
                     configResolved({ root, configFileDependencies }) {
@@ -194,7 +205,7 @@ const chromeExtension = Object.assign(
                             this.addWatchFile(join(root, LAYOUT.manifest));
                             this.addWatchFile(join(root, LAYOUT.locales));
                             const manifest = yield* Manifest.read(root);
-                            manifest.chunks.forEach((entry) => {
+                            manifest.chunks().forEach((entry) => {
                                 this.emitFile({ type: 'chunk', ...entry, id: join(root, entry.id) });
                             });
                             const icons = Option.map(
@@ -206,9 +217,7 @@ const chromeExtension = Object.assign(
                                         const [{ ChromeIcons }, { Icon }, { ResvgRenderer }, { Theme }] = yield* Effect.promise(() =>
                                             Promise.all([import('@rasm/iconography/platforms/chrome'), import('@rasm/iconography/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme')]),
                                         );
-                                        const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], {
-                                            concurrency: 'unbounded',
-                                        });
+                                        const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
                                         const { files } = yield* ChromeIcons.build(icon, { ...request, theme: yield* Schema.decodeEffect(Theme)({ color: config.brand }) }).pipe(Effect.provide(ResvgRenderer.layer));
                                         Record.toEntries(files).forEach(([fileName, source]) => {
                                             this.emitFile({ type: 'asset', fileName, source });
@@ -226,11 +235,11 @@ const chromeExtension = Object.assign(
         entries: Effect.fnUntraced(function* (root: string) {
             return yield* Option.match(yield* Manifest.inspect(root), {
                 onNone: () => Effect.succeedNone,
-                onSome: Effect.fnUntraced(function* ({ chunks }) {
+                onSome: Effect.fnUntraced(function* (manifest) {
                     const config = yield* Effect.tryPromise({ try: () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), catch: ExtensionError.from({ _tag: 'Unreadable' }, root) });
                     const resolveId = createIdResolver(config);
                     const environment = new BuildEnvironment('client', config);
-                    return yield* Effect.forEach(chunks, ({ id }) => Effect.tryPromise({ try: () => resolveId(environment, join(root, id)), catch: ExtensionError.from({ _tag: 'Unreadable' }, id) }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
+                    return yield* Effect.forEach(manifest.chunks(), ({ id }) => Effect.tryPromise({ try: () => resolveId(environment, join(root, id)), catch: ExtensionError.from({ _tag: 'Unreadable' }, id) }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
                         concurrency: 'unbounded',
                     });
                 }, Effect.asSome),

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-extension",
     "version": "0.1.0",
-    "description": "Chrome MV3 extension primitives for content UI, programmatic scripting, storage, zoom forwarding, and Vite bundling",
+    "description": "Chrome MV3 extension primitives for content UI, events, programmatic scripting, storage, and Vite bundling",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -28,7 +28,6 @@
         "./scripting": "./scripting.ts",
         "./storage": "./storage.ts",
         "./vite.node": "./vite.node.ts",
-        "./zoom": "./zoom.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -45,7 +44,6 @@
             "./scripting": "./dist/scripting.js",
             "./storage": "./dist/storage.js",
             "./vite.node": "./dist/vite.node.js",
-            "./zoom": "./dist/zoom.js",
             "./package.json": "./package.json"
         },
         "access": "public"

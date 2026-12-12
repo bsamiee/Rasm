@@ -1,6 +1,15 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Effect, ErrorReporter, type LogLevel } from 'effect';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DEFAULT_REASON = { _tag: 'Refused' } as const;
+const SEVERITIES = {
+    Unavailable: 'Warn',
+    Refused: 'Info',
+    Unreadable: 'Info',
+} as const satisfies Record<ExtensionError['reason']['_tag'], LogLevel.Severity>;
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ExtensionError extends ReasonError.tagged<ExtensionError>()('ExtensionError', {
@@ -10,12 +19,14 @@ class ExtensionError extends ReasonError.tagged<ExtensionError>()('ExtensionErro
 }) {
     // --- [CONSTRUCTORS]
 
-    static override readonly call = <A>(subject: string, run: () => Promise<A>, reason?: ExtensionError['reason']) => Effect.tryPromise({ try: run, catch: ExtensionError.from(reason ?? { _tag: 'Refused' }, subject) });
+    static override readonly call = <A>(subject: string, run: () => Promise<A>, reason: ExtensionError['reason'] = DEFAULT_REASON) => Effect.tryPromise({ try: run, catch: ExtensionError.from(reason, subject) });
+
+    static readonly try = <A>(subject: string, run: () => A, reason: ExtensionError['reason'] = DEFAULT_REASON) => Effect.try({ try: run, catch: ExtensionError.from(reason, subject) });
 
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return this.reason._tag === 'Unavailable' ? 'Warn' : 'Info';
+        return SEVERITIES[this.reason._tag];
     }
 }
 
