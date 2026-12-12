@@ -2,21 +2,25 @@ import { readFile } from 'node:fs/promises';
 import { it } from '@effect/vitest';
 import { Canvas, createCanvas, loadImage } from '@napi-rs/canvas';
 import { MediaAsset } from '@rasm/web-media/asset';
-import { encodePlaceholder } from '@rasm/web-media/ingest/encode-placeholder';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { probe } from '@rasm/web-media/ingest/probe';
 import { wasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Placeholder } from '@rasm/web-media/placeholder';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Array, ByteSize, Duration, Effect, Number, Option, Result, Schema } from 'effect';
+import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
+import { Picture } from '@rasm/web-media/view/picture';
+import { Array, ByteSize, Duration, Effect, Layer, Number, Option, Ref, Schema } from 'effect';
 import { RpcTest } from 'effect/rpc';
+import { Renderer } from 'effect/ui';
+import { HtmlLocator, HtmlScene, TestHtmlHost } from 'effect/ui/html/testing';
+import { Locator, Story, TestHost } from 'effect/ui/testing';
 import { thumbHashToAverageRGBA } from 'thumbhash';
 import { expect, onTestFinished, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const sampleRate = 8000;
+const SAMPLE_RATE = 8000;
 const ladder = Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 4, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] });
 const options = { ladder, concurrency: 1, buckets: 4 } as const;
 
@@ -32,6 +36,14 @@ const installCanvas = () => {
     return close;
 };
 
+const solidImage = ({ width, height, fillStyle, name }: { readonly width: number; readonly height: number; readonly fillStyle: string; readonly name: string }) => {
+    const canvas = createCanvas(width, height);
+    const context = canvas.getContext('2d');
+    context.fillStyle = fillStyle;
+    context.fillRect(0, 0, width, height);
+    return new File([new Uint8Array(canvas.encodeSync('png'))], name, { type: 'image/png' });
+};
+
 const coloredImage = () => {
     const canvas = createCanvas(8, 4);
     const context = canvas.getContext('2d');
@@ -41,6 +53,15 @@ const coloredImage = () => {
     context.fillRect(4, 0, 4, 4);
     return new File([new Uint8Array(canvas.encodeSync('png'))], 'panorama.png', { type: 'image/png' });
 };
+
+const samplePixel = (blob: Blob, x: number, y: number) =>
+    Effect.promise(async () => {
+        const decoded = await loadImage(new Uint8Array(await blob.arrayBuffer()));
+        const canvas = createCanvas(decoded.width, decoded.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(decoded, 0, 0);
+        return { width: decoded.width, height: decoded.height, rgba: [...context.getImageData(x, y, 1, 1).data] };
+    });
 
 const waveFile = (samples: readonly number[]) => {
     const header = new ArrayBuffer(44);
@@ -54,8 +75,8 @@ const waveFile = (samples: readonly number[]) => {
     fields.setUint32(16, 16, true);
     fields.setUint16(20, 1, true);
     fields.setUint16(22, 1, true);
-    fields.setUint32(24, sampleRate, true);
-    fields.setUint32(28, sampleRate * 2, true);
+    fields.setUint32(24, SAMPLE_RATE, true);
+    fields.setUint32(28, SAMPLE_RATE * 2, true);
     fields.setUint16(32, 2, true);
     fields.setUint16(34, 16, true);
     bytes.set(ascii.encode('data'), 36);
@@ -66,27 +87,53 @@ const waveFile = (samples: readonly number[]) => {
     return new File([header, frames], 'levels.wav', { type: 'audio/wav' });
 };
 
+const canvasHost = (context: { readonly transferFromImageBitmap: (bitmap: ImageBitmap | null) => void } | null) => {
+    const base = TestHost.makeHost();
+    const canvases = vi.fn<(node: TestHost.TestNode & { width: number; height: number }) => void>();
+    const getContext = vi.fn<(id: string) => typeof context>((id) => (id === 'bitmaprenderer' ? context : null));
+    const host: Renderer.Host<TestHost.TestNode> = {
+        ...base,
+        runsMounts: true,
+        createElement: (tag, props, parent) => {
+            const node = base.createElement(tag, props, parent);
+            return tag === 'canvas'
+                ? (() => {
+                      const canvas = Object.assign(node, { width: 0, height: 0, getContext });
+                      canvases(canvas);
+                      return canvas;
+                  })()
+                : node;
+        },
+    };
+    return { host, container: host.createElement('div', {}), canvases, getContext };
+};
+
+const awaitStatus = (root: Renderer.Root<{ readonly attempt: number; readonly status: string }, never, never>, expected: { readonly attempt: number; readonly status: string }): Effect.Effect<{ readonly attempt: number; readonly status: string } | undefined> =>
+    Effect.suspend(() => {
+        const current = root.model();
+        return current?.status === expected.status && current.attempt === expected.attempt ? Effect.succeed(current) : Effect.sleep('5 millis').pipe(Effect.andThen(awaitStatus(root, expected)));
+    });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('produces a ThumbHash whose decoded aspect, alpha and average color agree with a solid translucent source', async () => {
-    const image: ImageData = { width: 20, height: 10, colorSpace: 'srgb', data: Uint8ClampedArray.from(Array.makeBy(200, () => [51, 102, 204, 128]).flat()) };
-    const placeholder = Result.getOrThrow(encodePlaceholder(image));
-    const wire = Schema.encodeSync(Placeholder)(placeholder);
-    const received = Schema.decodeSync(Placeholder)(wire);
-    const average = thumbHashToAverageRGBA(received.hash);
-    const png = await loadImage(received.dataUrl());
+it.live('produces a ThumbHash whose decoded aspect, alpha and average color agree with a solid translucent source and caps oversized images', () => {
+    installCanvas();
+    return Effect.gen(function* () {
+        const result = yield* probe(solidImage({ width: 20, height: 10, fillStyle: 'rgba(51, 102, 204, 0.5)', name: 'translucent.png' }), options);
+        const asset = yield* Effect.fromOption(Option.liftPredicate(result.asset, MediaAsset.guards.image));
+        const placeholder = yield* Effect.fromOption(Option.fromUndefinedOr(asset.placeholder));
+        const received = yield* Schema.decodeEffect(Placeholder)(yield* Schema.encodeEffect(Placeholder)(placeholder));
+        const average = thumbHashToAverageRGBA(received.hash);
+        const png = yield* Effect.promise(() => loadImage(received.dataUrl()));
+        const large = yield* probe(solidImage({ width: 160, height: 80, fillStyle: 'rgb(51, 102, 204)', name: 'large.png' }), options);
+        const largeAsset = yield* Effect.fromOption(Option.liftPredicate(large.asset, MediaAsset.guards.image));
 
-    expect(received.ratio()).toBeCloseTo(2, 0);
-    expect([average.r, average.g, average.b, average.a].map(Number.round(1))).toStrictEqual([0.2, 0.4, 0.8, 0.5]);
-    expect(received.average()).toBe(`color(srgb ${average.r} ${average.g} ${average.b} / ${average.a})`);
-    expect(png.width / png.height).toBeCloseTo(2, 0);
-});
-
-it('refuses ThumbHash inputs above the supported dimensions rather than returning broken placeholder bytes', () => {
-    const width = 101;
-    const image: ImageData = { width, height: 1, colorSpace: 'srgb', data: new Uint8ClampedArray(width * 4) };
-
-    expect(Result.getFailure(encodePlaceholder(image))).toStrictEqual(Option.some(expect.objectContaining({ reason: { _tag: 'Unsupported' } })));
+        expect(received.ratio()).toBeCloseTo(2, 0);
+        expect([average.r, average.g, average.b, average.a].map(Number.round(1))).toStrictEqual([0.2, 0.4, 0.8, 0.5]);
+        expect(received.average()).toBe(`color(srgb ${average.r} ${average.g} ${average.b} / ${average.a})`);
+        expect(png.width / png.height).toBeCloseTo(2, 0);
+        expect(largeAsset.placeholder?.ratio()).toBeCloseTo(2, 0);
+    });
 });
 
 it.live('crops real image pixels around opposite focal points and reports the actual encoded size and dimensions', () => {
@@ -99,21 +146,11 @@ it.live('crops real image pixels around opposite focal points and reports the ac
                 return yield* Effect.forEach([0, 1], (x) => Encoder.encode(source, { subject: file.name, width: 4, mime: 'image/png', crop: { aspect: 1, focus: Rendition.Focus.make({ x, y: 0.5 }) } }));
             }),
         );
-        const pixels = yield* Effect.forEach(outputs, ({ rendition, blob }) =>
-            Effect.promise(async () => {
-                expect([rendition.width, rendition.height, rendition.mime, ByteSize.toUnit(rendition.size, 'B')]).toStrictEqual([4, 4, 'image/png', blob.size]);
-
-                const decoded = await loadImage(new Uint8Array(await blob.arrayBuffer()));
-                const canvas = createCanvas(decoded.width, decoded.height);
-                const context = canvas.getContext('2d');
-                context.drawImage(decoded, 0, 0);
-                return [...context.getImageData(2, 2, 1, 1).data];
-            }),
-        );
+        const pixels = yield* Effect.forEach(outputs, ({ rendition, blob }) => samplePixel(blob, 2, 2).pipe(Effect.map(({ rgba }) => ({ rendition: [rendition.width, rendition.height, rendition.mime, ByteSize.toUnit(rendition.size, 'B')], expectedSize: blob.size, rgba }))));
 
         expect(pixels).toStrictEqual([
-            [255, 0, 0, 255],
-            [0, 0, 255, 255],
+            { rendition: [4, 4, 'image/png', pixels[0]?.expectedSize], expectedSize: pixels[0]?.expectedSize, rgba: [255, 0, 0, 255] },
+            { rendition: [4, 4, 'image/png', pixels[1]?.expectedSize], expectedSize: pixels[1]?.expectedSize, rgba: [0, 0, 255, 255] },
         ]);
         expect(close).toHaveBeenCalledOnce();
     });
@@ -218,4 +255,190 @@ it('checks worker requests at the wire boundary before scheduling invalid work',
     expect(decode({ file, ...options })).toMatchObject({ file, concurrency: 1, buckets: 4 });
     expect(() => decode({ file, ...options, buckets: 0 })).toThrow(Schema.SchemaError);
     expect(() => decode({ file, ...options, concurrency: -1 })).toThrow(Schema.SchemaError);
+});
+
+it.live('reuses one scoped Encoder.Surface across encode and sample calls, releases its backing store, and refuses colorSpace mismatch', () => {
+    const close = installCanvas();
+    const created = vi.fn<(canvas: Canvas) => void>();
+    vi.stubGlobal(
+        'OffscreenCanvas',
+        class extends Canvas {
+            constructor(width: number, height: number) {
+                super(width, height);
+                created(this);
+            }
+        },
+    );
+    return Effect.gen(function* () {
+        yield* Encoder.formats;
+        created.mockClear();
+        const file = coloredImage();
+        const { sampled, first, second, mismatch, colorSpace } = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const surface = yield* Encoder.Surface.make({ colorSpace: 'srgb', subject: file.name });
+                const source = yield* Encoder.decode(file, file.name);
+                const sampledImage = yield* Encoder.sample(source, { max: 4, colorSpace: 'srgb', surface, subject: file.name });
+                const firstOut = yield* Encoder.encode(source, { width: 8, mime: 'image/png', colorSpace: 'srgb', surface, subject: file.name });
+                const secondOut = yield* Encoder.encode(source, { width: 4, mime: 'image/png', colorSpace: 'srgb', surface, subject: file.name });
+                const wrongSpace = yield* Effect.flip(Encoder.encode(source, { width: 4, mime: 'image/png', colorSpace: 'display-p3', surface, subject: file.name }));
+                return { sampled: sampledImage, first: firstOut, second: secondOut, mismatch: wrongSpace, colorSpace: surface.colorSpace };
+            }),
+        );
+        const backing = created.mock.calls.map(([canvas]) => canvas);
+
+        expect({ sampled: [sampled.width, sampled.height], encoded: [first.rendition.width, first.rendition.height, second.rendition.width, second.rendition.height], colorSpace }).toStrictEqual({ sampled: [4, 2], encoded: [8, 4, 4, 2], colorSpace: 'srgb' });
+        expect(mismatch.reason).toStrictEqual({ _tag: 'Unsupported' });
+        expect({ canvases: backing.length, released: [backing[0]?.width, backing[0]?.height] }).toStrictEqual({ canvases: 1, released: [0, 0] });
+        expect(close).toHaveBeenCalledOnce();
+    });
+});
+
+it.live('serializes concurrent fibers sharing one Encoder.Surface without racing canvas dimensions or pixels', () => {
+    installCanvas();
+    const active = Ref.makeUnsafe(0);
+    const peak = Ref.makeUnsafe(0);
+    vi.stubGlobal(
+        'OffscreenCanvas',
+        class extends Canvas {
+            constructor(width: number, height: number) {
+                super(width, height);
+                const toBlob = this.convertToBlob.bind(this);
+                Object.assign(this, {
+                    convertToBlob: (blobOptions?: ImageEncodeOptions) =>
+                        Effect.gen(function* () {
+                            const current = yield* Ref.updateAndGet(active, Number.increment);
+                            yield* Ref.update(peak, (best) => Math.max(best, current));
+                            yield* Effect.sleep('15 millis');
+                            const blob = yield* Effect.promise(() => toBlob(blobOptions));
+                            yield* Ref.update(active, Number.decrement);
+                            return blob;
+                        }).pipe(Effect.runPromise),
+                });
+            }
+        },
+    );
+    return Effect.gen(function* () {
+        yield* Encoder.formats;
+        const redFile = solidImage({ width: 8, height: 4, fillStyle: 'red', name: 'red.png' });
+        const blueFile = solidImage({ width: 4, height: 8, fillStyle: 'blue', name: 'blue.png' });
+        const [redOut, blueOut] = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const surface = yield* Encoder.Surface.make({ colorSpace: 'srgb', subject: 'shared' });
+                const [redSource, blueSource] = yield* Effect.all([Encoder.decode(redFile, redFile.name), Encoder.decode(blueFile, blueFile.name)], { concurrency: 'unbounded' });
+                return yield* Effect.all([Encoder.encode(redSource, { width: 8, mime: 'image/png', colorSpace: 'srgb', surface, subject: redFile.name }), Encoder.encode(blueSource, { width: 4, mime: 'image/png', colorSpace: 'srgb', surface, subject: blueFile.name })], {
+                    concurrency: 'unbounded',
+                });
+            }),
+        );
+        const [redPixel, bluePixel] = yield* Effect.all([samplePixel(redOut.blob, 4, 2), samplePixel(blueOut.blob, 2, 4)], { concurrency: 'unbounded' });
+
+        expect(yield* Ref.get(peak)).toBe(1);
+        expect(redPixel).toStrictEqual({ width: 8, height: 4, rgba: [255, 0, 0, 255] });
+        expect(bluePixel).toStrictEqual({ width: 4, height: 8, rgba: [0, 0, 255, 255] });
+    });
+});
+
+it.live('passes resizeWidth only when uncropped in Encoder.transcode and omits resizeWidth when crop is defined', () => {
+    const close = vi.fn<() => void>();
+    const decode = vi.fn<(file: Blob, bitmapOptions?: ImageBitmapOptions) => Promise<unknown>>(async (file) => Object.assign(await loadImage(new Uint8Array(await file.arrayBuffer())), { close }));
+    vi.stubGlobal('OffscreenCanvas', Canvas);
+    vi.stubGlobal('createImageBitmap', decode);
+    onTestFinished(() => {
+        vi.unstubAllGlobals();
+    });
+    return Effect.gen(function* () {
+        const file = coloredImage();
+        const cropped = yield* Encoder.transcode(file, { width: 4, mime: 'image/png', colorSpace: 'srgb', crop: { aspect: 1, focus: Rendition.Focus.make({ x: 0, y: 0.5 }) }, subject: file.name });
+        const uncropped = yield* Encoder.transcode(file, { width: 4, mime: 'image/png', colorSpace: 'srgb', subject: file.name });
+        const croppedPixel = yield* samplePixel(cropped.blob, 2, 2);
+
+        expect(decode.mock.calls.map(([, bitmapOptions]) => bitmapOptions)).toStrictEqual([undefined, { resizeWidth: 4, resizeQuality: 'high' }]);
+        expect([cropped.rendition.width, cropped.rendition.height, uncropped.rendition.width, uncropped.rendition.height]).toStrictEqual([4, 4, 4, 2]);
+        expect(croppedPixel).toStrictEqual({ width: 4, height: 4, rgba: [255, 0, 0, 255] });
+        expect(close).toHaveBeenCalledTimes(2);
+    });
+});
+
+it('renders BitmapCanvas with Picture.Alt semantics, Load transitions, and no inline object-fit override', () => {
+    const first = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' });
+    const second = new ArrayBuffer(4);
+    const describedAlt = Picture.Alt.cases.Described.make({ text: 'Preview of tab' });
+    const decorativeAlt = Picture.Alt.cases.Decorative.make({});
+    const described = HtmlScene.start(BitmapCanvas, { source: first, subject: 'tab-1', alt: describedAlt });
+    described.expect(HtmlLocator.role('img', { name: 'Preview of tab' })).toHaveAttributes({ 'data-bitmap-canvas': '', 'data-status': 'pending', 'aria-hidden': false, style: false });
+
+    expect(described.get(Locator.tag('canvas'))).toMatchObject({ mount: { name: 'BitmapCanvasRendering', args: { source: first, subject: 'tab-1' } } });
+
+    const decorative = HtmlScene.start(BitmapCanvas, { source: second, subject: 'tab-2', alt: decorativeAlt });
+    decorative.expect(Locator.tag('canvas')).toHaveAttributes({ 'data-bitmap-canvas': '', 'data-status': 'pending', 'aria-hidden': 'true', role: false, 'aria-label': false });
+
+    const story = Story.start(BitmapCanvas, { source: first, subject: 'tab-1', alt: describedAlt }).send({ _tag: 'Loaded' });
+
+    expect(story.current.model).toStrictEqual({ attempt: 0, status: 'loaded' });
+
+    story.props({ source: first, subject: 'tab-1', alt: decorativeAlt });
+
+    expect(story.current.model).toStrictEqual({ attempt: 0, status: 'loaded' });
+
+    story.props({ source: second, subject: 'tab-2', alt: decorativeAlt });
+
+    expect(story.current.model).toStrictEqual({ attempt: 1, status: 'pending' });
+
+    story.send({ _tag: 'FailedLoad' });
+
+    expect(story.current.model).toStrictEqual({ attempt: 1, status: 'failed' });
+});
+
+it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via switchMap, closes bitmaps, and clears on failure and unmount', () => {
+    const firstGate = Promise.withResolvers<ImageBitmap>();
+    const secondGate = Promise.withResolvers<ImageBitmap>();
+    const firstClose = vi.fn<() => void>();
+    const secondClose = vi.fn<() => void>();
+    const firstBitmap = { width: 120, height: 80, close: firstClose };
+    const secondBitmap = { width: 320, height: 200, close: secondClose };
+    const firstSource = new Blob([new Uint8Array([1])], { type: 'image/webp' });
+    const secondSource = new ArrayBuffer(4);
+    const brokenSource = new Blob([new Uint8Array([9])], { type: 'image/webp' });
+    const transferred = vi.fn<(bitmap: ImageBitmap | null) => void>();
+    const decode = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>((source) => (source === firstSource ? firstGate.promise : secondGate.promise));
+    vi.stubGlobal('createImageBitmap', decode);
+    onTestFinished(() => {
+        vi.unstubAllGlobals();
+    });
+    const alt = Picture.Alt.cases.Decorative.make({});
+    return Effect.gen(function* () {
+        const { host, container, canvases, getContext } = canvasHost({ transferFromImageBitmap: transferred });
+        const models = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const root = yield* Renderer.mount(BitmapCanvas, { source: firstSource, subject: 'tab-1', alt }, container);
+                yield* Effect.sleep('10 millis');
+                root.setProps({ source: secondSource, subject: 'tab-2', alt });
+                yield* Effect.sleep('10 millis');
+                firstGate.resolve(Object.assign(firstBitmap, {}));
+                secondGate.resolve(Object.assign(secondBitmap, {}));
+                const loaded = yield* awaitStatus(root, { attempt: 1, status: 'loaded' });
+                decode.mockRejectedValueOnce(new Error('corrupt'));
+                root.setProps({ source: brokenSource, subject: 'tab-3', alt });
+                const failed = yield* awaitStatus(root, { attempt: 2, status: 'failed' });
+                return { loaded, failed };
+            }),
+        ).pipe(Effect.provide(Layer.merge(Renderer.layer(host), TestHtmlHost.layer())));
+        const unsupported = canvasHost(null);
+        const unsupportedModel = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const root = yield* Renderer.mount(BitmapCanvas, { source: firstSource, subject: 'tab-4', alt }, unsupported.container);
+                return yield* awaitStatus(root, { attempt: 0, status: 'failed' });
+            }),
+        ).pipe(Effect.provide(Layer.merge(Renderer.layer(unsupported.host), TestHtmlHost.layer())));
+        const canvas = canvases.mock.calls[0]?.[0];
+
+        expect(getContext).toHaveBeenCalledWith('bitmaprenderer');
+        expect({ models, unsupportedModel, size: [canvas?.width, canvas?.height] }).toStrictEqual({
+            models: { loaded: { attempt: 1, status: 'loaded' }, failed: { attempt: 2, status: 'failed' } },
+            unsupportedModel: { attempt: 0, status: 'failed' },
+            size: [320, 200],
+        });
+        expect(transferred.mock.calls).toStrictEqual([[secondBitmap], [null], [null]]);
+        expect({ firstClosed: firstClose.mock.calls.length, secondClosed: secondClose.mock.calls.length }).toStrictEqual({ firstClosed: 1, secondClosed: 1 });
+    });
 });

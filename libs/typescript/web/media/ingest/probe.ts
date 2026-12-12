@@ -1,35 +1,49 @@
-import { Array, ByteSize, Duration, Effect, Function, Match, Number, Option, Order, Predicate, Result, Schema, Stream, type Types } from 'effect';
+import { Color } from '@rasm/color/color';
+import { Raster } from '@rasm/color/image/raster';
+import { Array, ByteSize, Duration, Effect, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, type Types } from 'effect';
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, type InputTrack } from 'mediabunny';
+import { rgbaToThumbHash } from 'thumbhash';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
-import { encodePlaceholder } from '#/ingest/encode-placeholder';
 import { Encoder } from '#/ingest/encoder';
+import { Placeholder } from '#/placeholder';
 import { Rendition } from '#/rendition';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const loudest = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
+const LOUDEST = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const { High, Standard } = MediaAsset.cases.video.fields.dynamicRange.cases;
+const isHighTransfer = Schema.is(High.fields.transfer);
+const isImageMime = Schema.is(MediaAsset.cases.image.fields.mime);
+const isVideoMime = Schema.is(MediaAsset.cases.video.fields.mime);
+const isAudioMime = Schema.is(MediaAsset.cases.audio.fields.mime);
+
 const ranged = ({ transfer }: VideoColorSpaceInit) =>
     Match.value(transfer).pipe(
-        Match.when(Schema.is(High.fields.transfer), (signal) => High.make({ transfer: signal })),
+        Match.when(isHighTransfer, (signal) => High.make({ transfer: signal })),
         Match.orElse(() => Standard.make({})),
     );
 
 const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, concurrency, subject, original }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly subject: string; readonly original: Option.Option<{ readonly mime: string; readonly size: number }> }) {
-    const scale = Math.min(1, 100 / Math.max(source.width, source.height));
-    const sample = new OffscreenCanvas(Math.max(1, Math.round(source.width * scale)), Math.max(1, Math.round(source.height * scale)));
-    const context = yield* Effect.mapError(Effect.fromNullishOr(sample.getContext('2d', { colorSpace: 'display-p3' })), MediaError.from({ _tag: 'Unsupported' }, subject));
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(source, 0, 0, sample.width, sample.height);
-    const placeholder = yield* Effect.fromResult(encodePlaceholder(context.getImageData(0, 0, sample.width, sample.height)));
+    const primary = yield* Encoder.Surface.make({ subject });
+    const image = yield* Encoder.sample(source, { max: 100, surface: primary, subject });
+    const placeholder = yield* Effect.fromResult(
+        Result.gen(function* () {
+            const raster = yield* Result.mapError(Raster.fromImageData(image), (cause) => MediaError.of({ _tag: 'Unsupported' }, cause.subject, cause));
+            const { width, height, data } = raster.to(Color.gamuts.sRGB.space);
+            const ratio = Raster.scale(Uint8ClampedArray.of()) / Raster.scale(data);
+            const rgba = Uint8ClampedArray.from(data, (sample) => sample * ratio);
+            return Placeholder.make({ hash: yield* Result.try({ try: () => rgbaToThumbHash(width, height, rgba), catch: MediaError.from({ _tag: 'Unsupported' }, Placeholder.identifier) }) });
+        }),
+    );
     const ladders = yield* Effect.forEach(
         ladder.formats,
-        (format) =>
-            Stream.runCollect(
+        Effect.fnUntraced(function* (format, index) {
+            const surface = index === 0 ? primary : yield* Encoder.Surface.make({ subject });
+            return yield* Stream.runCollect(
                 Stream.unfold(
                     original.pipe(
                         Option.filter(({ mime }) => mime === format.mime),
@@ -38,14 +52,15 @@ const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, con
                     (rungs) =>
                         Option.match(Rendition.next(ladder, source.width, rungs), {
                             onNone: () => Effect.undefined,
-                            onSome: (width) => Effect.map(Encoder.encode(source, { ...format, width, subject }), (encoded) => [encoded, [...rungs, encoded.rendition]] as const),
+                            onSome: (width) => Effect.map(Encoder.encode(source, { ...format, width, surface, subject }), (encoded) => [encoded, [...rungs, encoded.rendition]] as const),
                         }),
                 ),
-            ),
+            );
+        }, Effect.scoped),
         { concurrency },
     );
     return { placeholder, encoded: Array.flatten(ladders).filter(({ blob }) => !Option.exists(original, ({ size }) => blob.size >= size)) };
-});
+}, Effect.scoped);
 
 const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, buckets }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly buckets: number }) {
     const unreadable = MediaError.from({ _tag: 'Unreadable' }, file.name);
@@ -81,7 +96,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
         return { track, ...fields, decodes: read(() => track.canDecode()) };
     });
     return yield* Match.value(file.type).pipe(
-        Match.when(Schema.is(MediaAsset.cases.image.fields.mime), (mime) =>
+        Match.when(isImageMime, (mime) =>
             Effect.gen(function* () {
                 const { source, dynamicRange } = yield* Effect.all(
                     {
@@ -104,10 +119,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                             mime,
                             width: source.width,
                             height: source.height,
-                            ...dynamicRange.pipe(
-                                Option.map((range) => ({ dynamicRange: range })),
-                                Option.getOrUndefined,
-                            ),
+                            ...Record.getSomes({ dynamicRange }),
                             placeholder,
                             renditions: encoded.map(({ rendition }) => rendition),
                         }),
@@ -117,7 +129,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                 };
             }),
         ),
-        Match.when(Schema.is(MediaAsset.cases.video.fields.mime), (mime) =>
+        Match.when(isVideoMime, (mime) =>
             Effect.gen(function* () {
                 const { track, start, decodes, ...fields } = yield* timed((input) => input.getPrimaryVideoTrack());
                 const framed = yield* Effect.all(
@@ -152,7 +164,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                 return { asset, encoded: Option.match(still, { onNone: () => [], onSome: ({ encoded }) => encoded }) };
             }),
         ),
-        Match.when(Schema.is(MediaAsset.cases.audio.fields.mime), (mime) =>
+        Match.when(isAudioMime, (mime) =>
             Effect.gen(function* () {
                 const { track, start, decodes, ...fields } = yield* timed((input) => input.getPrimaryAudioTrack());
                 const span = Duration.toSeconds(fields.duration) - start;
@@ -178,7 +190,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                                 bucket,
                                 Array.max(
                                     Array.map(group, ([, level]) => level),
-                                    Order.Number,
+                                    Number.Order,
                                 ),
                             ] as const,
                     ),
@@ -186,7 +198,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                     Effect.map((entries) => {
                         const levelled = new Map(entries);
                         const peak = Array.reduce(entries, 0, (held, [, level]) => Math.max(held, level));
-                        return Uint8Array.from({ length: buckets }, (_, bucket) => Math.round(Option.getOrElse(Number.divide(levelled.get(bucket) ?? 0, peak), () => 0) * loudest));
+                        return Uint8Array.from({ length: buckets }, (_, bucket) => Math.round(Option.getOrElse(Number.divide(levelled.get(bucket) ?? 0, peak), () => 0) * LOUDEST));
                     }),
                     Effect.when(decodes),
                 );
