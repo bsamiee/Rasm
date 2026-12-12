@@ -57,12 +57,6 @@
         --scrim-blur: blur(8px);
         --tint: light-dark(oklch(16% 0 0deg / 0.08), oklch(100% 0 0deg / 0.1));
         --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
-
-        color-scheme: light dark;
-
-        &[data-incognito] {
-            color-scheme: dark;
-        }
     }
 
     .group-dot {
@@ -78,6 +72,12 @@
 
 @layer components {
     :root {
+        color-scheme: light dark;
+
+        &[data-incognito] {
+            color-scheme: dark;
+        }
+
         @media (prefers-reduced-transparency: reduce) {
             --scrim-blur: none;
             --scrim-bg: var(--scrim-opaque);
@@ -212,11 +212,14 @@
         }
     }
 
-    .scrim-icons {
+    :is(.scrim-icons, .search-bar, .telemetry) {
         display: flex;
         flex: none;
-        gap: 4px;
         align-items: center;
+    }
+
+    .scrim-icons {
+        gap: 4px;
     }
 
     .scrim-text {
@@ -323,10 +326,7 @@
 
     .search-bar {
         position: relative;
-        display: flex;
-        flex: none;
         gap: 10px;
-        align-items: center;
         block-size: 44px;
         padding-inline: 16px;
         border-block-start: 1px solid var(--hairline);
@@ -343,10 +343,7 @@
     }
 
     .telemetry {
-        display: flex;
-        flex: none;
         gap: 6px;
-        align-items: center;
         font-size: 0.75rem;
         color: var(--ink-muted);
 
@@ -457,14 +454,10 @@
 
 @layer motion {
     :is(.card, .specular-sweep, .split-bridge, .overflow-chip) {
-        transition: 220ms var(--ease-move);
+        transition: if(media(prefers-reduced-motion: reduce): 0s; else: 220ms) var(--ease-move);
         transition-property: translate, scale, opacity;
 
         .monolith[data-ready='false'] & {
-            transition: none;
-        }
-
-        @media (prefers-reduced-motion: reduce) {
             transition: none;
         }
     }

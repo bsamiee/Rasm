@@ -102,16 +102,13 @@ const main = Effect.gen(function* () {
             Effect.flatten,
         );
     const dropSession = (pred: (s: Session) => boolean) => modifySession(pred, (s) => [closeSession(s), Option.none()]);
-    const attachToKey = <A>(key: string, build: (s: Session) => readonly [A, Session]): Effect.Effect<Option.Option<A>> =>
-        SynchronizedRef.modify(active, (state) =>
+    const attachToKey = (key: string, onMatch: (s: Session) => Effect.Effect<Session>): Effect.Effect<boolean> =>
+        SynchronizedRef.modifyEffect(active, (state) =>
             state.pipe(
                 Option.filter((s) => s.key === key),
                 Option.match({
-                    onNone: () => [Option.none<A>(), state] as const,
-                    onSome: (s) => {
-                        const [out, next] = build(s);
-                        return [Option.some(out), Option.some(next)] as const;
-                    },
+                    onNone: () => Effect.succeed([false, state] as const),
+                    onSome: (s) => onMatch(s).pipe(Effect.map((next) => [true, Option.some(next)] as const)),
                 }),
             ),
         );
@@ -204,13 +201,11 @@ const main = Effect.gen(function* () {
             const rawPort = yield* Effect.try({ try: () => browser.tabs.connect(hostTabId, { name: Defaults.ports.host, frameId: 0 }), catch: ExtensionError.from({ _tag: 'Unavailable' }, Defaults.ports.host) });
             const host = yield* Scripting.port(rawPort, Message.HostOut, { outgoing: Message.HostIn });
             const channel = { send: (p: typeof Message.HostIn.Type) => Effect.ignoreCause(host.send(p)), close: Effect.sync(() => rawPort.disconnect()).pipe(Effect.ignoreCause) };
-            const style = `--page-zoom:${injected.success.zoom};--panel-block:${Defaults.panelBlock}px${browser.extension.inIncognitoContext ? ';color-scheme:dark' : ''}`;
-            const openPayload = yield* attachToKey(key, (i) => [
-                Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`switcher/page.html#${key}`), title: browser.i18n.getMessage('switcher'), style, css: `${surfaceCss}\n${materialCss}`, reveal: !Phase.$is('Arming')(i.phase) }),
-                i.with({ host: Option.some(channel) }),
-            ]);
-            if (Option.isSome(openPayload)) {
-                yield* channel.send(openPayload.value);
+            const style = `--page-zoom:${injected.success.zoom};--panel-block:${Defaults.panelBlock}px`;
+            const attached = yield* attachToKey(key, (i) =>
+                channel.send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`switcher/page.html#${key}`), title: browser.i18n.getMessage('switcher'), style, css: `${surfaceCss}\n${materialCss}`, reveal: !Phase.$is('Arming')(i.phase) })).pipe(Effect.as(i.with({ host: Option.some(channel) }))),
+            );
+            if (attached) {
                 yield* host.messages.pipe(Stream.runForEach(Message.HostOut.match({ Mounted: () => Effect.void, Blurred: (m) => modifySession((i) => i.key === m.key, stepAndClose), Released: (m) => handleRelease(m.key), Dismissed: (m) => dropSession((s) => s.key === m.key) })), Effect.ignoreCause);
             }
         }).pipe(Effect.scoped, Effect.ensuring(dropSession((s) => s.key === key)), Effect.forkDetach);
@@ -262,12 +257,15 @@ const main = Effect.gen(function* () {
                             yield* send(Message.ViewIn.cases.Init.make({ hostTabId, hostWindowId, by: 0, phase: 'Latched', css: materialCss, tabs, closed }));
                             return;
                         }
-                        const thumbFiber = yield* Effect.forkDetach(streamThumbs);
-                        const init = yield* attachToKey(key, (i) => [
-                            Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase._tag, css: materialCss, tabs, closed }),
-                            i.with({ view: Option.some({ send, close: closePort, port: rawPort }), thumbFiber: Option.some(thumbFiber) }),
-                        ]);
-                        yield* Option.match(init, { onNone: () => Fiber.interrupt(thumbFiber).pipe(Effect.andThen(closePort)), onSome: send });
+                        const attached = yield* attachToKey(key, (i) =>
+                            send(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase._tag, css: materialCss, tabs, closed })).pipe(
+                                Effect.andThen(Effect.forkDetach(streamThumbs)),
+                                Effect.map((thumbFiber) => i.with({ view: Option.some({ send, close: closePort, port: rawPort }), thumbFiber: Option.some(thumbFiber) })),
+                            ),
+                        );
+                        if (!attached) {
+                            yield* closePort;
+                        }
                     }),
                     Resize: ({ panelBlock }) => sendVar('--panel-block', `${panelBlock}px`),
                     Latched: () => modifySession(Function.constTrue, (s) => [interruptArm(s.phase).pipe(Effect.andThen(Phase.$is('Arming')(s.phase) ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void)), Option.some(s.with({ phase: Phase.Latched() }))]),

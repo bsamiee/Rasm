@@ -280,8 +280,8 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             ResolveKey: ({ code }) => $.run(Command.map(ResolveKey.make({ code }), Option.match({ onNone: () => Component.noop, onSome: (char) => (PRINTABLE.test(char) ? Msg.TypedChar({ char }) : Component.noop) }))),
             Committed: ({ key, reason }) => commit(key.pipe(Option.orElse(() => $.model.strip.activeId)), reason),
             Cancelled: ({ reason }) => cancel(reason),
-            FocusedWindow: () => $.run(Option.isSome($.model.actions) ? focusActions : focusQuery),
-            ActionsChanged: ({ query }) => $.evolve({ actions: query }).run(...(Option.isSome(query) === Option.isSome($.model.actions) ? [] : [Option.isSome(query) ? focusActions : focusQuery])),
+            FocusedWindow: () => $.run(Option.match($.model.actions, { onNone: () => focusQuery, onSome: () => focusActions })),
+            ActionsChanged: ({ query }) => $.evolve({ actions: query }).run(...Option.match(query, { onNone: () => Option.match($.model.actions, { onNone: () => [], onSome: () => [focusQuery] }), onSome: () => Option.match($.model.actions, { onNone: () => [focusActions], onSome: () => [] }) })),
             ToggleSplit: () => findEntry($.model.strip.activeId).pipe(Option.match({ onNone: () => $.model, onSome: ({ entry }) => Rank.Entry.match(entry, { Closed: () => $.model, Open: ({ tab }) => runAction(tab.splitViewId === Rank.SPLIT_VIEW_ID_NONE ? 'split' : 'unsplit') }) })),
             RanAction: ({ action }) => runAction(action),
         });

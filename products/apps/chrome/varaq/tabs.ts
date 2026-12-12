@@ -9,6 +9,9 @@ import { Rank } from '#/rank';
 
 const WEBSTORE_HOSTS = new Set(['chromewebstore.google.com']);
 const VISITS_KEY = Defaults.storage.visits;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
 const VisitsSchema = Schema.Record(Schema.String, Schema.Finite);
 
 // --- [SERVICES] ------------------------------------------------------------------------

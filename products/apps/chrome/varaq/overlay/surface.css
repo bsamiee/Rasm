@@ -21,70 +21,78 @@
 /* --- [SURFACE] ---------------------------------------------------------------------- */
 
 @layer components {
-    :host > [popover] {
-        --opacity: 0;
-        --fade: 140ms if(media(prefers-reduced-motion: reduce): step-start; else: var(--ease-out));
+    :host {
+        all: initial !important;
 
-        all: unset;
-        position: fixed;
-        inset: 0;
-        container-type: size;
-        zoom: calc(1 / var(--page-zoom));
-        color-scheme: light dark;
-        transition:
-            display var(--fade) allow-discrete,
-            overlay var(--fade) allow-discrete;
+        > [popover] {
+            --opacity: 0;
+            --fade: 140ms if(media(prefers-reduced-motion: reduce): step-start; else: var(--ease-out));
 
-        &[inert] {
-            visibility: hidden;
-        }
+            all: unset;
+            position: fixed;
+            inset: 0;
+            container-type: size;
+            zoom: calc(1 / var(--page-zoom));
+            color-scheme: light dark;
+            transition:
+                display var(--fade) allow-discrete,
+                overlay var(--fade) allow-discrete;
 
-        &:popover-open:not([inert]) {
-            --opacity: 1;
-            --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in));
-        }
+            &[data-incognito] {
+                color-scheme: dark;
+            }
 
-        &::before,
-        > iframe {
-            position: absolute;
-            inset-block-start: max(16px, 38% - var(--panel-block) / 2);
-            inset-inline: 0;
-            inline-size: min(1040px, 100cqi - 32px);
-            block-size: var(--panel-block);
-            margin-inline: auto;
-            border: 0;
-            border-radius: 28px;
-            corner-shape: squircle;
-            opacity: var(--opacity);
-            transition: opacity var(--fade);
-        }
+            &[inert] {
+                visibility: hidden;
+            }
 
-        &::before {
-            z-index: -1;
-            pointer-events: none;
-            content: '';
-            background: linear-gradient(180deg in oklab, var(--glass-start), var(--glass-end));
-            border: if(media(forced-colors: active) or media(prefers-contrast: more): 1.5px solid CanvasText; else: none);
-            box-shadow:
-                inset 0 1px 0 var(--specular-top),
-                inset 0 0 0 1px var(--hairline),
-                0 20px 54px -8px var(--shadow-key);
-            backdrop-filter: var(--backdrop);
-        }
+            &:popover-open:not([inert]) {
+                --opacity: 1;
+                --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in));
+            }
 
-        @media (prefers-reduced-transparency: reduce) {
-            --backdrop: none;
-            --glass-start: var(--glass-opaque);
-            --glass-end: var(--glass-opaque);
-        }
+            &::before,
+            > iframe {
+                position: absolute;
+                inset-block-start: max(16px, 38% - var(--panel-block) / 2);
+                inset-inline: 0;
+                inline-size: min(1040px, 100cqi - 32px);
+                block-size: var(--panel-block);
+                margin-inline: auto;
+                border: 0;
+                border-radius: 28px;
+                corner-shape: squircle;
+                opacity: var(--opacity);
+                transition: opacity var(--fade);
+            }
 
-        @media (prefers-contrast: more), (forced-colors: active) {
-            --backdrop: none;
-            --glass-start: Canvas;
-            --glass-end: Canvas;
-            --hairline: CanvasText;
-            --specular-top: transparent;
-            --shadow-key: transparent;
+            &::before {
+                z-index: -1;
+                pointer-events: none;
+                content: '';
+                background: linear-gradient(180deg in oklab, var(--glass-start), var(--glass-end));
+                border: if(media(forced-colors: active) or media(prefers-contrast: more): 1.5px solid CanvasText; else: none);
+                box-shadow:
+                    inset 0 1px 0 var(--specular-top),
+                    inset 0 0 0 1px var(--hairline),
+                    0 20px 54px -8px var(--shadow-key);
+                backdrop-filter: var(--backdrop);
+            }
+
+            @media (prefers-reduced-transparency: reduce) {
+                --backdrop: none;
+                --glass-start: var(--glass-opaque);
+                --glass-end: var(--glass-opaque);
+            }
+
+            @media (prefers-contrast: more), (forced-colors: active) {
+                --backdrop: none;
+                --glass-start: Canvas;
+                --glass-end: Canvas;
+                --hairline: CanvasText;
+                --specular-top: transparent;
+                --shadow-key: transparent;
+            }
         }
     }
 }

@@ -14,8 +14,8 @@ const deepActive = (root: DocumentOrShadowRoot): Element | null => {
     return shadow === null ? el : (deepActive(shadow) ?? el);
 };
 
-const mountHost = (port: chrome.runtime.Port, { key, src, title, style, css, reveal }: typeof Message.HostIn.cases.Open.Type, doc: Document = document) => {
-    const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key });
+const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.Open.Type, doc: Document = document) => {
+    const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
     if (!doc.hasFocus() || !(doc instanceof HTMLDocument)) {
         emit('Blurred');
         port.disconnect();
@@ -45,13 +45,13 @@ const mountHost = (port: chrome.runtime.Port, { key, src, title, style, css, rev
         end.abort();
     };
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts: AddEventListenerOptions = endOpts): void => surface.addEventListener(type, fn, opts);
-    applyCss(css);
-    host.style.cssText = 'all:initial!important';
+    applyCss(open.css);
     surface.popover = 'manual';
-    surface.inert = !reveal;
-    surface.style.cssText = style;
-    frame.src = src;
-    frame.title = title;
+    surface.inert = !open.reveal;
+    surface.style.cssText = open.style;
+    surface.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
+    frame.src = open.src;
+    frame.title = open.title;
     frame.allow = 'keyboard-map';
     surface.append(frame);
     const shadow = host.attachShadow({ mode: 'closed' });
@@ -59,13 +59,13 @@ const mountHost = (port: chrome.runtime.Port, { key, src, title, style, css, rev
     shadow.append(surface);
     doc.documentElement.append(host);
     const onEnd = (): void => {
-        if (!isOpen() && (doc.hidden || surface.getAnimations().length === 0)) {
+        if (!isOpen() && (doc.hidden || surface.getAnimations().length < 1)) {
             finish();
         }
     };
     if (prior instanceof HTMLElement || prior instanceof SVGElement || prior instanceof MathMLElement) {
-        on('beforetoggle', ({ newState }) => {
-            if (newState === 'closed' && doc.activeElement === host) {
+        on('beforetoggle', (e) => {
+            if (e.newState === 'closed' && doc.activeElement === host) {
                 prior.focus({ preventScroll: true });
             }
         });
@@ -73,8 +73,8 @@ const mountHost = (port: chrome.runtime.Port, { key, src, title, style, css, rev
     END_EVENTS.forEach((type) => on(type, onEnd));
     on(
         'pointerdown',
-        ({ target }) => {
-            if (target === surface) {
+        (e) => {
+            if (e.target === surface) {
                 emit('Dismissed');
             }
         },
@@ -92,7 +92,7 @@ const mountHost = (port: chrome.runtime.Port, { key, src, title, style, css, rev
         },
         inOpts,
     );
-    if (reveal) {
+    if (open.reveal) {
         show();
     }
     emit('Mounted');
@@ -106,7 +106,7 @@ const mountHost = (port: chrome.runtime.Port, { key, src, title, style, css, rev
             finish();
         },
         Reveal: (next: typeof Message.HostIn.Type) => {
-            if ('key' in next && next.key === key) {
+            if ('key' in next && next.key === open.key) {
                 show();
             }
         },

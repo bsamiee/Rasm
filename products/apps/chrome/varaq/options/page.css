@@ -22,9 +22,7 @@
     body {
         padding: 12px;
         margin: 0;
-        font:
-            0.8125rem/1.5 system-ui,
-            sans-serif;
+        font: 0.8125rem/1.5 system-ui;
         color: var(--ink);
         background: var(--surface);
     }

@@ -5,6 +5,7 @@ import { Array, Boolean, Number, Option, Order, type Record, Schema } from 'effe
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TAB_GROUP_ID_NONE = -1;
+const TRAILING_COLON = /:$/u;
 const SCOPES = { window: { prefixes: ['/w'] }, audio: { prefixes: ['/a'] }, pinned: { prefixes: ['/p'] }, grouped: { prefixes: ['/g'] }, duplicates: { prefixes: ['/dup'] }, asleep: { prefixes: ['/z'] }, closed: { prefixes: ['/c'] } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -85,7 +86,7 @@ const Rank = {
     grammar,
     TAB_GROUP_ID_NONE,
     SPLIT_VIEW_ID_NONE: -1,
-    parseUrl: (url: string): { readonly host: string; readonly path: string } => Option.match(Option.fromNullishOr(URL.parse(url)), { onNone: () => ({ host: '', path: '' }), onSome: (parsed) => ({ host: parsed.hostname || parsed.protocol.replace(/:$/u, ''), path: `${parsed.pathname}${parsed.search}` }) }),
+    parseUrl: (url: string): { readonly host: string; readonly path: string } => Option.match(Option.fromNullishOr(URL.parse(url)), { onNone: () => ({ host: '', path: '' }), onSome: (parsed) => ({ host: parsed.hostname || parsed.protocol.replace(TRAILING_COLON, ''), path: `${parsed.pathname}${parsed.search}` }) }),
     recent: (tabs: readonly Tab[], visits: Record.ReadonlyRecord<string, number>, hostTabId: number): readonly Tab[] => Array.sortWith(tabs, (tab) => [tab.id === hostTabId, visits[`${tab.id}`] ?? 0, tab.lastAccessed, tab.id] as const, RECENT_ORDER),
     decorate,
     index: buildIndex,
