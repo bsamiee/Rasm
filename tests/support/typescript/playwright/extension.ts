@@ -616,20 +616,22 @@ class Extension {
             const prefix = `chrome-extension://${this.#id}/`;
             const running = yield* this.#targets('service_worker');
             if (!running.some(({ url }) => url.startsWith(prefix))) {
-                const wake = yield* Effect.acquireDisposable(Effect.promise(() => this.#context.newPage()));
-                yield* Effect.promise(() => wake.goto(`${prefix}manifest.json`));
-                yield* Effect.promise(() => wake.evaluate(() => browser.runtime.sendMessage(null).catch(() => undefined)));
-                yield* this.#targets('service_worker').pipe(
-                    Effect.filterOrFail(
-                        (infos) => infos.some(({ url }) => url.startsWith(prefix)),
-                        (infos) => new Cause.UnknownError(infos, `Service worker for ${this.#id} did not start`),
-                    ),
-                    Effect.retry(POLL_SCHEDULE),
-                    Effect.timeoutOrElse({
-                        duration: DEFAULT_TIMEOUT,
-                        orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not start within ${Duration.format(DEFAULT_TIMEOUT)}`)),
-                    }),
-                );
+                yield* Effect.gen({ self: this }, function* () {
+                    const wake = yield* Effect.acquireDisposable(Effect.promise(() => this.#context.newPage()));
+                    yield* Effect.promise(() => wake.goto(`${prefix}manifest.json`));
+                    yield* Effect.promise(() => wake.evaluate(() => browser.runtime.sendMessage(null).catch(() => undefined)));
+                    yield* this.#targets('service_worker').pipe(
+                        Effect.filterOrFail(
+                            (infos) => infos.some(({ url }) => url.startsWith(prefix)),
+                            (infos) => new Cause.UnknownError(infos, `Service worker for ${this.#id} did not start`),
+                        ),
+                        Effect.retry(POLL_SCHEDULE),
+                        Effect.timeoutOrElse({
+                            duration: DEFAULT_TIMEOUT,
+                            orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not start within ${Duration.format(DEFAULT_TIMEOUT)}`)),
+                        }),
+                    );
+                }).pipe(Effect.scoped);
             }
             const active = Array.findLast(this.#liveWorkers(), Function.constTrue);
             const live = yield* Option.match(active, {
@@ -669,11 +671,11 @@ class Extension {
 
     #dispatchCommand(name: string, page?: Page) {
         return Effect.gen({ self: this }, function* () {
+            const live = yield* this.#liveWorker();
             const windowId = yield* Option.fromUndefinedOr(page).pipe(
                 Option.map((target) => Effect.promise(() => target.bringToFront()).pipe(Effect.andThen(this.#windowId(target)))),
                 Effect.transposeOption,
             );
-            const live = yield* this.#liveWorker();
             const query: chrome.tabs.QueryInfo = Option.match(windowId, { onNone: () => ({ active: true, lastFocusedWindow: true }), onSome: (id) => ({ active: true, windowId: id }) });
             const tab = yield* Effect.promise(() => live.evaluate((info) => browser.tabs.query(info).then(([found]) => found), query));
             yield* Effect.promise(() =>

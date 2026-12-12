@@ -191,8 +191,10 @@ const Budgets = {
                                         .toBe(true),
                                 );
                                 yield* Effect.promise(() => extension.command(commandName, page));
-                                yield* Effect.promise(() => page.keyboard.press(dismissKey));
+                                const dismiss = page.keyboard.down(dismissKey).catch(() => undefined);
                                 yield* Effect.promise(() => expect.poll(() => page.frames().some((frame) => frame.url().startsWith(framePrefix))).toBe(false));
+                                yield* Effect.promise(() => Promise.race([dismiss, Promise.resolve()]));
+                                yield* Effect.promise(() => page.keyboard.up(dismissKey).catch(() => undefined));
                             }),
                         ),
                     ),
