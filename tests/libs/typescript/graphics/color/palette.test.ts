@@ -3,13 +3,15 @@ import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { ColorError } from '@rasm/color/errors';
 import { Raster } from '@rasm/color/image/raster';
+import { Material } from '@rasm/color/theme/material';
 import { Palette } from '@rasm/color/theme/palette';
 import { Scale } from '@rasm/color/theme/scale';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
+import { ViewingConditions } from '@rasm/color/vision/viewing-conditions';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Formatter, Match, Option, Result, Schema } from 'effect';
-import { type AtRule, type Declaration, parse } from 'postcss';
+import { type AtRule, type Declaration, type Rule, parse } from 'postcss';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,6 +40,8 @@ const PALETTE = Palette.make({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const coord = (color: Color, index: 0 | 1 | 2): number => color.coords[index] ?? Number.NaN;
+
+const alphaOf = (color: Color): number => Option.getOrThrow(Option.fromNullOr(color.alpha));
 
 const expectCmyk = Match.type<typeof Palette.Swatch.fields.value.Type>().pipe(
     Match.tag('Cmyk', ({ c, m, y, k }) => ({ c, m, y, k })),
@@ -275,7 +279,146 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             .flatMap((node) => node.nodes.filter((child): child is Declaration => child.type === 'decl'));
         assert.isTrue(decls.some(isDecl('color-scheme', 'light dark')));
         assert.isTrue(decls.some(isDecl('--color-foreground', 'light-dark(var(--color-foreground-light), var(--color-foreground-dark))')));
+        assert.isTrue(decls.some(isDecl('--color-shadow-key', 'light-dark(var(--color-shadow-key-light), var(--color-shadow-key-dark))')));
+        assert.isTrue(decls.some(isDecl('--color-shadow-ambient', 'light-dark(var(--color-shadow-ambient-light), var(--color-shadow-ambient-dark))')));
+
+        [scheme.light, scheme.dark].forEach(({ shadow, shadowKey, shadowAmbient }) => {
+            assert.isAbove(alphaOf(shadowAmbient), 0);
+            assert.isAtMost(alphaOf(shadowAmbient), alphaOf(shadow));
+            assert.isAtMost(alphaOf(shadow), alphaOf(shadowKey));
+            assert.isAtMost(alphaOf(shadowKey), 1);
+        });
     });
+
+    it('emits PostCSS-free shadow DOM CSS with custom selector, inline declarations, and safe header validation', () => {
+        const selector = ':host, :host > [popover]';
+        const css = Result.getOrThrow(ColorScheme.default.toCss({ selector, declarations: 'inline' }));
+        const ast = parse(css);
+        const atRules: readonly AtRule[] = ast.nodes.filter((node): node is AtRule => node.type === 'atrule');
+        assert.isFalse(atRules.some((rule) => rule.name === 'property'));
+        const rootRules: readonly Rule[] = ast.nodes.filter((node): node is Rule => node.type === 'rule');
+        assert.isTrue(rootRules.some((rule) => rule.selector === selector));
+        const decls = rootRules.flatMap((rule) => rule.nodes.filter((child): child is Declaration => child.type === 'decl'));
+        assert.isTrue(decls.some((decl) => decl.prop === '--color-canvas-light'));
+        assert.isTrue(decls.some((decl) => decl.prop === '--color-canvas-dark'));
+        assert.isTrue(decls.some(isDecl('--color-foreground', 'light-dark(var(--color-foreground-light), var(--color-foreground-dark))')));
+        const mediaSelectors = atRules
+            .filter((rule) => rule.name === 'media')
+            .flatMap((rule) =>
+                Option.getOrThrow(Option.fromUndefinedOr(rule.nodes))
+                    .filter((child): child is Rule => child.type === 'rule')
+                    .map((child) => child.selector),
+            );
+        assert.isAbove(mediaSelectors.length, 0);
+        assert.isTrue(mediaSelectors.every((found) => found === selector));
+
+        const badSelector = ColorScheme.default.toCss({ selector: ':root { color: red }' }).pipe(Result.flip, Result.getOrThrow);
+        assert.deepStrictEqual([badSelector.reason._tag, badSelector.subject], ['Domain', 'selector']);
+        const badLayer = ColorScheme.default.toCss({ layer: 'tokens { a }' }).pipe(Result.flip, Result.getOrThrow);
+        assert.deepStrictEqual([badLayer.reason._tag, badLayer.subject], ['Domain', 'layer']);
+    });
+
+    it('derives tonal schemes with Color and CSS-string accents and rejects invalid CSS accent strings', () => {
+        const surfaceSeed = Color.of(spaces.OKLCH, [0.68, 0.18, 288]);
+        const interactiveAccent = Color.of(spaces.OKLCH, [0.62, 0.17, 155]);
+        const decoupled = Result.getOrThrow(ColorScheme.derive({ seeds: { accent: surfaceSeed }, variant: { _tag: 'Tonal', accent: interactiveAccent } }));
+        assert.deepStrictEqual(decoupled.verify(), []);
+        const lightCanvasHue = coord(decoupled.light.canvas.to(spaces.OKLCH), 2);
+        const lightAccentHue = coord(decoupled.light.accent.to(spaces.OKLCH), 2);
+        assert.closeTo(((((lightCanvasHue - 288 + 180) % 360) + 360) % 360) - 180, 0, 5, 'tonal ground keeps surface seed hue');
+        assert.closeTo(((((lightAccentHue - 155 + 180) % 360) + 360) % 360) - 180, 0, 15, 'independent accent keeps its own hue');
+        const css = Result.getOrThrow(decoupled.toCss({ layer: 'tokens' }));
+        assert.include(css, '--color-accent-light');
+
+        const fromCss = Result.getOrThrow(ColorScheme.derive({ seeds: { accent: 'oklch(0.68 0.18 288)' }, variant: { _tag: 'Tonal', accent: 'oklch(0.62 0.17 155)' } }));
+        assert.deepStrictEqual(fromCss.verify(), []);
+        assert.strictEqual(fromCss.variant._tag, 'Tonal');
+        assert.isTrue(fromCss.light.accent.equals(decoupled.light.accent));
+
+        const invalidAccent = ColorScheme.derive({ variant: { _tag: 'Tonal', accent: 'not-a-color' } }).pipe(Result.flip, Result.getOrThrow);
+        assert.deepStrictEqual([invalidAccent.reason._tag, invalidAccent.subject], ['Parse', 'variant']);
+    });
+
+    it('solves glass and scrim materials over extreme backdrops with glare-aware rims and reports impossible targets', () => {
+        const backdrops = [Color.of(spaces.sRGB, [0, 0, 0]), Color.of(spaces.sRGB, [1, 1, 1])] as const;
+        const highScheme = Result.getOrThrow(ColorScheme.solve('light', { contrast: { _tag: 'High' } }));
+        const highGlass = Result.getOrThrow(Material.glass({ scheme: highScheme, backdrops, tintStops: [0.6, 0.1], gamut: Color.gamuts.P3 }));
+        Array.cartesian([highGlass.light, highGlass.dark], backdrops).forEach(([mode, backdrop]) => {
+            [mode.start, mode.end].forEach((stop) => {
+                const surface = stop.compositeOver(backdrop);
+                assert.isAtLeast(mode.ink.contrast(surface, 'WCAG21'), 7);
+                assert.isAtLeast(Math.abs(mode.ink.contrast(surface, 'APCA')), 75);
+                assert.isAtLeast(mode.inkMuted.contrast(surface, 'WCAG21'), 7);
+                assert.isAtLeast(Math.abs(mode.inkMuted.contrast(surface, 'APCA')), 75);
+                assert.isAtLeast(mode.ring.contrast(surface, 'WCAG21'), 7);
+                assert.isAtLeast(Math.abs(mode.ring.contrast(surface, 'APCA')), 75);
+            });
+            assert.isTrue(mode.opaque.inGamut(Color.gamuts.P3.space));
+            assert.isAbove(alphaOf(mode.hairline), 0);
+            assert.isAbove(alphaOf(mode.specular), 0);
+        });
+
+        const glared = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.03 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
+        const standardGlass = Result.getOrThrow(Material.glass({ scheme: ColorScheme.default, backdrops }));
+        const glaredGlass = Result.getOrThrow(Material.glass({ scheme: ColorScheme.default, backdrops, viewing: glared }));
+        assert.isAbove(alphaOf(glaredGlass.dark.specular), alphaOf(standardGlass.dark.specular));
+        assert.isAbove(alphaOf(glaredGlass.dark.hairline), alphaOf(standardGlass.dark.hairline));
+        assert.isAtLeast(glared.distance(glaredGlass.dark.opaque, glaredGlass.dark.specular.compositeOver(glaredGlass.dark.opaque)), 4 * ColorScheme.default.distinction - 1e-4);
+
+        const standardScrim = Result.getOrThrow(Material.scrim({ scheme: ColorScheme.default, backdrops }));
+        const glaredScrim = Result.getOrThrow(Material.scrim({ scheme: ColorScheme.default, backdrops, viewing: glared }));
+        assert.isAtLeast(alphaOf(glaredScrim.fill), alphaOf(standardScrim.fill));
+        const lightScrim = Result.getOrThrow(Material.scrim({ scheme: ColorScheme.default, backdrops, mode: 'light' }));
+        assert.isAbove(lightScrim.opaque.luminance(), standardScrim.opaque.luminance());
+
+        const impossibleGlass = Material.glass({ scheme: ColorScheme.default, backdrops, level: { WCAG21: 22 } }).pipe(Result.flip, Result.getOrThrow);
+        assert.instanceOf(impossibleGlass, ColorError);
+        assert.strictEqual(impossibleGlass.reason._tag, 'Unsolved');
+
+        const impossibleScrim = Material.scrim({ scheme: ColorScheme.default, backdrops, level: { WCAG21: 22 } }).pipe(Result.flip, Result.getOrThrow);
+        assert.instanceOf(impossibleScrim, ColorError);
+        assert.strictEqual(impossibleScrim.reason._tag, 'Unsolved');
+    });
+
+    it.prop(
+        'solves minimal WCAG and APCA compliant glass and scrim alphas over extreme black and white backdrops',
+        {
+            seedHue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })),
+            accentHue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })),
+            chroma: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 0.2 })),
+        },
+        ({ seedHue, accentHue, chroma }) => {
+            const backdrops = [Color.of(spaces.sRGB, [0, 0, 0]), Color.of(spaces.sRGB, [1, 1, 1])] as const;
+            const scheme = Result.getOrThrow(
+                ColorScheme.derive({
+                    seeds: { accent: Color.of(spaces.OKLCH, [0.64, chroma, seedHue]) },
+                    variant: { _tag: 'Tonal', accent: Color.of(spaces.OKLCH, [0.62, chroma, accentHue]) },
+                }),
+            );
+            const glass = Result.getOrThrow(Material.glass({ scheme, backdrops }));
+            const scrim = Result.getOrThrow(Material.scrim({ scheme, backdrops }));
+            const required = Option.getOrThrow(scheme.level('muted'));
+
+            [glass.light, glass.dark].forEach((mode) => {
+                const surfaces = Array.flatMap([mode.start, mode.end], (stop) => Array.map(backdrops, (backdrop) => stop.compositeOver(backdrop)));
+                [mode.ink, mode.inkMuted, mode.ring].forEach((ink) => {
+                    assert.isTrue(ink.meetsMinimum(surfaces, required));
+                });
+                const alpha = alphaOf(mode.start);
+                const looserAlpha = Math.max(0, alpha - 0.01);
+                const looserSurfaces = Array.flatMap([mode.start.withAlpha(looserAlpha), mode.end.withAlpha(looserAlpha)], (stop) => Array.map(backdrops, (backdrop) => stop.compositeOver(backdrop)));
+                assert.isTrue(alpha === 0 || [mode.ink, mode.inkMuted, mode.ring].some((ink) => !ink.meetsMinimum(looserSurfaces, required)));
+            });
+
+            const scrimSurfaces = Array.map(backdrops, (backdrop) => scrim.fill.compositeOver(backdrop));
+            assert.isTrue(scrim.ink.meetsMinimum(scrimSurfaces, required));
+            assert.isTrue(scrim.inkMuted.meetsMinimum(scrimSurfaces, required));
+            const scrimAlpha = alphaOf(scrim.fill);
+            const looserScrimSurfaces = Array.map(backdrops, (backdrop) => scrim.fill.withAlpha(Math.max(0, scrimAlpha - 0.01)).compositeOver(backdrop));
+            assert.isTrue(scrimAlpha === 0 || [scrim.ink, scrim.inkMuted].some((ink) => !ink.meetsMinimum(looserScrimSurfaces, required)));
+        },
+        { arbitrary: { seed: 42, runs: 10 } },
+    );
 
     it('quantizes colors across 4-bit, 8-bit, and 24-bit terminals with reported overrides and contrast constraints', () => {
         const t4 = Terminal.make({ depth: { _tag: 'Indexed', bits: 4 } });

@@ -16,11 +16,8 @@ import { describe } from 'vitest';
 const theme = {
     color: ColorScheme.default,
     type: TypeScale.make({
-        width: { min: 320, max: 1280 },
-        size: { min: 16, max: 20 },
-        ratio: { min: 1.2, max: 1.25 },
+        progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' },
         range: { negative: 2, positive: 3 },
-        relativeTo: 'viewport-width',
         leading: [
             { size: 16, ratio: 1.5 },
             { size: 40, ratio: 1.2 },

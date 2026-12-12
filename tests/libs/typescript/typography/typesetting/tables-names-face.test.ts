@@ -303,9 +303,7 @@ describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontSt
                 assert.isTrue(mainExemplars.has('a'));
 
                 const scale = TypeScale.make({
-                    width: { min: 320, max: 1280 },
-                    size: { min: 16, max: 20 },
-                    ratio: { min: 1.2, max: 1.25 },
+                    progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } },
                     range: { negative: 1, positive: 2 },
                     leading: [
                         { size: 14, ratio: 1.6 },

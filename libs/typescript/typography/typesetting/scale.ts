@@ -1,40 +1,63 @@
-import { Array, Number, Option, Order, pipe, Record, Schema, Struct } from 'effect';
+import { Array, Number, Option, Record, Schema, Struct } from 'effect';
 import { calculateClamp, calculateTypeScale, type UtopiaTypeConfig } from 'utopia-core';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 const Range = Schema.Struct(Struct.Record(['min', 'max'], Positive));
 const ascending = Schema.makeFilter((points: readonly { readonly size: number }[]) => Array.window(points, 2).every(([below, above]) => below.size < above.size), { expected: 'point sizes in ascending order' });
+
 class TypeScale extends Schema.Class<TypeScale, { readonly brand: unique symbol }>('TypeScale')({
-    width: Range.check(Schema.makeFilter(({ min, max }) => min < max, { expected: 'min < max' })),
-    size: Range,
-    ratio: Schema.Struct(Struct.Record(['min', 'max'], Schema.Finite.check(Schema.isGreaterThan(1)))),
+    progression: Schema.TaggedUnion({
+        Static: { size: Positive, ratio: Ratio },
+        Fluid: {
+            width: Range.check(Schema.makeFilter(({ min, max }) => min < max, { expected: 'min < max' })),
+            size: Range,
+            ratio: Schema.Struct(Struct.Record(['min', 'max'], Ratio)),
+            relativeTo: Schema.optionalKey(Schema.Literals(['viewport', 'container', 'viewport-width'] as const satisfies readonly NonNullable<UtopiaTypeConfig['relativeTo']>[])),
+        },
+    }),
     range: Schema.Struct(Struct.Record(['negative', 'positive'], Schema.Natural)),
-    relativeTo: Schema.optionalKey(Schema.Literals(['viewport', 'container', 'viewport-width'] as const satisfies readonly NonNullable<UtopiaTypeConfig['relativeTo']>[])),
     leading: Schema.NonEmptyArray(Schema.Struct({ size: Positive, ratio: Positive })).check(ascending),
     tracking: Schema.NonEmptyArray(Schema.Struct({ size: Positive, em: Schema.Finite })).check(ascending),
 }) {
     steps() {
-        const { width, size, ratio, range, relativeTo } = this;
-        const viewport = { minWidth: width.min, maxWidth: width.max, ...(relativeTo === undefined ? {} : { relativeTo }) };
-        const fluid = <P extends { readonly size: number }>(points: Array.NonEmptyReadonlyArray<P>, value: (point: P) => number, sizes: { readonly min: number; readonly max: number }) => {
-            const ends = Record.map(sizes, (at) => {
-                const held = Number.min(at, Array.lastNonEmpty(points).size);
-                return Array.window(points, 2).reduce((reached, [below, above]) => (held < below.size ? reached : value(below) + ((value(above) - value(below)) * (held - below.size)) / (above.size - below.size)), value(Array.headNonEmpty(points)));
-            });
-            return { ...ends, clamp: calculateClamp({ ...viewport, minSize: ends.min * sizes.min, maxSize: ends.max * sizes.max }) };
-        };
-        return pipe(
-            calculateTypeScale({ ...viewport, minFontSize: size.min, maxFontSize: size.max, minTypeScale: ratio.min, maxTypeScale: ratio.max, negativeSteps: range.negative, positiveSteps: range.positive }),
-            Array.sortWith(Struct.get('step'), Order.Number),
-            Array.map(({ step, minFontSize, maxFontSize, clamp, wcagViolation }) => {
-                const sizes = { min: minFontSize, max: maxFontSize };
-                return { step, size: sizes, clamp, leading: fluid(this.leading, Struct.get('ratio'), sizes), tracking: fluid(this.tracking, Struct.get('em'), sizes), violation: Option.fromNullishOr(wcagViolation) };
+        const { progression, range, leading, tracking } = this;
+        const { raw, format } = TypeScale.fields.progression.match(progression, {
+            Static: ({ size, ratio }) => ({
+                raw: Array.map(Array.range(-range.negative, range.positive), (step) => {
+                    const fontSize = size * ratio ** step;
+                    const rounded = Number.round(fontSize, 4) + 0;
+                    return { step, minFontSize: rounded, maxFontSize: rounded, clamp: toRem(fontSize), wcagViolation: null };
+                }),
+                format: ({ min }: { readonly min: number }) => toRem(min),
             }),
-        );
+            Fluid: (fluid) => {
+                const viewport = { minWidth: fluid.width.min, maxWidth: fluid.width.max, ...Struct.pick(fluid, ['relativeTo']) };
+                return {
+                    raw: Array.sortWith(calculateTypeScale({ ...viewport, minFontSize: fluid.size.min, maxFontSize: fluid.size.max, minTypeScale: fluid.ratio.min, maxTypeScale: fluid.ratio.max, negativeSteps: range.negative, positiveSteps: range.positive }), Struct.get('step'), Number.Order),
+                    format: ({ min, max }: { readonly min: number; readonly max: number }) => calculateClamp({ ...viewport, minSize: min, maxSize: max }),
+                };
+            },
+        });
+        return Array.map(raw, ({ step, minFontSize, maxFontSize, clamp, wcagViolation }) => {
+            const sizes = { min: minFontSize, max: maxFontSize };
+            const measure = <P extends { readonly size: number }>(points: Array.NonEmptyReadonlyArray<P>, value: (point: P) => number) => {
+                const ends = Record.map(sizes, (at) => {
+                    const held = Number.min(at, Array.lastNonEmpty(points).size);
+                    return Array.window(points, 2).reduce((reached, [below, above]) => (held < below.size ? reached : value(below) + ((value(above) - value(below)) * (held - below.size)) / (above.size - below.size)), value(Array.headNonEmpty(points)));
+                });
+                return { ...ends, clamp: format({ min: ends.min * sizes.min, max: ends.max * sizes.max }) };
+            };
+            return { step, size: sizes, clamp, leading: measure(leading, Struct.get('ratio')), tracking: measure(tracking, Struct.get('em')), violation: Option.fromNullishOr(wcagViolation) };
+        });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const toRem = (px: number): string => `${Number.round(px / 16, 4) + 0}rem`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

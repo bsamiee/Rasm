@@ -8,11 +8,8 @@ import { Duration } from 'effect';
 const theme = Theme.make({
     color: ColorScheme.default,
     type: TypeScale.make({
-        width: { min: 320, max: 1440 },
-        size: { min: 16, max: 18 },
-        ratio: { min: 1.2, max: 1.25 },
+        progression: { _tag: 'Fluid', width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' },
         range: { negative: 2, positive: 5 },
-        relativeTo: 'viewport-width',
         leading: [
             { size: 11, ratio: 1.5 },
             { size: 55, ratio: 1.1 },

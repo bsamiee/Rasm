@@ -29,6 +29,7 @@
         "./interpolation": "./interpolation.ts",
         "./spectral/pigment": "./spectral/pigment.ts",
         "./spectral/spectrum": "./spectral/spectrum.ts",
+        "./theme/material": "./theme/material.ts",
         "./theme/palette": "./theme/palette.ts",
         "./theme/scale": "./theme/scale.ts",
         "./theme/scheme": "./theme/scheme.ts",
@@ -53,6 +54,7 @@
             "./interpolation": "./dist/interpolation.js",
             "./spectral/pigment": "./dist/spectral/pigment.js",
             "./spectral/spectrum": "./dist/spectral/spectrum.js",
+            "./theme/material": "./dist/theme/material.js",
             "./theme/palette": "./dist/theme/palette.js",
             "./theme/scale": "./dist/theme/scale.js",
             "./theme/scheme": "./dist/theme/scheme.js",
@@ -73,7 +75,6 @@
         "jscolorengine": "catalog:",
         "ml-fcnnls": "catalog:",
         "ml-levenberg-marquardt": "catalog:",
-        "postcss": "catalog:",
         "spectral.js": "catalog:",
         "yaml": "catalog:"
     },

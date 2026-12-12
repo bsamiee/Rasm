@@ -56,11 +56,8 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         Schema.withConstructorDefault(
             Effect.sync(() =>
                 TypeScale.make({
-                    width: { min: 320, max: 1440 },
-                    size: { min: 16, max: 18 },
-                    ratio: { min: 1.2, max: 1.25 },
+                    progression: { _tag: 'Fluid', width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' },
                     range: { negative: 2, positive: 5 },
-                    relativeTo: 'viewport-width',
                     leading: [
                         { size: 11, ratio: 1.5 },
                         { size: 55, ratio: 1.1 },
@@ -171,25 +168,30 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     // --- [DERIVATION]
 
     #space() {
-        const { width, size } = this.type;
         const { ratio, steps, pairs = [] } = this.space;
-        const config = {
-            minWidth: width.min,
-            maxWidth: width.max,
-            minSize: size.min,
-            maxSize: size.max,
-            ...Struct.pick(this.type, ['relativeTo']),
+        const { config, format } = TypeScale.fields.progression.match(this.type.progression, {
+            Static: ({ size }) => ({
+                config: { minWidth: 320, maxWidth: 1280, minSize: size, maxSize: size },
+                format: ({ label, minSize }: { readonly label: string; readonly minSize: number }) => ({ label, clamp: `${Number.round(minSize / 16, 4) + 0}rem` }),
+            }),
+            Fluid: (fluid) => ({
+                config: { minWidth: fluid.width.min, maxWidth: fluid.width.max, minSize: fluid.size.min, maxSize: fluid.size.max, ...Struct.pick(fluid, ['relativeTo']) },
+                format: ({ label, clamp }: { readonly label: string; readonly clamp: string }) => ({ label, clamp }),
+            }),
+        });
+        const full = {
+            ...config,
             negativeSteps: Array.makeBy(steps.negative, (index) => ratio ** -(index + 1)),
             positiveSteps: Array.makeBy(steps.positive, (index) => ratio ** (index + 1)),
         };
-        const first = calculateSpaceScale(config);
+        const first = calculateSpaceScale(full);
         const scale = Array.isReadonlyArrayEmpty(pairs)
             ? first
             : calculateSpaceScale({
-                  ...config,
+                  ...full,
                   customSizes: pairs.flatMap(([from, to]) => Option.all([Option.fromUndefinedOr(first.sizes[from + steps.negative]?.label), Option.fromUndefinedOr(first.sizes[to + steps.negative]?.label)]).pipe(Option.map(Array.join('-')), Option.toArray)),
               });
-        return [...scale.sizes, ...scale.oneUpPairs, ...scale.customPairs];
+        return [...scale.sizes, ...scale.oneUpPairs, ...scale.customPairs].map(format);
     }
 
     #motion() {

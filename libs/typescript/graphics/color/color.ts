@@ -325,18 +325,11 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     margin(backdrops: readonly Color[], level: Contrast, view: (color: Color) => Color = Function.identity): number {
-        const checks = Array.filterMap(Struct.keys(level), (algorithm) => Result.map(Result.fromNullishOr(level[algorithm], Function.constVoid), (minimum) => [algorithm, minimum] as const));
-        return Array.match(checks, {
-            onEmpty: () => Number.ReducerMin.initialValue,
-            onNonEmpty: () => {
-                const viewedSelf = (this.alpha ?? 1) === 1 ? view(this) : undefined;
-                return Array.reduce(backdrops, Number.ReducerMin.initialValue, (lowest, backdrop) => {
-                    const viewedBg = view(backdrop.withAlpha(1));
-                    const fgColor = viewedSelf ?? view(this.compositeOver(backdrop));
-                    return checks.reduce((least, [algorithm, minimum]) => Number.ReducerMin.combine(least, Math.abs(CONTRAST_HANDLERS[algorithm](viewedBg, fgColor)) / minimum), lowest);
-                });
-            },
-        });
+        return foldContrast(this, { backdrops, level, view, initial: Number.ReducerMin.initialValue, combine: (least, measured, minimum) => Number.ReducerMin.combine(least, measured / minimum) });
+    }
+
+    shortfall(backdrops: readonly Color[], level: Contrast, view: (color: Color) => Color = Function.identity): number {
+        return foldContrast(this, { backdrops, level, view, initial: 0, combine: (worst, measured, minimum) => Number.max(worst, minimum - measured) });
     }
 
     meetsMinimum(backdrops: readonly Color[], level: Contrast, view?: (color: Color) => Color): boolean {
@@ -406,7 +399,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     // --- [SOLVING]
 
-    static readonly solve = (curve: (t: number) => Color, accepts: (color: Color) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<Color> =>
+    static readonly solve = <A>(curve: (t: number) => A, accepts: (value: A) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<A> =>
         Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (reached) => bisect({ pass: end, fail: start, best: reached, curve, accepts })));
 
     withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: Contrast; readonly gamut?: ColorSpace; readonly extreme?: number; readonly view?: (color: Color) => Color }): Color {
@@ -430,6 +423,36 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const foldContrast = (
+    color: Color,
+    {
+        backdrops,
+        level,
+        view,
+        initial,
+        combine,
+    }: {
+        readonly backdrops: readonly Color[];
+        readonly level: Contrast;
+        readonly view: (color: Color) => Color;
+        readonly initial: number;
+        readonly combine: (current: number, measured: number, minimum: number) => number;
+    },
+): number => {
+    const checks = Array.filterMap(Struct.keys(level), (algorithm) => Result.map(Result.fromNullishOr(level[algorithm], Function.constVoid), (minimum) => [algorithm, minimum] as const));
+    return Array.match(checks, {
+        onEmpty: () => initial,
+        onNonEmpty: () => {
+            const viewedSelf = (color.alpha ?? 1) === 1 ? view(color) : undefined;
+            return Array.reduce(backdrops, initial, (acc, backdrop) => {
+                const viewedBg = view(backdrop.withAlpha(1));
+                const fgColor = viewedSelf ?? view(color.compositeOver(backdrop));
+                return checks.reduce((current, [algorithm, minimum]) => combine(current, Math.abs(CONTRAST_HANDLERS[algorithm](viewedBg, fgColor)), minimum), acc);
+            });
+        },
+    });
+};
 
 const contrastMetrics = Function.memoize((color: Color) => {
     const xyzCoords = color.space.to(spaces.XYZ_D65, [...color.coords]);
