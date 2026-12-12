@@ -8,7 +8,7 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 | :-----: | :--------------------------------- | :------------------------------------------------------------------------------- |
 |  [01]   | [Compiler](typescript/Compiler.md) | Native `tsc` and `tsgo`, `tsconfig` layout, `@effect/tsgo`, variance, decorators |
 |  [02]   | [Node](typescript/Node.md)         | Type stripping, `.node.ts` boundaries, built-ins, `Zip`, flags, `@types/node`    |
-|  [03]   | [Quality](typescript/Quality.md)   | Oxlint, `rasm/*` rules, ast-grep, Stylelint, Vite, HTML/axe, conformance         |
+|  [03]   | [Quality](typescript/Quality.md)   | Lint configuration, custom rules, stylesheets, markup, bundles, package checks   |
 |  [04]   | [Effect](typescript/Effect.md)     | Unstable and experimental modules of `effect` and `@effect/*`, usage rules       |
 |  [05]   | [Naming](Naming.md)                | Identifier, file, and error naming rules enforced by Oxlint                      |
 
@@ -116,7 +116,7 @@ tsconfig layout:
 |  [01]   | Root `tsconfig.base.json` | Shared compiler options (`"types": []`), no `include`, no `files`                               |
 |  [02]   | Root `tsconfig.json`      | `extends` base, `"files": []`, `references` to workspace projects                               |
 |  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                         |
-|  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root configs, `tools/oxlint/plugin.ts`, skill scripts, and derang fixtures  |
+|  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root configs, skill scripts, and derang fixtures                            |
 |  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module: "preserve"`, `types` in `@rasm/uxp`                    |
 |  [06]   | Hook `tsconfig.base.json` | `extends` root base, `module: "preserve"`, `.artifacts/claude-code` `files` in `claude-harness` |
 

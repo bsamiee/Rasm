@@ -11,7 +11,6 @@ Unstable, experimental, and newest stable names of `effect` and `@effect/*` pack
 - Update `effect` and `@effect/*` packages of its version together, and rerun checks and suites of every importer after a patch release
 - Modules import by name from `effect` or a family entry (`import { Zip } from 'effect/encoding'`), and modules absent from an entry by full path
 - `@effect/platform-*` modules import by full path, as a package entry loads every driver (`NodeRedis` imports `redis`)
-- Use `docs/typescript/Quality.md` for import bans
 
 ## [02]-[CORE]
 

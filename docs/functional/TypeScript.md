@@ -78,10 +78,13 @@ Conditionals fitting a row take its member, `Match` joins arms of different type
 |  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                            |
 |  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `owner.f?.(x) ?? z`, or `Option.fromNullishOr` once a filter follows  |
 |  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | Spread `Array.fromNullishOr(x)`, `Struct.pick(owner, ['x'])`, or `Record.getSomes({ x })`  |
-|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`                                                            |
+|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`, a ternary where the test reads another value              |
 |  [06]   | `switch` on a literal, flag naming a mode  | Module-level table keyed by the case, `keyof typeof Table` its union, nested for key pairs |
-|  [07]   | `if (test) yield* run`, empty `onNone`     | `Effect.when(run, Effect.succeed(test))`, `Effect.transposeOption(Option.map(found, run))` |
-|  [08]   | Guard clause and early return              | `Result.liftPredicate` yielded in `Result.gen`, `Effect.filterOrFail`, `Schema.makeFilter` |
+
+Statements deciding whether work runs stay statements, as a combinator around one drops type narrowing and hides its condition:
+- `if (test) { yield* run; }` runs on a plain condition, and `Effect.when` takes a condition that is itself an effect
+- `if (Option.isSome(found)) { … }` runs effects over a present value, and `Option.match` joins arms returning one type
+- `if (bad) { return yield* error; }` precedes a generator's main path, and `Effect.filterOrFail` tests a value inside a pipeline
 
 ## [04]-[ITERATION]
 

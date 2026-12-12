@@ -108,11 +108,11 @@ Every error module is named `errors.ts`, and every exported symbol in `errors.ts
 
 Every structural rule maps to one automated checker reporting errors with zero disable directives respected:
 
-| [INDEX] | [CHECKER]                    | [ENFORCED_INVARIANTS]                                                                          |
-| :-----: | :--------------------------- | :--------------------------------------------------------------------------------------------- |
-|  [01]   | `oxlint` (`tools/oxlint/`)   | `no-forbidden-layout`, `single-export`, `error-naming`, `no-imperative`, `no-forwarded-member` |
-|  [02]   | `nx conformance:check`       | Shared categories, zero `src/`/`internal/`/`index.ts`, 1:1 `exports`, `@rasm/web-*`            |
-|  [03]   | `knip`                       | Unused files, exports, dependencies, `#/*` keys, static and dynamic cycles                     |
-|  [04]   | `publint --strict`           | Packed tarball `exports`, `imports`, and ESM resolution parity                                 |
-|  [05]   | `ast-grep`                   | Effect, UI, Chat, SQL, collection, and syntax rules in `tools/ast-grep/rules/typescript/`      |
-|  [06]   | `tsc` (`@typescript/native`) | Strict checking, `erasableSyntaxOnly`, `verbatimModuleSyntax`, project references              |
+| [INDEX] | [CHECKER]                    | [ENFORCED_INVARIANTS]                                                                      |
+| :-----: | :--------------------------- | :----------------------------------------------------------------------------------------- |
+|  [01]   | `oxlint`                     | `single-export`, `error-class-name`, `no-imperative`, `no-forwarded-member`, `no-reexport` |
+|  [02]   | `nx conformance:check`       | Shared categories, zero `src/`/`internal/`/`index.ts`, 1:1 `exports`, `@rasm/web-*`        |
+|  [03]   | `knip`                       | Unused files, exports, dependencies, `#/*` keys, static and dynamic cycles                 |
+|  [04]   | `publint --strict`           | Packed tarball `exports`, `imports`, and ESM resolution parity                             |
+|  [05]   | `hk`                         | Paths stating no concept (`src/`, `internal/`, `index.ts`, `error.ts`), file name casing   |
+|  [06]   | `tsc` (`@typescript/native`) | Strict checking, `erasableSyntaxOnly`, `verbatimModuleSyntax`, project references          |

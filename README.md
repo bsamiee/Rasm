@@ -33,7 +33,6 @@ Rasm/
 │   ├── ast-grep/             # Rules and outline catalogs per language
 │   ├── conformance/          # Nx project graph and workspace files
 │   ├── dylint/               # Rust
-│   ├── oxlint/               # Custom Rasm Oxlint plugin (`plugin.ts`)
 │   └── refurb/               # Python
 ├── assets/                   # Repo submodule durable assets no product owns
 ├── infra/                    # Pulumi programs for the repository, machines, and hosting
@@ -83,6 +82,7 @@ Rasm/
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
 - Use `docs/Naming.md` for identifier and file casing in every language
+- Use `docs/Quality.md` for choosing, writing, and running checks
 
 ## [03]-[MISE]
 
