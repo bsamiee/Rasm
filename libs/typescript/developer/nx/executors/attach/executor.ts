@@ -1,20 +1,17 @@
-import { hash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
+import { pipeThroughDuplex } from '@effect/platform-node/NodeStream';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
 import { Release } from '#/release';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PublishedRelease = Schema.fromJsonString(
-    Schema.Struct({
-        data: Schema.Struct({
-            repository: Schema.NullOr(Schema.Struct({ release: Schema.NullOr(Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) })) }) })) })),
-        }),
-    }),
-);
+const Asset = Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) });
+const Page = Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Asset) }) });
+const PublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Page) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,18 +34,23 @@ const attach = executor(
         if (dryRun) {
             yield* Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`);
         }
-        const { stdout } = yield* run(
-            ['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', 'query=query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { releaseAssets(first: 100) { nodes { name digest } } } } }'],
-            { cwd: root },
-        );
-        const { data } = yield* Schema.decodeEffect(PublishedRelease)(stdout);
-        const release = Option.fromNullishOr(data.repository?.release);
-        const assets = Record.fromEntries(Option.toArray(release).flatMap(({ releaseAssets }) => releaseAssets.nodes.map(({ name, digest }) => [name, digest] as const)));
+        const query = 'query($owner: String!, $name: String!, $tag: String!, $endCursor: String) { repository(owner:$owner, name:$name) { release(tagName:$tag) { releaseAssets(first:100, after:$endCursor) { nodes { name digest } pageInfo { hasNextPage endCursor } } } } }';
+        const { stdout } = yield* run(['gh', 'api', 'graphql', '--paginate', '--slurp', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`], { cwd: root });
+        const pages = yield* Schema.decodeEffect(PublishedRelease)(stdout);
+        const assets = Record.fromEntries(pages.flatMap(({ data }) => data.repository.release?.releaseAssets.nodes ?? []).map(({ name, digest }) => [name, digest] as const));
         const [present, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));
-        const digests = Record.fromEntries(yield* Effect.forEach(present, (file) => Effect.map(fs.readFile(join(root, file)), (bytes) => [basename(file), `sha256:${hash('sha256', bytes)}`] as const), { concurrency: 'unbounded' }));
+        const digests = Record.fromEntries(
+            yield* Effect.forEach(present, (file) =>
+                fs.stream(join(root, file)).pipe(
+                    pipeThroughDuplex({ evaluate: () => createHash('sha256') }),
+                    Stream.mkUint8Array,
+                    Effect.map((digest) => [basename(file), `sha256:${digest.toHex()}`] as const),
+                ),
+            ),
+        );
         yield* Schema.decodeUnknownEffect(Schema.Struct(Record.map(digests, (local) => Schema.Literal(local))), { errors: 'all' })(assets);
         yield* Effect.forEach(Record.keys(digests), (name) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
-        return yield* Option.match(release, {
+        return yield* Option.match(Option.fromNullishOr(pages[0].data.repository.release), {
             onNone: () => run(create, { cwd: root }),
             onSome: () => (Array.isReadonlyArrayNonEmpty(missing) ? run(upload(missing), { cwd: root }) : Effect.void),
         });

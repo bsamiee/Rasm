@@ -23,9 +23,9 @@ const rhino = {
     }),
 };
 
-const releaseJson = (tag: string, assets: readonly { readonly name: string; readonly digest: string | null }[] = []) => Formatter.formatJson({ data: { repository: { release: { tagName: tag, releaseAssets: { nodes: assets } } } } });
+const releaseJson = (tag: string, pages: readonly (readonly { readonly name: string; readonly digest: string | null }[])[] = [[]]) => Formatter.formatJson(pages.map((nodes) => ({ data: { repository: { release: { tagName: tag, releaseAssets: { nodes } } } } })));
 
-const noReleaseJson = Formatter.formatJson({ data: { repository: { release: null } } });
+const noReleaseJson = Formatter.formatJson([{ data: { repository: { release: null } } }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const test = Workspace.it
         'released',
         ({ workspace, baseGraph }) =>
             (files: Readonly<Record<string, string>>, tags: readonly string[], { release = { projects: ['*'], projectsRelationship: 'independent' }, lookup = `printf '%s\\n' '${releaseJson('marker@1.2.4')}'` }: { readonly release?: object | undefined; readonly lookup?: string } = {}) => {
-                Workspace.prependPath(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
+                Workspace.prependPath(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2 $3 $4" = 'api graphql --paginate --slurp' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
                 const git = workspace.write({ '.gitignore': '.bin\n.artifacts\n*.yak\n*.txt\n', 'nx.json': Formatter.formatJson({ release }), ...files }).committed(...tags);
                 return { graph: baseGraph, git, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
             },
@@ -82,7 +82,7 @@ describe('attach executor', () => {
     });
 
     test('skips an asset whose remote digest matches while uploading only absent assets in the same release', async ({ workspace, released, log }) => {
-        const { graph, recorded } = released({ ...rhino, 'rhino/marker-1.2.4-rh9-any.yak': 'second' }, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }])}'` });
+        const { graph, recorded } = released({ ...rhino, 'rhino/marker-1.2.4-rh9-any.yak': 'second' }, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [[{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }]])}'` });
 
         await attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }));
 
@@ -90,8 +90,8 @@ describe('attach executor', () => {
         expect(log).toHaveBeenCalledWith(expect.stringContaining('digest matches'));
     });
 
-    test('skips uploading entirely when every remote asset digest matches its local sha256', async ({ workspace, released, log }) => {
-        const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }])}'` });
+    test('skips uploading when a later page already holds the matching sha256', async ({ workspace, released, log }) => {
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [[{ name: 'prior.yak', digest: null }], [{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }]])}'` });
 
         await attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }));
 
@@ -103,7 +103,7 @@ describe('attach executor', () => {
         { case: 'differing digest', digest: 'sha256:0000' },
         { case: 'no digest (null)', digest: null },
     ])('fails without uploading when an existing release asset holds $case', async ({ digest }, { workspace, released }) => {
-        const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest }])}'` });
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [[{ name: 'marker-1.2.4-rh8-any.yak', digest }]])}'` });
 
         await expect(attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }))).rejects.toThrow(/^Expected "sha256:\w+"\n {2}at \["marker-1\.2\.4-rh8-any\.yak"\]$/u);
         expect(recorded('gh.txt')).toStrictEqual([]);
