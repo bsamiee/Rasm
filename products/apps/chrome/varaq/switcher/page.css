@@ -17,8 +17,7 @@
         user-select: none;
     }
 
-    button,
-    input {
+    :is(button, input) {
         font: inherit;
         color: inherit;
         background: transparent;
@@ -40,23 +39,23 @@
 @layer tokens {
     :root {
         --font: system-ui, sans-serif;
-        --seed: oklch(67.75% 0.1815 288.2deg);
-        --accent: var(--seed);
-        --glass-opaque: light-dark(oklch(from var(--seed) 96% 0.012 h), oklch(from var(--seed) 15% 0.024 h));
-        --ring: light-dark(oklch(from var(--accent) min(l, 0.5) max(c, 0.2) h), oklch(from var(--accent) max(l, 0.74) c h));
-        --accent-soft: oklch(from var(--accent) 67.75% 0.1815 h / 0.26);
-        --sweep-bg: linear-gradient(90deg, transparent 36%, var(--ring) 36%, var(--ring) 64%, transparent 64%) center / 100% 2px no-repeat, radial-gradient(ellipse 44px 7px at 50% 50%, oklch(from var(--accent) 67.75% 0.1815 h / 0.85) 0%, var(--accent-soft) 52%, transparent 100%);
-        --ink: light-dark(oklch(from var(--seed) 18% 0.02 h), oklch(from var(--seed) 98% 0.006 h));
-        --ink-muted: light-dark(oklch(from var(--seed) 38% 0.02 h), oklch(from var(--seed) 79% 0.015 h));
-        --hairline: light-dark(oklch(from var(--seed) 18% 0.02 h / 0.16), oklch(100% 0 0deg / 0.15));
-        --card-fill: light-dark(oklch(from var(--seed) 96% 0.008 h), oklch(from var(--seed) 20% 0.022 h));
+        --accent: AccentColor;
+        --glass-opaque: light-dark(oklch(96% 0 0deg), oklch(15% 0 0deg));
+        --ring: AccentColor;
+        --accent-soft: light-dark(oklch(16% 0 0deg / 0.12), oklch(100% 0 0deg / 0.16));
+        --sweep-bg: linear-gradient(90deg, transparent 36%, var(--ring) 36%, var(--ring) 64%, transparent 64%) center / 100% 2px no-repeat, radial-gradient(ellipse 44px 7px at 50% 50%, var(--ring) 0%, var(--accent-soft) 52%, transparent 100%);
+        --ink: light-dark(oklch(18% 0 0deg), oklch(98% 0 0deg));
+        --ink-muted: light-dark(oklch(38% 0 0deg), oklch(79% 0 0deg));
+        --hairline: light-dark(oklch(18% 0 0deg / 0.16), oklch(100% 0 0deg / 0.15));
+        --card-fill: light-dark(oklch(96% 0 0deg), oklch(20% 0 0deg));
         --shadow-key: oklch(0% 0 0deg / 0.22);
-        --scrim-ink: oklch(from var(--seed) 99% 0.003 h);
-        --scrim-ink-muted: oklch(from var(--seed) 88% 0.014 h);
-        --scrim-bg: oklch(from var(--seed) 14.5% 0.025 h / 0.76);
-        --scrim-tint: linear-gradient(to bottom in oklab, transparent 0%, var(--scrim-bg) 24%, oklch(from var(--scrim-bg) l c h / min(1, alpha + 0.12)) 100%);
+        --scrim-ink: oklch(99% 0 0deg);
+        --scrim-ink-muted: oklch(88% 0 0deg);
+        --scrim-bg: oklch(14.5% 0 0deg / 0.76);
+        --scrim-opaque: oklch(14.5% 0 0deg);
+        --scrim-tint: linear-gradient(to bottom in oklab, transparent 0%, var(--scrim-bg) 24%, var(--scrim-opaque) 100%);
         --scrim-blur: blur(8px);
-        --tint: light-dark(oklch(from var(--seed) 16% 0.02 h / 0.08), oklch(100% 0 0deg / 0.1));
+        --tint: light-dark(oklch(16% 0 0deg / 0.08), oklch(100% 0 0deg / 0.1));
         --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
 
         color-scheme: light dark;
@@ -64,10 +63,24 @@
         &[data-incognito] {
             color-scheme: dark;
         }
+    }
 
+    .group-dot {
+        --g: attr(data-group);
+        --group-color: if(
+            style(--g: 'grey'): oklch(66% 0.015 260deg); style(--g: 'blue'): oklch(65% 0.18 255deg); style(--g: 'red'): oklch(63% 0.21 25deg); style(--g: 'yellow'): oklch(82% 0.16 88deg); style(--g: 'green'): oklch(70% 0.17 152deg); style(--g: 'pink'): oklch(72% 0.19 350deg);
+                style(--g: 'purple'): oklch(68% 0.17 295deg); style(--g: 'cyan'): oklch(74% 0.126 205deg); style(--g: 'orange'): oklch(72% 0.18 52deg); else: transparent
+        );
+    }
+}
+
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    :root {
         @media (prefers-reduced-transparency: reduce) {
             --scrim-blur: none;
-            --scrim-bg: oklch(from var(--seed) 14.5% 0.025 h / 0.92);
+            --scrim-bg: var(--scrim-opaque);
         }
 
         @media (prefers-contrast: more), (forced-colors: active) {
@@ -81,18 +94,6 @@
         }
     }
 
-    .group-dot {
-        --g: attr(data-group);
-        --group-color: if(
-            style(--g: 'grey'): oklch(66% 0.015 260deg); style(--g: 'blue'): oklch(65% 0.18 255deg); style(--g: 'red'): oklch(63% 0.21 25deg); style(--g: 'yellow'): oklch(82% 0.16 88deg); style(--g: 'green'): oklch(70% 0.17 152deg); style(--g: 'pink'): oklch(72% 0.19 350deg);
-                style(--g: 'purple'): oklch(67.75% 0.1815 288.2deg); style(--g: 'cyan'): oklch(74% 0.126 205deg); style(--g: 'orange'): oklch(72% 0.18 52deg); else: transparent
-        );
-    }
-}
-
-/* --- [COMPONENTS] ------------------------------------------------------------------- */
-
-@layer components {
     .strip-wrap {
         position: relative;
         display: grid;
@@ -101,15 +102,13 @@
         overflow: clip;
     }
 
-    .empty,
-    .action-empty {
+    :is(.empty, .action-empty) {
         padding: 12px;
         margin: auto;
         color: var(--ink-muted);
     }
 
-    .split-bridge,
-    .specular-sweep {
+    :is(.split-bridge, .specular-sweep) {
         position: absolute;
         inset-inline: 0;
         margin-inline: auto;
@@ -253,6 +252,14 @@
             --glyph: url('@material-symbols/svg-400/rounded/keep.svg');
         }
 
+        &.asleep-glyph {
+            --glyph: url('@material-symbols/svg-400/rounded/bedtime.svg');
+        }
+
+        &.split-glyph {
+            --glyph: url('@material-symbols/svg-400/rounded/split_scene.svg');
+        }
+
         &.search-icon {
             --size: 16px;
             --glyph: url('@material-symbols/svg-400/rounded/search.svg');
@@ -325,8 +332,7 @@
         border-block-start: 1px solid var(--hairline);
     }
 
-    .query-input,
-    .action-input {
+    :is(.query-input, .action-input) {
         flex: 1;
         min-inline-size: 0;
         caret-color: var(--accent);
@@ -349,9 +355,9 @@
         }
     }
 
-    .telemetry-tag,
-    .action-kbd,
-    .kbd-chip {
+    :is(.telemetry-tag, .action-kbd, .kbd-chip) {
+        display: inline-flex;
+        align-items: center;
         padding-inline: 6px;
         font: 600 0.6875rem/1.6 var(--font);
         color: var(--ink);

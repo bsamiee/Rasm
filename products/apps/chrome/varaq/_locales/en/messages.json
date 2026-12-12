@@ -16,6 +16,7 @@
     "previous_tabs": { "message": "Previous tabs" },
     "next_tabs": { "message": "Next tabs" },
     "recently_closed": { "message": "Recently closed" },
+    "split_view": { "message": "Split View" },
     "actions": { "message": "Actions" },
     "actions_placeholder": { "message": "Filter actions" },
     "actions_empty": { "message": "No action matches" },

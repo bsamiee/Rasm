@@ -1,6 +1,6 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { Storage } from '@rasm/web-extension/storage';
-import { Array, Clock, Effect, Option, Record, Result, Schema, Semaphore } from 'effect';
+import { Array, Clock, Effect, Function, Option, Record, Result, Schema, Semaphore } from 'effect';
 import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
 import { Rank } from '#/rank';
@@ -29,6 +29,7 @@ const updateTab = (tabId: number, label: string, patch: (tab: chrome.tabs.Tab) =
         Effect.flatMap((tab) => ExtensionError.call(label, () => browser.tabs.update(tabId, patch(tab)))),
         Effect.asVoid,
     );
+
 const editVisits = (fn: (visits: Record.ReadonlyRecord<string, number>, now: number) => Record.ReadonlyRecord<string, number>) =>
     visitLock.withPermits(1)(Effect.all([readVisits, Clock.currentTimeMillis], { concurrency: 'unbounded' }).pipe(Effect.flatMap(([visits, now]) => Storage.set('session', { [VISITS_KEY]: fn(visits, now) }))));
 
@@ -66,30 +67,15 @@ const Tabs = {
             { concurrency: 'unbounded' },
         );
         const groups = new Map(rawGroups.map((group) => [group.id, group] as const));
-        const normalized = Array.filterMap(rawTabs, ({ id, windowId, index, title, url = '', pinned, audible, mutedInfo, discarded, frozen, active, groupId, splitViewId, lastAccessed }) => {
-            if (id === undefined) {
-                return Result.failVoid;
-            }
-            const group = groups.get(groupId);
-            return Result.succeed({
-                id,
-                windowId,
-                index,
-                title: title ?? url,
-                url,
-                ...Rank.parseUrl(url),
-                pinned,
-                audible: audible === true,
-                muted: mutedInfo?.muted === true,
-                asleep: discarded || frozen,
-                active,
-                groupId,
-                groupTitle: group?.title ?? '',
-                ...(group === undefined ? {} : { groupColor: group.color }),
-                splitViewId: splitViewId ?? browser.tabs.SPLIT_VIEW_ID_NONE,
-                lastAccessed,
-            });
-        });
+        const normalized = Array.filterMap(rawTabs, ({ id, windowId, index, title, url = '', pinned, audible, mutedInfo, discarded, frozen, active, groupId, splitViewId, lastAccessed }) =>
+            Result.fromNullishOr(id, Function.constVoid).pipe(
+                Result.map((tabId) => {
+                    const group = groups.get(groupId);
+                    const flags = { pinned, audible: audible === true, muted: mutedInfo?.muted === true, asleep: discarded || frozen, active, groupId, groupTitle: group?.title ?? '', ...(group === undefined ? {} : { groupColor: group.color }) };
+                    return { id: tabId, windowId, index, title: title ?? url, url, ...Rank.parseUrl(url), ...flags, splitViewId: splitViewId ?? browser.tabs.SPLIT_VIEW_ID_NONE, lastAccessed };
+                }),
+            ),
+        );
         const closed = Array.filterMap(rawSessions, ({ tab, lastModified }) => (tab?.sessionId === undefined ? Result.failVoid : Result.succeed({ sessionId: tab.sessionId, title: tab.title ?? tab.url ?? '', url: tab.url ?? '', ...Rank.parseUrl(tab.url ?? ''), lastModified })));
         return { tabs: Rank.recent(normalized, visits, hostTabId), closed };
     }),

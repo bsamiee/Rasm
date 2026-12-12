@@ -4,10 +4,9 @@
 
 @layer tokens {
     :root {
-        --seed: oklch(67.75% 0.1815 288.2deg);
-        --border: light-dark(oklch(from var(--seed) 20% 0.02 h / 0.2), oklch(100% 0 0deg / 0.2));
-        --surface: light-dark(oklch(from var(--seed) 97% 0.006 h), oklch(from var(--seed) 18% 0.02 h));
-        --ink: light-dark(oklch(from var(--seed) 18% 0.02 h), oklch(from var(--seed) 96% 0.006 h));
+        --border: light-dark(oklch(20% 0 0deg / 0.2), oklch(100% 0 0deg / 0.2));
+        --surface: light-dark(oklch(97% 0 0deg), oklch(18% 0 0deg));
+        --ink: light-dark(oklch(18% 0 0deg), oklch(96% 0 0deg));
 
         color-scheme: light dark;
 
@@ -31,7 +30,7 @@
     }
 
     :focus-visible {
-        outline: 2px solid if(media(forced-colors: active): Highlight; else: var(--seed));
+        outline: 2px solid if(media(forced-colors: active): Highlight; else: AccentColor);
         outline-offset: 2px;
     }
 

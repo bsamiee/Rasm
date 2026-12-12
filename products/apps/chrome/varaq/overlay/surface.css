@@ -5,32 +5,16 @@
 @layer tokens {
     :host > [popover] {
         --page-zoom: 1;
-        --seed: oklch(67.75% 0.1815 288.2deg);
         --panel-block: 209px;
-        --glass-start: light-dark(oklch(from var(--seed) 97.5% 0.014 h / 0.78), oklch(from var(--seed) 17.5% 0.032 h / 0.76));
-        --glass-end: light-dark(oklch(from var(--seed) 92.5% 0.024 h / 0.86), oklch(from var(--seed) 12% 0.024 h / 0.84));
-        --glass-opaque: light-dark(oklch(from var(--seed) 96% 0.012 h), oklch(from var(--seed) 15% 0.024 h));
-        --hairline: light-dark(oklch(from var(--seed) 24% 0.04 h / 0.16), oklch(100% 0 0deg / 0.14));
-        --specular-top: light-dark(oklch(100% 0 0deg / 0.78), oklch(from var(--seed) 92% 0.04 h / 0.24));
-        --shadow-key: light-dark(oklch(from var(--seed) 16% 0.03 h / 0.18), oklch(0% 0 0deg / 0.52));
+        --glass-start: light-dark(oklch(97.5% 0 0deg / 0.78), oklch(17.5% 0 0deg / 0.76));
+        --glass-end: light-dark(oklch(92.5% 0 0deg / 0.86), oklch(12% 0 0deg / 0.84));
+        --glass-opaque: light-dark(oklch(96% 0 0deg), oklch(15% 0 0deg));
+        --hairline: light-dark(oklch(24% 0 0deg / 0.16), oklch(100% 0 0deg / 0.14));
+        --specular-top: light-dark(oklch(100% 0 0deg / 0.78), oklch(92% 0 0deg / 0.24));
+        --shadow-key: light-dark(oklch(16% 0 0deg / 0.18), oklch(0% 0 0deg / 0.52));
         --backdrop: blur(28px) saturate(1.75);
         --ease-out: cubic-bezier(0.4, 0, 1, 1);
         --ease-in: linear(0, 0 44%, 0.5 72%, 1);
-
-        @media (prefers-reduced-transparency: reduce) {
-            --backdrop: none;
-            --glass-start: var(--glass-opaque);
-            --glass-end: var(--glass-opaque);
-        }
-
-        @media (prefers-contrast: more), (forced-colors: active) {
-            --backdrop: none;
-            --glass-start: Canvas;
-            --glass-end: Canvas;
-            --hairline: CanvasText;
-            --specular-top: transparent;
-            --shadow-key: transparent;
-        }
     }
 }
 
@@ -50,10 +34,6 @@
         transition:
             display var(--fade) allow-discrete,
             overlay var(--fade) allow-discrete;
-
-        &[data-incognito] {
-            color-scheme: dark;
-        }
 
         &[inert] {
             visibility: hidden;
@@ -90,6 +70,21 @@
                 inset 0 0 0 1px var(--hairline),
                 0 20px 54px -8px var(--shadow-key);
             backdrop-filter: var(--backdrop);
+        }
+
+        @media (prefers-reduced-transparency: reduce) {
+            --backdrop: none;
+            --glass-start: var(--glass-opaque);
+            --glass-end: var(--glass-opaque);
+        }
+
+        @media (prefers-contrast: more), (forced-colors: active) {
+            --backdrop: none;
+            --glass-start: Canvas;
+            --glass-end: Canvas;
+            --hairline: CanvasText;
+            --specular-top: transparent;
+            --shadow-key: transparent;
         }
     }
 }

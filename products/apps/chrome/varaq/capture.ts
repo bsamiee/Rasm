@@ -25,33 +25,27 @@ const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: r
 const Capture = {
     make: Effect.gen(function* () {
         const fibers = yield* FiberMap.make<number>();
-        const schedule = ({ id, windowId, status }: chrome.tabs.Tab) => {
-            if (id === undefined || status !== 'complete') {
-                return Effect.void;
-            }
-            return FiberMap.run(
-                fibers,
-                id,
-                Effect.gen(function* () {
-                    yield* RateLimiter.sleep(yield* RateLimiter.RateLimiter, { key: 'capture-visible-tab', limit: browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND, window: '1 second', algorithm: 'token-bucket' });
-                    const [copy, win, tabs, pages] = yield* read('tab capture', () =>
-                        Promise.all([
-                            browser.tabs
-                                .captureVisibleTab(windowId, { format: 'jpeg', quality: 80 })
-                                .then(fetch)
-                                .then((r) => r.blob()),
-                            browser.windows.get(windowId),
-                            browser.tabs.query({}),
-                            browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] }),
-                        ]),
-                    );
-                    const matched = Array.findFirst(tabs, (tab) => tab.active && tab.windowId === windowId && tab.status === 'complete' && win.state !== 'minimized' && !pages.some((p) => p.tabId === tab.id)).pipe(Option.flatMapNullishOr(({ url }) => url));
-                    if (Option.isSome(matched)) {
-                        yield* storeThumb(matched.value, copy, tabs);
-                    }
-                }).pipe(Effect.ignoreCause({ log: 'Warn' })),
-            ).pipe(Effect.asVoid);
-        };
+        const schedule = ({ id, windowId, status }: chrome.tabs.Tab) =>
+            id === undefined || status !== 'complete'
+                ? Effect.void
+                : FiberMap.run(
+                      fibers,
+                      id,
+                      Effect.gen(function* () {
+                          yield* RateLimiter.sleep(yield* RateLimiter.RateLimiter, { key: 'capture-visible-tab', limit: browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND, window: '1 second', algorithm: 'token-bucket' });
+                          const [copy, win, tabs, pages] = yield* read('tab capture', () => {
+                              const shot = browser.tabs
+                                  .captureVisibleTab(windowId, { format: 'jpeg', quality: 80 })
+                                  .then(fetch)
+                                  .then((r) => r.blob());
+                              return Promise.all([shot, browser.windows.get(windowId), browser.tabs.query({}), browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] })]);
+                          });
+                          const matched = Array.findFirst(tabs, (tab) => tab.active && tab.windowId === windowId && tab.status === 'complete' && win.state !== 'minimized' && !pages.some((p) => p.tabId === tab.id)).pipe(Option.flatMapNullishOr(({ url }) => url));
+                          if (Option.isSome(matched)) {
+                              yield* storeThumb(matched.value, copy, tabs);
+                          }
+                      }).pipe(Effect.ignoreCause({ log: 'Warn' })),
+                  ).pipe(Effect.asVoid);
         return {
             schedule,
             survey: (query: chrome.tabs.QueryInfo) => read('active window tabs', () => browser.tabs.query({ ...query, active: true })).pipe(Effect.flatMap(Effect.forEach(schedule, { concurrency: 'unbounded', discard: true }))),
