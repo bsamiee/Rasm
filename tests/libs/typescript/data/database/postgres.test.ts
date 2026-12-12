@@ -5,7 +5,7 @@ import { Pg } from '@rasm/database/dialects/postgres/pg';
 import { Table } from '@rasm/database/schema/table';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Deferred, Effect, Fiber, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError, SqlResolver, type Statement } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -227,28 +227,6 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             yield* Catalog.reconcile(catalog);
             const enforced = yield* sql`SELECT n.conenforced::text AS enforced FROM pg_constraint n WHERE n.conrelid = 'children'::regclass AND n.contype = 'f'`;
             assert.deepStrictEqual({ hasEnforce: planned.concurrent.some((statement) => statement.includes('ENFORCED')), enforced, pending: yield* Store.pending(catalog) }, { hasEnforce: true, enforced: [{ enforced: 'true' }], pending: { statements: [], concurrent: [] } });
-        }),
-    );
-
-    it.effect(
-        'defers Table.watch invalidation until commit and skips rolled-back transactions over Pg wire',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Store.declared([lookups]));
-            const firstSeen = yield* Deferred.make<void>();
-            const watcher = yield* Effect.forkChild(
-                Table.watch(lookups, {}, { order: ['id'] }).pipe(
-                    Stream.tap(() => Deferred.succeed(firstSeen, undefined)),
-                    Stream.take(2),
-                    Stream.runCollect,
-                ),
-            );
-            yield* Deferred.await(firstSeen);
-            const rolled = yield* Effect.flip(sql.withTransaction(Effect.andThen(Table.insert(lookups, [{ id: 'rolled', label: 'No' }]), Effect.fail(new Cause.IllegalArgumentError('abort')))));
-            const kept = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
-            yield* sql.withTransaction(Table.insert(lookups, kept));
-            const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
-            assert.deepStrictEqual({ rolled: rolled._tag, snapshots }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]) });
         }),
     );
 

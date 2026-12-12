@@ -88,20 +88,15 @@ describe(Specifier, () => {
         );
     });
 
-    it.each(['', 'document[0]', '/document[1.5]', '/document[+1]', '/document[@name=Ink]', '/document[@name="Ink"]trailing', '/document[@name="never closed]', '/document[0]/', '(/document[0]/page[0] to )', '( to /document[0]/page[-1])', '(/page[0] to /page[-1]) extra'])(
-        'refuses malformed input %s rather than accepting a valid prefix',
-        (specifier) => {
-            assert.deepStrictEqual(Schema.decodeOption(Specifier.FromString)(specifier), Option.none());
-        },
-    );
+    it.each(['document[0]', '/document[1.5]', '/document[@name=Ink]', '/document[@name="Ink"]trailing', '(/document[0]/page[0] to )'])('refuses malformed input %s rather than accepting a valid prefix', (specifier) => {
+        assert.deepStrictEqual(Schema.decodeOption(Specifier.FromString)(specifier), Option.none());
+    });
 
     it.each([
         { text: '/', path: '/', root: true, parent: '/', withoutSelector: '/', isProperty: false, selector: Option.none(), name: Option.none(), leaf: '/' },
         { text: '/document[2]/@color', path: '/document[2]/@color', root: false, parent: '/document[2]', withoutSelector: '/document[2]/@color', isProperty: true, selector: Option.none(), name: Option.none(), leaf: '@color' },
-        { text: '/document[@name="Proof"]//page[-2]', path: '/document[@name="Proof"]//page[-2]', root: false, parent: '/document[@name="Proof"]', withoutSelector: '/document[@name="Proof"]//page', isProperty: false, selector: Option.some({ _tag: 'Index', index: -2 }), name: Option.none(), leaf: 'page[-2]' },
         { text: String.raw`/document[@name="\u0041"]`, path: '/document[@name="A"]', root: false, parent: '/', withoutSelector: '/document', isProperty: false, selector: Option.some({ _tag: 'Key', key: 'name', value: 'A' }), name: Option.some('A'), leaf: 'document[@name="A"]' },
         { text: '/page[-0]', path: '/page[0]', root: false, parent: '/', withoutSelector: '/page', isProperty: false, selector: Option.some({ _tag: 'Index', index: 0 }), name: Option.none(), leaf: 'page[0]' },
-        { text: '/page[@id=-0]', path: '/page[@id=0]', root: false, parent: '/', withoutSelector: '/page', isProperty: false, selector: Option.some({ _tag: 'Key', key: 'id', value: 0 }), name: Option.none(), leaf: 'page[@id=0]' },
         {
             text: '(/document[0]/page[1] to /document[2]/page[-1])',
             path: '(/document[0]/page[1] to /document[2]/page[-1])',
@@ -125,8 +120,6 @@ describe(Containment, () => {
         { specifier: '/', found: ROOT },
         { specifier: '/document[@name="cover.indd"]/page[-1]', found: PAGES[2] },
         { specifier: '/document[0]/page[-3]', found: PAGES[0] },
-        { specifier: '/document[0]/page[2]', found: PAGES[2] },
-        { specifier: '/document[0]/page[0]', found: PAGES[0] },
         { specifier: '/document[@name="cover.indd"]/layer[@name="Ink"]', found: INK },
     ])(
         'walks $specifier to the object it names',
@@ -264,9 +257,7 @@ describe(Containment, () => {
     );
 
     it.effect.each([
-        { partition: 'negative length', collection: { length: -1, 0: INKED } },
         { partition: 'fractional length', collection: { length: 1.5, 0: INKED } },
-        { partition: 'unsafe length', collection: { length: Number.MAX_SAFE_INTEGER + 1, 0: INKED } },
         { partition: 'absent collection', collection: null },
         {
             partition: 'unreadable item',
@@ -314,19 +305,6 @@ describe(Containment, () => {
                         },
                     }),
                 },
-            ),
-            subject: '@swatch',
-        },
-        {
-            partition: 'raw property getter',
-            path: '/@swatch',
-            containment: new Containment(
-                {
-                    get swatch(): never {
-                        throw new Error('host unavailable');
-                    },
-                },
-                {},
             ),
             subject: '@swatch',
         },

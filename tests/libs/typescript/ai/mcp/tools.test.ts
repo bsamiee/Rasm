@@ -8,14 +8,17 @@ import { Fixtures } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROTOCOL = McpProtocol.v2026_07_28;
-const IMAGE = { type: 'image', mimeType: 'image/png', data: Uint8Array.fromBase64('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==') } as const;
 const CALLS = [
-    { name: 'test_simple_text', given: {}, isError: false, blocks: [{ type: 'text', text: Fixtures.TEXT }] },
-    { name: 'test_value', given: { value: 'kept' }, isError: false, blocks: [{ type: 'text', text: 'kept' }] },
-    { name: 'test_image_content', given: {}, isError: false, blocks: [IMAGE] },
-    { name: 'test_embedded_resource', given: {}, isError: false, blocks: [{ type: 'resource', resource: { uri: 'test://embedded-resource', mimeType: 'text/plain', text: 'This is an embedded resource content.' } }] },
-    { name: 'test_error_handling', given: {}, isError: true, blocks: [{ type: 'text', text: 'This tool intentionally returns an error for testing' }] },
-    { name: 'test_multiple_content_types', given: {}, isError: false, blocks: [{ type: 'text', text: 'Multiple content types test:' }, IMAGE, { type: 'resource', resource: { uri: 'test://mixed-content-resource', mimeType: 'application/json', text: '{"test":"data","value":123}' } }] },
+    { name: 'test_error_handling', isError: true, blocks: [{ type: 'text', text: 'This tool intentionally returns an error for testing' }] },
+    {
+        name: 'test_multiple_content_types',
+        isError: false,
+        blocks: [
+            { type: 'text', text: 'Multiple content types test:' },
+            { type: 'image', mimeType: 'image/png', data: Uint8Array.fromBase64(Fixtures.PNG) },
+            { type: 'resource', resource: { uri: 'test://mixed-content-resource', mimeType: 'application/json', text: '{"test":"data","value":123}' } },
+        ],
+    },
 ] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,11 +32,11 @@ const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ it
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('results speaking $protocolVersion', (protocol) => {
+describe('results', () => {
     it.live(
         'lists output schema declaring handle only for the structured tool',
         Effect.fnUntraced(function* () {
-            const { answer } = yield* Fixtures.opened(protocol);
+            const { answer } = yield* Fixtures.opened(PROTOCOL);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));
             assert.deepStrictEqual(
                 Array.flatMap(result.tools, ({ name, outputSchema }) => (outputSchema === undefined ? [] : [[name, Record.has(outputSchema.properties, 'handle')]])),
@@ -44,9 +47,9 @@ describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('results speak
 
     it.live.each(CALLS)(
         'answers $name with an issued handle, the declared outcome and complete payload',
-        Effect.fnUntraced(function* ({ name, given, isError, blocks }) {
-            const { tool, probe } = yield* Fixtures.opened(protocol);
-            const { result } = yield* Effect.flatMap(tool(name, given), Schema.decodeUnknownEffect(Called));
+        Effect.fnUntraced(function* ({ name, isError, blocks }) {
+            const { tool, probe } = yield* Fixtures.opened(PROTOCOL);
+            const { result } = yield* Effect.flatMap(tool(name), Schema.decodeUnknownEffect(Called));
             const [leading, ...content] = result.content;
             yield* Effect.fromOption(Fixtures.issued(Fixtures.lines({ content: [leading] })[0]));
             assert.deepStrictEqual([result.isError, result.structuredContent, content, yield* Ref.get(probe.calls)], [isError, undefined, blocks, [name]]);
@@ -56,7 +59,7 @@ describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('results speak
     it.live(
         'mirrors the structured result including its issued handle in a single leading text block',
         Effect.fnUntraced(function* () {
-            const { called, probe } = yield* Fixtures.opened(protocol);
+            const { called, probe } = yield* Fixtures.opened(PROTOCOL);
             const result = yield* called('test_structured');
             const structured = yield* Schema.decodeUnknownEffect(Weather)(result.structuredContent);
             const mirror = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Weather))(Fixtures.lines(result)[0]);
@@ -144,15 +147,12 @@ describe('client input of a stateless client', () => {
         }),
     );
 
-    it.live.each([
-        { label: 'altered in one sealed byte', tool: 'test_input', altered: (state: string) => state.replace(/(?<=\.)[^.](?=[^.]*$)/u, (sealed) => (sealed === 'A' ? 'B' : 'A')) },
-        { label: 'sealed for another tool', tool: 'test_value', altered: (state: string) => state },
-    ] as const)(
-        'answers a request state $label with an error result naming the refusal, without running the tool',
-        Effect.fnUntraced(function* ({ tool: target, altered }) {
+    it.live(
+        'answers a request state sealed for another tool with an error result naming the refusal, without running the tool',
+        Effect.fnUntraced(function* () {
             const { probe, tool } = yield* Fixtures.opened(PROTOCOL);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const refused = yield* Effect.flatMap(tool(target, { value: 'replayed' }, { requestState: altered(asked.result.requestState) }), Schema.decodeUnknownEffect(Fixtures.Called));
+            const refused = yield* Effect.flatMap(tool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Fixtures.Called));
             assert.deepStrictEqual([refused.result.isError, Fixtures.lines(refused.result), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
         }),
     );

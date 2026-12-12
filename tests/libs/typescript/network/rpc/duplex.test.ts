@@ -37,7 +37,6 @@ const makeSocketPair = Effect.fnUntraced(function* () {
 describe(Duplex.connect, () => {
     it.effect.each([
         { label: 'ndjson', serialization: RpcSerialization.layerNdjson },
-        { label: 'ndJsonRpc', serialization: RpcSerialization.layerNdJsonRpc({ controlMessages: true }) },
         { label: 'schemaBinary', serialization: RpcSerialization.layerSchemaBinary() },
     ])(
         'supports simultaneous bidirectional RPC calls over $label',

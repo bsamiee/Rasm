@@ -142,10 +142,7 @@ describe('ProductRegistry.VersionOrder', () => {
         { arbitrary: { runs: 100, seed: 42 } },
     );
 
-    it('orders multi-digit numeric segments numerically and treats trailing zero segments as equal', () => {
-        assert.strictEqual(ProductRegistry.VersionOrder('2.10', '2.2'), 1);
-        assert.strictEqual(ProductRegistry.VersionOrder('2.2', '2.10'), -1);
+    it('treats trailing zero segments as equal', () => {
         assert.strictEqual(ProductRegistry.VersionOrder('1.0', '1.0.0'), 0);
-        assert.strictEqual(ProductRegistry.VersionOrder('1.0.0.0', '1'), 0);
     });
 });

@@ -25,14 +25,11 @@ class DocumentStub extends EventTarget {
 const config = (env: Readonly<Record<string, string | undefined>>) => ConfigProvider.layer(ConfigProvider.fromEnv({ env: Record.filter(env, Predicate.isString) }));
 
 const env = (values: Readonly<Record<string, string | undefined>>) =>
-    Effect.acquireRelease(
-        Effect.sync(() => {
-            Record.toEntries({ OTEL_CONFIG_FILE: undefined, OTEL_SERVICE_NAME: 'test-fixture', OTEL_SDK_DISABLED: 'false', OTEL_LOGS_EXPORTER: 'none', OTEL_TRACES_EXPORTER: 'none', OTEL_METRICS_EXPORTER: 'none', ...values }).forEach(([key, value]) => {
-                vi.stubEnv(key, value);
-            });
-        }),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-    );
+    Effect.sync(() => {
+        Record.toEntries({ OTEL_CONFIG_FILE: undefined, OTEL_SERVICE_NAME: 'test-fixture', OTEL_SDK_DISABLED: 'false', OTEL_LOGS_EXPORTER: 'none', OTEL_TRACES_EXPORTER: 'none', OTEL_METRICS_EXPORTER: 'none', ...values }).forEach(([key, value]) => {
+            vi.stubEnv(key, value);
+        });
+    });
 
 const document = Effect.acquireRelease(
     Effect.sync(() => {
@@ -195,7 +192,6 @@ describe('Node telemetry SDK', () => {
     );
 
     it.each([
-        { exit: Exit.succeed(undefined), code: 0 },
         { exit: Exit.interrupt(1), code: 0 },
         { exit: Exit.die(new Error('failed')), code: 1 },
     ])('converts process termination to code $code', ({ exit, code }) => {

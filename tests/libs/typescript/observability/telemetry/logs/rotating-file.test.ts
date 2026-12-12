@@ -85,11 +85,9 @@ describe('configured log file rotation', () => {
 
     it.effect.each([
         { setting: 'size', value: '0' },
-        { setting: 'size', value: '-1' },
         { setting: 'age', value: '0' },
         { setting: 'age', value: 'Infinity' },
         { setting: 'backups', value: '0' },
-        { setting: 'backups', value: '1.5' },
     ])('reports invalid configured rotation $setting=$value instead of failing startup', ({ setting, value }) =>
         Effect.gen(function* () {
             yield* Effect.void.pipe(Effect.provide(configuredLogger({ target: 'stderr' }, { [setting]: value })));

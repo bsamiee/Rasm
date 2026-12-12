@@ -8,7 +8,6 @@
         "@rasm/color": "workspace:*",
         "@texel/color": "catalog:",
         "@types/node": "catalog:",
-        "color-space": "catalog:",
         "colorjs.io": "catalog:",
         "effect": "catalog:",
         "postcss": "catalog:",

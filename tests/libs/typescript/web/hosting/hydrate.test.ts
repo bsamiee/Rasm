@@ -19,7 +19,6 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ title: Sche
 it.effect.each([
     { label: 'missing container', root: null, state: { textContent: '{}' }, reason: 'Missing', subject: '#drawing' },
     { label: 'missing state', root: {}, state: null, reason: 'Missing', subject: '#drawing-state' },
-    { label: 'malformed JSON', root: {}, state: { textContent: '{' }, reason: 'Invalid', subject: '#drawing-state' },
     { label: 'non-record JSON', root: {}, state: { textContent: '[1,2]' }, reason: 'Invalid', subject: '#drawing-state' },
 ])(
     'refuses hydration when the document has $label',

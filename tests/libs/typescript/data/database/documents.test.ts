@@ -1,7 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
-import { assert, it, type Vitest } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
@@ -32,9 +31,11 @@ const seedLegacy = Effect.fnUntraced(function* () {
     yield* sql`INSERT INTO docs (id, label, payload) VALUES (${'bad'}, ${'broken'}, ${Formatter.formatJson({ version: 99, junk: true })})`;
 });
 
-const parsePayload = (raw: unknown) => (typeof raw === 'string' ? Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(raw) : raw);
+const parsePayload = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
-const documentSuite = (methods: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>) => {
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('documents', (methods) => {
     methods.effect(
         'upgrades legacy documents on select, persists them, and deletes unparseable rows',
         Effect.fnUntraced(function* () {
@@ -128,10 +129,4 @@ const documentSuite = (methods: Vitest.MethodsNonLive<Engine | SqlClient.SqlClie
             assert.deepStrictEqual(parsePayload(stored.find((row) => row['id'] === 'v1')?.['payload']), { version: 1, name: 'Alpha' });
         }),
     );
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('documents (sqlite)', documentSuite);
-
-it.layer(Pglite.layer({}), { buildPerTest: true, excludeTestServices: true })('documents (pglite)', documentSuite);
+});

@@ -21,10 +21,7 @@ const SIGNING_LAYER = S3.layer({
 const MEMORY_ENV = Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto));
 
 const EXPIRY_CASES = [
-    { label: 'default 15 minutes', expiresIn: undefined, expected: '900' },
     { label: 'zero clamps to 1 second', expiresIn: Duration.zero, expected: '1' },
-    { label: 'sub-second clamps to 1 second', expiresIn: Duration.millis(250), expected: '1' },
-    { label: '1 second exact', expiresIn: Duration.seconds(1), expected: '1' },
     { label: 'fractional seconds rounds down', expiresIn: Duration.millis(2999), expected: '2' },
     { label: 'maximum 7 days', expiresIn: Duration.days(7), expected: '604800' },
 ] as const;

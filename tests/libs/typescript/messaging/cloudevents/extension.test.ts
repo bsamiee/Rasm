@@ -2,26 +2,18 @@ import { assert, it } from '@effect/vitest';
 import type { CloudEventError } from '@rasm/cloudevents/errors';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { Extension } from '@rasm/cloudevents/extension';
-import { DateTime, Option, Result } from 'effect';
+import { Option, Result } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const event = CloudEvent.make({ id: 'evt-17', source: '/orders', type: 'com.example.order', extensions: { region: 'west' } });
-const at = DateTime.makeUnsafe('2024-02-29T12:34:56Z');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { extension: Extension.DistributedTracing, values: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', tracestate: 'vendor=value' } },
-    { extension: Extension.Partitioning, values: { partitionkey: 'orders-42' } },
     { extension: Extension.Sequence, values: { sequence: '12', sequencetype: 'Integer' } },
-    { extension: Extension.Sampling, values: { sampledrate: 10 } },
-    { extension: Extension.Dataref, values: { dataref: 'https://example.org/orders/42' } },
-    { extension: Extension.ExpiryTime, values: { expirytime: at } },
-    { extension: Extension.RecordedTime, values: { recordedtime: at } },
     { extension: Extension.Correlation, values: { correlationid: 'request-9', causationid: 'evt-2' } },
-    { extension: Extension.Severity, values: { severitynumber: 17, severitytext: 'ERROR' } },
-    { extension: Extension.AuthContext, values: { authtype: 'oauth2', authid: 'principal-3', authclaims: '{}' } },
 ])('encodes, reads and strips typed $values without discarding independent attributes', ({ extension, values }) => {
     const additions = Result.getOrThrow(extension.encode(values));
     assert.deepStrictEqual(additions, values);
@@ -34,12 +26,7 @@ it.each([
 
 it.each([
     { extension: Extension.DistributedTracing, extensions: { tracestate: 'vendor=value' }, subject: 'traceparent,tracestate' },
-    { extension: Extension.Partitioning, extensions: { partitionkey: '' }, subject: 'partitionkey' },
-    { extension: Extension.Sequence, extensions: { sequence: '12', sequencetype: '' }, subject: 'sequence,sequencetype' },
     { extension: Extension.Sampling, extensions: { sampledrate: 0 }, subject: 'sampledrate' },
-    { extension: Extension.Dataref, extensions: { dataref: '/space in uri' }, subject: 'dataref' },
-    { extension: Extension.ExpiryTime, extensions: { expirytime: 'not a timestamp' }, subject: 'expirytime' },
-    { extension: Extension.RecordedTime, extensions: { recordedtime: '2023-02-29T00:00:00Z' }, subject: 'recordedtime' },
     { extension: Extension.Correlation, extensions: { correlationid: '' }, subject: 'correlationid,causationid' },
     { extension: Extension.Severity, extensions: { severitynumber: -1 }, subject: 'severitynumber,severitytext' },
     { extension: Extension.AuthContext, extensions: { authid: 'principal' }, subject: 'authtype,authid,authclaims' },

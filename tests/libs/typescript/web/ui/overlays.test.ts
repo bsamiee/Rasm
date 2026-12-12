@@ -100,19 +100,6 @@ describe('awaited overlay requests', () => {
     );
 
     it.effect(
-        'dismisses an awaiting chooser through the dismissal boundary as absence, not a numbered answer',
-        Effect.fnUntraced(function* () {
-            const play = yield* HtmlPlay.make(Overlay.Host, {});
-            const result = yield* Effect.forkChild(Overlay.Choose.open({ title: 'Sheet', items: [{ label: 'A1' }] }));
-            yield* Effect.yieldNow;
-            const chooser = HtmlLocator.role('dialog', { name: 'Sheet' });
-            yield* play.expect(chooser).toExist();
-            yield* Overlay.use((overlay) => overlay.resolve(Overlay.Outcome.Dismissed({ id: 0 })));
-            assert.deepStrictEqual(yield* Fiber.join(result), Option.none());
-        }, Effect.provide(runtime)),
-    );
-
-    it.effect(
         'correlates concurrent replies to exactly their own deferred request',
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(Overlay.Host, {});

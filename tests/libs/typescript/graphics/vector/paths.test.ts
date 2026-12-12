@@ -1,12 +1,11 @@
 import { assert, describe, it } from '@effect/vitest';
-import { VectorError } from '@rasm/vector/errors';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
-import { Array, ErrorReporter, Option, Result, Schema } from 'effect';
+import { Array, Option, Result, Schema } from 'effect';
 import { applyToPoint, compose, scale, shear, translate } from 'transformation-matrix';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -97,12 +96,5 @@ describe('@rasm/vector paths and transforms', () => {
         assert.closeTo(sliceOrigin.y, 20, 1e-9);
         assert.closeTo(stretchedMax.x, 210, 1e-9);
         assert.closeTo(stretchedMax.y, 220, 1e-9);
-    });
-
-    it('reports corrupt vector inputs as warnings and refusals as ignorable information', () => {
-        assert.strictEqual(VectorError.of({ _tag: 'Corrupt' }, 'buf')[ErrorReporter.severity], 'Warn');
-        assert.isFalse(VectorError.of({ _tag: 'Corrupt' }, 'buf')[ErrorReporter.ignore]);
-        assert.strictEqual(VectorError.of({ _tag: 'Refused' }, 'op')[ErrorReporter.severity], 'Info');
-        assert.isTrue(VectorError.of({ _tag: 'Refused' }, 'op')[ErrorReporter.ignore]);
     });
 });

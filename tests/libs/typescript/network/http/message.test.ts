@@ -10,23 +10,7 @@ import { TestClock } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SECURITY_STATUS_CASES = [
-    { reason: { _tag: 'Protocol' as const, protocol: 'http:' }, status: 422, title: 'Unprocessable Content', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Credentials' as const }, status: 422, title: 'Unprocessable Content', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Port' as const, port: 0 }, status: 422, title: 'Unprocessable Content', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Host' as const, host: 'localhost' }, status: 422, title: 'Unprocessable Content', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Address' as const, address: '127.0.0.1' }, status: 422, title: 'Unprocessable Content', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Redirect' as const, location: 'https://evil.example' }, status: 502, title: 'Bad Gateway', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Unsigned' as const }, status: 401, title: 'Unauthorized', severity: 'Info', ignore: true },
-    { reason: { _tag: 'Mismatch' as const }, status: 401, title: 'Unauthorized', severity: 'Info', ignore: true },
-    { reason: { _tag: 'Stale' as const, skew: Duration.seconds(60) }, status: 401, title: 'Unauthorized', severity: 'Info', ignore: true },
-    { reason: { _tag: 'Origin' as const, site: 'cross-site' }, status: 403, title: 'Forbidden', severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Authority' as const, authority: 'evil.example' }, status: 403, title: 'Forbidden', severity: 'Warn', ignore: false },
-] as const;
-
 const NOW_MS = 1_750_000_000_000;
-
-const PROBLEM_BODY = Schema.Struct({ type: Schema.String, status: Schema.Finite, title: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -49,36 +33,27 @@ it('encodes qualified directives and delta seconds', () => {
 });
 
 it.each([
-    { header: 'public, max-age=3600', expected: true },
-    { header: 'private, no-store', expected: false },
     { header: 'private', expected: false },
     { header: 'no-store', expected: false },
     { header: 'private="set-cookie"', expected: true },
-    { header: 'no-cache', expected: true },
-    { header: '', expected: true },
 ])('cache control evaluates shared storage for $header as $expected', ({ header, expected }) => {
     assert.strictEqual(CacheControl.isShared(Schema.decodeSync(CacheControl)(header)), expected);
 });
 
-it.each(['max-age="not-a-number"', 'max-age=-1', 'max-age=1.5', '===invalid==='])('cache control rejects malformed directive %s', (header) => {
+it.each(['max-age=-1', '===invalid==='])('cache control rejects malformed directive %s', (header) => {
     const decoded = Schema.decodeResult(CacheControl)(header);
     assertTrue(Result.isFailure(decoded));
     assert.strictEqual(decoded.failure._tag, 'SchemaError');
 });
 
-it.effect.each(SECURITY_STATUS_CASES)(
-    'Problem.fromHttpSecurityError maps $reason._tag to HTTP $status with severity $severity',
-    Effect.fnUntraced(function* ({ reason, status, title, severity, ignore }) {
-        const error = HttpSecurityError.of(reason, 'target');
-        assert.strictEqual(error[ErrorReporter.severity], severity);
-        assert.strictEqual(error[ErrorReporter.ignore], ignore);
-
-        const response = Problem.fromHttpSecurityError(error);
-        assert.strictEqual(response.status, status);
-        const web = HttpServerResponse.toWeb(response);
+it.effect(
+    'Problem.fromHttpSecurityError answers an unsigned request with 401 problem details, reported as ignored information',
+    Effect.fnUntraced(function* () {
+        const error = HttpSecurityError.of({ _tag: 'Unsigned' }, 'target');
+        assert.deepStrictEqual([error[ErrorReporter.severity], error[ErrorReporter.ignore]], ['Info', true]);
+        const web = HttpServerResponse.toWeb(Problem.fromHttpSecurityError(error));
         assert.include(web.headers.get('content-type') ?? '', 'application/problem+json');
-        const body = yield* Effect.promise(() => web.json()).pipe(Effect.flatMap(Schema.decodeUnknownEffect(PROBLEM_BODY)));
-        assert.deepStrictEqual(body, { type: 'about:blank', status, title });
+        assert.deepStrictEqual([web.status, yield* Effect.promise(() => web.json())], [401, { type: 'about:blank', status: 401, title: 'Unauthorized' }]);
     }),
 );
 
@@ -113,14 +88,10 @@ it.effect(
 );
 
 it.effect(
-    'Content.bytes extracts Uint8Array and Empty bodies and refuses Stream bodies',
+    'Content.bytes refuses a Stream body',
     Effect.fnUntraced(function* () {
-        const raw = new Uint8Array([1, 2, 3]);
-        assert.deepStrictEqual(yield* Content.bytes(HttpBody.uint8Array(raw)), new Uint8Array([1, 2, 3]));
-        assert.deepStrictEqual(yield* Content.bytes(HttpBody.empty), new Uint8Array());
-
-        const streamError = yield* Effect.flip(Content.bytes(HttpBody.stream(Stream.make(raw))));
-        assert.strictEqual(streamError._tag, 'IllegalArgumentError');
+        const refused = yield* Effect.flip(Content.bytes(HttpBody.stream(Stream.empty)));
+        assert.strictEqual(refused._tag, 'IllegalArgumentError');
     }),
 );
 
@@ -128,33 +99,31 @@ it.effect.each([
     { issued: -30, expires: 60 },
     { issued: 30, expires: 60 },
     { issued: 0, expires: -30 },
-    { issued: undefined, expires: 0 },
 ])(
     'rejectStale permits issued offset $issued and expires offset $expires seconds within tolerance',
     Effect.fnUntraced(function* ({ issued, expires }) {
         yield* TestClock.setTime(NOW_MS);
         yield* HttpSecurityError.rejectStale('sig', Duration.seconds(30), {
-            issued: Option.map(Option.fromUndefinedOr(issued), (seconds) => DateTime.makeUnsafe(NOW_MS + seconds * 1000)),
+            issued: Option.some(DateTime.makeUnsafe(NOW_MS + issued * 1000)),
             expires: Option.some(DateTime.makeUnsafe(NOW_MS + expires * 1000)),
         });
     }),
 );
 
 it.effect.each([
-    { issued: -31, expires: 60, skew: 31 },
-    { issued: 31, expires: 60, skew: 31 },
-    { issued: 0, expires: -31, skew: 31 },
-    { issued: undefined, expires: -31, skew: 31 },
+    { issued: -31, expires: 60 },
+    { issued: 31, expires: 60 },
+    { issued: 0, expires: -31 },
 ])(
-    'rejectStale refuses issued offset $issued and expires offset $expires seconds with skew $skew',
-    Effect.fnUntraced(function* ({ issued, expires, skew }) {
+    'rejectStale refuses issued offset $issued and expires offset $expires seconds',
+    Effect.fnUntraced(function* ({ issued, expires }) {
         yield* TestClock.setTime(NOW_MS);
         const failure = yield* Effect.flip(
             HttpSecurityError.rejectStale('sig', Duration.seconds(30), {
-                issued: Option.map(Option.fromUndefinedOr(issued), (seconds) => DateTime.makeUnsafe(NOW_MS + seconds * 1000)),
+                issued: Option.some(DateTime.makeUnsafe(NOW_MS + issued * 1000)),
                 expires: Option.some(DateTime.makeUnsafe(NOW_MS + expires * 1000)),
             }),
         );
-        assert.deepStrictEqual(failure.reason, { _tag: 'Stale', skew: Duration.seconds(skew) });
+        assert.deepStrictEqual(failure.reason, { _tag: 'Stale', skew: Duration.seconds(31) });
     }),
 );

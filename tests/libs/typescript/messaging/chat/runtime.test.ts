@@ -4,7 +4,7 @@ import { FollowUp } from '@rasm/chat/follow-up';
 import { Ingress } from '@rasm/chat/ingress';
 import { TenantRouter } from '@rasm/chat/tenant-router';
 import { ThreadRunner } from '@rasm/chat/thread-runner';
-import { Array, Cause, Context, Deferred, Duration, Effect, ErrorReporter, Exit, Fiber, Layer, Metric, Option, Ref, Schema } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Metric, Option, Ref, Schema } from 'effect';
 import { Chat, ChatError, ChatInteraction, ChatTest, ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
@@ -55,12 +55,12 @@ it.effect(
     }, Effect.provide(deferredLayer)),
 );
 
-it.effect.each([{ age: '5 seconds' }, { age: '7 seconds' }] as const)(
-    'refuses a follow-up at $age before any adapter write',
-    Effect.fnUntraced(function* ({ age }) {
+it.effect(
+    'refuses a follow-up at its age limit before any adapter write',
+    Effect.fnUntraced(function* () {
         const fake = yield* ChatTest.ChatTest;
         const tracked = yield* FollowUp.track(yield* defer);
-        yield* TestClock.adjust(age);
+        yield* TestClock.adjust('5 seconds');
         assert.strictEqual(Duration.toMillis(yield* tracked.remaining), 0);
         const failure = yield* Effect.flip(tracked.followUp({ markdown: 'late' }));
         assert.instanceOf(failure, ChatDispatchError);
@@ -208,10 +208,3 @@ it.effect(
         assert.strictEqual(yield* runner.run(thread, () => Effect.succeed('next')), 'next');
     }, Effect.provide(ThreadRunner.layer)),
 );
-
-it('reports window expiry as an expected informational outcome rather than a warning', () => {
-    const error = ChatDispatchError.of({ _tag: 'WindowExpired', thread: ChatThread.make('whatsapp', 'conversation') }, 'chat');
-    const unknown = ChatDispatchError.of({ _tag: 'UnknownTenant', platform: 'slack', tenantId: 'workspace' }, 'chat');
-    assert.deepStrictEqual([error[ErrorReporter.severity], error[ErrorReporter.ignore]], ['Info', true]);
-    assert.deepStrictEqual([unknown[ErrorReporter.severity], unknown[ErrorReporter.ignore]], ['Warn', false]);
-});

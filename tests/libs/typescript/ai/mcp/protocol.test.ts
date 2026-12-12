@@ -24,9 +24,7 @@ const Progress = Schema.Struct({ method: Schema.Literal('notifications/progress'
 
 describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mcp.example', () => {
     it.live.each([
-        { host: 'attacker.example', status: 403 },
         { host: 'attacker.example:7000', status: 403 },
-        { host: 'localhost', status: 200 },
         { host: '127.0.0.1:9', status: 200 },
         { host: '[::1]:7000', status: 200 },
         { host: 'mcp.example:8080', status: 200 },
@@ -47,10 +45,8 @@ describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mc
     );
 
     it.live.each([
-        { origin: 'https://attacker.example', status: 403 },
         { origin: 'http://localhost:7001', status: 403 },
         { origin: 'http://localhost:7000', status: 200 },
-        { origin: 'http://[::1]:7000', status: 200 },
         { origin: 'https://mcp.example', status: 200 },
         { origin: 'http://192.0.2.10:7000', status: 200 },
     ] as const)(

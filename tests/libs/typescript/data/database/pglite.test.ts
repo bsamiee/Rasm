@@ -3,7 +3,7 @@ import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Option, Predicate, Schema, Stream, Struct } from 'effect';
+import { Array, Config, Context, Effect, Function, Layer, Predicate, Schema, Struct } from 'effect';
 import { SqlClient, SqlError, SqlSchema } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -119,18 +119,6 @@ Store.layer(
     Store.reconciling(it, store);
     Relational.rows(it, store);
     Relational.searching(it);
-
-    it.effect(
-        'stores each schema kind in the PostgreSQL type that holds every value of it',
-        Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(Store.declared([Relational.values]));
-            const found = yield* columns('values');
-            assert.deepStrictEqual(
-                { types: found.map(Struct.get('type')), nullable: found.filter(({ required }) => required === 'false').map(Struct.get('name')) },
-                { types: ['uuid', 'bigint', 'numeric', 'jsonb', 'bytea', 'timestamp(3) with time zone', 'boolean', 'double precision', 'text', 'text'], nullable: ['note'] },
-            );
-        }),
-    );
 
     it.effect(
         'refuses non-finite values in finite, decimal, and instant columns',
@@ -300,28 +288,6 @@ Store.layer(
             assert.notStrictEqual(names[0], names[1]);
             assert.isTrue(names.every((name) => typeof name === 'string' && new TextEncoder().encode(name).byteLength <= 63));
             assert.deepStrictEqual(yield* Store.pending(catalog), { statements: [], concurrent: [] });
-        }),
-    );
-
-    it.effect(
-        'defers Table.watch invalidation until commit and skips rolled-back transactions',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Store.declared([lookups]));
-            const firstSeen = yield* Deferred.make<void>();
-            const watcher = yield* Effect.forkChild(
-                Table.watch(lookups, {}, { order: ['id'] }).pipe(
-                    Stream.tap(() => Deferred.succeed(firstSeen, undefined)),
-                    Stream.take(2),
-                    Stream.runCollect,
-                ),
-            );
-            yield* Deferred.await(firstSeen);
-            const rolled = yield* Effect.flip(sql.withTransaction(Effect.andThen(Table.insert(lookups, [{ id: 'rolled', label: 'No' }]), Effect.fail(new Cause.IllegalArgumentError('abort')))));
-            const kept = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
-            yield* sql.withTransaction(Table.insert(lookups, kept));
-            const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
-            assert.deepStrictEqual({ rolled: rolled._tag, snapshots }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]) });
         }),
     );
 

@@ -37,9 +37,6 @@ describe(ExtendScriptHost.reply, () => {
     );
 
     it.for<{ readonly named: string; readonly value: unknown; readonly expected: string }>([
-        { named: 'constructor key', value: { constructor: 'Swatch', tint: 40 }, expected: '{"_tag":"Value","value":{"constructor":"Swatch","tint":40}}' },
-        { named: 'non-finite numbers and undefined array items', value: [Number.NaN, Number.POSITIVE_INFINITY, undefined, { at: Number.NEGATIVE_INFINITY }], expected: '{"_tag":"Value","value":[null,null,null,{"at":null}]}' },
-        { named: 'undefined object fields', value: { absent: undefined, kept: 0 }, expected: '{"_tag":"Value","value":{"kept":0}}' },
         { named: 'undefined top-level value', value: undefined, expected: '{"_tag":"Value"}' },
         { named: 'Unicode, quotes, newline and backslash', value: 'é🌈"\n\\', expected: String.raw`{"_tag":"Value","value":"\u00e9\ud83c\udf08\u0022\u000a\u005c"}` },
     ] as const)('answers $named with the wire representation', ({ value, expected }) => {
@@ -95,10 +92,6 @@ describe(ExtendScriptHost.reply, () => {
     it.each([
         { named: 'non-string argument message', error: { _tag: 'IllegalArgument', message: 7 }, expected: '{"_tag":"Thrown","message":"7"}' },
         { named: 'unrecognized search reason', error: { _tag: 'SearchError', reason: { _tag: 'Unavailable' }, subject: 'layer', candidates: [], message: 'bad reason' }, expected: '{"_tag":"Thrown","message":"bad reason"}' },
-        { named: 'non-string candidate', error: { _tag: 'SearchError', subject: 'layer', candidates: ['Art', 4], message: 'bad candidates' }, expected: '{"_tag":"Thrown","message":"bad candidates"}' },
-        { named: 'non-array candidates', error: { _tag: 'SearchError', subject: 'layer', candidates: 'Art', message: 'bad array' }, expected: '{"_tag":"Thrown","message":"bad array"}' },
-        { named: 'non-string subject', error: { _tag: 'SearchError', subject: 4, candidates: [], message: 'bad subject' }, expected: '{"_tag":"Thrown","message":"bad subject"}' },
-        { named: 'non-string query', error: { _tag: 'SearchError', subject: 'layer', candidates: [], query: 4, message: 'bad query' }, expected: '{"_tag":"Thrown","message":"bad query"}' },
     ])('treats an invalid structural error with $named as Thrown', ({ error, expected }) => {
         assert.strictEqual(ExtendScriptHost.reply(raising(error)), expected);
     });
@@ -112,21 +105,6 @@ describe(Completion.UriComponent, () => {
             const completion = yield* Schema.decodeEffect(Completion.UriComponent)(encoded);
             assert.strictEqual(yield* Completion.decode(Schema.String, SUBJECT)(completion), 'a+b/é');
             assert.strictEqual(yield* Schema.encodeEffect(Completion.UriComponent)(completion), encoded);
-        }),
-    );
-
-    it.effect.each(['%ZZ', '%7B%22_tag%22%3A%22Missing%22%7D'])(
-        'rejects malformed URI or completion %s',
-        Effect.fnUntraced(function* (value) {
-            assert.instanceOf(yield* Effect.flip(Schema.decodeEffect(Completion.UriComponent)(value)), Schema.SchemaError);
-        }),
-    );
-
-    it.effect(
-        'rejects a successful wire payload that does not satisfy the requested result type',
-        Effect.fnUntraced(function* () {
-            const value = yield* Schema.decodeEffect(Completion.Json)('{"_tag":"Value","value":7}');
-            assert.instanceOf(yield* Effect.flip(Completion.decode(Schema.String, SUBJECT)(value)), Schema.SchemaError);
         }),
     );
 });

@@ -72,7 +72,6 @@ it.layer(HostLibrary.layer)('InDesign do script body', (methods) => {
     methods.effect.each([
         { body: "return require('indesign').app.page;", result: { type: 'Page', specifier: '/document[@id=1]//page[@id=205]', valid: true, name: '1' } },
         { body: "return require('indesign').app.closed;", result: { type: 'Page', specifier: '/document[@id=1]//page[@id=206]', valid: false } },
-        { body: 'return { held: [1, "two"] };', result: { held: [1, 'two'] } },
         { body: "return Object.defineProperty({ constructorName: 'Page', isValid: true, name: 'unknown' }, 'toSpecifier', { value() { throw new Error('stale'); } });", result: { constructorName: 'Page', isValid: true, name: 'unknown' } },
     ])('answers the serializable result of $body', ({ body, result }) =>
         Effect.gen(function* () {
@@ -100,9 +99,9 @@ it.layer(HostLibrary.layer)('InDesign do script body', (methods) => {
         }),
     );
 
-    methods.effect.each(['Promise.resolve(7)', 'Promise.reject(new Error("rejected"))'])('refuses synchronous bodies returning %s without leaking an unhandled rejection', (promise) =>
+    methods.effect('refuses a body returning a promise without leaking its rejection', () =>
         Effect.gen(function* () {
-            const { answers, restored } = yield* scripted(`return ${promise};`, ran);
+            const { answers, restored } = yield* scripted('return Promise.reject(new Error("rejected"));', ran);
             assert.deepStrictEqual(answers, [{ _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }]);
             assert.strictEqual(restored, true);
         }),

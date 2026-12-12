@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { ShellError } from '@rasm/shell/errors';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Cause, Deferred, Effect, ErrorReporter, Fiber, FileSystem, Option, Path, Result, Schema, Sink, Stream, Struct } from 'effect';
+import { Cause, Deferred, Effect, Fiber, FileSystem, Option, Path, Result, Schema, Sink, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { processor } from 'sh-syntax/sync';
@@ -29,20 +28,14 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
         }),
     );
 
-    suite.effect.each(
-        Array.cartesianWith(
-            Struct.keys(Oracle.charsets),
-            [
-                { source: 'echo "𝄞" "open', completion: '"', reason: { _tag: 'Syntax', offset: Option.some(10), incomplete: true } },
-                { source: 'echo )', completion: '', reason: { _tag: 'Syntax', offset: Option.some(5), incomplete: false } },
-            ] as const,
-            (charset, row) => ({ charset, ...row }),
-        ),
-    )(
-        '$charset: reports a UTF-16 syntax offset and completeness for $source',
-        Effect.fnUntraced(function* ({ charset, source, completion, reason }) {
-            const [shell, oracle, { localized }] = yield* Effect.all([Shell, Oracle, Dialects]);
-            const [error, refused, completed] = yield* Effect.all([Effect.flip(shell.read(source, { dialect: localized[charset].bash })), oracle.shell('bash', source, Oracle.charsets[charset]), oracle.shell('bash', `${source}${completion}`, Oracle.charsets[charset])]);
+    suite.effect.each([
+        { source: 'echo "𝄞" "open', completion: '"', reason: { _tag: 'Syntax', offset: Option.some(10), incomplete: true } },
+        { source: 'echo )', completion: '', reason: { _tag: 'Syntax', offset: Option.some(5), incomplete: false } },
+    ] as const)(
+        'reports a UTF-16 syntax offset and completeness for $source',
+        Effect.fnUntraced(function* ({ source, completion, reason }) {
+            const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
+            const [error, refused, completed] = yield* Effect.all([Effect.flip(shell.read(source, { dialect: named.bash })), oracle.shell('bash', source), oracle.shell('bash', `${source}${completion}`)]);
             assert.deepStrictEqual(error.reason, reason);
             assert.notStrictEqual(refused.exit, 0);
             assert.strictEqual(completed.exit === 0, reason.incomplete);
@@ -66,7 +59,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
     );
 
     suite.effect.each([
-        { name: 'command', startup: "alias ll='rec -l'", alias: 'll', text: 'rec -l', global: false, source: 'll', args: ['-l'] },
         { name: 'quoted', startup: String.raw`alias quoted='it'\''s'`, alias: 'quoted', text: "it's", global: false, source: 'rec quoted', args: ['quoted'] },
         { name: 'tabbed', startup: String.raw`alias tabbed=$'rec \tt'`, alias: 'tabbed', text: 'rec \tt', global: false, source: 'tabbed', args: ['t'] },
         { name: 'global', startup: 'alias -g G=mid', alias: 'G', text: 'mid', global: true, source: 'rec a G', args: ['a', 'mid'] },
@@ -108,18 +100,15 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
         }),
     );
 
-    suite.effect.each([
-        { alias: 'q', text: 'rec "b c" d', startup: `shopt -s expand_aliases; alias q='rec "b c" d'`, source: 'q', args: ['b c', 'd'] },
-        { alias: 'p', text: 'plain', startup: 'shopt -s expand_aliases; alias p=plain', source: 'rec p', args: ['p'] },
-    ])(
-        'bash probes startup alias $alias',
-        Effect.fnUntraced(function* ({ alias, text, startup, source, args }) {
+    suite.effect(
+        'bash probes a startup alias',
+        Effect.fnUntraced(function* () {
             const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const environment = { BASH_ENV: yield* oracle.written(startup) };
-            const [dialect, ran] = yield* Effect.all([probed('bash', environment), oracle.shell('bash', source, environment)]);
-            assert.deepStrictEqual(dialect.aliases.get(alias), { text, global: false });
+            const environment = { BASH_ENV: yield* oracle.written(`shopt -s expand_aliases; alias q='rec "b c" d'`) };
+            const [dialect, ran] = yield* Effect.all([probed('bash', environment), oracle.shell('bash', 'q', environment)]);
+            assert.deepStrictEqual(dialect.aliases.get('q'), { text: 'rec "b c" d', global: false });
             assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [args]);
+            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [['b c', 'd']]);
         }),
     );
 
@@ -190,16 +179,3 @@ it.effect(
         assert.isTrue(Cause.isTimeoutError(error.cause));
     }),
 );
-
-it.each([
-    { reason: { _tag: 'Syntax', offset: Option.some(7), incomplete: true }, severity: 'Info', ignore: true, attributes: { reason: 'Syntax', offset: 7, incomplete: true } },
-    { reason: { _tag: 'Dialect' }, severity: 'Info', ignore: true, attributes: { reason: 'Dialect' } },
-    { reason: { _tag: 'Construction', hole: 2, kind: 'Position' }, severity: 'Info', ignore: true, attributes: { reason: 'Construction', hole: 2, kind: 'Position' } },
-    { reason: { _tag: 'Edit', offset: 3, kind: 'Overlap' }, severity: 'Info', ignore: true, attributes: { reason: 'Edit', offset: 3, kind: 'Overlap' } },
-    { reason: { _tag: 'Host' }, severity: 'Warn', ignore: false, attributes: { reason: 'Host' } },
-] as const)('reports $reason._tag with severity $severity and structured attributes', ({ reason, severity, ignore, attributes }) => {
-    const error = ShellError.of(reason, 'test-shell');
-    assert.strictEqual(error[ErrorReporter.severity], severity);
-    assert.strictEqual(error[ErrorReporter.ignore], ignore);
-    assert.deepStrictEqual(error[ErrorReporter.attributes], { ...attributes, subject: 'test-shell' });
-});

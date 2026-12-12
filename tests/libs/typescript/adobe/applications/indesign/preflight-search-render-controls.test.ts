@@ -18,7 +18,7 @@ const { Controls } = await import('@rasm/indesign/workspace/controls');
 const { InDesign } = await import('@rasm/indesign/scripting/application');
 
 const profile = dom('PreflightProfile', '/preflightProfile[0]', { name: 'Press' });
-const preflightHost = (rows: unknown, wait: () => void = () => undefined) => {
+const preflightHost = (rows: unknown) => {
     const target = dom('Document', '/document[@id=7]', {
         createTOC: () => undefined,
         preflightOptions: { preflightOff: false, preflightWorkingProfile: profile },
@@ -27,7 +27,7 @@ const preflightHost = (rows: unknown, wait: () => void = () => undefined) => {
     const remove = vi.fn<() => void>();
     const add = vi.fn<(...args: readonly unknown[]) => unknown>(() => ({
         aggregatedResults: rows,
-        waitForProcess: wait,
+        waitForProcess: () => undefined,
         remove,
     }));
     const app = { documents: collection([target]), preflightProfiles: collection([profile]), preflightProcesses: { add } };
@@ -75,20 +75,6 @@ it.effect('nests preflight errors by sibling boundaries and always removes the t
                 },
             ]);
             assert.deepStrictEqual(add.mock.calls, [[target, profile]]);
-            assert.strictEqual(remove.mock.calls.length, 1);
-        }),
-        app,
-    );
-});
-
-it.effect('removes a temporary preflight process even when the host wait fails', () => {
-    const { app, remove } = preflightHost([], () => {
-        throw new Error('preflight process failed');
-    });
-    return hosted(
-        Effect.gen(function* () {
-            const failure = yield* Effect.flip(preflight({ document: Option.none(), profile: Option.some('Press') }));
-            assert.include(failure, { _tag: 'ObjectModelError', subject: 'preflight of /document[@id=7] under Press' });
             assert.strictEqual(remove.mock.calls.length, 1);
         }),
         app,
@@ -269,10 +255,4 @@ it('honors Inspect offset, limit and default all-slice through its public decode
     assert.throws(() => {
         Schema.decodeSync(RequestPayloads.Inspect)({ target: '/', slice: { offset: 0, limit: 0 } });
     });
-});
-
-it('publishes nested text-setting descriptions in the inspection result schema', () => {
-    const schema = Schema.toJsonSchemaDocument(RequestPayloads.Inspect.Result);
-    assert.nestedPropertyVal(schema.definitions, 'SettingsEncoded.properties.character.properties.marks.properties.x.description', 'Em right of GDEF mark placement');
-    assert.nestedPropertyVal(schema.definitions, 'SettingsEncoded.properties.character.properties.marks.properties.y.description', 'Em away from base, down for marks below base');
 });

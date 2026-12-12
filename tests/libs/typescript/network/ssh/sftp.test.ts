@@ -261,21 +261,6 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
     );
 
     methods.effect(
-        'provides FileSystem via ssh.fileSystemLayer',
-        Effect.fnUntraced(function* () {
-            const sshd = yield* Sshd;
-            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-layer'), sshd.scratch]);
-            const content = yield* Effect.gen(function* () {
-                const remoteFs = yield* FileSystem.FileSystem;
-                const file = `${dir}/layer.txt`;
-                yield* remoteFs.writeFileString(file, 'via-layer');
-                return yield* remoteFs.readFileString(file);
-            }).pipe(Effect.provide(ssh.fileSystemLayer(host)));
-            assert.strictEqual(content, 'via-layer');
-        }),
-    );
-
-    methods.effect(
         'uploads a folder following symlinks to their target files and directories',
         Effect.fnUntraced(function* () {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);

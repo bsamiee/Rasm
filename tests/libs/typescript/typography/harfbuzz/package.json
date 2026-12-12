@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-harfbuzz",
     "private": true,
-    "description": "@rasm/harfbuzz WebAssembly shaping, constants, custom AAT and name bindings, and subsetter memory suites",
+    "description": "@rasm/harfbuzz WebAssembly shaping, tag encoding, custom AAT and name bindings, and subsetter memory suites",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",

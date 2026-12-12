@@ -1,9 +1,10 @@
 import { join } from 'node:path';
-import type { Plugin, TestUserConfig } from 'vitest/config';
+import { defaultExclude, type Plugin, type TestProjectConfiguration, type TestUserConfig } from 'vitest/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const artifacts = join(import.meta.dirname, '../../../.artifacts/vitest');
+const WORKERS = '**/*.workers.test.ts';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,6 +43,10 @@ const vitestConfig = {
         testTimeout: 5 * 60_000,
         hookTimeout: 5 * 60_000,
     } satisfies TestUserConfig,
+    withWorkers: (name: string, workers: Plugin, exclude: readonly string[] = []): TestProjectConfiguration[] => [
+        { plugins: [vitestConfig.bounded], test: { name: `${name} node`, exclude: [...defaultExclude, WORKERS, ...exclude, '**/*.spec.ts'], pool: 'forks', isolate: true } },
+        { plugins: [workers], test: { name: `${name} workers`, include: [WORKERS] } },
+    ],
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

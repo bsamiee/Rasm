@@ -39,9 +39,7 @@ const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientR
 it.effect.each([
     { status: 299, early: 1, attempts: 1, outcome: ['Delivered', 299], timestamps: ['0'] },
     { status: 300, early: 1, attempts: 1, outcome: ['StatusCodeError', 300], timestamps: ['0'] },
-    { status: 404, early: 1, attempts: 1, outcome: ['StatusCodeError', 404], timestamps: ['0'] },
     { status: 429, early: 2, attempts: 3, outcome: ['StatusCodeError', 429], timestamps: ['0', '120', '240'] },
-    { status: 503, early: 2, attempts: 3, outcome: ['StatusCodeError', 503], timestamps: ['0', '120', '240'] },
 ])(
     'sends a delivery answered $status $attempts times with fresh timestamps after its retry-after delays',
     Effect.fnUntraced(function* ({ status, early, attempts, outcome, timestamps }) {

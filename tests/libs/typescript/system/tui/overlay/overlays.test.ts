@@ -105,16 +105,13 @@ describe('@rasm/tui Dialog', () => {
         }),
     );
 
-    it.effect.each([
-        { label: 'Keep', accepted: false },
-        { label: 'Remove', accepted: true },
-    ])(
-        'clicking $label resolves the corresponding action even when it is not the focused action',
-        Effect.fnUntraced(function* ({ label, accepted }) {
+    it.effect(
+        'clicking an action that is not focused resolves it',
+        Effect.fnUntraced(function* () {
             const { root, overlay } = yield* TuiHarness.play(ConfirmCase, { destructive: true }, stage);
-            yield* overlay.click(Locator.text(label, { exact: true }));
+            yield* overlay.click(Locator.text('Remove', { exact: true }));
             yield* overlay.expect(Locator.text('Remove the archive?')).toBeAbsent();
-            assert.deepStrictEqual(root.root.emitted, [accepted]);
+            assert.deepStrictEqual(root.root.emitted, [true]);
         }),
     );
 

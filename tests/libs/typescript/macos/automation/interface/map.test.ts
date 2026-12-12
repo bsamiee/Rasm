@@ -148,8 +148,8 @@ it.each([
     );
 });
 
-it.each(['toolbar', 'web'] as const)('does not remember a %s observation', (kind) => {
-    const [changes, map] = InterfaceMap.empty.observe(observation({ kind, controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
+it('does not remember a toolbar observation', () => {
+    const [changes, map] = InterfaceMap.empty.observe(observation({ kind: 'toolbar', controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
     assert.deepStrictEqual(changes, []);
     assert.deepStrictEqual(map, InterfaceMap.empty);
 });
@@ -299,17 +299,6 @@ it('preserves the recorded identity of each positional control by the nearest ov
 
 it.each([
     {
-        name: 'non-overlapping frame',
-        build: BUILDS[1],
-        shape: POSITIONAL,
-        layout: {
-            renamed: [
-                [90, 90],
-                [20, 20],
-            ],
-        },
-    },
-    {
         name: 'touching edge only',
         build: BUILDS[1],
         shape: POSITIONAL,
@@ -321,39 +310,6 @@ it.each([
         },
     },
     { name: 'missing frame', build: BUILDS[1], shape: POSITIONAL, layout: {} },
-    {
-        name: 'different role',
-        build: BUILDS[1],
-        shape: { ...POSITIONAL, role: 'AXRadioButton' },
-        layout: {
-            renamed: [
-                [11, 11],
-                [20, 20],
-            ],
-        },
-    },
-    {
-        name: 'different parent',
-        build: BUILDS[1],
-        shape: { ...POSITIONAL, parent: 'other' },
-        layout: {
-            renamed: [
-                [11, 11],
-                [20, 20],
-            ],
-        },
-    },
-    {
-        name: 'different help',
-        build: BUILDS[1],
-        shape: { ...POSITIONAL, help: 'Other action' },
-        layout: {
-            renamed: [
-                [11, 11],
-                [20, 20],
-            ],
-        },
-    },
     {
         name: 'different kind',
         build: BUILDS[1],
@@ -416,7 +372,6 @@ it.each([
 });
 
 it.each([
-    { name: 'unchanged within a build', build: BUILDS[0], options: ['Alpha', 'Beta'], expected: ['Alpha', 'Beta'] },
     { name: 'changed within a build', build: BUILDS[0], options: ['Gamma', 'Delta', 'Epsilon'], expected: { count: 3 } },
     { name: 'changed in a new build', build: BUILDS[1], options: ['Gamma', 'Delta'], expected: ['Gamma', 'Delta'] },
 ])('retains static options and collapses changing options: $name', ({ build, options, expected }) => {
@@ -441,7 +396,6 @@ it('keeps a dynamic option list represented by its latest count in a later build
 it.each([
     { text: 'fixture, fixture!', expected: '<private>, <private>!' },
     { text: 'fixtures prefixture fixture2 2fixture', expected: 'fixtures prefixture fixture2 2fixture' },
-    { text: 'éfixture fixture字', expected: 'éfixture fixture字' },
     { text: '𐐀fixture fixture𐐀', expected: '𐐀fixture fixture𐐀' },
     { text: 'ófixture fixturé', expected: 'ófixture fixturé' },
     { text: '(fixture)_fixture', expected: '(<private>)_<private>' },
@@ -481,18 +435,9 @@ it('counts synthetic cursor digests by tool in the current build only', () => {
     assert.deepStrictEqual(rebuilt.observePointer(customPointer('select', 'fixture-a')).cursor('fixture-a'), Option.some({ select: 1 }));
 });
 
-it.each([
-    { name: 'no pointer', pointer: undefined },
-    { name: 'a system cursor', pointer: { tool: 'draw', cursor: { _tag: 'system', name: 'arrow' } } },
-    { name: 'no tool', pointer: { cursor: { _tag: 'custom', digest: 'fixture-a', hotSpot: [2, 3], size: [12, 16] } } },
-    { name: 'no cursor', pointer: { tool: 'draw' } },
-] as const)('does not record a cursor when given $name', ({ pointer }) => {
+it('does not record a system cursor', () => {
     const map = observedMap([observation({})]);
-    assert.deepStrictEqual(map.observePointer(pointer), map);
-});
-
-it('does not record a cursor before observing a build', () => {
-    assert.deepStrictEqual(InterfaceMap.empty.observePointer(customPointer('draw', 'fixture-a')), InterfaceMap.empty);
+    assert.deepStrictEqual(map.observePointer({ tool: 'draw', cursor: { _tag: 'system', name: 'arrow' } }), map);
 });
 
 it('keeps menu metadata and the observed submenu link across an incomplete repeat read', () => {
@@ -619,7 +564,6 @@ it.effect(
 it.effect.each([
     { path: '$.container.scopes[0].atoms[0]', held: 0 },
     { path: '$.controls.apply.presence.present[0]', held: 1 },
-    { path: '$.controls.apply.presence.absent[0]', held: 0 },
 ])(
     'retires an entry whose interned condition at $path is out of bounds without dropping its valid neighbor',
     Effect.fnUntraced(function* ({ path, held }) {

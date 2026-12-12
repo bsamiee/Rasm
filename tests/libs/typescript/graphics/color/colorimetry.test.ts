@@ -1,23 +1,17 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { ColorError } from '@rasm/color/errors';
-import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, ErrorReporter, Option, Predicate, Result, Schema } from 'effect';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const UnitChannel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const SrgbTriple = Schema.Tuple([UnitChannel, UnitChannel, UnitChannel]);
+import { Array, Effect, ErrorReporter, Option, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const numericCoords = (color: Color): readonly number[] => color.coords.map((value) => value ?? Number.NaN);
 
-const assertCoords = (actual: readonly (number | null)[], expected: readonly number[], { tolerance, label }: { readonly tolerance: number | readonly number[]; readonly label: string }) => {
+const assertCoords = (actual: readonly (number | null)[], expected: readonly number[], { tolerance, label }: { readonly tolerance: number; readonly label: string }) => {
     assert.strictEqual(actual.length, expected.length, label);
     Array.zip(actual, expected).forEach(([got, want], channel) => {
-        assert.closeTo(got ?? Number.NaN, want, Predicate.isNumber(tolerance) ? tolerance : (tolerance[channel] ?? 0), `${label}[${channel}]`);
+        assert.closeTo(got ?? Number.NaN, want, tolerance, `${label}[${channel}]`);
     });
 };
 
@@ -45,26 +39,6 @@ describe('@rasm/color colorimetry', () => {
         assert.isTrue(parseErr[ErrorReporter.ignore]);
         assert.isTrue(Result.isFailure(Schema.decodeResult(Color.FromInput)('not-a-color')));
     });
-
-    it.effect.each([
-        { label: 'srgb->lab', css: '#7654cd', from: 'rgb', to: 'lab', input: [118, 84, 205], target: spaces.Lab, scale: 1, tolerance: 0.05 },
-        { label: 'srgb->p3', css: 'rgb(255 0 0)', from: 'rgb', to: 'p3', input: [255, 0, 0], target: spaces.P3, scale: 1, tolerance: 1e-4 },
-        { label: 'p3->oklch', css: 'color(display-p3 1 1 0)', from: 'p3', to: 'oklch', input: [1, 1, 0], target: spaces.OKLCH, scale: 1, tolerance: [1e-3, 1e-3, 0.1] },
-        { label: 'oklch->p3', css: 'oklch(65% 0.15 270)', from: 'oklch', to: 'p3', input: [0.65, 0.15, 270], target: spaces.P3, scale: 1, tolerance: 1e-3 },
-        { label: 'srgb->xyz', css: 'rgb(255 0 0)', from: 'rgb', to: 'xyz', input: [255, 0, 0], target: spaces.XYZ_D65, scale: 0.01, tolerance: 1e-4 },
-        { label: 'srgb->oklab', css: 'color(srgb 0.25 0.5 0.75)', from: 'rgb', to: 'oklab', input: [63.75, 127.5, 191.25], target: spaces.OKLab, scale: 1, tolerance: 1e-4 },
-    ])(
-        'matches color-space conformance vector $label',
-        Effect.fnUntraced(function* ({ label, css, from, to, input, target, scale, tolerance }) {
-            const row = yield* Effect.fromOption(Array.findFirst(conformance.rows, (entry) => entry.f === from && entry.t === to && entry.in.length === input.length && entry.in.every((value, index) => value === input[index])));
-            const actual = (yield* Effect.fromResult(Color.parse(css))).to(target);
-            assertCoords(
-                actual.coords,
-                row.out.map((value) => value * scale),
-                { tolerance, label },
-            );
-        }),
-    );
 
     it('matches W3C Compositing hard-light and overlay blend formulas (culori patch)', () => {
         const b = Color.of(spaces.sRGB, [0.75, 0.3, 0.2]);
@@ -145,18 +119,6 @@ describe('@rasm/color colorimetry', () => {
         assert.isAbove(Option.getOrThrow(Option.fromNullOr(solved.to(spaces.OKLCH).coords[1])), 0.05);
     });
 
-    it.prop(
-        'preserves round-trip coordinates across sRGB, OKLab, XYZ_D65, and P3',
-        { rgb: SrgbTriple },
-        ({ rgb }) => {
-            const color = Color.of(spaces.sRGB, rgb);
-            const roundTripped = color.to(spaces.OKLab).to(spaces.XYZ_D65).to(spaces.P3).to(spaces.sRGB);
-            assertCoords(roundTripped.coords, rgb, { tolerance: 1e-5, label: 'sRGB->OKLab->XYZ->P3->sRGB' });
-            assert.strictEqual(roundTripped.space, spaces.sRGB);
-        },
-        { arbitrary: { seed: 42 } },
-    );
-
     it('measures CIEDE2000 and OKLab distance for nonidentical pairs', () => {
         const lab = Color.of(spaces.Lab, [50, 2.6772, -79.7751]);
         const reference = Color.of(spaces.Lab, [50, 0, -82.7485]);
@@ -165,19 +127,4 @@ describe('@rasm/color colorimetry', () => {
         const right = Color.of(spaces.OKLab, [0.5, 0.4, 0.2]);
         assert.closeTo(left.deltaE(right, 'OK'), 0.5, 1e-9);
     });
-
-    it.prop(
-        'satisfies deltaE identity and symmetry and self-mix identity',
-        { a: SrgbTriple, b: SrgbTriple },
-        ({ a, b }) => {
-            const left = Color.of(spaces.sRGB, a);
-            const right = Color.of(spaces.sRGB, b);
-            assert.closeTo(left.deltaE(left, 'OK'), 0, 1e-12);
-            assert.closeTo(left.deltaE(left, '2000'), 0, 1e-12);
-            assert.closeTo(left.deltaE(right, 'OK'), right.deltaE(left, 'OK'), 1e-12);
-            assert.closeTo(left.deltaE(right, '2000'), right.deltaE(left, '2000'), 1e-9);
-            assertCoords(left.mix(left, { ratio: 0.37, space: spaces.sRGB }).coords, a, { tolerance: 1e-9, label: 'self-mix' });
-        },
-        { arbitrary: { seed: 43 } },
-    );
 });

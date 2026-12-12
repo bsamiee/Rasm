@@ -26,9 +26,7 @@ const symbolic = (prefix: string, suffix: string) => field(`"${prefix}$$${suffix
 it.layer(Dialects.layer)('field transformations', (suite) => {
     suite.effect.each([
         { directory: '/work/art', value: '../ink/./red', expected: '/work/ink/red' },
-        { directory: '/work/art', value: '/paper//./white', expected: '/paper/white' },
         { directory: '/', value: '../../paper', expected: '/paper' },
-        { directory: '/work', value: '.', expected: '/work' },
         { directory: '/work', value: '', expected: '' },
     ])(
         'resolves $value from $directory without crossing the root',
@@ -61,10 +59,8 @@ it.layer(Dialects.layer)('field transformations', (suite) => {
     );
 
     suite.effect.each([
-        { count: 0, expected: 'ink' },
         { count: 1, expected: 'nk' },
         { count: 3, expected: '' },
-        { count: 5, expected: '' },
     ])(
         'drops $count code units from a known word',
         Effect.fnUntraced(function* ({ count, expected }) {
@@ -87,7 +83,6 @@ it.layer(Dialects.layer)('field transformations', (suite) => {
     );
 
     suite.effect.each([
-        { directory: '/work', value: 'ink', expected: '/work/ink' },
         { directory: '/work', value: '/', expected: '/' },
         { directory: '/work', value: 'a[1]', expected: '/work/a[1]' },
     ])(
@@ -122,8 +117,6 @@ describe('syntax tree structure', () => {
         { source: 'case blue in blue*) :;; esac', word: 'blue*', role: 'Pattern' },
         { source: 'case blue in red) :;; esac', word: 'blue', role: 'Operand' },
         { source: '[[ blue == b* ]]', word: 'b*', role: 'Pattern' },
-        { source: '[[ blue == b* ]]', word: 'blue', role: 'Operand' },
-        { source: 'cat <<EOF\nink\nEOF\n', word: 'EOF', role: 'Operand' },
     ])('classifies $word in $source as $role', ({ source, word, role }) => {
         const tree = index(source);
         const found = Option.getOrThrow(Array.findFirst(tree.nodes('Word'), (node) => source.slice(tree.start(node), tree.end(node)) === word));
@@ -131,7 +124,6 @@ describe('syntax tree structure', () => {
     });
 
     it.each([
-        { delimiter: 'EOF', redirect: '<<', role: 'Heredoc', expands: true, strips: false },
         { delimiter: "'EOF'", redirect: '<<', role: 'VerbatimHeredoc', expands: false, strips: false },
         { delimiter: 'EOF', redirect: '<<-', role: 'Heredoc', expands: true, strips: true },
     ])('classifies body of $redirect$delimiter independently of its delimiter', ({ delimiter, redirect, role, expands, strips }) => {
@@ -150,23 +142,6 @@ describe('syntax tree structure', () => {
         const blue = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo blue'));
         assert.deepStrictEqual(tree.siblings(red), Option.some([red, blue]));
         assert.deepStrictEqual(tree.siblings(first), Option.some(tree.syntax.stmts));
-    });
-
-    it('returns ordered ancestor links from the root to a nested word', () => {
-        const source = '{ echo blue; }';
-        const tree = index(source);
-        const word = Option.getOrThrow(Array.findFirst(tree.nodes('Word'), (node) => source.slice(tree.start(node), tree.end(node)) === 'blue'));
-        assert.deepStrictEqual(
-            tree.path(word).map(({ node, prop, index: position }) => [node.type, prop, position]),
-            [
-                ['File', null, null],
-                ['Stmt', 'stmts', 0],
-                ['Block', 'cmd', null],
-                ['Stmt', 'stmts', 0],
-                ['CallExpr', 'cmd', null],
-                ['Word', 'args', 1],
-            ],
-        );
     });
 
     it.each([

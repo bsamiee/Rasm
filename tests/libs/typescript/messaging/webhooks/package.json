@@ -1,28 +1,20 @@
 {
     "name": "@rasm/test-webhooks",
     "private": true,
-    "description": "@rasm/webhooks suites on Node and workerd",
+    "description": "@rasm/webhooks suites over signing schemes, providers, delivery, and abuse protection",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@cloudflare/vitest-plugin": "catalog:",
-        "@cloudflare/workers-types": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
-        "@octokit/webhooks-methods": "catalog:",
         "@rasm/http": "workspace:*",
-        "@rasm/testing": "workspace:*",
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
-        "cf": "catalog:",
         "cloudevents": "catalog:",
         "effect": "catalog:",
         "standardwebhooks": "catalog:",
-        "stripe": "catalog:",
-        "svix": "catalog:",
-        "vite": "catalog:",
         "vitest": "catalog:"
     }
 }

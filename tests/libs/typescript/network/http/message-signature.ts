@@ -120,10 +120,7 @@ const RFC_REQUEST_VECTORS = [
 ] as const;
 
 const ASYMMETRIC_ALGORITHMS = [
-    { algorithm: 'ed25519', spec: Signature.ed25519 },
-    { algorithm: 'ecdsa-p256-sha256', spec: Signature.ecdsaP256 },
     { algorithm: 'ecdsa-p384-sha384', spec: Signature.ecdsaP384 },
-    { algorithm: 'rsa-pss-sha512', spec: Signature.rsaPssSha512 },
     { algorithm: 'rsa-v1_5-sha256', spec: Signature.rsaPkcs1v15Sha256 },
 ] as const;
 

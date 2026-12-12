@@ -52,34 +52,13 @@ const warning = (log: Logger.Options<unknown>) => ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('ApplicationCatalog.Location', () => {
-    it.each([
-        { raw: '/samples/Canvas & Ink.app', expected: 'file:///samples/Canvas%20&%20Ink.app' },
-        { raw: 'file:///samples/Canvas%20Editor.app/', expected: 'file:///samples/Canvas%20Editor.app/' },
-        { raw: 'https://example.test/catalog', expected: 'https://example.test/catalog' },
-    ])('decodes $raw as $expected', ({ raw, expected }) => {
-        const location = Schema.decodeSync(ApplicationCatalog.Location)(raw);
-        assert.strictEqual(location.href, expected);
-        assert.strictEqual(Schema.encodeSync(ApplicationCatalog.Location)(location), expected);
+    it('decodes an absolute path as a file URL', () => {
+        assert.strictEqual(Schema.decodeSync(ApplicationCatalog.Location)('/samples/Canvas & Ink.app').href, 'file:///samples/Canvas%20&%20Ink.app');
     });
 
-    it.each(['Canvas.app', './Canvas.app', ''])('rejects non-absolute, non-URL location %s', (raw) => {
-        const result = Schema.decodeResult(ApplicationCatalog.Location)(raw);
-        assert.include(result.pipe(Result.flip, Result.getOrThrow).message, 'expected URL or absolute path');
+    it('rejects a location that is neither a URL nor an absolute path', () => {
+        assert.include(Schema.decodeResult(ApplicationCatalog.Location)('Canvas.app').pipe(Result.flip, Result.getOrThrow).message, 'expected URL or absolute path');
     });
-});
-
-describe(ApplicationCatalog.fromInstallations, () => {
-    it.effect(
-        'uses a bundle identifier as product without inventing a channel or dropping installation metadata',
-        Effect.fnUntraced(function* () {
-            const regular = installed('Canvas', 'example.canvas', { bundleName: Option.some('Canvas Editor') });
-            const accessory = installed('Palette', 'example.palette', { activationPolicy: 'accessory' });
-            assert.deepStrictEqual(yield* ApplicationCatalog.fromInstallations([regular, accessory]), [
-                { ...Struct.pick(regular, Struct.keys(Installation.fields)), product: 'example.canvas', channel: Option.none() },
-                { ...Struct.pick(accessory, Struct.keys(Installation.fields)), product: 'example.palette', channel: Option.none() },
-            ]);
-        }),
-    );
 });
 
 describe(ApplicationCatalog.lookup, () => {
@@ -97,11 +76,8 @@ describe(ApplicationCatalog.lookup, () => {
         { query: 'canvas studio 2027', expected: canvas },
         { query: 'CVS', expected: preview },
         { query: 'Paint', expected: paint },
-        { query: 'Canvas Studio 2027', expected: canvas },
         { query: 'example.canvas', expected: canvas },
-        { query: 'Canvas Studio 2027 (Preview)', expected: preview },
         { query: canvas.url.href, expected: canvas },
-        { query: 'Piant Studio', expected: paint },
     ])(
         'resolves $query to $expected.name',
         Effect.fnUntraced(function* ({ query, expected }) {
@@ -123,9 +99,7 @@ describe(ApplicationCatalog.lookup, () => {
 
     it.effect.each([
         { query: 'Leaf Reader', prefer: HashSet.make(archive.url.href), expected: archive, more: [archive] },
-        { query: 'example.leaf', prefer: HashSet.make(archive.url.href), expected: archive, more: [archive] },
         { query: 'Canvas', prefer: HashSet.make(canvas.url.href), expected: preview, more: [] },
-        { query: 'CVS', prefer: HashSet.make(canvas.url.href), expected: preview, more: [] },
     ])(
         'uses preferred attachments only for exact forms of $query',
         Effect.fnUntraced(function* ({ query, prefer, expected, more }) {

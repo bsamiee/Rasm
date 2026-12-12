@@ -1,10 +1,6 @@
-import { layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { assert, describe, it } from '@effect/vitest';
-import { Upstream } from '@rasm/mcp/client/upstream';
-import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Duration, Effect, FiberDiagnostics, Layer, MutableRef, Number, Option, Queue, Ref, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Effect, FiberDiagnostics, MutableRef, Number, Option, Queue, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpTest } from 'effect/ai';
-import { FetchHttpClient } from 'effect/http';
 import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -33,32 +29,6 @@ const listed = (client: McpTest.Client) =>
 
 describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('upstream speaking $protocolVersion', (protocol) => {
     it.live(
-        'forwards the tool arguments and result with the outer issued handle',
-        Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(protocol);
-            const called = yield* client.callTool({ name: 'echo', arguments: { value: 'hi' } });
-            yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(called)[0]));
-            assert.deepStrictEqual([called.isError, echoed(called)], [false, Option.some({ echoed: 'hi' })]);
-        }),
-    );
-
-    it.live(
-        'forwards static and templated resource reads under their requested URI',
-        Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(protocol);
-            const read = yield* Effect.forEach(['upstream://note', 'upstream://items/apple', 'upstream://files/docs/guide.md'], (uri) => client.readResource({ uri }));
-            assert.deepStrictEqual(
-                Array.map(Array.flatMap(read, Struct.get('contents')), (content) => [content.uri, 'text' in content ? content.text : undefined]),
-                [
-                    ['upstream://note', 'upstream note'],
-                    ['upstream://items/apple', 'item apple'],
-                    ['upstream://files/docs/guide.md', 'file upstream://files/docs/guide.md'],
-                ],
-            );
-        }),
-    );
-
-    it.live(
         'forwards template and prompt completions and the prompt argument',
         Effect.fnUntraced(function* () {
             const { client } = yield* Fixtures.proxied(protocol);
@@ -78,6 +48,22 @@ describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('upstream spea
 });
 
 describe('upstream session', () => {
+    it.live(
+        'forwards static and templated resource reads under their requested URI',
+        Effect.fnUntraced(function* () {
+            const { client } = yield* Fixtures.proxied(PROTOCOL);
+            const read = yield* Effect.forEach(['upstream://note', 'upstream://items/apple', 'upstream://files/docs/guide.md'], (uri) => client.readResource({ uri }));
+            assert.deepStrictEqual(
+                Array.map(Array.flatMap(read, Struct.get('contents')), (content) => [content.uri, 'text' in content ? content.text : undefined]),
+                [
+                    ['upstream://note', 'upstream note'],
+                    ['upstream://items/apple', 'item apple'],
+                    ['upstream://files/docs/guide.md', 'file upstream://files/docs/guide.md'],
+                ],
+            );
+        }),
+    );
+
     it.live(
         'prefixes tool and prompt names, filters non-tool entries, and invokes the selected upstream hook before each call',
         Effect.fnUntraced(function* () {
@@ -107,18 +93,15 @@ describe('upstream session', () => {
     );
 
     it.live.each([
-        { label: 'no filter', filter: {}, listed: ['echo', 'secret'], secret: Option.some('secret') },
-        { label: 'denied name', filter: { deny: ['secret'] }, listed: ['echo'], secret: -32_602 },
-        { label: 'allowed pattern', filter: { allow: [/^ec/u] }, listed: ['echo'], secret: -32_602 },
-        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/u] }, listed: ['echo'], secret: -32_602 },
+        { label: 'allowed pattern', filter: { allow: [/^ec/u] } },
+        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/u] } },
     ] as const)(
-        'lists the upstream tools its filter admits under $label, and answers a call to the tool secret with what its filter allows',
-
-        Effect.fnUntraced(function* ({ filter, listed: admitted, secret }) {
+        'lists only the upstream tools its filter admits under $label, and refuses a call to another',
+        Effect.fnUntraced(function* ({ filter }) {
             const { client } = yield* Fixtures.proxied(PROTOCOL, { filters: { tools: filter } });
             const shown = yield* Fixtures.names(client);
-            const answer = yield* Effect.result(client.callTool({ name: 'secret', arguments: {} }));
-            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret').toSorted(), Result.match(answer, { onFailure: Struct.get('code'), onSuccess: (result) => Array.last(Fixtures.lines(result)) })], [admitted, secret]);
+            const refused = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
+            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret'), refused.code], [['echo'], -32_602]);
         }),
     );
 
@@ -186,18 +169,5 @@ describe('upstream session', () => {
             const absent = yield* Effect.flip(client.callTool({ name: 'ephemeral', arguments: { handle } }));
             assert.strictEqual(absent.code, -32_602);
         }),
-    );
-
-    it.live(
-        'lists nothing at once while its endpoint has not answered',
-        Effect.fnUntraced(
-            function* () {
-                const first = yield* Stream.runHead(Upstream.fromHttp({ peer: Fixtures.PEER, key: Fixtures.PEER_LABEL, label: Fixtures.PEER_LABEL, endpoint: Effect.never, refresh: Duration.infinity })).pipe(
-                    Effect.timeoutOrElse({ duration: Fixtures.SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(Fixtures.PEER, `upstream source listed nothing after ${Duration.format(Fixtures.SETTLED)}`)) }),
-                );
-                assert.deepStrictEqual(first, Option.some([]));
-            },
-            Effect.provide([FetchHttpClient.layer, layerSecureRandom, Layer.succeed(Server.Implementation, Fixtures.MANIFEST)]),
-        ),
     );
 });

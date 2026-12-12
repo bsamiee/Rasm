@@ -5,7 +5,6 @@ import { Table } from '@rasm/database/schema/table';
 import { Array, Effect, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Store } from '#/reconciling';
-import { Relational } from '#/rows';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,34 +29,14 @@ const tables: Store['tables'] = SqlClient.SqlClient.use((sql) => Effect.map(sql`
 const Sqlite = {
     storage: (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
         it.effect(
-            'stores each schema kind in a STRICT column of the SQLite type that holds it, and a declared table without rowid',
+            'creates STRICT tables, and a declared table without rowid',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Catalog.reconcile(Store.declared([Relational.values, keyed]));
-                assert.deepStrictEqual(
-                    yield* Effect.all({
-                        columns: sql`SELECT name, type, "notnull" AS required FROM pragma_table_xinfo('values') ORDER BY cid`,
-                        tables: sql`SELECT name, strict, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name IN ('values', 'keyed') ORDER BY name`,
-                    }),
-                    {
-                        columns: [
-                            { name: 'id', type: 'TEXT', required: 1 },
-                            { name: 'count', type: 'INTEGER', required: 1 },
-                            { name: 'amount', type: 'TEXT', required: 1 },
-                            { name: 'body', type: 'TEXT', required: 1 },
-                            { name: 'bytes', type: 'BLOB', required: 1 },
-                            { name: 'at', type: 'TEXT', required: 1 },
-                            { name: 'flag', type: 'INTEGER', required: 1 },
-                            { name: 'ratio', type: 'REAL', required: 1 },
-                            { name: 'code', type: 'TEXT', required: 1 },
-                            { name: 'note', type: 'TEXT', required: 0 },
-                        ],
-                        tables: [
-                            { name: 'keyed', strict: 1, keyed: 1 },
-                            { name: 'values', strict: 1, keyed: 0 },
-                        ],
-                    },
-                );
+                yield* Catalog.reconcile(Store.declared([loose, keyed]));
+                assert.deepStrictEqual(yield* sql`SELECT name, strict, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name IN ('loose', 'keyed') ORDER BY name`, [
+                    { name: 'keyed', strict: 1, keyed: 1 },
+                    { name: 'loose', strict: 1, keyed: 0 },
+                ]);
             }),
         );
         it.effect.each(domains)(

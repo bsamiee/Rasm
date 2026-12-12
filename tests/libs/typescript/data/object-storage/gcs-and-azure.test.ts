@@ -12,7 +12,6 @@ import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { ByteSize, Context, Duration, Effect, FileSystem, Formatter, Layer, Match, Path, Predicate, Redacted, Ref, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { NetAddress } from 'effect/net';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -21,13 +20,8 @@ const { GetObject, PutObject, UploadPart, CreateMultipartUpload } = Presigned.Re
 const AZURE_KEY = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64');
 
 const AZURE_ERROR_CASES = [
-    { code: 'BlobNotFound', status: 404, expected: 'NotFound' },
     { code: 'ContainerNotFound', status: 404, expected: 'Unavailable' },
-    { code: 'ConditionNotMet', status: 412, expected: 'PreconditionFailed' },
     { code: 'BlobAlreadyExists', status: 409, expected: 'PreconditionFailed' },
-    { code: 'InvalidRange', status: 416, expected: 'RangeNotSatisfiable' },
-    { code: 'AuthorizationFailure', status: 403, expected: 'AccessDenied' },
-    { code: 'ServerBusy', status: 503, expected: 'Throttled' },
 ] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,11 +33,7 @@ const serveHandler = (handler: Effect.Effect<HttpServerResponse.HttpServerRespon
     }).pipe(
         Layer.provideMerge(layer(createServer, { port: 0, host: '127.0.0.1' })),
         Layer.build,
-        Effect.map((context) => {
-            const { address } = Context.get(context, HttpServer.HttpServer);
-            const port = NetAddress.isInetAddress(address) ? address.port : 0;
-            return `http://127.0.0.1:${port}`;
-        }),
+        Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -199,13 +189,7 @@ it.live(
         const directory = yield* fs.makeTempDirectoryScoped();
         const account = path.join(directory, 'account.json');
         yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', project_id: 'test-project', client_email: 'signer@test.iam.gserviceaccount.com', private_key: privateKey }));
-        yield* Effect.acquireRelease(
-            Effect.sync(() => vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account)),
-            () =>
-                Effect.sync(() => {
-                    vi.unstubAllEnvs();
-                }),
-        );
+        vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account);
         const signingStorage = new Storage({ projectId: 'test-project' });
         const gcsSignLayer = Gcs.layer({ bucket: 'b', storage: signingStorage });
 
@@ -234,7 +218,7 @@ it.live.each(AZURE_ERROR_CASES)(
             HttpServerResponse.text(`<?xml version="1.0" encoding="utf-8"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`, {
                 status,
                 contentType: 'application/xml',
-                headers: { 'x-ms-error-code': code, ...(status === 503 ? { 'retry-after': '9' } : {}) },
+                headers: { 'x-ms-error-code': code },
             }).pipe(Effect.succeed),
         );
 

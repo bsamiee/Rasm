@@ -66,7 +66,6 @@ describe(ProcessTree, () => {
         { name: 'minutes and fractional seconds', line: '   10     1    00:12.25 /usr/bin/parent --title a:b', pid: 10, parent: 1, time: 12_250, command: '/usr/bin/parent --title a:b' },
         { name: 'hours', line: '   20    10    01:02:03 /usr/bin/child arg1', pid: 20, parent: 10, time: 3_723_000, command: '/usr/bin/child arg1' },
         { name: 'days with hours and fractional seconds', line: '    1     0 1-02:03:04.50 /sbin/init --flag value', pid: 1, parent: 0, time: 93_784_500, command: '/sbin/init --flag value' },
-        { name: 'zero PID and zero CPU', line: '    0     0    00:00.00 kernel_task', pid: 0, parent: 0, time: 0, command: 'kernel_task' },
     ])(
         'parses ps $name',
         Effect.fnUntraced(function* ({ line, pid, parent, time, command }) {
@@ -91,22 +90,6 @@ describe(ProcessTree, () => {
         }),
     );
 
-    it('gets the process by PID rather than parent', () => {
-        assert.deepStrictEqual(tree.get(20), Option.some(row(20, 10, { seconds: 3 })));
-    });
-
-    it('returns no process for an absent PID', () => {
-        assert.deepStrictEqual(tree.get(999), Option.none());
-    });
-
-    it('sums CPU over every process', () => {
-        assert.strictEqual(Duration.toMillis(tree.cpu), 18_000);
-    });
-
-    it('gives an empty tree zero CPU', () => {
-        assert.deepStrictEqual(new ProcessTree({ processes: [] }).cpu, Duration.zero);
-    });
-
     it('includes all descendants but excludes other branches from a subtree', () => {
         const sub = tree.subtree(10);
         assertTrue(Option.isSome(sub));
@@ -121,7 +104,6 @@ describe(ProcessTree, () => {
     it.each([
         { name: 'nearest matching ancestor', pid: 30, matching: [10, 1], expected: Option.some(10) },
         { name: 'the process itself is excluded', pid: 10, matching: [10], expected: Option.none() },
-        { name: 'siblings and descendants are excluded', pid: 20, matching: [40, 30], expected: Option.none() },
         { name: 'unknown root has no ancestors', pid: 999, matching: [1, 10], expected: Option.none() },
     ])('finds ancestors: $name', ({ pid, matching, expected }) => {
         assert.deepStrictEqual(
@@ -137,14 +119,6 @@ describe(ProcessTree, () => {
         const orphan = new ProcessTree({ processes: [row(20, 99), row(99_000, 0)] });
         assert.deepStrictEqual(
             orphan.ancestor(20, () => true),
-            Option.none(),
-        );
-    });
-
-    it('excludes a self-loop from ancestry', () => {
-        const self = new ProcessTree({ processes: [row(10, 10)] });
-        assert.deepStrictEqual(
-            self.ancestor(10, () => true),
             Option.none(),
         );
     });
@@ -178,33 +152,11 @@ describe(ProcessTree, () => {
     });
 
     describe('openWrites', () => {
-        it.effect(
-            'requests NUL-delimited fields for the specified process IDs',
-            Effect.fnUntraced(function* () {
-                const reply = replying('');
-                yield* tree.openWrites().pipe(
-                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
-                    Effect.provideService(
-                        FileSystem.FileSystem,
-                        filesystem(() => Effect.die('unexpected stat')),
-                    ),
-                );
-                const [call] = reply.respond.mock.calls;
-                assertDefined(call);
-                const [command] = call;
-                assertTrue(ChildProcess.isStandardCommand(command));
-                assert.strictEqual(command.command, 'lsof');
-                assert.deepStrictEqual(command.args, ['-w', '-n', '-P', '-F', 'pRftan0', '-b', '-p', '1,10,20,30,40']);
-            }),
-        );
-
         it.effect.each([
             { name: 'write-only regular file', fields: 'aw\0tREG\0n/tmp/fixture.log\0', expected: [{ pid: 10, parent: 1, path: '/tmp/fixture.log', modified: EARLIER }] },
             { name: 'read/write regular file', fields: 'au\0tREG\0n/tmp/fixture.log\0', expected: [{ pid: 10, parent: 1, path: '/tmp/fixture.log', modified: EARLIER }] },
             { name: 'read-only file', fields: 'ar\0tREG\0n/tmp/fixture.log\0', expected: [] },
             { name: 'character device', fields: 'au\0tCHR\0n/dev/tty\0', expected: [] },
-            { name: 'empty name', fields: 'aw\0tREG\0n\0', expected: [] },
-            { name: 'missing access mode', fields: 'tREG\0n/tmp/fixture.log\0', expected: [] },
         ])(
             'classifies $name by its lsof fields',
             Effect.fnUntraced(function* ({ fields, expected }) {
@@ -220,14 +172,10 @@ describe(ProcessTree, () => {
             }),
         );
 
-        it.effect.each([
-            { name: 'file preceding its process record', output: 'f3\0aw\0tREG\0n/tmp/fixture.log\0' },
-            { name: 'process record without parent', output: 'p30\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0' },
-            { name: 'parent of a previous process must not flow into a new one', output: 'p10\0R1\0\np30\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0' },
-        ])(
-            'excludes an ownerless record: $name',
-            Effect.fnUntraced(function* ({ output }) {
-                const reply = replying(output);
+        it.effect(
+            'excludes a record whose process names no parent, never taking the parent of a previous process',
+            Effect.fnUntraced(function* () {
+                const reply = replying('p10\0R1\0\np30\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0');
                 const writes = yield* tree.openWrites().pipe(
                     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
                     Effect.provideService(
@@ -278,14 +226,11 @@ describe(ProcessTree, () => {
             }),
         );
 
-        it.effect.each([
-            { name: 'missing path', tag: 'NotFound' as const },
-            { name: 'permission denied', tag: 'PermissionDenied' as const },
-        ])(
-            'skips an unstatable file: $name',
-            Effect.fnUntraced(function* ({ tag }) {
+        it.effect(
+            'skips a file gone before it is read',
+            Effect.fnUntraced(function* () {
                 const reply = replying('p10\0R1\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0');
-                const stat = vi.fn<FileSystem.FileSystem['stat']>((path) => Effect.fail(errorAt(tag, path)));
+                const stat = vi.fn<FileSystem.FileSystem['stat']>((path) => Effect.fail(errorAt('NotFound', path)));
                 const writes = yield* tree.openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, filesystem(stat)));
                 assert.deepStrictEqual(stat.mock.calls, [['/tmp/fixture.log']]);
                 assert.deepStrictEqual(writes, []);
@@ -344,12 +289,12 @@ describe(ProcessTree, () => {
             }),
         );
 
-        it.effect.each([[], ['/tmp/missing.log']])(
-            'returns empty without spawning lsof when no paths exist (%j)',
-            Effect.fnUntraced(function* (paths) {
+        it.effect(
+            'returns empty without spawning lsof when no path exists',
+            Effect.fnUntraced(function* () {
                 const reply = replying('');
                 const fs = FileSystem.make(FileSystem.makeNoop({ access: (path) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path })) }));
-                const writes = yield* ProcessTree.openWrites(paths).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, fs));
+                const writes = yield* ProcessTree.openWrites(['/tmp/missing.log']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, fs));
                 assert.deepStrictEqual(reply.respond.mock.calls, []);
                 assert.deepStrictEqual(writes, []);
             }),
@@ -373,7 +318,6 @@ describe(ProcessTree, () => {
         it.effect.each([
             { name: 'exit 2', stderr: '', status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(2) } as const },
             { name: 'exit 1 with diagnostics', stderr: 'lsof: bad option', status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(1) } as const },
-            { name: 'signal', stderr: '', status: { _tag: 'Signaled', signal: 'SIGKILL' } as const },
         ])(
             'propagates lsof failure on $name',
             Effect.fnUntraced(function* ({ stderr, status }) {

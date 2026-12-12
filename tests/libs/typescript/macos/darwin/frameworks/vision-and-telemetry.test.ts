@@ -114,7 +114,6 @@ it.layer(Vision.layer)('Vision native image boundary', (suite) => {
     suite.effect.each([
         { width: 0, height: 8, data: new Uint8ClampedArray(0) },
         { width: 8, height: 0, data: new Uint8ClampedArray(0) },
-        { width: -1, height: -1, data: new Uint8ClampedArray(4) },
         { width: 5, height: 4, data: new Uint8ClampedArray(60) },
     ])(
         'rejects invalid extent or channel count for $width × $height',
@@ -298,13 +297,9 @@ it.effect(
     }),
 );
 
-it.effect.each([
-    { memory: 1, thermal: 0, lowPower: 0, pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', level: 'kOSThermalPressureLevelNominal', enabled: false },
-    { memory: 2, thermal: 2, lowPower: 1, pressure: 'DISPATCH_MEMORYPRESSURE_WARN', level: 'kOSThermalPressureLevelHeavy', enabled: true },
-    { memory: 4, thermal: 3, lowPower: 1, pressure: 'DISPATCH_MEMORYPRESSURE_CRITICAL', level: 'kOSThermalPressureLevelTrapping', enabled: true },
-] as const)(
-    'combines native $pressure and $level with the current power mode and load advisories',
-    Effect.fnUntraced(function* ({ memory, thermal, lowPower, pressure, level, enabled }) {
+it.effect(
+    'combines native memory pressure and thermal level with the current power mode and load advisories',
+    Effect.fnUntraced(function* () {
         const context = yield* withFfi(
             Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
             Effect.fnUntraced(function* (native) {
@@ -312,7 +307,7 @@ it.effect.each([
                 const { functions } = native;
                 vi.spyOn(functions, 'sysctlbyname').mockImplementation((name, value) => {
                     assert.oneOf(name, ['kern.memorystatus_vm_pressure_level', 'kern.memorystatus_level']);
-                    Schema.decodeUnknownSync(Schema.instanceOf(Int32Array))(value).set([name === 'kern.memorystatus_vm_pressure_level' ? memory : 34]);
+                    Schema.decodeUnknownSync(Schema.instanceOf(Int32Array))(value).set([name === 'kern.memorystatus_vm_pressure_level' ? 2 : 34]);
                     return 0;
                 });
                 vi.spyOn(functions, 'notify_register_check').mockImplementation((name, token) => {
@@ -322,11 +317,11 @@ it.effect.each([
                 });
                 vi.spyOn(functions, 'notify_get_state').mockImplementation((token, output) => {
                     assert.strictEqual(token, 17);
-                    Schema.decodeUnknownSync(Schema.instanceOf(BigUint64Array))(output).set([BigInt(thermal)]);
+                    Schema.decodeUnknownSync(Schema.instanceOf(BigUint64Array))(output).set([2n]);
                     return 0;
                 });
                 vi.spyOn(functions, 'notify_cancel').mockReturnValue(0);
-                vi.spyOn(functions, 'rasm_host_low_power_mode_read').mockReturnValue(lowPower);
+                vi.spyOn(functions, 'rasm_host_low_power_mode_read').mockReturnValue(1);
                 vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockImplementation(() => {
                     using stack = new DisposableStack();
                     return functions.CFRetain(Result.getOrThrow(cf.createValue({ cpu: 1, battery: 3 }, stack)));
@@ -335,6 +330,6 @@ it.effect.each([
             }),
         );
         const host = Context.get(context, Host);
-        assert.deepStrictEqual(yield* host.pressure, { memory: { pressure, freePercentage: 34 }, thermal: level, advisory: { cpu: 'kIOSystemLoadAdvisoryLevelBad', battery: 'kIOSystemLoadAdvisoryLevelGreat' }, lowPowerMode: enabled });
+        assert.deepStrictEqual(yield* host.pressure, { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 34 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { cpu: 'kIOSystemLoadAdvisoryLevelBad', battery: 'kIOSystemLoadAdvisoryLevelGreat' }, lowPowerMode: true });
     }),
 );

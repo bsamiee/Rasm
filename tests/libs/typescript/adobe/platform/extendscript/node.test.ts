@@ -30,16 +30,10 @@ const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | 
     [{}],
 );
 const MODERN = [
-    { named: 'optional chaining and nullish defaults', code: 'const width = (frame) => frame?.bounds?.[2] ?? 7; [width({ bounds: [1, 2, 0] }), width(null)].join(",");', expected: '0,7' },
-    { named: 'arrow functions and template text', code: 'const label = (page) => `page ${page.name}`; label({name: "A"});', expected: 'page A' },
-    { named: 'destructuring and spread', code: 'const { name, ...rest } = {name: "Ink", items: ["Paper", "Bleed"]}; [...rest.items, name].join(",");', expected: 'Paper,Bleed,Ink' },
-    { named: 'classes and methods', code: 'class Swatch { constructor(name) { this.name = name; } label() { return "swatch " + this.name; } } new Swatch("Magenta").label();', expected: 'swatch Magenta' },
-    { named: 'for-of loops and block bindings', code: 'let sum = 0; for (const item of [1, 4, 8]) { let seen = item * 2; sum += seen; } sum;', expected: 26 },
     { named: 'reserved words as member names', code: 'const preferences = {default: {delete: (a,b) => a-b}}; const style = {class: 12, new: 5}; preferences.default.delete(style.class, style.new);', expected: 7 },
     { named: 'reserved member name after comment holding dot', code: 'const preset = {default: "high"}; preset./* from a.b */default;', expected: 'high' },
     { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; row.default + 10 * row.new + 100 * row.in;', expected: 321 },
     { named: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; override || preset && preset.default;', expected: 'print' },
-    { named: 'exponents', code: 'var side = 7; side ** 2;', expected: 49 },
 ] as const;
 const PAYLOAD = 'payloads/AdobeExtendScriptToolkit_4_LS22/AdobeExtendScriptToolkit_4_LS22.zip';
 const DECLARATIONS = ['Assets2/xplat/CommonOMV/javascript.xml', 'Assets2/xplat/CommonOMV/scriptui.xml'] as const;

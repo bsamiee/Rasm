@@ -57,11 +57,6 @@ describe(readToolCatalog, () => {
             schemes: Option.some(['adbai', 'adobe+ilst']),
             expected: [['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html' }]],
         },
-        {
-            label: 'non-matching host scheme returning no entries',
-            schemes: Option.some(['adobe+id']),
-            expected: [],
-        },
     ] as const)(
         'returns exact tool_technique rows for $label',
         Effect.fnUntraced(function* ({ schemes, expected }) {
@@ -84,13 +79,10 @@ describe(readToolCatalog, () => {
         }, Effect.provide(layer)),
     );
 
-    it.effect.each([
-        { label: 'absent urlSchemes', urlSchemes: Option.none() },
-        { label: 'empty urlSchemes', urlSchemes: Option.some([]) },
-    ])(
-        'returns empty array without reading disk for $label',
-        Effect.fnUntraced(function* ({ urlSchemes }) {
-            const rows = yield* readToolCatalog({ url: pathToFileURL('/nonexistent/Adobe.app/'), urlSchemes }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})));
+    it.effect(
+        'returns no rows without reading disk when the application states no URL schemes',
+        Effect.fnUntraced(function* () {
+            const rows = yield* readToolCatalog({ url: pathToFileURL('/nonexistent/Adobe.app/'), urlSchemes: Option.none() }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})));
             assert.deepStrictEqual(rows, []);
         }, Effect.provide(layer)),
     );

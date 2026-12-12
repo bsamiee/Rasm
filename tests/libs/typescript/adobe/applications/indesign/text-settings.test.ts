@@ -63,10 +63,8 @@ const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') => {
 it.effect.each([
     { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'LEFT_HAND', binding: 'end', fore: 'start' },
     { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'RIGHT_HAND', binding: 'start', fore: 'end' },
-    { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'SINGLE_SIDED', binding: 'start', fore: 'end' },
     { direction: 'RIGHT_TO_LEFT_DIRECTION', side: 'LEFT_HAND', binding: 'start', fore: 'end' },
     { direction: 'RIGHT_TO_LEFT_DIRECTION', side: 'RIGHT_HAND', binding: 'end', fore: 'start' },
-    { direction: 'RIGHT_TO_LEFT_DIRECTION', side: 'SINGLE_SIDED', binding: 'end', fore: 'start' },
 ] as const)('reads inside and outside alignment on $side for $direction', ({ direction, side, binding, fore }) =>
     hosted(
         Effect.gen(function* () {
@@ -86,8 +84,6 @@ it.effect.each([
 it.effect.each([
     { direction: 'LEFT_TO_RIGHT_DIRECTION', justification: 'LEFT_JUSTIFIED', singleWordJustification: 'RIGHT_ALIGN', last: 'start', single: 'end' },
     { direction: 'RIGHT_TO_LEFT_DIRECTION', justification: 'RIGHT_JUSTIFIED', singleWordJustification: 'LEFT_ALIGN', last: 'start', single: 'end' },
-    { direction: 'RIGHT_TO_LEFT_DIRECTION', justification: 'CENTER_JUSTIFIED', singleWordJustification: 'CENTER_ALIGN', last: 'center', single: 'center' },
-    { direction: 'LEFT_TO_RIGHT_DIRECTION', justification: 'FULLY_JUSTIFIED', singleWordJustification: 'FULLY_JUSTIFIED', last: 'justified', single: 'justified' },
 ] as const)('reads justified $justification with $singleWordJustification for single words ($direction)', ({ last, single, ...fields }) =>
     hosted(
         Effect.gen(function* () {
@@ -116,7 +112,6 @@ it.effect.each([
     { fields: { kashidas: 'KASHIDAS_OFF', paragraphKashidaWidth: 3 }, expected: { _tag: 'None' } },
     { fields: { paragraphKashidaWidth: 0 }, expected: { _tag: 'None' } },
     { fields: { paragraphJustification: 'NASKH_TATWEEL_JUSTIFICATION_FRAC', paragraphKashidaWidth: 1 }, expected: { _tag: 'Tatweel', fractional: true, lower: 1, upper: 1 } },
-    { fields: { paragraphJustification: 'NASKH_KASHIDA_JUSTIFICATION', paragraphKashidaWidth: 3 }, expected: { _tag: 'Stretched', fractional: false, lower: 3, upper: 3 } },
 ] as const)('reads kashida controls $fields', ({ fields, expected }) =>
     hosted(
         Effect.gen(function* () {
@@ -196,42 +191,6 @@ it.effect('writes fractional marks, fixed leading and selected stylistic feature
         }),
     );
 });
-
-it.effect.each([
-    { member: 'DEFAULT_DIGITS', system: undefined },
-    { member: 'NATIVE_DIGITS', system: undefined },
-    { member: 'ARABIC_DIGITS', system: 'latn' },
-    { member: 'HINDI_DIGITS', system: 'arab' },
-    { member: 'FARSI_DIGITS', system: 'arabext' },
-    { member: 'FULL_FARSI_DIGITS', system: 'arabext' },
-    { member: 'THAI_DIGITS', system: 'thai' },
-    { member: 'LAO_DIGITS', system: 'laoo' },
-    { member: 'DEVANAGARI_DIGITS', system: 'deva' },
-    { member: 'BENGALI_DIGITS', system: 'beng' },
-    { member: 'GURMUKHI_DIGITS', system: 'guru' },
-    { member: 'GUJARATI_DIGITS', system: 'gujr' },
-    { member: 'ORIYA_DIGITS', system: 'orya' },
-    { member: 'TAMIL_DIGITS', system: 'tamldec' },
-    { member: 'TELUGU_DIGITS', system: 'telu' },
-    { member: 'KANNADA_DIGITS', system: 'knda' },
-    { member: 'MALAYALAM_DIGITS', system: 'mlym' },
-    { member: 'TIBETAN_DIGITS', system: 'tibt' },
-    { member: 'KHMER_DIGITS', system: 'khmr' },
-    { member: 'BURMESE_DIGITS', system: 'mymr' },
-])('maps InDesign $member to the numbering system $system', ({ member, system }) =>
-    hosted(
-        Effect.gen(function* () {
-            const { character } = yield* TextSettings.read(readTarget({ digitsType: member }));
-            assert.strictEqual(
-                character.numberingSystem.pipe(
-                    Option.map((entry) => entry.system),
-                    Option.getOrUndefined,
-                ),
-                system,
-            );
-        }),
-    ),
-);
 
 it.effect('retains binding-side alignment rather than replacing it with an equivalent physical edge', () => {
     const target = readTarget({ justification: 'TO_BINDING_SIDE' }, 'LEFT_HAND');

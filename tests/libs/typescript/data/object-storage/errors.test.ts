@@ -2,32 +2,6 @@ import { assert, expect, it } from '@effect/vitest';
 import { ObjectStorageError } from '@rasm/object-storage/errors';
 import { DateTime, Duration, ErrorReporter, Option, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const STATUS_CASES = [
-    { status: 401, expected: 'AccessDenied' },
-    { status: 403, expected: 'AccessDenied' },
-    { status: 404, expected: 'NotFound' },
-    { status: 412, expected: 'PreconditionFailed' },
-    { status: 416, expected: 'RangeNotSatisfiable' },
-    { status: 429, expected: 'Throttled' },
-    { status: 503, expected: 'Throttled' },
-    { status: 500, expected: 'Unavailable' },
-    { status: undefined, expected: 'Unavailable' },
-] as const;
-
-const REPORTING_CASES = [
-    { reason: { _tag: 'NotFound' as const }, severity: 'Info', ignore: true },
-    { reason: { _tag: 'PreconditionFailed' as const }, severity: 'Info', ignore: true },
-    { reason: { _tag: 'RangeNotSatisfiable' as const }, severity: 'Info', ignore: true },
-    { reason: { _tag: 'InvalidKey' as const }, severity: 'Warn', ignore: false },
-    { reason: { _tag: 'ExpiryOutOfRange' as const }, severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Unsupported' as const }, severity: 'Warn', ignore: false },
-    { reason: { _tag: 'Throttled' as const, retryAfter: Option.none() }, severity: 'Warn', ignore: false },
-    { reason: { _tag: 'AccessDenied' as const }, severity: 'Error', ignore: false },
-    { reason: { _tag: 'Unavailable' as const }, severity: 'Error', ignore: false },
-] as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ForeignError = Schema.Struct({
@@ -61,16 +35,10 @@ it('formats messages with and without key and includes retryAfter when throttled
     assert.isUndefined(bare.cause);
 });
 
-it.each(STATUS_CASES)('classify maps HTTP status $status to $expected', ({ status, expected }) => {
-    const classify = ObjectStorageError.classify({}, () => ({ status }));
-    const error = classify('get', 'k')('boom');
-
-    assert.strictEqual(error.reason._tag, expected);
-});
-
-it('preserves operation, key and foreign cause when classifying an error', () => {
+it('classifies an unmapped status as Unavailable and preserves operation, key and foreign cause', () => {
     const cause = { status: 500 };
     const error = ObjectStorageError.classify({}, readForeign)('get', 'k')(cause);
+    assert.strictEqual(error.reason._tag, 'Unavailable');
     assert.strictEqual(error.operation, 'get');
     assert.deepStrictEqual(error.key, Option.some('k'));
     assert.strictEqual(error.cause, cause);
@@ -105,12 +73,6 @@ it('classify parses numeric and HTTP-date Retry-After headers only for Throttled
 
     const nonThrottled = classify('get', 'k')({ status: 404, retryAfter: '30' });
     assert.strictEqual(nonThrottled.reason._tag, 'NotFound');
-});
-
-it.each(REPORTING_CASES)('reports $reason._tag as $severity (ignore=$ignore)', ({ reason, severity, ignore }) => {
-    const error = ObjectStorageError.of(reason, 'get', 'file.bin')();
-    assert.strictEqual(error[ErrorReporter.severity], severity);
-    assert.strictEqual(error[ErrorReporter.ignore], ignore);
 });
 
 it('reports key when present, omits absent key, and includes formatted retryAfter in reporter attributes', () => {

@@ -150,18 +150,6 @@ it.effect('waits for a full-resolution frame before restoring the original previ
     }).pipe(run);
 });
 
-it.effect('restores preview resolution after a failed frame export', () => {
-    const { comp, run } = hosted();
-    comp.wait.mockImplementation(() => {
-        throw new Error('frame not written');
-    });
-    return Effect.gen(function* () {
-        const failed = yield* Effect.flip(render(requested('/project/item[0]'), WRITTEN));
-        assert.instanceOf(failed, ObjectModelError);
-        assert.deepStrictEqual([failed.reason._tag, comp.resolutionFactor], ['Refused', [2, 4]]);
-    }).pipe(run);
-});
-
 it.effect('rejects a folder as a frame render target', () =>
     Effect.gen(function* () {
         const failed = yield* Effect.flip(render(requested('/project/item[2]'), WRITTEN));

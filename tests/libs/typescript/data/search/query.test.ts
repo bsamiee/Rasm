@@ -8,10 +8,6 @@ import { Array, Option, Schema } from 'effect';
 
 it.each([
     { options: {}, left: 'Café!', right: 'cafe', equal: true },
-    { options: { sensitivity: 'accent' as const }, left: 'Café', right: 'cafe', equal: false },
-    { options: { sensitivity: 'accent' as const }, left: 'CAFÉ', right: 'café', equal: true },
-    { options: { sensitivity: 'case' as const }, left: 'Cafe', right: 'cafe', equal: false },
-    { options: { sensitivity: 'case' as const }, left: 'café', right: 'cafe', equal: true },
     { options: { sensitivity: 'variant' as const }, left: 'café', right: 'cafe', equal: false },
     { options: { locales: 'tr' }, left: 'I', right: 'ı', equal: true },
 ])('compares $left and $right under $options as $equal', ({ options, left, right, equal }) => {

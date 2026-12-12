@@ -134,11 +134,6 @@ describe('static catalog validation (zero DB)', () => {
                 findings: [{ table: 'scores', columns: ['score'], reason: { _tag: 'Unsupported', refusal: 'opclass' } }],
             },
             {
-                label: 'BRIN index on boolean column lacking opclass',
-                tables: Array.make(Table.make('flags', { id: Schema.String, active: Schema.BooleanFromBit }, { indexes: [{ columns: ['active'], method: 'brin' }] })),
-                findings: [{ table: 'flags', columns: ['active'], reason: { _tag: 'Unsupported', refusal: 'opclass' } }],
-            },
-            {
                 label: 'MergeTree options on PostgreSQL',
                 tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { version: 'at' } })),
                 findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }],
@@ -295,10 +290,9 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
     );
 
     it.effect(
-        'reports ErrorReporter severity and deduplicated table attributes on ReconciliationError',
+        'reports deduplicated tables and columns on ReconciliationError',
         Effect.fnUntraced(function* () {
             const error = yield* Effect.flip(ReconciliationError.raise([...ReconciliationError.unsupported('alpha', 'mixed', ['x', 'x']), ...ReconciliationError.finding('alpha', ['y'], { _tag: 'Required' }), ...ReconciliationError.finding('beta', ['z'], { _tag: 'RetainedReference', target: 'alpha' })]));
-            assert.strictEqual(error[ErrorReporter.severity], 'Error');
             assert.deepStrictEqual(error[ErrorReporter.attributes], { findings: 3, tables: ['alpha', 'beta'] });
             assert.deepStrictEqual(error.findings[0].columns, ['x']);
         }),

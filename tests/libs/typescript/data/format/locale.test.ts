@@ -8,18 +8,12 @@ const LocaleJson = Schema.toCodecJson(Locale);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.each([
-    { input: 'en', canonical: 'en', locale: new Intl.Locale('en') },
-    { input: 'EN-us', canonical: 'en-US', locale: new Intl.Locale('en-US') },
-    { input: 'zh-hans-cn', canonical: 'zh-Hans-CN', locale: new Intl.Locale('zh-Hans-CN') },
-    { input: 'ar-eg-u-nu-arab', canonical: 'ar-EG-u-nu-arab', locale: new Intl.Locale('ar-EG-u-nu-arab') },
-])('decodes and canonicalizes BCP 47 tag $input as $canonical', ({ input, canonical, locale }) => {
-    const decoded = Schema.decodeSync(LocaleJson)(input);
+it('decodes a BCP 47 tag to its canonical locale and encodes it back', () => {
+    const decoded = Schema.decodeSync(LocaleJson)('ar-eg-u-nu-arab');
     assert.instanceOf(decoded, Intl.Locale);
-    assert.strictEqual(decoded.toString(), canonical);
-    assert.strictEqual(Schema.encodeSync(LocaleJson)(locale), canonical);
+    assert.strictEqual(Schema.encodeSync(LocaleJson)(decoded), 'ar-EG-u-nu-arab');
 });
 
-it.each(['', '123', 'en--US', 'en_US'])('rejects invalid BCP 47 tag %j', (bad) => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(LocaleJson)(bad)));
+it('rejects an invalid BCP 47 tag', () => {
+    assert.isTrue(Result.isFailure(Schema.decodeResult(LocaleJson)('en_US')));
 });

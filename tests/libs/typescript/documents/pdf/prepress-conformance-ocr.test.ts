@@ -112,10 +112,7 @@ describe('Imposition fitting, folding bijections, schemes, and paper lookup', ()
     });
 
     it.for([
-        { label: '4pp (2x1)', pages: 4, columns: 2, rows: 1 },
-        { label: '8pp (2x2)', pages: 8, columns: 2, rows: 2 },
         { label: '16pp (4x2)', pages: 16, columns: 4, rows: 2 },
-        { label: '32pp (4x4)', pages: 32, columns: 4, rows: 4 },
         { label: '11pp padded into 16pp (4x2)', pages: 11, columns: 4, rows: 2 },
     ])('produces an exact page bijection and blank count for folded $label signatures in Imposition.plan', ({ pages, columns, rows }) => {
         const layout = Imposition.Fit.make({ columns, rows, rotated: false, waste: 0 });

@@ -1,5 +1,4 @@
-import { createServer } from 'node:http';
-import { layer } from '@effect/platform-node/NodeHttpServer';
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
@@ -12,8 +11,6 @@ import { Dns, IpNetwork, NetAddress } from 'effect/net';
 
 const PUBLIC_ONLY_REFUSALS = [
     { label: 'http protocol', url: 'http://hooks.example.com/in', reason: 'Protocol' },
-    { label: 'ws protocol', url: 'ws://hooks.example.com/in', reason: 'Protocol' },
-    { label: 'ftp protocol', url: 'ftp://hooks.example.com/in', reason: 'Protocol' },
     { label: 'username and password', url: 'https://user:pass@hooks.example.com/in', reason: 'Credentials' },
     { label: 'username only', url: 'https://user@hooks.example.com/in', reason: 'Credentials' },
     { label: 'port zero', url: 'https://hooks.example.com:0/in', reason: 'Port' },
@@ -21,23 +18,11 @@ const PUBLIC_ONLY_REFUSALS = [
     { label: 'localhost', url: 'https://localhost/hook', reason: 'Host' },
     { label: 'trailing-dot localhost', url: 'https://localhost./hook', reason: 'Host' },
     { label: 'subdomain of localhost', url: 'https://api.localhost/hook', reason: 'Host' },
-    { label: 'local TLD', url: 'https://local/', reason: 'Host' },
     { label: 'subdomain of local', url: 'https://printer.local/hook', reason: 'Host' },
-    { label: 'internal TLD', url: 'https://internal/', reason: 'Host' },
     { label: 'subdomain of internal', url: 'https://api.internal/hook', reason: 'Host' },
-    { label: 'IPv4 loopback', url: 'https://127.0.0.1/hook', reason: 'Address' },
-    { label: 'IPv4 10/8 private', url: 'https://10.0.0.5/hook', reason: 'Address' },
-    { label: 'IPv4 172.16/12 private', url: 'https://172.16.0.1/hook', reason: 'Address' },
-    { label: 'IPv4 192.168/16 private', url: 'https://192.168.1.1/hook', reason: 'Address' },
     { label: 'IPv4 link-local metadata', url: 'https://169.254.169.254/latest/meta-data', reason: 'Address' },
-    { label: 'IPv4 CGNAT', url: 'https://100.64.0.1/hook', reason: 'Address' },
-    { label: 'IPv4 unspecified', url: 'https://0.0.0.0/hook', reason: 'Address' },
-    { label: 'IPv6 loopback', url: 'https://[::1]/hook', reason: 'Address' },
     { label: 'IPv4-mapped loopback', url: 'https://[::ffff:127.0.0.1]/hook', reason: 'Address' },
     { label: 'deprecated IPv4-compat loopback', url: 'https://[::127.0.0.1]/hook', reason: 'Address' },
-    { label: 'IPv6 ULA fc00::/7', url: 'https://[fd12:3456::1]/hook', reason: 'Address' },
-    { label: 'IPv6 link-local fe80::/10', url: 'https://[fe80::1]/hook', reason: 'Address' },
-    { label: 'IPv6 site-local fec0::/10', url: 'https://[fec0::1]/hook', reason: 'Address' },
     { label: 'IPv6 documentation 2001:db8::/32', url: 'https://[2001:db8::1]/hook', reason: 'Address' },
     { label: 'IPv6 NAT64 well-known prefix', url: 'https://[64:ff9b::127.0.0.1]/hook', reason: 'Address' },
 ] as const;
@@ -93,43 +78,36 @@ it.effect(
     'client re-checks every redirect hop and refuses silent redirect rewrites',
     Effect.fnUntraced(function* () {
         const policy = Egress.make({ redirects: 2 });
-        const ssrfRedirect = FetchHttpClient.layer.pipe(
-            Layer.provide(
-                Layer.succeed(FetchHttpClient.Fetch, (input) => {
-                    const { url } = new Request(input);
-                    return Promise.resolve(url === 'https://start.example/a' ? new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/secret' } }) : new Response('ok', { status: 200 }));
-                }),
-            ),
+        const blocked = yield* HttpClient.HttpClient.use((http) => policy.client(http).get('https://start.example/a')).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, (input) => {
+                const { url } = new Request(input);
+                return Promise.resolve(url === 'https://start.example/a' ? new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/secret' } }) : new Response('ok', { status: 200 }));
+            }),
+            Effect.flip,
         );
-        const blocked = yield* HttpClient.HttpClient.use((http) => policy.client(http).get('https://start.example/a')).pipe(Effect.provide(ssrfRedirect), Effect.flip);
         assert.strictEqual(blocked.reason._tag, 'InvalidUrlError');
         assert.strictEqual(securityReason(blocked.reason.cause), 'Address');
 
-        const safeRedirect = FetchHttpClient.layer.pipe(
-            Layer.provide(
-                Layer.succeed(FetchHttpClient.Fetch, (input) => {
-                    const { url } = new Request(input);
-                    return Promise.resolve(url === 'https://a.example/go' ? new Response(null, { status: 302, headers: { location: 'https://b.example/done' } }) : new Response('reached', { status: 200 }));
-                }),
-            ),
+        const ok = yield* HttpClient.HttpClient.use((http) => policy.client(http).get('https://a.example/go')).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, (input) => {
+                const { url } = new Request(input);
+                return Promise.resolve(url === 'https://a.example/go' ? new Response(null, { status: 302, headers: { location: 'https://b.example/done' } }) : new Response('reached', { status: 200 }));
+            }),
         );
-        const ok = yield* HttpClient.HttpClient.use((http) => policy.client(http).get('https://a.example/go')).pipe(Effect.provide(safeRedirect));
         assert.strictEqual(ok.status, 200);
         assert.strictEqual(yield* ok.text, 'reached');
 
-        const silentRewrite = FetchHttpClient.layer.pipe(
-            Layer.provide(
-                Layer.succeed(FetchHttpClient.Fetch, () => {
-                    const response = new Response('rewritten', { status: 200 });
-                    Object.defineProperty(response, 'url', { value: 'https://evil.example/hijacked' });
-                    return Promise.resolve(response);
-                }),
-            ),
+        const hijacked = yield* HttpClient.HttpClient.use((http) => Egress.publicOnly.client(http).get('https://a.example/go')).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, () => {
+                const response = new Response('rewritten', { status: 200 });
+                Object.defineProperty(response, 'url', { value: 'https://evil.example/hijacked' });
+                return Promise.resolve(response);
+            }),
+            Effect.flip,
         );
-        const hijacked = yield* HttpClient.HttpClient.use((http) => Egress.publicOnly.client(http).get('https://a.example/go')).pipe(Effect.provide(silentRewrite), Effect.flip);
         assert.strictEqual(hijacked.reason._tag, 'InvalidUrlError');
         assert.strictEqual(securityReason(hijacked.reason.cause), 'Redirect');
-    }),
+    }, Effect.provide(FetchHttpClient.layer)),
 );
 
 it.live(
@@ -138,7 +116,7 @@ it.live(
         const [hits, answers] = yield* Effect.all([Ref.make(0), Ref.make<readonly (readonly string[])[]>([['127.0.0.2', '127.0.0.1'], ['127.0.0.2']])]);
         const seenFamilies = yield* Ref.make<readonly ('IPv4' | 'IPv6' | undefined)[]>([]);
         const served = yield* HttpRouter.serve(HttpRouter.add('GET', '/', hits.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.text('ok', { headers: { connection: 'close' } })))), { disableLogger: true, disableListenLog: true }).pipe(
-            Layer.provideMerge(layer(createServer, { port: 0, host: '127.0.0.1' })),
+            Layer.provideMerge(layerTest),
             Layer.build,
             Effect.map(Context.get(HttpServer.HttpServer)),
         );

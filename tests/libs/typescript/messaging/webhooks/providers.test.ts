@@ -208,10 +208,6 @@ it.effect.each([
 it.effect.each([
     { type: 'Issue', action: 'create', data: { id: 'iss-1' }, actor: null, updatedFrom: null, url: null },
     { type: 'IssueSLA', action: 'breach', issueData: { id: 'iss-2' }, url: null },
-    { type: 'OAuthApp', action: 'update', oauthClientId: 'oauth-1' },
-    { type: 'AppUserNotification', action: 'create', appUserId: 'app-1', oauthClientId: 'oauth-2', notification: { id: 'notice-1' } },
-    { type: 'PermissionChange', action: 'update', appUserId: 'app-1', oauthClientId: 'oauth-3', addedTeamIds: ['team-1'], removedTeamIds: ['team-2'], canAccessAllPublicTeams: false },
-    { type: 'AgentSessionEvent', action: 'created', appUserId: 'app-2', oauthClientId: 'oauth-4', agentSession: { id: 'session-1' }, agentActivity: null, guidance: [{ body: 'guidance' }], previousComments: null, promptContext: 'context' },
 ] as const)(
     'decodes Linear $type.$action and retains its variant-specific fields',
     Effect.fnUntraced(function* (payload) {

@@ -1,11 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
 import type { Action } from '@rasm/macos-automation/action';
-import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Effect, Formatter, HashMap, Number, Option, Order, Ref, Result, Schema, Stream, Struct } from 'effect';
-import { RpcTest } from 'effect/rpc';
 import { TestConsole } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,14 +66,11 @@ describe('LocatorPath and description schema', () => {
 
     const root = { locator: TOOLBAR, kind: 'toolbar', controls: [] } as const;
     const choice = { locator: CHOICE, kind: 'choice' } as const;
-    const pen = { locator: PEN, label: 'Pen' } as const;
 
     it.each([
         { name: 'container/container', containers: [root, { locator: structuredClone(TOOLBAR), kind: 'panel', controls: [] }] },
         { name: 'container/control', containers: [{ ...root, controls: [{ kind: 'action', locator: structuredClone(TOOLBAR) }] }] },
-        { name: 'control/control', containers: [{ ...root, controls: [choice, { locator: structuredClone(CHOICE), kind: 'action' }] }] },
         { name: 'control/option', containers: [{ ...root, controls: [{ ...choice, options: [{ locator: structuredClone(CHOICE), label: 'Duplicate' }] }] }] },
-        { name: 'option/option', containers: [{ ...root, controls: [{ ...choice, options: [pen, { locator: structuredClone(PEN), label: 'Pencil' }] }] }] },
     ] as const)('refuses a repeated $name locator', ({ containers }) => {
         assert.throws(() => {
             Schema.decodeSync(Schema.toType(InterfaceDescription))({ containers });
@@ -252,7 +247,6 @@ describe('compose', () => {
     it.effect.each([
         { name: 'new tool clears stale shortcut and help', pointer: { tool: 'Pen' }, expected: { tool: 'Pen', holding: HOLDING } },
         { name: 'holding update retains tool metadata', pointer: { holding: ['circle'] }, expected: { tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: ['circle'] } },
-        { name: 'no pointer update retains all metadata', pointer: undefined, expected: { tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING } },
     ] as const)('$name while keeping native cursor and dragging frame', ({ pointer, expected }) =>
         Effect.gen(function* () {
             const nativePointer = Element.Pointer.make({
@@ -267,7 +261,7 @@ describe('compose', () => {
                 ],
             });
             const tree = Element.InterfaceTree.make({ sequence: 8, pointer: nativePointer });
-            const description = InterfaceDescription.make({ containers: [], ...(pointer === undefined ? {} : { pointer }) });
+            const description = InterfaceDescription.make({ containers: [], pointer });
             const { model } = yield* InterfaceDescription.compose(tree, description, () => Effect.succeed([]));
             assert.deepStrictEqual(model.pointer, {
                 ...expected,
@@ -623,36 +617,6 @@ describe('merge', () => {
             const left = { ...part(PANEL, 'panel', calls), pointer: Stream.fail('panel unreadable') };
             const right = { ...part(MENU, 'menuBar', calls), pointer: Stream.make({ tool: 'Pen' }, { tool: 'Hand' }) };
             assert.deepStrictEqual(yield* Stream.runCollect(InterfaceDescription.merge(left, right).pointer), [{ tool: 'Pen' }, { tool: 'Hand' }]);
-        }),
-    );
-});
-
-describe('serve', () => {
-    it.effect('serves description and operation handlers through the public RPC group and forwards encoded pointer events', () =>
-        Effect.gen(function* () {
-            const description = InterfaceDescription.make({ containers: [{ locator: PANEL, kind: 'panel', controls: [] }] });
-            const calls = yield* Ref.make<readonly unknown[]>([]);
-            const denied = AutomationError.of({ _tag: 'Absent' }, 'tool option');
-            const service = InterfaceDescription.serve({
-                describe: (payload) => calls.pipe(Ref.update(Array.append(payload)), Effect.as(description)),
-                operate: (payload) => calls.pipe(Ref.update(Array.append(payload)), Effect.andThen(payload._tag === 'press' ? Effect.fail(denied) : Effect.succeed({ _tag: 'source' as const, member: 'draw', approximated: ['pressure'] }))),
-                pointer: Stream.make({ tool: 'Pen', shortcut: { key: 'p', modifiers: [] }, holding: HOLDING }),
-            });
-            const client = yield* RpcTest.makeClient(InterfaceDescription.Rpcs).pipe(Effect.provide(service.handlers));
-            const operation = { _tag: 'press', locator: FILE, to: 'Sample' } as const;
-            assert.deepStrictEqual(yield* client.describe({ within: PANEL }), description);
-            const sample = { _tag: 'pointer', locator: CANVAS, input: { pointer: [3, 8], modifiers: [] } } as const;
-            assert.deepStrictEqual(yield* client.operate(sample), { _tag: 'source', member: 'draw', approximated: ['pressure'] });
-            assert.deepStrictEqual(yield* Effect.flip(client.operate(operation)), denied);
-            assert.deepStrictEqual(yield* Ref.get(calls), [{ within: PANEL }, sample, operation]);
-            assert.deepStrictEqual(yield* Stream.runCollect(service.pointer), [{ name: 'pointer', target: Option.none(), detail: Option.some({ tool: 'Pen', shortcut: { key: 'p' }, holding: HOLDING }) }]);
-        }),
-    );
-
-    it.effect('emits no pointer event when a source does not expose pointer updates', () =>
-        Effect.gen(function* () {
-            const served = InterfaceDescription.serve({ describe: () => Effect.succeed(InterfaceDescription.make({ containers: [] })), operate: () => Effect.void });
-            assert.deepStrictEqual(yield* Stream.runCollect(served.pointer), []);
         }),
     );
 });

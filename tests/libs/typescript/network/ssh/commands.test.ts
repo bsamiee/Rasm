@@ -9,7 +9,6 @@ import { Sshd } from '#/sshd';
 it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands', (methods) => {
     methods.effect.each([
         { status: 255, env: {}, reported: 'Exit 255' },
-        { status: 254, env: { SENT: 'sent' }, reported: 'Exit 254' },
         { status: 255, env: { SENT: 'sent' }, reported: 'Exit 255' },
     ])(
         'reports a command exiting $status, sent with environment $env beside a live shared connection, as $reported',

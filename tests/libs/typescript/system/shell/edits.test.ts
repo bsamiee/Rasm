@@ -21,8 +21,8 @@ const finder =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(Dialects.layer, { excludeTestServices: true })('edits', (suite) => {
-    suite.effect.each(
-        Array.cartesianWith(
+    suite.effect.each([
+        ...Array.cartesianWith(
             ['bash', 'zsh'] as const,
             [
                 {
@@ -46,37 +46,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('edits', (suite) => {
                         { args: ['after'], input: '' },
                     ],
                 },
-                { name: 'remove flag and value', source: 'rec a -o out b', edit: (at: Found, editor: Editor) => editor.remove([at('Word', '-o'), at('Word', 'out')]), promised: [{ args: ['a', 'b'], input: '' }] },
-                { name: 'remove assignment', source: `X=1 ssh h 'rec "$X"'`, edit: (at: Found, editor: Editor) => editor.remove(at('Assign', 'X=1')), promised: [{ args: [''], input: '' }] },
-                { name: 'remove redirect', source: 'rec a <<<in', edit: (at: Found, editor: Editor) => editor.remove(at('Redirect', '<<<in')), promised: [{ args: ['a'], input: '' }] },
-                { name: 'remove wrapper', source: 'wrap rec y', edit: (at: Found, editor: Editor) => editor.remove(at('Word', 'wrap')), promised: [{ args: ['y'], input: '' }] },
-                {
-                    name: 'remove statement and comment',
-                    source: 'rec one; rec two # note\nrec three',
-                    edit: (at: Found, editor: Editor) => editor.remove(at('Stmt', 'rec two')),
-                    promised: [
-                        { args: ['one'], input: '' },
-                        { args: ['three'], input: '' },
-                    ],
-                },
-                {
-                    name: 'remove command and heredoc',
-                    source: 'rec one; rec two <<EOF\nbody\nEOF\nrec three',
-                    edit: (at: Found, editor: Editor) => editor.remove(at('Stmt', 'rec two <<EOF\nbody\nEOF')),
-                    promised: [
-                        { args: ['one'], input: '' },
-                        { args: ['three'], input: '' },
-                    ],
-                },
-                {
-                    name: 'remove command from binary list',
-                    source: 'rec four && rec five && rec six',
-                    edit: (at: Found, editor: Editor) => editor.remove(at('Stmt', 'rec five')),
-                    promised: [
-                        { args: ['four'], input: '' },
-                        { args: ['six'], input: '' },
-                    ],
-                },
                 { name: 'preserve interleaved redirects across replacement', source: 'rec a <<<in b c', edit: (at: Found, editor: Editor) => editor.replace([at('Word', 'a'), at('Word', 'b')], ['new']), promised: [{ args: ['new', 'c'], input: 'in\n' }] },
                 {
                     name: 'assign a value on a command',
@@ -90,7 +59,40 @@ it.layer(Dialects.layer, { excludeTestServices: true })('edits', (suite) => {
             ],
             (dialect, row) => ({ dialect, ...row }),
         ),
-    )(
+        ...[
+            { name: 'remove flag and value', source: 'rec a -o out b', edit: (at: Found, editor: Editor) => editor.remove([at('Word', '-o'), at('Word', 'out')]), promised: [{ args: ['a', 'b'], input: '' }] },
+            { name: 'remove assignment', source: `X=1 ssh h 'rec "$X"'`, edit: (at: Found, editor: Editor) => editor.remove(at('Assign', 'X=1')), promised: [{ args: [''], input: '' }] },
+            { name: 'remove redirect', source: 'rec a <<<in', edit: (at: Found, editor: Editor) => editor.remove(at('Redirect', '<<<in')), promised: [{ args: ['a'], input: '' }] },
+            { name: 'remove wrapper', source: 'wrap rec y', edit: (at: Found, editor: Editor) => editor.remove(at('Word', 'wrap')), promised: [{ args: ['y'], input: '' }] },
+            {
+                name: 'remove statement and comment',
+                source: 'rec one; rec two # note\nrec three',
+                edit: (at: Found, editor: Editor) => editor.remove(at('Stmt', 'rec two')),
+                promised: [
+                    { args: ['one'], input: '' },
+                    { args: ['three'], input: '' },
+                ],
+            },
+            {
+                name: 'remove command and heredoc',
+                source: 'rec one; rec two <<EOF\nbody\nEOF\nrec three',
+                edit: (at: Found, editor: Editor) => editor.remove(at('Stmt', 'rec two <<EOF\nbody\nEOF')),
+                promised: [
+                    { args: ['one'], input: '' },
+                    { args: ['three'], input: '' },
+                ],
+            },
+            {
+                name: 'remove command from binary list',
+                source: 'rec four && rec five && rec six',
+                edit: (at: Found, editor: Editor) => editor.remove(at('Stmt', 'rec five')),
+                promised: [
+                    { args: ['four'], input: '' },
+                    { args: ['six'], input: '' },
+                ],
+            },
+        ].map((row) => ({ dialect: 'bash' as const, ...row })),
+    ])(
         '$dialect: $name',
         Effect.fnUntraced(function* ({ dialect, source, edit, promised }) {
             const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);

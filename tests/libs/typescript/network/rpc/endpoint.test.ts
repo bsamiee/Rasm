@@ -1,8 +1,7 @@
-import { createServer } from 'node:http';
 import { layerFetch } from '@effect/platform-node/NodeHttpClient';
-import { layer } from '@effect/platform-node/NodeHttpServer';
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
-import { assertDefined, assertInstanceOf, assertTrue } from '@effect/vitest/utils';
+import { assertDefined, assertInstanceOf } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
 import { Cause, Context, Effect, Layer, Schema, Stream } from 'effect';
@@ -72,22 +71,21 @@ describe(Endpoint, () => {
                 serialization: RpcSerialization.layerNdJsonRpc(),
             });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
-            const { address } = Context.get(services, HttpServer.HttpServer);
-            assertTrue(NetAddress.isInetAddress(address), 'the HTTP RPC listener must bind to an IP address');
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
+            const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
 
-            const client = yield* api.clientHttp(`http://127.0.0.1:${address.port}/rpc`).pipe(Effect.provide(layerFetch));
+            const client = yield* api.clientHttp(`${origin}/rpc`).pipe(Effect.provide(layerFetch));
             assert.deepStrictEqual(yield* client.getItem({ id: 'abc' }), { id: 'abc', count: 3 });
             const missing = yield* Effect.flip(client.getItem({ id: 'missing' }));
             assertInstanceOf(missing, RpcError);
             assert.deepStrictEqual(missing.reason, { _tag: 'NotFound', resource: 'missing' });
 
-            const httpClient = yield* Effect.provide(HttpClient.HttpClient, layerFetch);
-            const docResponse = yield* httpClient.get(`http://127.0.0.1:${address.port}/openrpc.json`);
+            const httpClient = Context.get(services, HttpClient.HttpClient);
+            const docResponse = yield* httpClient.get('/openrpc.json');
             const document = yield* HttpIncomingMessage.schemaBodyJson(Schema.Json)(docResponse);
             assert.strictEqual(docResponse.status, 200);
 
-            const discoverRes = yield* httpClient.post(`http://127.0.0.1:${address.port}/rpc`, { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') });
+            const discoverRes = yield* httpClient.post('/rpc', { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') });
             const discovered = yield* HttpIncomingMessage.schemaBodyJson(Discovery)(discoverRes);
             assert.strictEqual(discoverRes.status, 200);
             assert.deepStrictEqual(discovered, { jsonrpc: '2.0', id: 'd1', result: document });
@@ -109,11 +107,10 @@ describe(Endpoint, () => {
         Effect.fnUntraced(function* () {
             const api = Endpoint.make(ApiRpcs, { serialization: RpcSerialization.layerSchemaBinary() });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
             const { address } = Context.get(services, HttpServer.HttpServer);
-            assertTrue(NetAddress.isInetAddress(address), 'the WebSocket RPC listener must bind to an IP address');
 
-            const client = yield* api.clientWebSocket(`ws://127.0.0.1:${address.port}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
+            const client = yield* api.clientWebSocket(`${NetAddress.formatUrlUnsafe(address, 'ws')}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
             const items = yield* Stream.runCollect(client.streamItems({ count: 2 }));
             assert.deepStrictEqual(items, [
                 { id: 'item-0', count: 0 },

@@ -98,13 +98,7 @@ describe('Node metric collection', () => {
     it.effect('omits utilization on the initial process sample, then divides CPU-time deltas by elapsed seconds and CPUs', () =>
         Effect.gen(function* () {
             const { telemetry, collect } = meter(['process']);
-            const cpu = yield* Effect.acquireRelease(
-                Effect.sync(() => vi.spyOn(process, 'cpuUsage').mockReturnValue({ user: 3_000_000, system: 1_000_000 })),
-                (spy) =>
-                    Effect.sync(() => {
-                        spy.mockRestore();
-                    }),
-            );
+            const cpu = vi.spyOn(process, 'cpuUsage').mockReturnValue({ user: 3_000_000, system: 1_000_000 });
             yield* Layer.build(telemetry);
             const initial = yield* collect;
 

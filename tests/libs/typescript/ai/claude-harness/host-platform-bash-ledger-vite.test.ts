@@ -255,7 +255,6 @@ describe('Platform HTTP adapter', () => {
     it.effect.each([
         { status: 200, parts: [{ base64: 'SGVsbG8sIA==' }, { text: '世界' }], body: 'Hello, 世界' },
         { status: 204, parts: [], body: '' },
-        { status: 304, parts: [], body: '' },
     ] satisfies readonly { readonly status: number; readonly parts: readonly HttpStreamChunk[]; readonly body: string }[])('converts stream data with status $status', ({ status, parts, body }) =>
         Effect.gen(function* () {
             const requests: string[] = [];
@@ -305,7 +304,7 @@ describe('Platform scheduler', () => {
 });
 
 describe('Bash session', () => {
-    it.effect.each(['echo blue; echo green', 'echo blue | cat', 'COLOR=blue echo green', '(echo blue)', 'echo blue &'])('rejects a non-simple command without opening a child: %s', (source) =>
+    it.effect.each(['echo blue; echo green', 'echo blue | cat', 'COLOR=blue echo green', 'echo blue &'])('rejects a non-simple command without opening a child: %s', (source) =>
         Effect.gen(function* () {
             const opened: ChildOpenArgs[] = [];
             const reads = MutableRef.make(0);

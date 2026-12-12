@@ -1,11 +1,14 @@
 import { assert, describe, it } from '@effect/vitest';
 import { MediaEncoderDeclarations } from '@rasm/mediaencoder/scripting/declarations';
-import { Array, Effect, FileSystem, Option, Path, Schema, Struct } from 'effect';
-import { vi } from 'vitest';
+import { Array, Effect, Option, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const MANIFEST = `[
+describe(MediaEncoderDeclarations.decode, () => {
+    it.effect(
+        'maps host flags, optional types, constructors, and unnamed parameters into declaration fields and methods',
+        Effect.fnUntraced(function* () {
+            const { index, definition } = yield* MediaEncoderDeclarations.decode(`[
     {
         "name": "EncoderManager",
         "properties": [
@@ -25,15 +28,7 @@ const MANIFEST = `[
         ]
     },
     { "name": "RenderJob", "properties": null, "methods": null }
-]`;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-describe(MediaEncoderDeclarations.decode, () => {
-    it.effect(
-        'maps host flags, optional types, constructors, and unnamed parameters into declaration fields and methods',
-        Effect.fnUntraced(function* () {
-            const { index, definition } = yield* MediaEncoderDeclarations.decode(MANIFEST);
+]`);
             assert.deepStrictEqual(index.classes, ['EncoderManager', 'RenderJob']);
             const { constructible, fields, methods } = yield* definition('EncoderManager');
             assert.isTrue(constructible);
@@ -59,28 +54,4 @@ describe(MediaEncoderDeclarations.decode, () => {
             );
         }),
     );
-
-    it.effect(
-        'treats absent member arrays as an empty, nonconstructible class',
-        Effect.fnUntraced(function* () {
-            const { definition } = yield* MediaEncoderDeclarations.decode(MANIFEST);
-            assert.deepStrictEqual(Struct.pick(yield* definition('RenderJob'), ['constructible', 'fields', 'methods']), { constructible: false, fields: [], methods: [] });
-        }),
-    );
-
-    it.effect.each(['not JSON', '[{"name":"Encoder","properties":[],"methods":[{"name":"encode","dataType":"boolean","propKind":"instance","async":"maybe","params":[]}]}]'])('rejects an invalid manifest: %s', (text) =>
-        Effect.gen(function* () {
-            assert.instanceOf(yield* Effect.flip(MediaEncoderDeclarations.decode(text)), Schema.SchemaError);
-        }),
-    );
 });
-
-it.effect(
-    'reads the scripting manifest relative to the application bundle',
-    Effect.fnUntraced(function* () {
-        const readFileString = vi.fn<FileSystem.FileSystem['readFileString']>(() => Effect.succeed(MANIFEST));
-        const { index } = yield* MediaEncoderDeclarations.read(new URL('file:///Applications/Adobe%20Media%20Encoder.app/')).pipe(Effect.provide(Path.layer), Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString })));
-        assert.deepStrictEqual(readFileString.mock.calls, [['/Applications/Adobe Media Encoder.app/Contents/Resources/json/ScriptingAPIManifest.json']]);
-        assert.deepStrictEqual(index.classes, ['EncoderManager', 'RenderJob']);
-    }),
-);

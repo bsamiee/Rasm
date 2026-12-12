@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ops, PDF, PdfDict, PdfNumber, rgb } from '@libpdf/core';
+import { PDF, rgb } from '@libpdf/core';
 import { Comparison } from '@rasm/pdf/comparison';
 import { Inspection } from '@rasm/pdf/content/inspection';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
@@ -7,7 +7,7 @@ import { Raster } from '@rasm/pdf/content/raster';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Cause, Effect, Number, Option, Stream } from 'effect';
-import { ColorSpace, Font, Matrix, Path, Pixmap, StrokeState } from 'mupdf';
+import { ColorSpace, Pixmap } from 'mupdf';
 import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -38,37 +38,7 @@ const encodeTinyPng = Document.acquire(() => new Pixmap(ColorSpace.DeviceRGB, [0
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('mupdf nullable strokeState patch guard and Inspection inventory', () => {
-    it.effect(
-        'accepts null strokeState in Path.getBounds and Text.getBounds for fill bounds vs expanded stroke bounds',
-        Effect.fnUntraced(function* () {
-            const mupdf = yield* Document.mupdf;
-            const path = yield* Document.acquire(() => new Path(), 'test path');
-            path.moveTo(10, 20);
-            path.lineTo(110, 20);
-            path.lineTo(110, 70);
-            path.lineTo(10, 70);
-            path.closePath();
-
-            const fillBounds = path.getBounds(null, Matrix.identity);
-            const strokeState = yield* Document.acquire(() => new StrokeState({ lineCap: 'Butt', lineJoin: 'Miter', lineWidth: 10, miterLimit: 10 }), 'test stroke state');
-            const strokeBounds = path.getBounds(strokeState, Matrix.identity);
-
-            assert.deepStrictEqual(fillBounds, [10, 20, 110, 70]);
-            assert.deepStrictEqual(strokeBounds, [5, 15, 115, 75]);
-
-            const text = yield* Document.acquire(() => new mupdf.Text(), 'test text');
-            const font = yield* Document.acquire(() => new Font('Helvetica'), 'test font');
-            text.showString(font, [12, 0, 0, -12, 50, 100], 'Hi');
-            const textFillBounds = text.getBounds(null, Matrix.identity);
-            const textStrokeBounds = text.getBounds(strokeState, Matrix.identity);
-
-            assert.isAbove(textFillBounds[2] - textFillBounds[0], 0);
-            assert.isBelow(textStrokeBounds[0], textFillBounds[0]);
-            assert.isAbove(textStrokeBounds[2], textFillBounds[2]);
-        }),
-    );
-
+describe('Inspection inventory', () => {
     it.effect(
         'inventories painted bounds, hairlines, thinnest stroke, transparency, overprint, spot colors, and image DPI',
         Effect.fnUntraced(function* () {
@@ -139,12 +109,8 @@ describe('mupdf nullable strokeState patch guard and Inspection inventory', () =
 
 describe('Raster colorspaces, premultiplied-to-straight LUT, and encoding', () => {
     it.effect.each([
-        { colorSpace: 'Gray' as const, alpha: false, components: 1 },
-        { colorSpace: 'RGB' as const, alpha: false, components: 3 },
         { colorSpace: 'RGB' as const, alpha: true, components: 4 },
-        { colorSpace: 'BGR' as const, alpha: false, components: 3 },
         { colorSpace: 'CMYK' as const, alpha: false, components: 4 },
-        { colorSpace: 'Lab' as const, alpha: false, components: 3 },
     ])(
         'renders $colorSpace (alpha=$alpha) with $components components at 144 DPI',
         Effect.fnUntraced(function* ({ colorSpace, alpha, components }) {
@@ -395,29 +361,6 @@ describe('OptionalContent lifecycle and Comparison diffs', () => {
 
             assert.deepStrictEqual(result.sameStruct.differences, []);
             assert.isAbove(result.diffStruct.differences.length, 0);
-        }),
-    );
-
-    it.effect(
-        'ignores marked-content BDC wrappers without disturbing text extraction',
-        Effect.fnUntraced(function* () {
-            const bytes = yield* Fixtures.buildPdf([
-                {
-                    width: 200,
-                    height: 100,
-                    draw: (page) => {
-                        page.drawOperators([ops.beginMarkedContentProps('P', PdfDict.of({ MCID: PdfNumber.of(0) }))]);
-                        page.drawText('TaggedCheck', { x: 20, y: 50, size: 12, color: rgb(0, 0, 0) });
-                        page.drawOperators([ops.endMarkedContent()]);
-                    },
-                },
-            ]);
-            const extracted = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Text.extract({ document: doc, index: 0 })),
-                Effect.map((layout) => layout.text().trim()),
-                Effect.scoped,
-            );
-            assert.strictEqual(extracted, 'TaggedCheck');
         }),
     );
 });

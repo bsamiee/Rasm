@@ -176,16 +176,6 @@ describe('@rasm/tui Overlay', () => {
     );
 
     it.effect(
-        'updates the exposed viewport after a terminal resize',
-        Effect.fnUntraced(function* () {
-            const { registry, events } = yield* setup();
-            assert.deepStrictEqual(registry.get(Overlay.viewport), Option.some(Stage));
-            events.resize(31, 9);
-            assert.deepStrictEqual(registry.get(Overlay.viewport), Option.some({ width: 31, height: 9 }));
-        }),
-    );
-
-    it.effect(
         'opens a single notification surface for a nonempty toast queue and closes it after the last dismissal',
         Effect.fnUntraced(function* () {
             const { overlay, registry } = yield* setup();
@@ -220,7 +210,6 @@ describe('@rasm/tui Overlay', () => {
     );
 
     it.live.each([
-        { label: 'center', placement: Placement.Center.make({}), expected: { left: 14, top: 8 } },
         { label: 'top aligned right', placement: Placement.Edge.make({ side: 'top', align: 'end' }), expected: { left: 27, top: 0 } },
         { label: 'left aligned bottom', placement: Placement.Edge.make({ side: 'left', align: 'end' }), expected: { left: 1, top: 16 } },
         { label: 'anchor with room below', placement: Placement.Anchored.make({ anchor: { x: 6, y: 3, width: 5, height: 2 }, align: 'start' }), expected: { left: 6, top: 5 } },

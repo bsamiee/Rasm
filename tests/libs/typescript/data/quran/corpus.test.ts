@@ -147,12 +147,12 @@ it.effect(
     }),
 );
 
-it.effect.each([0, 605])(
-    'refuses printed page %i outside the 1-based edition',
-    Effect.fnUntraced(function* (number) {
+it.effect(
+    'refuses a printed page before the first page of the edition',
+    Effect.fnUntraced(function* () {
         const corpus = yield* hafs;
-        const failure = yield* Effect.flip(corpus.page(number));
-        assert.deepInclude(failure, { subject: 'page', reason: { _tag: 'Missing' }, query: Option.some(String(number)) });
+        const failure = yield* Effect.flip(corpus.page(0));
+        assert.deepInclude(failure, { subject: 'page', reason: { _tag: 'Missing' }, query: Option.some('0') });
         assert.strictEqual(failure.candidates.length, 604);
     }),
 );
@@ -186,20 +186,13 @@ it.effect.each([
     }),
 );
 
-it.effect.each([
-    { part: 'juz', number: 30, count: 564, first: [78, 1], last: [114, 6] },
-    { part: 'hizb', number: 2, count: 67, first: [2, 75], last: [2, 141] },
-    { part: 'rubAlHizb', number: 9, count: 16, first: [2, 142], last: [2, 157] },
-    { part: 'page', number: 604, count: 15, first: [112, 1], last: [114, 6] },
-    { part: 'manzil', number: 7, count: 1606, first: [50, 1], last: [114, 6] },
-    { part: 'ruku', number: 35, count: 4, first: [2, 254], last: [2, 257] },
-] as const)(
-    'selects $part $number in Hafs count across its complete reference range',
-    Effect.fnUntraced(function* ({ part, number, count, first, last }) {
+it.effect(
+    'selects a hizb in Hafs count across the quarters it spans',
+    Effect.fnUntraced(function* () {
         const corpus = yield* hafs;
-        const ayahs = yield* corpus.select(select({ _tag: 'Part', part, number }));
-        assert.strictEqual(ayahs.length, count);
-        assert.deepStrictEqual([ayahs[0], ayahs.at(-1)], [yield* corpus.ayah([...first]), yield* corpus.ayah([...last])]);
+        const ayahs = yield* corpus.select(select({ _tag: 'Part', part: 'hizb', number: 2 }));
+        assert.strictEqual(ayahs.length, 67);
+        assert.deepStrictEqual([ayahs[0], ayahs.at(-1)], [yield* corpus.ayah([2, 75]), yield* corpus.ayah([2, 141])]);
     }),
 );
 

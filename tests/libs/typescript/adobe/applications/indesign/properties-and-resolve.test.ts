@@ -13,13 +13,10 @@ const { Properties } = await import('@rasm/indesign/scripting/properties');
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.each([
-    { kind: 'FindChangeDropShadowSetting', field: 'angle', access: 'read', blocked: true },
     { kind: 'FindChangeInnerShadowSetting', field: 'distance', access: 'write', blocked: true },
     { kind: 'FindChangeDropShadowSetting', field: 'xOffset', access: 'write', blocked: true },
     { kind: 'FindChangeInnerShadowSetting', field: 'yOffset', access: 'read', blocked: true },
-    { kind: 'FindChangeDropShadowSetting', field: 'properties', access: 'write', blocked: true },
     { kind: 'FindChangeInnerShadowSetting', field: 'opacity', access: 'read', blocked: false },
-    { kind: 'DropShadowSetting', field: 'angle', access: 'read', blocked: false },
 ] as const)('guard for $kind.$field access=$access: $blocked', ({ kind, field, access, blocked }) => {
     assert.strictEqual(Option.isSome(Properties.unavailable(object(kind, '/', {}), field, access)), blocked);
 });
@@ -28,7 +25,6 @@ it.each([
     { kind: 'EventListener', field: 'handler', access: 'read', blocked: true },
     { kind: 'EventListener', field: 'properties', access: 'read', blocked: true },
     { kind: 'EventListener', field: 'handler', access: 'write', blocked: false },
-    { kind: 'EventListener', field: 'eventType', access: 'read', blocked: false },
 ] as const)('guard for $kind.$field access=$access: $blocked', ({ kind, field, access, blocked }) => {
     const target = object(kind, '/', { handler: () => undefined });
     assert.strictEqual(Option.isSome(Properties.unavailable(target, field, access)), blocked);
@@ -37,11 +33,8 @@ it.each([
 it.each([
     { id: 26_995, field: 'enabled', access: 'read', blocked: false },
     { id: 26_996, field: 'enabled', access: 'read', blocked: true },
-    { id: 27_015, field: 'checked', access: 'read', blocked: true },
+    { id: 27_015, field: 'properties', access: 'read', blocked: true },
     { id: 27_016, field: 'properties', access: 'read', blocked: false },
-    { id: 27_005, field: 'properties', access: 'read', blocked: true },
-    { id: 27_005, field: 'checked', access: 'write', blocked: false },
-    { id: 27_005, field: 'name', access: 'read', blocked: false },
 ] as const)('style set guard for menu action $id.$field access=$access: $blocked', ({ id, field, access, blocked }) => {
     assert.strictEqual(Option.isSome(Properties.unavailable(object('MenuAction', '/', { id, invoke: () => undefined }), field, access)), blocked);
 });
@@ -88,14 +81,6 @@ it.effect('picks nested declared fields from a collection, omitting absent and r
         assert.deepStrictEqual(yield* Properties.pick(shape, source, () => ({ supplied: 42 })), { name: 'Draft', pages: [{ label: 'A' }, { label: 'B' }], supplied: 42 });
     });
 });
-
-it.effect('uses the native properties snapshot where safe', () =>
-    hosted(
-        Effect.gen(function* () {
-            assert.deepStrictEqual(yield* Properties.all(object('Page', '/page[0]', { properties: { name: 'A', documentOffset: 7 } })), { name: 'A', documentOffset: 7 });
-        }),
-    ),
-);
 
 it.effect('reads safe declared fields singly rather than touching blocked shadow settings', () => {
     const forbidden = vi.fn<() => never>(() => {

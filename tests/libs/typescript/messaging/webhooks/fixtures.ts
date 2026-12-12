@@ -31,12 +31,6 @@ const pair = {
     public: 'whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=',
     foreign: 'whsk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
 } as const;
-const hub = {
-    ...standard,
-    scheme: Scheme.github,
-    late: 'verified',
-    crowded: (signed: string) => `sha256=00ff,${signed},sha256=abcd`,
-} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,15 +74,6 @@ const Fixture = {
     vectors: {
         standard: { ...standard, bytes: encoder.encode(standard.body), signed: 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=' },
         binary: { ...standard, bytes: Uint8Array.from({ length: 256 }, (_, index) => index), signed: 'v1,sEcZ042G8Crqgxbybb3y0eDxQR3TcfYsk11I1XULhSI=', accepted: 'SchemaError' },
-        rust: {
-            ...standard,
-            secret: standard.foreign,
-            foreign: standard.secret,
-            id: 'msg_27UH4WbU6Z5A5EzD8u03UvzRbpk',
-            at: 1_649_367_553,
-            bytes: encoder.encode('{"email":"test@example.com","username":"test_user"}'),
-            signed: 'v1,tZ1I4/hDygAJgO5TYxiSd6Sd0kDW6hPenDe+bTa3Kkw=',
-        },
         ed25519: { ...standard, secret: pair.private, public: pair.public, foreign: pair.foreign, bytes: encoder.encode(standard.body), signed: 'v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==' },
         svix: {
             ...standard,
@@ -100,19 +85,14 @@ const Fixture = {
             signed: 'v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=',
         },
         github: {
-            ...hub,
+            ...standard,
+            scheme: Scheme.github,
             secret: "It's a Secret to Everybody",
             bytes: encoder.encode('Hello, World!'),
             signed: 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17',
             accepted: 'SchemaError',
             late: 'SchemaError',
-        },
-        octokit: {
-            ...hub,
-            secret: 'mysecret',
-            foreign: 'foo',
-            bytes: encoder.encode('{"foo":"bar"}'),
-            signed: 'sha256=4864d2759938a15468b5df9ade20bf161da9b4f737ea61794142f3484236bda3',
+            crowded: (signed: string) => `sha256=00ff,${signed},sha256=abcd`,
         },
         tailscale: {
             ...standard,

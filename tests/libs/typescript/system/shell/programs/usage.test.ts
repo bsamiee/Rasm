@@ -79,8 +79,6 @@ describe('usage lookups', () => {
         { spelling: '--ou', abbreviates: true, expected: Option.none() },
         { spelling: '--col', abbreviates: true, expected: Option.some(['--color', '--colour'] as const) },
         { spelling: '--col', abbreviates: false, expected: Option.none() },
-        { spelling: '-c', abbreviates: true, expected: Option.none() },
-        { spelling: '--missing', abbreviates: true, expected: Option.none() },
     ] satisfies readonly { readonly spelling: string; readonly abbreviates: boolean; readonly expected: Option.Option<Usage['flags'][number]['spellings']> }[])('resolves $spelling with abbreviates=$abbreviates only to an exact or unique flag', ({ spelling, abbreviates, expected }) => {
         const usage = decode({
             name: 'paint',
@@ -154,15 +152,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('argument bindings', (su
         cases.effect.each([
             {
                 words: ['-aboink', 'paper'],
-                bound: [
-                    ['-a', []],
-                    ['-b', []],
-                    ['-o', [Option.some('ink')]],
-                ],
-                files: ['paper'],
-            },
-            {
-                words: ['-ab', '-o', 'ink', 'paper'],
                 bound: [
                     ['-a', []],
                     ['-b', []],

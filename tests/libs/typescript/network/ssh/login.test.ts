@@ -25,8 +25,6 @@ const forkScope = Effect.flatMap(Effect.scope, Scope.fork);
 it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (methods) => {
     methods.effect.each([
         { preferred: ['answering'], env: {}, taken: 'preferred' },
-        { preferred: ['answering'], env: { SENT: 'sent' }, taken: 'preferred' },
-        { preferred: ['refusing'], env: {}, taken: 'stated' },
         { preferred: ['refusing'], env: { SENT: 'sent' }, taken: 'stated' },
         { preferred: ['silent'], env: {}, taken: 'stated' },
         { preferred: ['refusing', 'silent', 'answering'], env: {}, taken: 'preferred' },

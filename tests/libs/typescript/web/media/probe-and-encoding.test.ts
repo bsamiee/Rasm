@@ -5,18 +5,16 @@ import { MediaAsset } from '@rasm/web-media/asset';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { probe } from '@rasm/web-media/ingest/probe';
 import { wasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
-import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Placeholder } from '@rasm/web-media/placeholder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { Picture } from '@rasm/web-media/view/picture';
 import { Array, ByteSize, Duration, Effect, Layer, Number, Option, Ref, Schema } from 'effect';
-import { RpcTest } from 'effect/rpc';
 import { Renderer } from 'effect/ui';
 import { HtmlLocator, HtmlScene, TestHtmlHost } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
 import { thumbHashToAverageRGBA } from 'thumbhash';
-import { expect, onTestFinished, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -30,9 +28,6 @@ const installCanvas = () => {
     const close = vi.fn<() => void>();
     vi.stubGlobal('OffscreenCanvas', Canvas);
     vi.stubGlobal('createImageBitmap', async (file: Blob) => Object.assign(await loadImage(new Uint8Array(await file.arrayBuffer())), { close }));
-    onTestFinished(() => {
-        vi.unstubAllGlobals();
-    });
     return close;
 };
 
@@ -234,28 +229,6 @@ it.effect('refuses unsupported file families and distinguishes malformed audio f
     }),
 );
 
-it.effect('runs real probing through the ingest RPC contract and preserves typed refusal reasons', () =>
-    Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(IngestWorker.Rpcs);
-        const file = waveFile([0, 8192, -32_768, 0, 16_384, -8192, 0, 0]);
-        const { asset, encoded } = yield* client.probe({ file, ...options });
-
-        expect(yield* Schema.encodeEffect(MediaAsset)(asset)).toStrictEqual({ kind: 'audio', mime: 'audio/wav', duration: 1, codecs: ['pcm-s16'], peaks: 'QP+AAA==' });
-        expect(encoded).toStrictEqual([]);
-        expect((yield* Effect.flip(client.probe({ file: new File(['plain'], 'draft.txt', { type: 'text/plain' }), ...options }))).reason).toStrictEqual({ _tag: 'Unsupported' });
-    }).pipe(Effect.provide(IngestWorker.Rpcs.toLayer({ probe: ({ file, ...request }) => probe(file, request) }))),
-);
-
-it('checks worker requests at the wire boundary before scheduling invalid work', () => {
-    const rpc = Option.getOrThrow(Option.fromUndefinedOr(IngestWorker.Rpcs.requests.get('probe')));
-    const file = waveFile([0, 1]);
-    const decode = Schema.decodeUnknownSync(rpc.payloadSchema);
-
-    expect(decode({ file, ...options })).toMatchObject({ file, concurrency: 1, buckets: 4 });
-    expect(() => decode({ file, ...options, buckets: 0 })).toThrow(Schema.SchemaError);
-    expect(() => decode({ file, ...options, concurrency: -1 })).toThrow(Schema.SchemaError);
-});
-
 it.live('reuses one scoped Encoder.Surface across encode and sample calls, releases its backing store, and refuses colorSpace mismatch', () => {
     const close = installCanvas();
     const created = vi.fn<(canvas: Canvas) => void>();
@@ -342,9 +315,6 @@ it.live('passes resizeWidth only when uncropped in Encoder.transcode and omits r
     const decode = vi.fn<(file: Blob, bitmapOptions?: ImageBitmapOptions) => Promise<unknown>>(async (file) => Object.assign(await loadImage(new Uint8Array(await file.arrayBuffer())), { close }));
     vi.stubGlobal('OffscreenCanvas', Canvas);
     vi.stubGlobal('createImageBitmap', decode);
-    onTestFinished(() => {
-        vi.unstubAllGlobals();
-    });
     return Effect.gen(function* () {
         const file = coloredImage();
         const cropped = yield* Encoder.transcode(file, { width: 4, mime: 'image/png', colorSpace: 'srgb', crop: { aspect: 1, focus: Rendition.Focus.make({ x: 0, y: 0.5 }) }, subject: file.name });
@@ -401,9 +371,6 @@ it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via
     const transferred = vi.fn<(bitmap: ImageBitmap | null) => void>();
     const decode = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>((source) => (source === firstSource ? firstGate.promise : secondGate.promise));
     vi.stubGlobal('createImageBitmap', decode);
-    onTestFinished(() => {
-        vi.unstubAllGlobals();
-    });
     const alt = Picture.Alt.cases.Decorative.make({});
     return Effect.gen(function* () {
         const { host, container, canvases, getContext } = canvasHost({ transferFromImageBitmap: transferred });

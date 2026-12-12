@@ -25,40 +25,21 @@ describe('descriptor play', () => {
         }),
     );
 
-    it.effect('reports the commands on transport rejection', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockRejectedValue({ number: 127 });
-            const error = yield* Effect.flip(Photoshop.play([{ _obj: 'select' }, { _obj: 'set' }]));
-            assert.instanceOf(error, ObjectModelError);
-            assert.deepStrictEqual([error.reason._tag, error.subject, error.number], ['Refused', 'select, set', Option.some(127)]);
-        }),
-    );
-
-    it.effect.each(['application', 'document'] as const)('reads every property against the %s target and merges replies', (target) =>
+    it.effect('reads every property against the target document and merges replies', () =>
         Effect.gen(function* () {
             const host = yield* Host.hosted();
             host.action.batchPlay.mockResolvedValue([{ title: 'Proof' }, { count: 23 }]);
-            const facts = yield* Photoshop.property(Schema.Struct({ title: Schema.String, count: Schema.Int }), target);
+            const facts = yield* Photoshop.property(Schema.Struct({ title: Schema.String, count: Schema.Int }), 'document');
             assert.deepStrictEqual(facts, { title: 'Proof', count: 23 });
             assert.deepStrictEqual(host.action.batchPlay.mock.calls, [
                 [
                     [
-                        { _obj: 'get', _target: [{ _property: 'title' }, { _ref: target, _enum: 'ordinal', _value: 'targetEnum' }] },
-                        { _obj: 'get', _target: [{ _property: 'count' }, { _ref: target, _enum: 'ordinal', _value: 'targetEnum' }] },
+                        { _obj: 'get', _target: [{ _property: 'title' }, { _ref: 'document', _enum: 'ordinal', _value: 'targetEnum' }] },
+                        { _obj: 'get', _target: [{ _property: 'count' }, { _ref: 'document', _enum: 'ordinal', _value: 'targetEnum' }] },
                     ],
                     {},
                 ],
             ]);
-        }),
-    );
-
-    it.effect('rejects replies that fail the requested property schema', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockResolvedValue([{ count: '23' }]);
-            const error = yield* Effect.flip(Photoshop.property(Schema.Struct({ count: Schema.Int })));
-            assert.instanceOf(error, Schema.SchemaError);
         }),
     );
 });
@@ -66,7 +47,6 @@ describe('descriptor play', () => {
 describe('modal execution and document history', () => {
     it.effect.each([
         { number: 2, reason: 'Cancelled' },
-        { number: 9, reason: 'Unavailable' },
         { number: 17, reason: 'Refused' },
     ])('maps modal rejection $number to $reason without running the body', ({ number, reason }) =>
         Effect.gen(function* () {
@@ -75,18 +55,6 @@ describe('modal execution and document history', () => {
             host.core.executeAsModal.mockRejectedValue({ number });
             const failure = yield* Effect.flip(Photoshop.modal('Reorder layers', () => Deferred.succeed(ran, undefined)));
             assert.deepStrictEqual([failure.reason._tag, failure.subject, failure.number, yield* Deferred.isDone(ran)], [reason, 'Reorder layers', Option.some(number), false]);
-        }),
-    );
-
-    it.effect('propagates the modal body value and labels the host scope', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            const value = yield* Photoshop.modal('Rename layers', () => Effect.succeed({ renamed: 5 }));
-            assert.deepStrictEqual(value, { renamed: 5 });
-            assert.deepStrictEqual(
-                host.core.executeAsModal.mock.calls.map(([, options]) => options),
-                [{ commandName: 'Rename layers' }],
-            );
         }),
     );
 

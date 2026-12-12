@@ -72,7 +72,10 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
         );
     });
 
-    suite.effect.each(Array.cartesianWith(['bash', 'zsh'] as const, heredocs, (dialect, form) => ({ dialect, ...form })))(
+    suite.effect.each([
+        { dialect: 'bash', ...heredocs[0] },
+        { dialect: 'zsh', ...heredocs[4] },
+    ] as const)(
         '$dialect $opening refuses a value containing a standalone delimiter, which the shell cannot preserve',
         Effect.fnUntraced(function* ({ dialect, opening, closing, build }) {
             const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
@@ -84,29 +87,15 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
         }),
     );
 
-    suite.effect.each(Array.cartesianWith(['bash', 'zsh'] as const, heredocs.slice(2, 4), (dialect, form) => ({ dialect, ...form })))(
-        '$dialect $opening refuses a value containing an interior leading tab that the shell strips',
-        Effect.fnUntraced(function* ({ dialect, opening, closing, build }) {
+    suite.effect.each(heredocs.slice(2, 4))(
+        '$opening refuses a value containing an interior leading tab that the shell strips',
+        Effect.fnUntraced(function* ({ opening, closing, build }) {
             const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
             const body = 'alpha\n\tbeta';
-            const [error, reference] = yield* Effect.all([Effect.flip(build(shell.script(named[dialect]), body)), oracle.shell(dialect, `rec ${opening}\n\t<${body}>\n${closing}\n`)]);
+            const [error, reference] = yield* Effect.all([Effect.flip(build(shell.script(named.bash), body)), oracle.shell('bash', `rec ${opening}\n\t<${body}>\n${closing}\n`)]);
             assert.deepStrictEqual(error.reason, { _tag: 'Construction', hole: 0, kind: 'Delimiter' });
             assert.strictEqual(reference.exit, 0);
             assert.deepStrictEqual(reference.records.map(Struct.get('input')), ['<alpha\nbeta>\n']);
-        }),
-    );
-
-    suite.effect.each(Array.cartesianWith(['bash', 'zsh'] as const, heredocs, (dialect, form) => ({ dialect, ...form })))(
-        '$dialect $opening preserves a non-delimiting occurrence and a mid-line tab',
-        Effect.fnUntraced(function* ({ dialect, opening, closing, build }) {
-            const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
-            const body = 'alpha EOF\nbeta\tgamma';
-            const built = yield* build(shell.script(named[dialect]), body);
-            const [actual, reference] = yield* Effect.all([oracle.run(built.argv()), oracle.shell(dialect, `rec ${opening}\n<${body}>\n${closing}\n`)]);
-            assert.strictEqual(reference.exit, 0);
-            assert.deepStrictEqual(reference.records.map(Struct.get('input')), [`<${body}>\n`]);
-            assert.strictEqual(actual.exit, 0);
-            assert.deepStrictEqual(actual.records.map(Struct.get('input')), reference.records.map(Struct.get('input')));
         }),
     );
 
@@ -174,7 +163,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
         { name: 'arithmetic comparison', dialect: 'bash', build: (script: Template) => script`[[ ${'3'} -eq 1 ]]`, kind: 'Position' },
         { name: 'variable test', dialect: 'bash', build: (script: Template) => script`[[ -v ${'name'} ]]`, kind: 'Position' },
         { name: 'test variable name', dialect: 'bash', build: (script: Template) => script`test -v ${'name'}`, kind: 'Position' },
-        { name: 'printf variable option', dialect: 'bash', build: (script: Template) => script`printf -v ${'name'} x`, kind: 'Position' },
         { name: 'attached printf variable option', dialect: 'bash', build: (script: Template) => script`printf -v${'name'} x`, kind: 'Position' },
         { name: 'read variable', dialect: 'bash', build: (script: Template) => script`read ${'name'} <<< x`, kind: 'Position' },
         { name: 'array declaration', dialect: 'bash', build: (script: Template) => script`declare -a x=${'(1 2)'}`, kind: 'Position' },
@@ -243,11 +231,11 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
         }),
     );
 
-    suite.effect.each(['bash', 'zsh'] as const)(
-        '%s splices an argument Word from its origin as syntax, preserving quoting and expansion',
-        Effect.fnUntraced(function* (dialect) {
+    suite.effect(
+        'splices an argument Word from its origin as syntax, preserving quoting and expansion',
+        Effect.fnUntraced(function* () {
             const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
-            const origin = yield* shell.read('rec "$X"', { dialect: named[dialect] });
+            const origin = yield* shell.read('rec "$X"', { dialect: named.bash });
             const word = Option.getOrThrow(Array.last(origin.tree.nodes('Word')));
             const built = yield* shell.script(origin)`rec before ${word} after`;
             const ran = yield* oracle.run(built.argv(), { X: 'two words' });

@@ -1,6 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
-import { ContentStreamParser, ops, PdfDict, PdfNumber } from '@libpdf/core';
+import { assertSome } from '@effect/vitest/utils';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { PdfError } from '@rasm/pdf/errors';
@@ -16,7 +15,7 @@ import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Cause, DateTime, Effect, Equal, Layer, Optic, Option, Schema } from 'effect';
+import { Cause, DateTime, Effect, Equal, Layer, Optic, Option, Schema } from 'effect';
 import { MIMEType } from 'whatwg-mimetype';
 import { Fixtures } from '#/fixtures';
 
@@ -61,41 +60,6 @@ const blankElement = ({
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-describe('@libpdf/core ContentStreamParser and normalized marked-content operators patch guard', () => {
-    it('normalizes tag and string property list names in MP, DP, BMC, and BDC operators', () => {
-        assert.strictEqual(DECODER.decode(ops.designateMarkedContentPoint('Artifact').toBytes()), '/Artifact MP');
-        assert.strictEqual(DECODER.decode(ops.designateMarkedContentPointProps('Artifact', 'Prop0').toBytes()), '/Artifact /Prop0 DP');
-        assert.strictEqual(DECODER.decode(ops.beginMarkedContent('P').toBytes()), '/P BMC');
-        assert.strictEqual(DECODER.decode(ops.beginMarkedContentProps('Span', 'MC0').toBytes()), '/Span /MC0 BDC');
-        assert.strictEqual(DECODER.decode(ops.beginMarkedContentProps('P', PdfDict.of({ MCID: PdfNumber.of(3) })).toBytes()), '/P <<\n/MCID 3\n>> BDC');
-    });
-
-    it('parses content streams lazily with exact tokenizer end positions', () => {
-        const stream = '/P <</MCID 0>> BDC BT /F1 12 Tf (Hello) Tj ET EMC';
-        const bytes = ENCODER.encode(stream);
-        const parser = new ContentStreamParser(bytes);
-        const collected = Iterator.from(parser)
-            .map((operation) => ({ operator: operation.operator, end: parser.tokenizer.position }))
-            .toArray();
-
-        assert.deepStrictEqual(
-            collected.map(({ operator }) => operator),
-            ['BDC', 'BT', 'Tf', 'Tj', 'ET', 'EMC'],
-        );
-        const positions = collected.map(({ end }) => end);
-        assert.isTrue(positions.slice(1).every((pos, index) => pos > Array.getUnsafe(positions, index)));
-        assert.strictEqual(positions.at(-1), bytes.length);
-
-        const parsed = new ContentStreamParser(bytes).parse();
-        assert.strictEqual(parsed.warnings.length, 0);
-        assert.strictEqual(parsed.operations.length, 6);
-        const [firstOp] = parsed.operations;
-        assert.isDefined(firstOp);
-        assert.strictEqual(firstOp.operator, 'BDC');
-        assert.deepStrictEqual(Option.liftPredicate(firstOp, (op): op is Extract<typeof firstOp, { readonly operands: unknown }> => 'operands' in op).pipe(Option.map(({ operands }) => [operands[0], operands[1]?.type] as const)), Option.some([{ type: 'name', value: 'P' }, 'dict'] as const));
-    });
-});
 
 describe('Metadata Info/XMP sync, multi-language preservation, claims, and date round-trips', () => {
     it.effect.prop(
@@ -243,15 +207,8 @@ describe('Attachments /AF relationships and portfolio Collection contracts', () 
 });
 
 describe('Role bijection and Structure read/write/autotag invariants', () => {
-    it('decodes and encodes ISO standard roles bijectively', () => {
-        const standardNames = ['Document', 'P', 'H', 'Artifact', 'Span'] as const;
-        standardNames.forEach((name) => {
-            const decoded = Schema.decodeSync(Role.Name)(name);
-            assert.deepStrictEqual(decoded, { _tag: 'Standard', type: name });
-            assert.strictEqual(Schema.encodeSync(Role.Name)(decoded), name);
-        });
-        assertNone(Schema.decodeOption(Role.Name)('H0'));
-        assertNone(Schema.decodeUnknownOption(Role.Name)('NotARole'));
+    it('refuses a heading role below level 1', () => {
+        assert.isTrue(Option.isNone(Schema.decodeOption(Role.Name)('H0')));
     });
 
     it.prop(

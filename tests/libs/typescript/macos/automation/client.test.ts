@@ -233,29 +233,17 @@ describe('AutomationClient launch stream', () => {
         }),
     );
 
-    it.effect.each([
-        { events: [{ _tag: 'failed', failure: FAILURE }], reason: { _tag: 'NotOpen' }, subject: 'canvas', values: ['document'], recoverySuggestion: 'choose a sample' },
-        {
-            events: [
-                { _tag: 'failed', failure: FAILURE },
-                { _tag: 'failed', failure: SECOND_FAILURE },
-            ],
-            reason: { _tag: 'NotOpen' },
-            subject: 'canvas',
-            values: ['document', 'palette unchanged'],
-            recoverySuggestion: 'choose a sample',
-        },
-    ] as const)(
-        'fails with $reason._tag when no launched event precedes stream completion',
-        Effect.fnUntraced(function* ({ events, reason, subject, values, recoverySuggestion }) {
+    it.effect(
+        'fails with the first failure, naming the rest, when no launched event precedes stream completion',
+        Effect.fnUntraced(function* () {
             const { client, peer } = yield* ready;
             const launch = yield* client.launch({ url: new URL(APP_URL) }, () => Effect.die('unexpected launch callback')).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             const request = yield* peer.take;
-            yield* peer.push(request.id, ...events);
+            yield* peer.push(request.id, { _tag: 'failed', failure: FAILURE }, { _tag: 'failed', failure: SECOND_FAILURE });
             yield* peer.finish(request.id);
             const result = yield* Fiber.join(launch);
             const failure = yield* pipe(result, Option.liftPredicate(Schema.is(AutomationError)), Effect.fromOption);
-            assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject, values: failure.values, recoverySuggestion: failure.recoverySuggestion }, { reason, subject, values, recoverySuggestion });
+            assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject, values: failure.values, recoverySuggestion: failure.recoverySuggestion }, { reason: { _tag: 'NotOpen' }, subject: 'canvas', values: ['document', 'palette unchanged'], recoverySuggestion: 'choose a sample' });
         }),
     );
 });

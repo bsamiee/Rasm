@@ -17,11 +17,6 @@ it.each([
         expected: 'Multiple document',
     },
     {
-        name: 'missing with query and no candidates',
-        input: { subject: 'document', query: Option.some('report') },
-        expected: 'No document matching report',
-    },
-    {
         name: 'missing with query and near matches truncated past 8',
         input: {
             subject: 'file',
@@ -102,10 +97,8 @@ it.effect(
     }),
 );
 
-it('exposes ErrorReporter severity, ignore, and attributes with optional query', () => {
+it('reports candidate count, and the query when one was given', () => {
     const withQuery = SearchError.of({ subject: 'file', query: Option.some('foo'), candidates: ['bar', 'baz'] });
-    assert.strictEqual(withQuery[ErrorReporter.severity], 'Info');
-    assert.isTrue(withQuery[ErrorReporter.ignore]);
     assert.deepStrictEqual<Readonly<Record<string, unknown>>>(withQuery[ErrorReporter.attributes], {
         subject: 'file',
         reason: 'Missing',

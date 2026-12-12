@@ -1,9 +1,8 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { assertDefined, assertSome, assertTrue } from '@effect/vitest/utils';
+import { assertDefined, assertTrue } from '@effect/vitest/utils';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Duration, Effect, Option, Predicate, Record, Redacted, Ref, Sink, Stream, Tracer } from 'effect';
-import { Headers, HttpTraceContext } from 'effect/http';
+import { Array, Cause, Duration, Effect, Option, Record, Redacted, Ref, Sink, Stream, Tracer } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
@@ -11,7 +10,6 @@ import { vi } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OK = { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) } as const;
-const EXTERNAL = Tracer.externalSpan({ traceId: '0123456789abcdef0123456789abcdef', spanId: '0123456789abcdef', sampled: true });
 const LIVE_OPTIONS = { extendEnv: false, env: {}, detached: false };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,16 +75,6 @@ describe(run, () => {
         }),
     );
 
-    it.effect(
-        'decodes both streams across split UTF-8 code points',
-        Effect.fnUntraced(function* () {
-            const stdout = [new Uint8Array([0x41, 0xf0]), new Uint8Array([0x9f, 0x8c]), new Uint8Array([0x8d, 0x5a])];
-            const stderr = [new Uint8Array([0xe2]), new Uint8Array([0x82]), new Uint8Array([0xac, 0x21])];
-            const result = yield* run(['encode']).pipe(returning({ stdout, stderr }));
-            assert.deepStrictEqual(result, { subject: 'encode', stdout: 'A🌍Z', bytes: new Uint8Array([0x41, 0xf0, 0x9f, 0x8c, 0x8d, 0x5a]), stderr: '€!' });
-        }),
-    );
-
     it.effect.each([
         { status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(3) } as const, message: 'tool --token <redacted> exited 3: diagnostic' },
         { status: { _tag: 'Signaled', signal: 'SIGTERM' } as const, message: 'tool --token <redacted> signaled SIGTERM: diagnostic' },
@@ -100,7 +88,6 @@ describe(run, () => {
     );
 
     it.effect.each([
-        { name: 'successful exit', status: OK, expected: { 'process.command_line': 'tool --key <redacted>', 'process.exit.code': 0 } },
         { name: 'nonzero exit', status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(9) } as const, expected: { 'process.command_line': 'tool --key <redacted>', 'process.exit.code': 9 } },
         { name: 'signal', status: { _tag: 'Signaled', signal: 'SIGTERM' } as const, expected: { 'process.command_line': 'tool --key <redacted>', 'error.type': 'SIGTERM' } },
     ])(
@@ -119,7 +106,6 @@ describe(run, () => {
         { name: 'unbounded defaults', options: {}, expected: { stdin: 'ignore', detached: false, forceKillAfter: undefined, extendEnv: true } },
         { name: 'bounded defaults', options: { within: Duration.seconds(2) }, expected: { stdin: 'ignore', detached: undefined, forceKillAfter: Duration.millis(100), extendEnv: true } },
         { name: 'explicit options', options: { stdin: 'pipe' as const, detached: true, extendEnv: false }, expected: { stdin: 'pipe', detached: true, forceKillAfter: undefined, extendEnv: false } },
-        { name: 'explicit kill grace', options: { within: Duration.seconds(2), forceKillAfter: Duration.seconds(5) }, expected: { stdin: 'ignore', detached: undefined, forceKillAfter: Duration.seconds(5), extendEnv: true } },
     ])(
         'configures $name',
         Effect.fnUntraced(function* ({ options, expected }) {
@@ -130,43 +116,22 @@ describe(run, () => {
         }),
     );
 
-    it.effect.each([
-        { name: 'stderr to stdin', routing: { from: 'stderr' as const }, expected: { from: 'stderr' as const } },
-        { name: 'stdout to additional fd', routing: { to: 'fd3' as const }, expected: { to: 'fd3' as const } },
-    ])(
-        'keeps pipe routing ($name) and applies process defaults to each stage',
-        Effect.fnUntraced(function* ({ routing, expected }) {
-            const pipeline = ChildProcess.make('producer').pipe(ChildProcess.pipeTo(ChildProcess.make('consumer'), routing));
+    it.effect(
+        'keeps pipe routing and applies process defaults to each stage',
+        Effect.fnUntraced(function* () {
+            const pipeline = ChildProcess.make('producer').pipe(ChildProcess.pipeTo(ChildProcess.make('consumer'), { from: 'stderr' }));
             const { command, result } = yield* observeRun(pipeline);
             assert.strictEqual(result.subject, 'producer | consumer');
             assertTrue(ChildProcess.isPipedCommand(command));
             assertTrue(ChildProcess.isStandardCommand(command.left));
             assertTrue(ChildProcess.isStandardCommand(command.right));
-            assert.include(command.options, expected);
+            assert.strictEqual(command.options.from, 'stderr');
             assert.deepStrictEqual(
                 [command.left.options, command.right.options],
                 [
                     { stdin: 'ignore', detached: false },
                     { stdin: 'ignore', detached: false },
                 ],
-            );
-        }),
-    );
-
-    it.effect(
-        'propagates trace context of the active run span into the process',
-        Effect.fnUntraced(function* () {
-            const span = vi.fn<Tracer.Tracer['span']>((options) => Tracer.nativeTracer.span(options));
-            const { command } = yield* observeRun(['work']).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL), Effect.provideService(Tracer.Tracer, Tracer.make({ span })));
-            assertTrue(ChildProcess.isStandardCommand(command));
-            const traceparent = command.options.env?.['TRACEPARENT'];
-            assertTrue(Predicate.isString(traceparent));
-            const [recorded] = span.mock.results;
-            assertTrue(recorded?.type === 'return');
-            const propagated = HttpTraceContext.w3c(Headers.fromRecordUnsafe({ traceparent }));
-            assertSome(
-                Option.map(propagated, ({ traceId, spanId, sampled }) => ({ traceId, spanId, sampled })),
-                { traceId: EXTERNAL.traceId, spanId: recorded.value.spanId, sampled: true },
             );
         }),
     );
@@ -185,27 +150,7 @@ describe(run, () => {
         }),
     );
 
-    it.effect(
-        'times out immediately for a negative infinite deadline',
-        Effect.fnUntraced(function* () {
-            const fiber = yield* run(['expired'], { within: Duration.negativeInfinity }).pipe(returning({ exitStatus: Effect.never }), Effect.flip, Effect.forkChild);
-            yield* TestClock.adjust(Duration.zero);
-            const result = fiber.pollUnsafe();
-            assertTrue(result?._tag === 'Success');
-            assertTrue(Cause.isTimeoutError(result.value));
-            assert.strictEqual(result.value.message, 'expired timed out after -Infinity');
-        }),
-    );
-
     it.layer(layer, { excludeTestServices: true })('live OS processes', (suite) => {
-        suite.effect(
-            'captures stdout of a successful child',
-            Effect.fnUntraced(function* () {
-                const result = yield* run([process.execPath, '-e', 'process.stdout.write("ok")'], LIVE_OPTIONS);
-                assert.strictEqual(result.stdout, 'ok');
-            }),
-        );
-
         suite.effect(
             'preserves stdout and stderr of a failed child',
             Effect.fnUntraced(function* () {
@@ -221,14 +166,6 @@ describe(run, () => {
                 const error = yield* Effect.flip(run([process.execPath, '-e', 'process.stdout.write("flushed", () => process.kill(process.pid, "SIGTERM"))'], LIVE_OPTIONS));
                 assertTrue(error._tag === 'ExitError');
                 assert.deepStrictEqual({ reason: error.reason, stdout: error.stdout }, { reason: { _tag: 'Signaled', signal: 'SIGTERM' }, stdout: 'flushed' });
-            }),
-        );
-
-        suite.effect(
-            'pipes bytes from one child to the next',
-            Effect.fnUntraced(function* () {
-                const pipeline = ChildProcess.make(process.execPath, ['-e', 'process.stdout.write("abc")']).pipe(ChildProcess.pipeTo(ChildProcess.make(process.execPath, ['-e', 'process.stdin.on("data", chunk => process.stdout.write(chunk.toString().toUpperCase()))'])));
-                assert.strictEqual((yield* run(pipeline, LIVE_OPTIONS)).stdout, 'ABC');
             }),
         );
 

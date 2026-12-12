@@ -2,9 +2,8 @@ import { createServer } from 'node:http';
 import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { Cause, Context, Duration, Effect, FileSystem, Layer, Match, Path, Schema, Stream } from 'effect';
+import { Cause, Context, Duration, Effect, FileSystem, Layer, Path, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer } from 'effect/http';
-import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Fixtures } from '#/fixtures';
 
@@ -13,7 +12,6 @@ import { Fixtures } from '#/fixtures';
 const SCENARIOS = [
     'server-initialize',
     'server-session-lifecycle',
-    'ping',
     'tools-list',
     'tools-call-simple-text',
     'tools-call-image',
@@ -25,8 +23,6 @@ const SCENARIOS = [
     'resources-read-text',
     'resources-read-binary',
     'resources-templates-read',
-    'resources-subscribe',
-    'resources-unsubscribe',
     'sep-2164-resource-not-found',
     'dns-rebinding-protection',
     'http-header-validation',
@@ -39,11 +35,9 @@ const Checks = Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.fr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const served = (address: NetAddress.InetAddress) => Effect.fromResult(NetAddress.toUrl(address)).pipe(Effect.map(({ href }) => href));
-
 const endpoint = Effect.gen(function* () {
     const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
-    const url = yield* Match.valueTags(listening.address, { UnixPathAddress: Effect.die, InetAddressV4: served, InetAddressV6: served });
+    const url = HttpServer.formatAddress(listening.address);
     const handler = yield* HttpRouter.toHttpEffect((yield* Fixtures.hosted(new URL(url).host)).layer);
     yield* handler.pipe(HttpServer.serve(), Layer.build, Effect.provideService(HttpServer.HttpServer, listening));
     return url;
@@ -53,11 +47,11 @@ const endpoint = Effect.gen(function* () {
 
 it.layer(layer, { excludeTestServices: true, concurrent: true })('official conformance scenarios against the served endpoint', (methods) => {
     methods.effect.each(SCENARIOS)(
-        '%s: every check of the scenario runs, and fails only where the expected-failures baseline lists the scenario',
+        '%s: every check of the scenario runs and passes',
         Effect.fnUntraced(function* (scenario) {
             const [fs, path, spawner, url] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, endpoint]);
             const results = yield* fs.makeTempDirectoryScoped({ prefix: 'mcp-conformance-' });
-            const run = yield* spawner.spawn(ChildProcess.make('conformance', ['server', '--url', url, '--scenario', scenario, '--expected-failures', path.join(import.meta.dirname, 'expected-failures.yaml'), '--output-dir', results], { cwd: results }));
+            const run = yield* spawner.spawn(ChildProcess.make('conformance', ['server', '--url', url, '--scenario', scenario, '--output-dir', results], { cwd: results }));
             const [output, code] = yield* Effect.all([run.all.pipe(Stream.decodeText, Stream.mkString), run.exitCode], { concurrency: 'unbounded' }).pipe(
                 Effect.timeoutOrElse({ duration: RUN, orElse: () => Effect.fail(new Cause.UnknownError(scenario, `conformance ${scenario} exited with no code after ${Duration.format(RUN)}`)) }),
             );

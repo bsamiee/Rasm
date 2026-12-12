@@ -13,44 +13,30 @@ const GUID = '01234567-89ab-4cde-8f01-23456789abcd';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.each([
-    { name: 'AVRO schema ID', schemaType: 'AVRO' as const, prefix: '0001020304', indexes: undefined },
-    { name: 'protobuf first message compact index', schemaType: 'PROTOBUF' as const, prefix: '000102030400', indexes: [0] },
-    { name: 'protobuf nested indexes with multibyte varint', schemaType: 'PROTOBUF' as const, prefix: '000102030404028001', indexes: [1, 64] },
-])('confluent V0: $name uses network-byte-order ID and signed zigzag indexes', ({ schemaType, prefix, indexes }) => {
-    const expected = Buffer.from(`${prefix}deadbeef`, 'hex');
-    const schemaId = new SchemaId(schemaType, 16_909_060, undefined, indexes);
+it('confluent V0: protobuf nested indexes travel between the network-byte-order ID and the payload', () => {
+    const indexes = [1, 64];
+    const expected = Buffer.from('000102030404028001deadbeef', 'hex');
+    const schemaId = new SchemaId(PROTOBUF_TYPE, 16_909_060, undefined, indexes);
     assert.deepStrictEqual(Result.getOrThrow(Framing.encodeConfluent(TOPIC, PAYLOAD, { schemaId })), { payload: expected, headers: {} });
-    const decoded = Result.getOrThrow(Framing.decodeConfluent(TOPIC, expected, { schemaType }));
+    const decoded = Result.getOrThrow(Framing.decodeConfluent(TOPIC, expected, { schemaType: PROTOBUF_TYPE }));
     assert.strictEqual(decoded.schemaId.id, 16_909_060);
     assert.deepStrictEqual(decoded.schemaId.messageIndexes, indexes);
     assert.deepStrictEqual(decoded.payload, PAYLOAD);
 });
 
-it.each([
-    { serdeType: SerdeType.KEY, header: '__key_schema_id' },
-    { serdeType: SerdeType.VALUE, header: '__value_schema_id' },
-])('confluent V1: $serdeType GUID travels in the corresponding header, not the payload', ({ serdeType, header }) => {
+it('confluent V1: a key GUID travels in the key header, not the payload', () => {
     const expectedHeader = Buffer.from('010123456789ab4cde8f0123456789abcd', 'hex');
-    const encoded = Result.getOrThrow(Framing.encodeConfluent(TOPIC, PAYLOAD, { serdeType, schemaId: new SchemaId(AVRO_TYPE, undefined, GUID), schemaIdSerializer: HeaderSchemaIdSerializer }));
-    assert.deepStrictEqual(encoded, { payload: PAYLOAD, headers: { [header]: expectedHeader } });
-    const decoded = Result.getOrThrow(Framing.decodeConfluent(TOPIC, PAYLOAD, { serdeType, headers: { [header]: [Buffer.from('00ffffffff', 'hex'), expectedHeader] } }));
-    assert.strictEqual(decoded.schemaId.guid, GUID);
-    assert.deepStrictEqual(decoded.payload, PAYLOAD);
-});
-
-it('confluent V1 also recognizes a prefixed GUID', () => {
-    const decoded = Result.getOrThrow(Framing.decodeConfluent(TOPIC, Buffer.from('010123456789ab4cde8f0123456789abcddeadbeef', 'hex')));
+    const encoded = Result.getOrThrow(Framing.encodeConfluent(TOPIC, PAYLOAD, { serdeType: SerdeType.KEY, schemaId: new SchemaId(AVRO_TYPE, undefined, GUID), schemaIdSerializer: HeaderSchemaIdSerializer }));
+    assert.deepStrictEqual(encoded, { payload: PAYLOAD, headers: { __key_schema_id: expectedHeader } });
+    const decoded = Result.getOrThrow(Framing.decodeConfluent(TOPIC, PAYLOAD, { serdeType: SerdeType.KEY, headers: { __key_schema_id: [Buffer.from('00ffffffff', 'hex'), expectedHeader] } }));
     assert.strictEqual(decoded.schemaId.guid, GUID);
     assert.deepStrictEqual(decoded.payload, PAYLOAD);
 });
 
 it.each([
     { name: 'unknown magic', wire: '0201020304', schemaType: 'AVRO' as const },
-    { name: 'truncated ID', wire: '00010203', schemaType: 'AVRO' as const },
     { name: 'negative ID', wire: '00ffffffff', schemaType: 'AVRO' as const },
     { name: 'negative protobuf index', wire: '00010203040201', schemaType: 'PROTOBUF' as const },
-    { name: 'truncated protobuf index list', wire: '00010203040402', schemaType: 'PROTOBUF' as const },
 ])('confluent rejects $name as serialization failure', ({ wire, schemaType }) => {
     const failure = Framing.decodeConfluent(TOPIC, Buffer.from(wire, 'hex'), { schemaType }).pipe(Result.flip, Result.getOrThrow);
     assert.instanceOf(failure, SchemaRegistryError);

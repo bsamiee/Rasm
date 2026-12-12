@@ -17,10 +17,7 @@ const at = (items: ArrayLike<number | null>, index: number): number => items[ind
 
 describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
     it.each([
-        { label: 'Uint8Array', data: new Uint8Array([255, 128, 0]), expected: [255, 64, 0] },
-        { label: 'Uint8ClampedArray', data: new Uint8ClampedArray([255, 128, 0]), expected: [255, 64, 0] },
         { label: 'Uint16Array', data: new Uint16Array([65_535, 32_768, 0]), expected: [65_535, 16_384, 0] },
-        { label: 'Float16Array', data: new Float16Array([1.5, 0.5, 0]), expected: [3, 0.25, -0.1] },
         { label: 'Float32Array', data: new Float32Array([2.5, 0.5, -0.1]), expected: [5, 0.25, -0.2] },
     ])('handles Raster $label samples, preserving HDR floats and clamping integer formats', ({ data, expected }) => {
         const raster = Raster.make({

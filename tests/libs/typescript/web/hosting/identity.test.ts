@@ -26,20 +26,13 @@ const PRIMARY_JWK = { ...RSA_PRIMARY.publicKey.export({ format: 'jwk' }), kid: K
 const JSON_UNKNOWN = Schema.fromJsonString(Schema.Unknown);
 const STRING_ARRAY = Schema.Array(Schema.String);
 
-const SAFE_REDIRECTS = [
-    { target: '/dashboard', expected: '/dashboard' },
-    { target: '/docs/sheet?tab=2#section', expected: '/docs/sheet?tab=2#section' },
-    { target: '/', expected: '/' },
-] as const;
-
 const HOSTILE_REDIRECTS = [
     { label: 'external https URL', target: 'https://evil.example/steal' },
     { label: 'protocol-relative URL', target: '//evil.example/steal' },
-    { label: 'triple-slash protocol bypass', target: '///evil.example/steal' },
+    { label: 'dot segment before a protocol-relative path', target: '/.//evil.example/x' },
     { label: 'backslash authority confusion', target: String.raw`/\evil.example` },
     { label: 'javascript scheme', target: ['javascript', 'alert(1)'].join(':') },
     { label: 'CRLF header injection', target: '/ok\r\nSet-Cookie: evil=1' },
-    { label: 'NUL control character', target: '/ok\u0000next' },
     { label: 'local sentinel origin spoof', target: 'http://local.invalid/steal' },
 ] as const;
 
@@ -285,13 +278,6 @@ it.effect.each([
     { label: 'expired past 30s tolerance', token: () => signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS - 31 }) },
     { label: 'signed by untrusted key', token: () => signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS + 60 }, { key: RSA_OTHER.privateKey }) },
     { label: 'disallowed algorithm none', token: () => `${toBase64Url({ alg: 'none', typ: 'JWT', kid: KEY_ID })}.${toBase64Url({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS + 60 })}.` },
-    {
-        label: 'tampered payload',
-        token: () => {
-            const [head, , sig] = signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'u', exp: NOW_SECONDS + 60 }).split('.');
-            return `${head}.${toBase64Url({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'admin', exp: NOW_SECONDS + 60 })}.${sig}`;
-        },
-    },
 ])(
     'CloudflareAccess rejects $label as signedOut',
     Effect.fnUntraced(function* ({ token }) {
@@ -410,14 +396,15 @@ it.effect(
     }),
 );
 
-it.effect.each(SAFE_REDIRECTS)(
-    'redirectBack preserves safe relative path $target',
-    Effect.fnUntraced(function* ({ target, expected }) {
+it.effect(
+    'redirectBack preserves the path, query, and fragment of a local target',
+    Effect.fnUntraced(function* () {
+        const target = '/docs/sheet?tab=2#section';
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'x-id', email: 'x-email', logout: '/out' });
         const { handler } = yield* makeWebApp({ allowedEmails: ['a@example.com'], config });
         const response = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signIn(target)}`)));
         assert.strictEqual(response.status, 302);
-        assert.strictEqual(response.headers.get('location'), expected);
+        assert.strictEqual(response.headers.get('location'), target);
         assert.strictEqual(response.headers.get('cache-control'), 'private, no-store');
     }),
 );

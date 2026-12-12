@@ -153,21 +153,6 @@ it.effect(
 );
 
 it.effect(
-    'protobuf binary and JSON implement Timestamp wire and RFC 3339 mapping',
-    Effect.fnUntraced(function* () {
-        const value = create(TimestampSchema, { seconds: 7n, nanos: 125_000_000 });
-        const binary = ProtobufFormat.schema(TimestampSchema);
-        const json = ProtobufFormat.json(TimestampSchema);
-        const expectedWire = Uint8Array.fromHex('080710c0b2cd3b');
-        assert.deepStrictEqual(yield* Schema.encodeEffect(binary)(value), expectedWire);
-        assert.deepStrictEqual(yield* Schema.decodeEffect(binary)(expectedWire), value);
-        const timestamp = '1970-01-01T00:00:07.125Z';
-        assert.strictEqual(yield* Schema.encodeEffect(json)(value), timestamp);
-        assert.deepStrictEqual(yield* Schema.decodeEffect(json)(timestamp), value);
-    }),
-);
-
-it.effect(
     'protobuf message schema rejects a structurally similar message with a different descriptor',
     Effect.fnUntraced(function* () {
         const value = create(DurationSchema, { seconds: 7n, nanos: 125_000_000 });

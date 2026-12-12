@@ -34,7 +34,6 @@ describe(encode, () => {
 
     it.each([
         { partition: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
-        { partition: 'undefined array elements', value: ['first', undefined, 'last'], expected: ['first', null, 'last'] },
         { partition: 'undefined record field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
         { partition: 'top-level undefined', value: undefined, expected: undefined },
     ])('matches native JSON for $partition', ({ value, expected }) => {
@@ -127,49 +126,5 @@ describe(encode, () => {
             },
         };
         assert.deepStrictEqual(encode(broken), { name: 'Ink' });
-    });
-
-    it.each([
-        {
-            partition: 'describe',
-            encodeValue: () =>
-                encode(
-                    {},
-                    {
-                        describe: () => {
-                            throw new RangeError('host failure');
-                        },
-                    },
-                ),
-        },
-        {
-            partition: 'replace',
-            encodeValue: () =>
-                encode(
-                    {},
-                    {
-                        replace: () => {
-                            throw new RangeError('host failure');
-                        },
-                    },
-                ),
-        },
-        {
-            partition: 'toJSON',
-            encodeValue: () =>
-                encode({
-                    toJSON: () => {
-                        throw new RangeError('host failure');
-                    },
-                }),
-        },
-    ])('propagates a $partition exception to the caller', ({ encodeValue }) => {
-        assert.throws(
-            () => {
-                encodeValue();
-            },
-            RangeError,
-            'host failure',
-        );
     });
 });

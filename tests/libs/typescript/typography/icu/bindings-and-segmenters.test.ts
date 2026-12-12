@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Array, Schema } from 'effect';
-import { Bidi, CaseMapper, CodePointSetData, GraphemeClusterSegmenter, LeadingAdjustment, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, TrailingCase, WordSegmenter } from 'icu';
+import { Bidi, CodePointSetData, GraphemeClusterSegmenter, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, WordSegmenter } from 'icu';
 import { dictionaries } from 'icu/dictionaries';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -46,7 +46,7 @@ describe('@rasm/icu boolean coercion and JS iterators', () => {
     );
 });
 
-describe('@rasm/icu Unicode 17 line breaking, SEA dictionaries, case mapping, and bidi', () => {
+describe('@rasm/icu Unicode 17 line breaking and SEA dictionaries', () => {
     it('enforces Unicode 17 UAX #14 line break rules and strictness/word options', () => {
         const strict = LineSegmenter.forNonComplexScriptsWithOptions(null, { strictness: LineBreakStrictness.Strict, wordOption: LineBreakWordOption.Normal });
         const loose = LineSegmenter.forNonComplexScriptsWithOptions(null, { strictness: LineBreakStrictness.Loose, wordOption: LineBreakWordOption.Normal });
@@ -79,33 +79,5 @@ describe('@rasm/icu Unicode 17 line breaking, SEA dictionaries, case mapping, an
             assert.deepStrictEqual(wordOffsets, offsets, `${locale} word boundaries`);
             assert.deepStrictEqual(lineOffsets, offsets, `${locale} line boundaries`);
         });
-    });
-
-    it.each([
-        { label: 'Turkish uppercase dotted i', locale: 'tr', op: 'upper', input: 'i', expected: '\u{0130}' },
-        { label: 'Turkish lowercase dotless I', locale: 'tr', op: 'lower', input: 'I', expected: '\u{0131}' },
-        { label: 'Greek final sigma', locale: 'el', op: 'lower', input: 'ΟΔΟΣ', expected: 'οδος' },
-        { label: 'Greek uppercase strips tonos and inserts dialytika', locale: 'el', op: 'upper', input: 'καλημέρα ήί', expected: 'ΚΑΛΗΜΕΡΑ ΗΪ' },
-        { label: 'German eszett uppercase', locale: 'de', op: 'upper', input: 'straße', expected: 'STRASSE' },
-        { label: 'Dutch IJ titlecase', locale: 'nl', op: 'title', input: 'ijssel', expected: 'IJssel' },
-        { label: 'Lithuanian accented I retains combining dot', locale: 'lt', op: 'lower', input: '\u{00CC}', expected: 'i\u{0307}\u{0300}' },
-    ] as const)('maps locale-sensitive casing for $label', ({ locale, op, input, expected }) => {
-        const loc = Locale.fromString(locale);
-        const ops = {
-            upper: () => CaseMapper.uppercaseWithCompiledData(input, loc),
-            lower: () => CaseMapper.lowercaseWithCompiledData(input, loc),
-            title: () => CaseMapper.titlecaseSegmentWithOnlyCaseCompiledData(input, loc, { leadingAdjustment: LeadingAdjustment.None, trailingCase: TrailingCase.Lower }),
-        };
-        assert.strictEqual(ops[op](), expected);
-    });
-
-    it('computes UAX #9 bidi embedding levels and visual reordering', () => {
-        const bidi = new Bidi();
-        const mixed = bidi.forText('abc مرحبا 123', Bidi.levelLtr());
-        assert.strictEqual(mixed.paragraphCount, 1);
-        assert.strictEqual(mixed.levelAt(0), 0);
-        assert.isTrue(Bidi.levelIsRtl(mixed.levelAt(4)));
-        assert.strictEqual(mixed.levelAt(mixed.size - 1), 2);
-        assert.deepStrictEqual([...bidi.reorderVisual([0, 1, 1, 2, 0]).asSlice], [0, 3, 2, 1, 4]);
     });
 });

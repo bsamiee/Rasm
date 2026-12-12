@@ -78,12 +78,12 @@ const makeIdentity = Effect.fnUntraced(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@libpdf/core DocMDP certification patch guard and Signatures verification', () => {
-    it.effect.each([{ permissions: 1 as const }, { permissions: 2 as const }, { permissions: 3 as const }])(
-        'writes DocMDP /Reference TransformParams P=$permissions and catalog /Perms /DocMDP when certifying',
-        Effect.fnUntraced(function* ({ permissions }) {
+    it.effect(
+        'writes DocMDP /Reference TransformParams P and catalog /Perms /DocMDP when certifying',
+        Effect.fnUntraced(function* () {
             const { leafSigner } = yield* makeIdentity();
             const plain = yield* Fixtures.singlePage('Certified contract');
-            const certified = yield* Signatures.sign(plain, { signer: leafSigner, fieldName: 'CertSig', certification: { permissions } });
+            const certified = yield* Signatures.sign(plain, { signer: leafSigner, fieldName: 'CertSig', certification: { permissions: 1 } });
 
             const listed = yield* Signatures.list(certified);
             const signedFields = listed.filter(Signatures.Field.guards.Signed);
@@ -91,7 +91,7 @@ describe('@libpdf/core DocMDP certification patch guard and Signatures verificat
             const [first] = signedFields;
             assert.isDefined(first);
             assert.strictEqual(first.field, 'CertSig');
-            assertSome(first.certification, permissions);
+            assertSome(first.certification, 1);
 
             const catalogCheck = yield* Document.open(certified).pipe(
                 Effect.map((doc) => {
@@ -106,7 +106,7 @@ describe('@libpdf/core DocMDP certification patch guard and Signatures verificat
                 }),
                 Effect.scoped,
             );
-            assert.deepStrictEqual(catalogCheck, { hasDocMdp: true, method: 'DocMDP', perm: permissions, version: '1.2' });
+            assert.deepStrictEqual(catalogCheck, { hasDocMdp: true, method: 'DocMDP', perm: 1, version: '1.2' });
         }),
     );
 

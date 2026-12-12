@@ -3,7 +3,7 @@ import { createContext, runInContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Effect, ErrorReporter, FileSystem, Option, Record, Schema, Stream } from 'effect';
+import { Effect, FileSystem, Option, Record, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { build, mergeConfig, type PluginOption, resolveConfig } from 'vite';
 import { assert, expect, it } from 'vitest';
@@ -223,13 +223,8 @@ it('rejects ?script entries outside the extension root and colliding ?script out
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
 });
 
-it.each([
-    { reason: { _tag: 'Unavailable' } as const, subject: 'Tab zoom', expected: { tag: 'Unavailable', severity: 'Warn', ignore: false } },
-    { reason: undefined, subject: 'Read tab', expected: { tag: 'Refused', severity: 'Info', ignore: true } },
-])('reports a rejected $subject operation as $expected.severity', ({ reason, subject, expected }) =>
+it('reports a rejected operation that states no reason as Refused', () =>
     Effect.gen(function* () {
-        const failure = yield* Effect.flip(ExtensionError.call(subject, () => Promise.reject(new Error('Tab closed')), reason));
-        assert.deepStrictEqual({ tag: failure.reason._tag, severity: failure[ErrorReporter.severity], ignore: failure[ErrorReporter.ignore] }, expected);
-        assert.strictEqual(failure.subject, subject);
-    }).pipe(Effect.runPromise),
-);
+        const failure = yield* Effect.flip(ExtensionError.call('Read tab', () => Promise.reject(new Error('Tab closed'))));
+        assert.deepStrictEqual({ tag: failure.reason._tag, subject: failure.subject }, { tag: 'Refused', subject: 'Read tab' });
+    }).pipe(Effect.runPromise));

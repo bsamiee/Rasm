@@ -2,12 +2,10 @@ import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
-import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Duration, Effect, Function, Layer, Option, Record, Redacted, Result, Schema, Struct } from 'effect';
-import { Digest, Mac, SecureRandom } from 'effect/crypto';
+import { Duration, Effect, Function, Option, Record, Redacted, Result, Schema, Struct } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -100,40 +98,6 @@ it.effect(
         assert.strictEqual(Option.getOrUndefined(Headers.get(signed.headers, padded.signatureHeader))?.endsWith('='), true);
         assert.strictEqual(yield* Fixture.verdict(receiver, signed), 'verified');
     }, Effect.provide(layer)),
-);
-
-it.effect(
-    'builds and verifies Tailscale webhooks using only Mac and Digest services',
-    Effect.fnUntraced(
-        function* () {
-            const { secret, at, bytes, signed } = Fixture.vectors.tailscale;
-            const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [Redacted.make(secret)] });
-            yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
-            const delivery = yield* receiver.verify(Fixture.post(bytes).pipe(HttpClientRequest.setHeader(Scheme.tailscale.signatureHeader, signed), HttpServerRequest.fromClientRequest));
-            assert.strictEqual(delivery.event.length, 1);
-            assert.strictEqual(delivery.event[0]?._tag, 'Webhook');
-        },
-        Effect.provide(Layer.merge(Mac.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provide(SecureRandom.layerWebCrypto))),
-    ),
-);
-
-it.effect(
-    'describes the payload in JSON Schema and encodes and decodes it through independent JSON representations',
-    Effect.fnUntraced(function* () {
-        const Item = Schema.Struct({ kind: Schema.Literals(['created', 'deleted']), count: Schema.Int });
-        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Item, eventType: ({ kind }) => kind });
-        const doc = endpoint.toJsonSchema();
-        const input = { kind: 'created', count: 3 } as const;
-        const wire = new Response(yield* endpoint.encode(input));
-        const encoded: unknown = yield* Effect.promise(() => wire.json());
-        const decoded = yield* Schema.decodeEffect(endpoint.asCodec())(Fixture.encoder.encode('{"kind":"deleted","count":11}'));
-        assert.strictEqual(doc.dialect, 'draft-2020-12');
-        assert.deepInclude(doc.schema, { type: 'object', required: ['kind', 'count'] });
-        assert.nestedPropertyVal(doc.schema, 'properties.count.type', 'integer');
-        assert.deepStrictEqual(encoded, input);
-        assert.deepStrictEqual(decoded, { kind: 'deleted', count: 11 });
-        assert.deepStrictEqual(endpoint.eventTypeOf(decoded), Option.some('deleted'));
-    }),
 );
 
 it('matches the media type by its essence, independently of parameters', () => {

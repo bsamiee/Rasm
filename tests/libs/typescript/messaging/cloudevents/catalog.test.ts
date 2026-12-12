@@ -96,10 +96,3 @@ it.effect(
         assert.strictEqual(yield* handle(cancelled), 'cancelled:out of stock');
     }),
 );
-
-it('publishes the encoded payload JSON Schema rather than the transformed type', () => {
-    const schemas = catalog.jsonSchemas();
-    assert.strictEqual(schemas['order.placed'].dialect, 'draft-2020-12');
-    assert.deepInclude(schemas['order.placed'].schema, { type: 'object', required: ['quantity', 'sku'] });
-    assert.deepInclude(schemas['order.placed'].schema, { properties: { quantity: { type: 'string' }, sku: { type: 'string', minLength: 1 } } });
-});

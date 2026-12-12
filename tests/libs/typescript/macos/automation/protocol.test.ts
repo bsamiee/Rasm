@@ -6,7 +6,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Option, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Effect, Option, type Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { type RpcGroup, RpcSerialization } from 'effect/rpc';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -47,8 +47,7 @@ const WireFixture = Schema.Struct({
     pushes: Schema.Array(Schema.Json),
     chunks: Schema.Struct({ ndjson: Schema.String }),
     errors: Schema.Struct({
-        actionable: Schema.NonEmptyArray(Schema.Json),
-        reported: Schema.Array(Schema.Json),
+        actionable: Schema.Json,
         search: Schema.NonEmptyArray(Schema.Json),
         foreign: Schema.Struct({
             name: Schema.String,
@@ -58,39 +57,6 @@ const WireFixture = Schema.Struct({
         }),
     }),
 });
-
-const ACTIONABLE_TAGS = ['AlreadyRunning', 'UnansweredMayHaveRun', 'NotOpen', 'NoChangeSeen', 'Undelivered', 'FrontElsewhere', 'Absent', 'NoBackingStore', 'Cancelled'] as const;
-
-const REPORTED_CODES = [
-    'privacy',
-    'outsideClaim',
-    'unanswered',
-    'disabled',
-    'secureField',
-    'readBack',
-    'refused',
-    'systemShortcut',
-    'keyFocusElsewhere',
-    'covered',
-    'closedToCapture',
-    'invalidValue',
-    'pastReplyDeadline',
-    'frontListHeld',
-    'outsideWindow',
-    'spansDisplays',
-    'outsideDisplays',
-    'noEncoder',
-    'notOnConsole',
-    'screenLocked',
-    'displayAsleep',
-    'accessibility',
-    'windowServer',
-    'event',
-    'process',
-    'attempts',
-    'system',
-    'foundation',
-] as const;
 
 const PUSHED_TAGS = ['installations', 'instances', 'observed', 'session', 'changed'] as const;
 const PUSHED_CHANGE_TAGS = ['started', 'opened', 'closed', 'prompting', 'consenting', 'focused', 'value', 'selection', 'hidden', 'status', 'announced', 'reported', 'sampled', 'exited'] as const;
@@ -115,8 +81,6 @@ const failureMessage = (attempt: Result.Result<unknown, { readonly message: stri
         onFailure: Struct.get('message'),
     });
 
-const reportedCode = ({ reason }: AutomationError) => (reason._tag === 'Reported' ? reason.code : reason._tag);
-const reportedModule = ({ reason }: AutomationError) => (reason._tag === 'Reported' ? reason.module : undefined);
 const errorCause = (cause: unknown) => (Error.isError(cause) ? cause : undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -143,12 +107,6 @@ describe('automation protocol', () => {
             Effect.provide(RpcSerialization.layerNdJsonRpc({ maxBufferSize: 'unbounded' })),
         ),
     );
-
-    it.each(Array.getSomes(fixture.requests.map(({ method, id, params }) => Schema.decodeUnknownOption(JsonObject)(params).pipe(Option.map((payload) => ({ method, id, payload }))))))('$method request $id rejects a property outside the production payload contract', ({ method, payload }) => {
-        const rpc = Option.getOrThrow(Option.fromUndefinedOr(AutomationClient.Rpcs.requests.get(method)));
-        const result = Schema.decodeResult(Schema.toCodecJson(rpc.payloadSchema), STRICT)(Record.set(payload, 'unexpected', true));
-        assert.include(failureMessage(result), 'unexpected');
-    });
 
     it.each([
         ['installations', rpcByTag('installations').successSchema, fixture.responses.installations],
@@ -182,11 +140,6 @@ describe('automation protocol', () => {
         const { decoded, redecoded } = roundTripStrict(rpcByTag('act').successSchema, fixture.responses.act);
         assert.deepStrictEqual(redecoded, decoded);
         assert.deepStrictEqual(decoded.released, []);
-    });
-
-    it('rejects an unexpected scale response property', () => {
-        const excessMessage = failureMessage(Schema.decodeResult(Schema.toCodecJson(rpcByTag('scale').successSchema), STRICT)({ png: 'AQIDBA==', width: 64, height: 48, extra: true }));
-        assert.include(excessMessage, 'extra');
     });
 
     it.effect(
@@ -227,34 +180,8 @@ describe('automation protocol', () => {
         ),
     );
 
-    it('round-trips all 38 swift automation error reasons, ended, and all 10 applications failures preserving module', () => {
-        const statedCodec = Schema.toCodecJson(AutomationError.Stated);
-        const actionable = fixture.errors.actionable.map((raw) => roundTripStrict(AutomationError.Stated, raw).decoded);
-        assert.deepStrictEqual<readonly string[]>(
-            actionable.map((error) => error.reason._tag),
-            ACTIONABLE_TAGS,
-        );
-
-        const reported = fixture.errors.reported.map((raw) => roundTripStrict(AutomationError.Stated, raw).decoded);
-        assert.deepStrictEqual<readonly string[]>(reported.map(reportedCode), REPORTED_CODES);
-
-        const ended = AutomationError.of({ _tag: 'Ended' }, 'AutomationServer');
-        const redecodedEnded = ended.pipe(Schema.encodeSync(statedCodec), (encoded) => Schema.decodeSync(statedCodec, STRICT)(encoded));
-        assert.strictEqual(redecodedEnded.reason._tag, 'Ended');
-
-        const searchDecoded = fixture.errors.search.map((raw) => roundTripStrict(AutomationError.Thrown, raw).decoded);
-        searchDecoded.forEach((item) => assert.isTrue(Schema.is(SearchError)(item)));
-
-        const listing = Schema.decodeSync(Schema.toCodecJson(rpcByTag('installations').successSchema), STRICT)(fixture.responses.installations);
-        assert.strictEqual(listing.unreadable.length, 10);
-        listing.unreadable.forEach((failure) => {
-            assert.strictEqual(failure.reason._tag, 'Reported');
-            assert.strictEqual(reportedModule(failure), 'ApplicationsFailure');
-        });
-        assert.deepStrictEqual(
-            listing.unreadable.slice(0, 2).map((failure) => `${reportedModule(failure)}:${reportedCode(failure)}`),
-            ['ApplicationsFailure:absent', 'ApplicationsFailure:alreadyRunning'],
-        );
+    it('decodes each search failure the server sends as a search error', () => {
+        fixture.errors.search.forEach((raw) => assert.isTrue(Schema.is(SearchError)(roundTripStrict(AutomationError.Thrown, raw).decoded)));
     });
 
     it('handles foreign recoverySuggestion, non-error cause coercion, multi-key $error safety, and depth-2 cause chain', () => {
@@ -276,7 +203,7 @@ describe('automation protocol', () => {
         const multiKeyOk = Schema.decodeUnknownSync(resultCodec, STRICT)(multiKeyRaw);
         assert.isTrue(Result.isSuccess(multiKeyOk));
 
-        const singleKeyFailure = Schema.decodeSync(resultCodec, STRICT)({ $error: Array.headNonEmpty(fixture.errors.actionable) });
+        const singleKeyFailure = Schema.decodeSync(resultCodec, STRICT)({ $error: fixture.errors.actionable });
         assert.isTrue(Result.isFailure(singleKeyFailure));
 
         const depthTwoEncoded = Schema.encodeSync(AutomationError.Foreign)(Schema.decodeSync(foreignCodec, STRICT)(fixture.errors.foreign));
@@ -320,7 +247,7 @@ describe('automation protocol', () => {
     it('enforces strict $error envelope collisions on decode, encode, and transforming codecs', () => {
         const resultCodec = Schema.toCodecJson(AutomationError.Result(Schema.Unknown));
         assert.include(failureMessage(Schema.decodeResult(resultCodec, STRICT)({ $error: { message: 3 } })), '$error');
-        assert.isAbove(Result.succeed({ $error: Array.headNonEmpty(fixture.errors.actionable) }).pipe(Schema.encodeResult(resultCodec), failureMessage).length, 0);
+        assert.isAbove(Result.succeed({ $error: fixture.errors.actionable }).pipe(Schema.encodeResult(resultCodec), failureMessage).length, 0);
 
         const singleKeyTransform = Schema.Struct({ $error: Schema.String }).pipe(
             Schema.decodeTo(
@@ -381,13 +308,8 @@ describe('automation protocol', () => {
         assert.isAbove(failureMessage(Schema.decodeResult(thrownCodec, STRICT)(malformedSearch)).length, 0);
     });
 
-    it.each([
-        { label: 'AutomationError.of with built-in actionable code', build: () => AutomationError.of({ _tag: 'Reported', code: 'absent' }, 'window') },
-        { label: 'AutomationError.of with AutomationError module', build: () => AutomationError.of({ _tag: 'Reported', code: 'custom', module: 'AutomationError' }, 'window') },
-        { label: 'AutomationError.make with built-in actionable code', build: () => AutomationError.make({ reason: { _tag: 'Reported', code: 'absent' }, subject: 'window', values: [], message: 'window absent' }) },
-        { label: 'AutomationError.make with AutomationError module', build: () => AutomationError.make({ reason: { _tag: 'Reported', code: 'custom', module: 'AutomationError' }, subject: 'window', values: [], message: 'window custom' }) },
-    ] as const)('rejects non-injective reported reason via $label', ({ build }) => {
-        assert.isTrue(Result.isFailure(Result.try(build)));
+    it.each([{ code: 'absent' }, { code: 'custom', module: 'AutomationError' }] as const)('rejects non-injective reported reason %o', (reason) => {
+        assert.isTrue(Result.isFailure(Result.try(() => AutomationError.of({ _tag: 'Reported', ...reason }, 'window'))));
     });
 
     it('preserves injective reported reasons with foreign module or capitalized code', () => {

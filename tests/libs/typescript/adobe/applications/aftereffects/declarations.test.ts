@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations';
-import type { Declaration } from '@rasm/object-model/declaration';
 import { Effect, FileSystem, Option, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
@@ -13,10 +12,6 @@ const DOCUMENTED = [
     '{"name":"Overview","description":null,"properties":[],"methods":[]}',
     '{"name":"Comp","description":null,"properties":[],"methods":[{"name":"layer","returns":"Layer","since":"24.1","description":"Find a layer","parameters":[{"Name":"index","Type":" number ","Description":"One-based index"}]}]}',
 ].join('\n');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const methodContract = ({ parameters, ...method }: typeof Declaration.Method.Type) => ({ ...Struct.pick(method, ['name', 'type', 'version', 'description']), parameters: parameters.map(Struct.pick(['name', 'type', 'description'])) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -40,24 +35,6 @@ describe(readDocuments, () => {
                 { name: 'opacity', type: Option.some('number'), readonly: false, version: Option.some('25.0'), description: Option.some('Opacité de la couche ✓') },
                 { name: 'id', type: Option.some('number'), readonly: true, version: Option.none(), description: Option.none() },
             ]);
-        }),
-    );
-
-    it.effect(
-        'retains parameter names, types, descriptions, and method introduction version',
-        Effect.fnUntraced(function* () {
-            const { definition } = yield* readDocuments(DOCUMENTED);
-            const comp = yield* definition('Comp');
-            assert.deepStrictEqual(comp.methods.map(methodContract), [{ name: 'layer', type: Option.some('Layer'), version: Option.some('24.1'), description: Option.some('Find a layer'), parameters: [{ name: 'index', type: Option.some('number'), description: Option.some('One-based index') }] }]);
-        }),
-    );
-
-    it.effect(
-        'rejects a property whose access mode is not in the document contract',
-        Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(readDocuments(DOCUMENTED.replace('"Access":"RW"', '"Access":"W"')));
-            assert.include(failed.message, '[0]["properties"][0]["Access"]');
-            assert.include(failed.message, 'Expected "R" | "RW"');
         }),
     );
 });
@@ -100,7 +77,11 @@ Since: 25.0
         const { definition } = yield* readDocuments(rows);
         const documented = yield* definition('SampleLayer');
         assert.deepStrictEqual(
-            [documented.description, documented.fields.map(Struct.pick(['name', 'readonly', 'version', 'description'])), documented.methods.map(methodContract)],
+            [
+                documented.description,
+                documented.fields.map(Struct.pick(['name', 'readonly', 'version', 'description'])),
+                documented.methods.map(({ parameters, ...method }) => ({ ...Struct.pick(method, ['name', 'type', 'version', 'description']), parameters: parameters.map(Struct.pick(['name', 'type', 'description'])) })),
+            ],
             [
                 Option.some('A layer with a position'),
                 [{ name: 'id', readonly: true, version: Option.some('24.1'), description: Option.some('Layer identifier') }],

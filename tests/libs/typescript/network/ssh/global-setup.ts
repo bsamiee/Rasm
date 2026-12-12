@@ -1,9 +1,7 @@
-import { createServer } from 'node:http';
-import { layer as httpLayer } from '@effect/platform-node/NodeHttpServer';
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Context, Effect, Exit, Layer, Queue, Schema, Scope } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { NetAddress } from 'effect/net';
 import type { TestProject } from 'vitest/node';
 import { Sshd } from '#/sshd';
 
@@ -48,11 +46,9 @@ const setup = async (project: TestProject) => {
                 }),
             ),
         );
-        const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(httpLayer(createServer, { port: 0, host: '127.0.0.1' })), Layer.build);
-        const { address } = Context.get(services, HttpServer.HttpServer);
-        const port = NetAddress.isInetAddress(address) ? address.port : 0;
+        const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
         return {
-            controlUrl: `http://127.0.0.1:${port}`,
+            controlUrl: HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address),
             files,
             trusted,
             signer,

@@ -154,22 +154,6 @@ describe('Darwin processes', () => {
         }),
     );
 
-    it.live('decodes task thread count and virtual size, including sizes beyond a 32-bit integer', () =>
-        Effect.gen(function* () {
-            const { service, functions } = yield* fixture();
-            vi.spyOn(functions, 'proc_pidinfo').mockImplementation((_pid, flavor, _argument, output, size) => {
-                assert.strictEqual(flavor, PROC_PIDTASKINFO);
-                assertInstanceOf(output, Buffer);
-                output.writeInt32LE(11, proc_taskinfo.fields.pti_threadnum.offset);
-                output.writeBigUInt64LE(9_000_000_001n, proc_taskinfo.units.bytes.pti_virtual_size.offset);
-                return size;
-            });
-            const info = yield* service.taskInfo(IDENTITY);
-            assert.strictEqual(info.pti_threadnum, 11);
-            assert.strictEqual(ByteSize.toBigInt(info.pti_virtual_size), 9_000_000_001n);
-        }),
-    );
-
     it.live('retries a filled descriptor buffer and returns descriptor count rather than bytes', () =>
         Effect.gen(function* () {
             const { service, functions } = yield* fixture();

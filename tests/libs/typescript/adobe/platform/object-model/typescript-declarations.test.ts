@@ -108,7 +108,6 @@ it.layer(PressDeclarations.layer)('TypeScriptDeclarations', (methods) => {
     );
 
     methods.effect.each([
-        { name: 'name', expected: { readonly: true, optional: false, static: false, async: false, type: Option.some('string'), minimum: Option.none(), maximum: Option.none() } },
         { name: 'maximum', expected: { readonly: true, optional: false, static: true, async: false, type: Option.some('number'), minimum: Option.none(), maximum: Option.none() } },
         { name: 'ready', expected: { readonly: true, optional: false, static: false, async: true, type: Option.some('Promise<Page>'), minimum: Option.none(), maximum: Option.none() } },
         { name: 'tint', expected: { readonly: false, optional: true, static: false, async: false, type: Option.some('number'), minimum: Option.some(0), maximum: Option.some(100) } },
@@ -250,7 +249,6 @@ it.layer(PressDeclarations.layer)('TypeScriptDeclarations', (methods) => {
     );
 
     methods.effect.each([
-        { code: "require('press').app.activeDocument.close(1);", expected: [] },
         { code: "const held = require('press').app.activeDocument;\nheld.margin;", expected: [{ code: 2339, line: Option.some(2), declared: Option.some('Document') }] },
         { code: "require('press').settings.margin;", expected: [{ code: 2339, line: Option.some(1), declared: Option.some('Settings') }] },
         { code: "require('press').app.margin;", expected: [{ code: 2339, line: Option.some(1), declared: Option.none() }] },

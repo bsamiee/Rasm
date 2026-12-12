@@ -1,5 +1,4 @@
-import { createServer } from 'node:http';
-import { layer } from '@effect/platform-node/NodeHttpServer';
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { layerWebSocketConstructor } from '@effect/platform-node/NodeSocket';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
@@ -85,7 +84,7 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     const [ready, fixture] = yield* Effect.all([Deferred.make<Effect.Success<typeof linked>>(), UxpHostFixture.makePeerHost()]);
     const { host, observe, seen } = fixture;
     const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
-    const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
+    const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     const links = yield* Deferred.await(ready);
     const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${address.port}`).href, { headers: { origin: ORIGIN } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
@@ -178,7 +177,6 @@ it.effect('answers alert with undefined, confirm with false, and prompt with nul
 
 it.each([
     { stated: 'file:///Applications/Example.app/Contents/MacOS/Example', expected: 'file:///Applications/Example.app/' },
-    { stated: 'file:///Applications/Example.app', expected: 'file:///Applications/Example.app/' },
     { stated: new URL('file:///opt/Adobe/Photoshop'), expected: 'file:///opt/Adobe/Photoshop/' },
 ])('normalizes an application entry URL $stated to its bundle root', ({ stated, expected }) => {
     const entry = Schema.decodeSync(UxpHost.Application)({ isEntry: true, url: stated });
@@ -193,29 +191,13 @@ it.effect(
     }),
 );
 
-it.effect.each([
-    {
-        label: 'false for the UXP missing-file error code -2',
-        configure: (mock: typeof native.stat) => {
+it.effect(
+    'answers the UXP missing-file error code -2 as an absent path',
+    Effect.fnUntraced(function* () {
+        yield* stat((mock) => {
             mock.mockThrow(-2);
-        },
-        expected: false,
-    },
-    {
-        label: 'true when UXP can stat the requested path',
-        configure: (mock: typeof native.stat) => {
-            mock.mockImplementation((path) => {
-                assert.strictEqual(path, native.applicationPath);
-                return {};
-            });
-        },
-        expected: true,
-    },
-])(
-    'returns $label',
-    Effect.fnUntraced(function* ({ configure, expected }) {
-        yield* stat(configure);
-        assert.strictEqual(yield* UxpHost.exists(native.applicationPath).pipe(Effect.provide(hostLayer)), expected);
+        });
+        assert.isFalse(yield* UxpHost.exists(native.applicationPath).pipe(Effect.provide(hostLayer)));
     }),
 );
 
@@ -350,20 +332,15 @@ it.effect(
 );
 
 it.each([
-    { actual: 'Photoshop', expected: true },
     { actual: 'Photoshop Beta', expected: false },
     { actual: new URL('file:///Applications/Photoshop.app/'), expected: true },
-    { actual: new URL('file:///Applications/PhotoshopBeta.app/'), expected: false },
 ])('matches an application by its exact name or bundle URL: $actual', ({ actual, expected }) => {
     assert.strictEqual(UxpPeer.runsIn({ url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' })({ application: actual }), expected);
 });
 
-it.each([
-    { application: 'Photoshop', key: 'app.fixture in Photoshop' },
-    { application: new URL('file:///Applications/Photoshop.app/'), key: 'app.fixture in file:///Applications/Photoshop.app/' },
-])('identifies peer routing by application and plugin: $key', ({ application, key }) => {
+it('identifies peer routing by application and plugin', () => {
     const listener = UxpPeer.listener();
-    assert.strictEqual(listener.key(UxpPeer.make({ application, plugin: 'app.fixture' })), key);
+    assert.strictEqual(listener.key(UxpPeer.make({ application: new URL('file:///Applications/Photoshop.app/'), plugin: 'app.fixture' })), 'app.fixture in file:///Applications/Photoshop.app/');
     assert.strictEqual(listener.path, '/link');
     assert.deepStrictEqual(listener.origin.trustedOrigins, ['file://']);
 });

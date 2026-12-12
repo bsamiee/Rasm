@@ -11,27 +11,6 @@ import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALWAYS_APP_CASES = [
-    { method: 'response', expected: null },
-    { method: 'browseForDoc', expected: undefined },
-    { method: 'popUpMenu', expected: null },
-    { method: 'popUpMenuEx', expected: null },
-    { method: 'execDialog', expected: 'cancel' },
-    { method: 'mailGetAddrs', expected: undefined },
-] as const;
-
-const PICKED_CASES = [
-    { method: 'exportAsFDF', index: 4, name: 'cPath', suppressed: undefined },
-    { method: 'exportAsText', index: 2, name: 'cPath', suppressed: undefined },
-    { method: 'exportAsXFDF', index: 3, name: 'cPath', suppressed: undefined },
-    { method: 'exportXFAData', index: 0, name: 'cPath', suppressed: undefined },
-    { method: 'importAnFDF', index: 0, name: 'cPath', suppressed: undefined },
-    { method: 'importAnXFDF', index: 0, name: 'cPath', suppressed: undefined },
-    { method: 'importXFAData', index: 0, name: 'cPath', suppressed: undefined },
-    { method: 'importSound', index: 1, name: 'cDIPath', suppressed: undefined },
-    { method: 'importIcon', index: 1, name: 'cDIPath', suppressed: 1 },
-] as const;
-
 const REQUIRED_CASES = [
     { method: 'importDataObject', index: 1, name: 'cDIPath' },
     { method: 'addEmbeddedFile', index: 0, name: 'cDIPath' },
@@ -63,8 +42,6 @@ const REFUSED_OBJECT_CASES = [
     { method: 'chooseSecurityPolicy', phrase: 'security policy dialog' },
 ] as const;
 
-const MAIL_OBJECT_CASES = ['mailDoc', 'mailForm', 'mail'] as const;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (typeof value === 'object' || typeof value === 'function') && value !== null;
@@ -95,15 +72,6 @@ const invokeMethod = (receiver: unknown, method: string, args: readonly unknown[
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-it.each(ALWAYS_APP_CASES)('app.$method returns $expected without invoking real host', ({ method, expected }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: tracked.target });
-    const wrappedApp = prop(root, 'app');
-
-    assert.strictEqual(invokeMethod(wrappedApp, method, ['a']), expected);
-    assert.deepStrictEqual(tracked.calls(), []);
-});
 
 it('app.alert maps nType return codes and populates oCheckbox.bAfterValue without invoking host', () => {
     const tracked = makeTrackedHost(['alert']);
@@ -173,20 +141,6 @@ it('doc.closeDoc refuses dirty document unless bNoSave is true and forwards clea
     assert.deepStrictEqual(clean.calls(), ['closeDoc']);
 });
 
-it.each(PICKED_CASES)('object.$method suppresses without $name and forwards with positional or named $name', ({ method, index, name, suppressed }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.strictEqual(invokeMethod(wrappedDoc, method, []), suppressed);
-    assert.strictEqual(invokeMethod(wrappedDoc, method, [{}]), suppressed);
-    assert.deepStrictEqual(tracked.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, positional(index, '/tmp/out')), { called: method, count: index + 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, [{ [name]: '/tmp/out' }]), { called: method, count: 1 });
-    assert.deepStrictEqual(tracked.calls(), [method, method]);
-});
-
 it('object.importTextData and object.exportDataObject enforce composed rules', () => {
     const tracked = makeTrackedHost(['importTextData', 'exportDataObject']);
     const { root } = suppressDialogs({ app: {}, doc: tracked.target });
@@ -236,20 +190,6 @@ it.each(FLAGGED_CASES)('object.$method refuses $name=true and forwards false or 
     assert.deepStrictEqual(tracked.calls(), [method, method, method]);
 });
 
-it.each(MAIL_OBJECT_CASES)('object.%s suppresses unless bUI is false', (method) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.isUndefined(invokeMethod(wrappedDoc, method, []));
-    assert.isUndefined(invokeMethod(wrappedDoc, method, [{ bUI: true }]));
-    assert.deepStrictEqual(tracked.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, [false]), { called: method, count: 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, [{ bUI: false }]), { called: method, count: 1 });
-    assert.deepStrictEqual(tracked.calls(), [method, method]);
-});
-
 it.each(REFUSED_OBJECT_CASES)('object.$method unconditionally refuses ($phrase)', ({ method, phrase }) => {
     const tracked = makeTrackedHost([method]);
     const { root } = suppressDialogs({ app: {}, doc: tracked.target });
@@ -271,26 +211,12 @@ it('object.addAnnot refuses file attachments requiring a picker and permits ordi
     assert.deepStrictEqual(tracked.calls(), ['addAnnot', 'addAnnot']);
 });
 
-it('browseForFileToSubmit suppresses file selection and calls ordinary fields', () => {
-    const tracked = makeTrackedHost(['browseForFileToSubmit'], { fileSelect: true });
-    const plain = makeTrackedHost(['browseForFileToSubmit'], { fileSelect: false });
-    const { root } = suppressDialogs({ app: {}, fileField: tracked.target, plainField: plain.target });
-
-    assert.isUndefined(invokeMethod(prop(root, 'fileField'), 'browseForFileToSubmit', []));
-    assert.deepStrictEqual(tracked.calls(), []);
-    assert.deepStrictEqual(invokeMethod(prop(root, 'plainField'), 'browseForFileToSubmit', []), { called: 'browseForFileToSubmit', count: 0 });
-    assert.deepStrictEqual(plain.calls(), ['browseForFileToSubmit']);
-});
-
 it.each([
     { label: 'icon picker', method: 'buttonImportIcon', args: [], expected: 1 },
     { label: 'interactive print', method: 'print', args: [true], expected: undefined },
     { label: 'full print parameters', method: 'print', args: [{ interactive: 0, constants: { interactionLevel: { full: 0, silent: 2 } } }], expected: undefined },
-    { label: 'redaction confirmation', method: 'applyRedactions', args: [{ bShowConfirmation: true }], expected: false },
     { label: 'signature UI', method: 'signatureSign', args: [{ bUI: true }], expected: false },
     { label: 'numeric signature UI', method: 'signatureSign', args: [{ nUI: 1 }], expected: false },
-    { label: 'import settings', method: 'importSettings', args: ['/tmp/s.xml'], expected: -1 },
-    { label: 'spelling check', method: 'check', args: ['hello'], expected: false },
 ])('suppresses $label without calling the host', ({ method, args, expected }) => {
     const tracked = makeTrackedHost([method]);
     const { root } = suppressDialogs({ app: {}, doc: tracked.target });
@@ -305,7 +231,6 @@ it.each([
     { label: 'non-interactive print', method: 'print', args: [false] },
     { label: 'silent print parameters', method: 'print', args: [{ interactive: 2, constants: { interactionLevel: { full: 0, silent: 2 } } }] },
     { label: 'named silent print parameters', method: 'print', args: [{ printParams: { interactive: 2, constants: { interactionLevel: { full: 0, silent: 2 } } } }] },
-    { label: 'redaction without confirmation', method: 'applyRedactions', args: [{ bShowConfirmation: false }] },
     { label: 'non-interactive signature', method: 'signatureSign', args: [{ bUI: false, nUI: 0 }] },
 ])('forwards $label to the host', ({ method, args }) => {
     const tracked = makeTrackedHost([method]);

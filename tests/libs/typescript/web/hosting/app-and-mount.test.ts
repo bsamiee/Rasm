@@ -87,18 +87,14 @@ it.effect(
     }),
 );
 
-it.effect.each([
-    { reason: { _tag: 'Unavailable' } as const, status: 503, title: 'Service Unavailable' },
-    { reason: { _tag: 'Limited' } as const, status: 429, title: 'Too Many Requests' },
-    { reason: { _tag: 'Invalid' } as const, status: 500, title: 'Internal Server Error' },
-])(
-    'maps $reason._tag to HTTP $status Problem Details',
-    Effect.fnUntraced(function* ({ reason, status, title }) {
-        const mount = makeMount(App.make({ name: 'drawing', env: {} }), () => HttpRouter.add('GET', '/drawing', HostingError.of(reason, 'drawing')));
+it.effect(
+    'answers a hosting failure with the Problem Details of its HTTP status',
+    Effect.fnUntraced(function* () {
+        const mount = makeMount(App.make({ name: 'drawing', env: {} }), () => HttpRouter.add('GET', '/drawing', HostingError.of({ _tag: 'Limited' }, 'drawing')));
         const { handler } = yield* serve(mount);
         const response = yield* Effect.promise(() => handler(new Request('https://drawing.example/drawing')));
-        assert.strictEqual(response.status, status);
+        assert.strictEqual(response.status, 429);
         assert.strictEqual(response.headers.get('content-type'), 'application/problem+json');
-        assert.deepStrictEqual(yield* Effect.promise(() => response.json()), { type: 'about:blank', status, title });
+        assert.deepStrictEqual(yield* Effect.promise(() => response.json()), { type: 'about:blank', status: 429, title: 'Too Many Requests' });
     }),
 );

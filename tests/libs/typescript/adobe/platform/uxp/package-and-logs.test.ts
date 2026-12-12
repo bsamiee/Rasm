@@ -113,17 +113,16 @@ describe('UXP install plan and installed registries', () => {
 
 describe(findUxpLogs, () => {
     it.effect.each([
-        { release: Option.some('27.11.3'), versionFolders: ['27.11'], expected: 'Adobe Photoshop/27.11' },
-        { release: Option.some('27.11.3'), versionFolders: ['27.10'], expected: 'Adobe Photoshop' },
-        { release: Option.none<string>(), versionFolders: ['27.11'], expected: 'Adobe Photoshop' },
+        { versionFolder: '27.11', expected: 'Adobe Photoshop/27.11' },
+        { versionFolder: '27.10', expected: 'Adobe Photoshop' },
     ])(
         'selects the longest whole-word folder and resolves the available version: $expected',
-        Effect.fnUntraced(function* ({ release, versionFolders, expected }) {
+        Effect.fnUntraced(function* ({ versionFolder, expected }) {
             const directories = {
                 [LOGS]: ['Adobe', 'Photoshop', 'Adobe Photoshop', 'Adobe Photos', 'Adobe Photoshop Legacy', '---'],
-                ...Record.fromEntries(versionFolders.map((version) => [join(LOGS, 'Adobe Photoshop', version), []])),
+                [join(LOGS, 'Adobe Photoshop', versionFolder)]: [],
             };
-            const found = yield* findUxpLogs({ name: 'Adobe Photoshop 2026', version: release }).pipe(Effect.provideService(FileSystem.FileSystem, filesystem({}, directories)));
+            const found = yield* findUxpLogs({ name: 'Adobe Photoshop 2026', version: Option.some('27.11.3') }).pipe(Effect.provideService(FileSystem.FileSystem, filesystem({}, directories)));
             assert.deepStrictEqual(found, [{ url: pathToFileURL(join(LOGS, expected)), glob: 'UXPLogs_*.log' }]);
         }),
     );

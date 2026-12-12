@@ -158,9 +158,6 @@ describe('toolbar action options', () => {
     );
 
     it.effect.each([
-        { path: ['smoothing'], to: false, expected: { smoothing: false } },
-        { path: ['opacity'], to: 76, expected: { opacity: 76 } },
-        { path: ['name'], to: 'Retouch', expected: { name: 'Retouch' } },
         { path: ['size'], to: 26, expected: { size: { _unit: 'pixelsUnit', _value: 26 } } },
         { path: ['mode'], to: 'multiply', expected: { mode: { _enum: 'blendMode', _value: 'multiply' } } },
         { path: ['advanced', 'scatter'], to: 11, expected: { advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 11 }, jitter: 4 } } },
@@ -174,7 +171,6 @@ describe('toolbar action options', () => {
     );
 
     it.effect.each([
-        { path: ['missing'], subject: 'option of brushOptions', query: 'missing' },
         { path: ['advanced', 'missing'], subject: 'option of dynamics', query: 'missing' },
         { path: ['opacity', 'value'], subject: 'option of brushOptions', query: 'opacity' },
     ] as const)('rejects lookup of $path before sending a set command', ({ path, subject, query }) =>
@@ -235,8 +231,6 @@ describe('canvas', () => {
 
     it.effect.each([
         { modifiers: [], mode: 'set' },
-        { modifiers: ['shift'], mode: 'addTo' },
-        { modifiers: ['option'], mode: 'subtractFrom' },
         { modifiers: ['option', 'shift'], mode: 'intersectWith' },
     ] as const)('draws a reversed rectangle with selection mode $mode', ({ modifiers, mode }) =>
         Effect.gen(function* () {

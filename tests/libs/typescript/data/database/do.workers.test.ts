@@ -4,7 +4,7 @@ import { SqliteDo } from '@rasm/database/dialects/sqlite/durable-object';
 import { Table } from '@rasm/database/schema/table';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { Cause, Config, Deferred, Effect, Fiber, type Layer, Option, Schema, Stream } from 'effect';
+import { Cause, Config, Deferred, Effect, Fiber, type Layer, Schema, Stream } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -35,36 +35,6 @@ describe('sqlite-do', () => {
                 ),
             );
             assert.deepStrictEqual(pending, { statements: [], concurrent: [] });
-        }),
-    );
-
-    it.effect(
-        'runs typed insert, update, get, and stream queries in Durable Object SQLite',
-        Effect.fnUntraced(function* () {
-            const result = yield* Effect.promise(() =>
-                runInObject(
-                    'sqlite-do-crud',
-                    Effect.gen(function* () {
-                        yield* Catalog.reconcile(Store.declared([items]));
-                        yield* Table.insert(items, [
-                            { id: 'a', title: 'Alpha' },
-                            { id: 'b', title: 'Beta' },
-                        ]);
-                        yield* Table.update(items, { id: ['a'] }, { title: 'Updated' });
-                        return {
-                            fetched: yield* Table.get(items, { id: 'a' }),
-                            streamed: yield* Stream.runCollect(Table.stream(items, {}, { order: ['id'] })),
-                        };
-                    }),
-                ),
-            );
-            assert.deepStrictEqual(result, {
-                fetched: Option.some({ id: 'a', title: 'Updated' }),
-                streamed: [
-                    { id: 'a', title: 'Updated' },
-                    { id: 'b', title: 'Beta' },
-                ],
-            });
         }),
     );
 

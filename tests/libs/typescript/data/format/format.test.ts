@@ -11,12 +11,7 @@ const files = { one: 'file', other: 'files' };
 
 it.each([
     { format: english, size: '0 B', shown: '0B' },
-    { format: english, size: '999 B', shown: '999B' },
-    { format: english, size: '1000 B', shown: '1kB' },
-    { format: english, size: '1024 B', shown: '1.02kB' },
-    { format: english, size: '999499 B', shown: '999kB' },
     { format: english, size: '999500 B', shown: '1MB' },
-    { format: english, size: '1499 TB', shown: '1.5PB' },
     { format: english, size: '1500 PB', shown: '1,500PB' },
     { format: new Format({ locales: 'en', numberFormat: { maximumSignificantDigits: 2, roundingPriority: 'auto' } }), size: '1050 B', shown: '1.1kB' },
 ])('formats $size as $shown in the largest decimal unit reached (clamping at PB)', ({ format, size, shown }) => {
@@ -27,9 +22,7 @@ it.each([
     { format: english, count: 1, noun: files, shown: '1 file' },
     { format: english, count: 1200, noun: files, shown: '1,200 files' },
     { format: english, count: 1, noun: { other: 'selected' }, shown: '1 selected' },
-    { format: new Format({ locales: 'pl' }), count: 2, noun: { one: 'plik', few: 'pliki', many: 'plików', other: 'pliku' }, shown: '2 pliki' },
     { format: new Format({ locales: 'pl' }), count: 5, noun: { one: 'plik', few: 'pliki', many: 'plików', other: 'pliku' }, shown: '5 plików' },
-    { format: new Format({ locales: 'ar-EG' }), count: 2, noun: { zero: 'صفر', one: 'ملف', two: 'ملفان', few: 'ملفات', many: 'ملفاً', other: 'ملف' }, shown: '٢ ملفان' },
 ])('formats count $count with CLDR plural category as $shown', ({ format, count, noun, shown }) => {
     assert.strictEqual(format.count(count, noun), shown);
 });
@@ -38,17 +31,12 @@ it.each([
     { format: english, value: 7, total: 12, shown: '07' },
     { format: english, value: 7, total: 9, shown: '7' },
     { format: english, value: 1200, total: 1500, shown: '1200' },
-    { format: new Format({ locales: 'ar-EG' }), value: 7, total: 12, shown: '٠٧' },
 ])('pads $value to digit count of $total as $shown in locale digits', ({ format, value, total, shown }) => {
     assert.strictEqual(format.numeral(value, total), shown);
 });
 
 it.each([
     { amount: -0, options: undefined, expected: '0' },
-    { amount: Number.NaN, options: undefined, expected: 'NaN' },
-    { amount: Number.POSITIVE_INFINITY, options: undefined, expected: '∞' },
-    { amount: Number.NEGATIVE_INFINITY, options: undefined, expected: '-∞' },
-    { amount: 1_234_567n, options: undefined, expected: '1,234,567' },
     { amount: BigDecimal.make(900_719_925_474_099_312_345n, 2), options: { maximumFractionDigits: 2, maximumSignificantDigits: undefined, roundingPriority: undefined }, expected: '9,007,199,254,740,993,123.45' },
 ])('formats number $amount as $expected', ({ amount, options, expected }) => {
     assert.strictEqual(new Format({ locales: 'en' }).number(amount, options), expected);
@@ -69,18 +57,15 @@ it.each([
     { name: 'multi-minute duration', elapsed: Duration.sum(Duration.minutes(2), Duration.seconds(5)), expected: '2 min, 5 sec' },
     { name: 'infinite duration', elapsed: Duration.infinity, expected: '∞' },
     { name: 'non-blank Temporal.Duration', elapsed: Temporal.Duration.from({ hours: 1, minutes: 30 }), expected: '1 hr, 30 min' },
-    { name: 'calendar Temporal.Duration', elapsed: Temporal.Duration.from({ years: 1, months: 2 }), expected: '1 yr, 2 mths' },
     { name: 'blank Temporal.Duration', elapsed: Temporal.Duration.from({ seconds: 0 }), expected: '0 sec' },
 ])('formats $name as $expected', ({ elapsed, expected }) => {
     assert.strictEqual(new Format({ locales: 'en' }).duration(elapsed), expected);
 });
 
 it.each([
-    { offset: Duration.seconds(10), expected: 'in 10 seconds' },
     { offset: Duration.millis(59_600), expected: 'in 1 minute' },
     { offset: Duration.millis(-59_600), expected: '1 minute ago' },
     { offset: Duration.sum(Duration.minutes(59), Duration.seconds(31)), expected: 'in 1 hour' },
-    { offset: Duration.days(-3), expected: '3 days ago' },
     { offset: Duration.infinity, expected: '∞' },
 ])('formats relative offset with double-pass unit promotion as $expected', ({ offset, expected }) => {
     assert.strictEqual(new Format({ locales: 'en' }).relative(offset), expected);

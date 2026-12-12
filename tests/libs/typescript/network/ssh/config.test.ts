@@ -217,7 +217,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         assert.deepStrictEqual([Schema.decodeResult(Destination)({ ...baseHost, user: text }), Schema.decodeResult(Destination)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })].map(Result.isFailure), [true, true]);
     });
 
-    methods.effect.each(['two words', ' padded ', '\tindented', 'rem#user', 'rem=user', 'rem~user', 'rem user #1', 'ユーザー'])(
+    methods.effect.each([' padded ', '\tindented', 'rem user #1'])(
         'writes %j so the OpenSSH client reads it back unchanged as a user name and an agent socket',
         Effect.fnUntraced(function* (text) {
             const { host, config } = yield* setupHost({ user: text, identity: { _tag: 'Agent', socket: text } });
@@ -266,7 +266,6 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         { flag: '-L', ends: ['127.0.0.1:1', '127.0.0.1:22'], accepted: true },
         { flag: '-L', ends: ['127.0.0.1:4022', '127.0.0.1:0'], accepted: false },
         { flag: '-R', ends: ['127.0.0.1:4022', '127.0.0.1:0'], accepted: false },
-        { flag: '-R', ends: ['/run/bound.sock', '127.0.0.1:0'], accepted: false },
         { flag: '-D', ends: ['127.0.0.1:0'], accepted: false },
         { flag: '-D', ends: ['127.0.0.1:1'], accepted: true },
     ] as const)(

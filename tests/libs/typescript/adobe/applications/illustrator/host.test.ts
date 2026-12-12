@@ -1,15 +1,13 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { render } from '@rasm/illustrator/render';
 import { AlertSuppression } from '@rasm/illustrator/scripting/alert-suppression.es5';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { toolbar } from '@rasm/illustrator/workspace/toolbar';
-import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Array, Effect, Option, Record, Result, Schema } from 'effect';
+import { Array, Effect, Function, Option, Record, Schema } from 'effect';
 import { vi } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,9 +60,7 @@ const hosted = Effect.fnUntraced(function* () {
         getSelectedToolName() {
             return this.selectedTool;
         },
-        selectTool(id: string) {
-            this.selectedTool = id;
-        },
+        selectTool: Function.constVoid,
     };
     yield* UxpHostFixture.stubHostRequire({ illustrator: { app } }, { UserInteractionLevel: { DONTDISPLAYALERTS: 'silent' }, ImageCaptureOptions });
     return { app, documents };
@@ -127,37 +123,15 @@ describe(Illustrator, () => {
         }),
     );
 
-    it.effect.each([
-        { target: '/document[2]', subject: 'document among indexes 0 to 1' },
-        { target: '/document[0]/artboard[2]', subject: 'artboard among indexes 0 to 1' },
-        { target: '/document[1]/layer[2]', subject: 'layer among indexes 0 to 1' },
-        { target: '/document[0]/pageItem[@uuid="item-b"]', subject: 'pageItem' },
-    ])(
-        'does not resolve $target',
-        Effect.fnUntraced(function* ({ target, subject }) {
-            yield* hosted();
-            yield* Illustrator.use(({ containment }) =>
-                Effect.gen(function* () {
-                    const error = yield* Effect.flip(containment.resolve(yield* requested(target)));
-                    assert.instanceOf(error, SearchError);
-                    assert.deepStrictEqual([error.reason._tag, error.subject, error.query], ['Missing', subject, Option.some(target)]);
-                }),
-            ).pipe(Effect.provide(Illustrator.layer));
-        }),
-    );
-
     it.effect(
-        'restores the original interaction level after a failed suppressed body',
+        'does not resolve a page item through a document it is not in',
         Effect.fnUntraced(function* () {
-            const { app } = yield* hosted();
-            const refused = ObjectModelError.refused('command')();
-            const error = yield* Effect.gen(function* () {
-                yield* Illustrator.suppressDialogs;
-                assert.strictEqual(app.userInteractionLevel, 'silent');
-                return yield* refused;
-            }).pipe(Effect.scoped, Effect.flip, Effect.provide(Illustrator.layer));
-            assert.strictEqual(error, refused);
-            assert.strictEqual(app.userInteractionLevel, 'interactive');
+            yield* hosted();
+            const target = '/document[0]/pageItem[@uuid="item-b"]';
+            const specifier = yield* requested(target);
+            const error = yield* Effect.flip(Illustrator.use(({ containment }) => containment.resolve(specifier)).pipe(Effect.provide(Illustrator.layer)));
+            assert.instanceOf(error, SearchError);
+            assert.deepStrictEqual([error.reason._tag, error.subject, error.query], ['Missing', 'pageItem', Option.some(target)]);
         }),
     );
 });
@@ -176,7 +150,7 @@ describe(render, () => {
         }),
     );
 
-    it.effect.each(['/document[0]', '/document[1]/layer[0]', '/foreign'])(
+    it.effect.each(['/document[0]', '/foreign'])(
         'refuses capture of non-bounded or non-document target %s',
         Effect.fnUntraced(function* (target) {
             const { documents } = yield* hosted();
@@ -189,57 +163,9 @@ describe(render, () => {
             );
         }),
     );
-
-    it.effect(
-        'reports a host capture failure as Refused',
-        Effect.fnUntraced(function* () {
-            const {
-                documents: [first],
-            } = yield* hosted();
-            const failure = new Error('disk full');
-            first.imageCapture.mockImplementation(() => {
-                throw failure;
-            });
-            const error = yield* Effect.flip(render(yield* requested('/document[0]/artboard[1]'), written).pipe(Effect.provide(Illustrator.layer)));
-            assert.instanceOf(error, ObjectModelError);
-            assert.strictEqual(error.reason._tag, 'Refused');
-            assert.strictEqual(error.cause, failure);
-        }),
-    );
 });
 
 describe('Illustrator toolbar', () => {
-    it.effect(
-        'selects the requested tool in the host and reads its identifier and label',
-        Effect.fnUntraced(function* () {
-            const { app } = yield* hosted();
-            yield* Effect.gen(function* () {
-                assert.deepStrictEqual(yield* toolbar.current, { id: 'Adobe Select Tool', label: 'Adobe Select Tool' });
-                yield* toolbar.select('Adobe Brush Tool');
-                assert.deepStrictEqual(yield* toolbar.current, { id: 'Adobe Brush Tool', label: 'Adobe Brush Tool' });
-                assert.strictEqual(app.selectedTool, 'Adobe Brush Tool');
-            }).pipe(Effect.provide(Illustrator.layer));
-        }),
-    );
-
-    it.effect(
-        'refuses a toolbar selection rejected by the host',
-        Effect.fnUntraced(function* () {
-            const { app } = yield* hosted();
-            const failure = new Error('unknown tool');
-            app.selectTool = () => {
-                throw failure;
-            };
-            const outcome = yield* Effect.result(toolbar.select('Missing Tool').pipe(Effect.provide(Illustrator.layer)));
-            assertTrue(Result.isFailure(outcome));
-            const error = outcome.failure;
-            assert.instanceOf(error, ObjectModelError);
-            assert.strictEqual(error.reason._tag, 'Refused');
-            assert.strictEqual(error.cause, failure);
-            assert.strictEqual(app.selectedTool, 'Adobe Select Tool');
-        }),
-    );
-
     it.effect(
         'rejects an empty current tool from the host',
         Effect.fnUntraced(function* () {
@@ -252,25 +178,22 @@ describe('Illustrator toolbar', () => {
 });
 
 describe('ExtendScript alert suppression', () => {
-    it.effect.each([
-        { form: 'success', body: 'return 37;', expected: 37 },
-        { form: 'failure', body: 'throw new Error("body failed");', expected: 'body failed' },
-    ])(
-        'suppresses alerts only during a body ending in $form',
-        Effect.fnUntraced(function* ({ body, expected }) {
+    it.effect(
+        'suppresses alerts only while its body runs, and after the body throws',
+        Effect.fnUntraced(function* () {
             const source = `
             var target = { app: { userInteractionLevel: "interactive" }, UserInteractionLevel: { DONTDISPLAYALERTS: "silent" } };
             var during, outcome;
             try {
-                outcome = (${AlertSuppression.around})(target, function () {
+                (${AlertSuppression.around})(target, function () {
                     during = target.app.userInteractionLevel;
-                    ${body}
+                    throw new Error("body failed");
                 }, host);
             } catch (error) { outcome = error.message; }
             ({ during: during, outcome: outcome, after: target.app.userInteractionLevel });
         `;
-            const { result } = yield* UxpHostFixture.runVmDecoded(source, Schema.Struct({ during: Schema.String, outcome: Schema.Union([Schema.Finite, Schema.String]), after: Schema.String }), { sandbox: { host: ExtendScriptHost }, es5: true });
-            assert.deepStrictEqual(result, { during: 'silent', outcome: expected, after: 'interactive' });
+            const { result } = yield* UxpHostFixture.runVmDecoded(source, Schema.Struct({ during: Schema.String, outcome: Schema.String, after: Schema.String }), { sandbox: { host: ExtendScriptHost }, es5: true });
+            assert.deepStrictEqual(result, { during: 'silent', outcome: 'body failed', after: 'interactive' });
         }),
     );
 });

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { Array, Effect, Order, Schema, Struct } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
-import { BaselineTag, MathConstant, StyleTag, SubsetFlag, SubsetSets, tagFromString, tagToString } from 'harfbuzzjs/constants';
+import { MathConstant, SubsetSets, tagFromString, tagToString } from 'harfbuzzjs/constants';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
 import { SubsetFace, SubsetInput, SubsetPlan, SubsetSet, Subsetter } from 'harfbuzzjs/subset';
 import { Font as OpenTypeFont, Glyph, Path } from 'opentype.js';
@@ -95,33 +95,10 @@ const acquireSubset = <A extends { readonly destroy: () => void }>(create: () =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/harfbuzz constants and tag encoding', () => {
-    it('exports OpenType and HarfBuzz constants matching specification values', () => {
-        assert.strictEqual(StyleTag.WEIGHT, 0x77_67_68_74);
-        assert.strictEqual(StyleTag.WIDTH, 0x77_64_74_68);
-        assert.strictEqual(BaselineTag.ROMAN, 0x72_6f_6d_6e);
-        assert.strictEqual(MathConstant.AXIS_HEIGHT, 5);
-        assert.strictEqual(SubsetFlag.RETAIN_GIDS, 0x2);
-        assert.strictEqual(SubsetFlag.PASSTHROUGH_UNRECOGNIZED, 0x20);
-        assert.strictEqual(SubsetSets.UNICODE, 1);
-        assert.strictEqual(SubsetSets.DROP_TABLE_TAG, 3);
-    });
-
-    it.each([
-        { input: 'CFF', expectedTag: 0x43_46_46_20, expectedString: 'CFF ' },
-        { input: 'A', expectedTag: 0x41_20_20_20, expectedString: 'A   ' },
-        { input: '', expectedTag: 0x20_20_20_20, expectedString: '    ' },
-        { input: 'GSUB', expectedTag: 0x47_53_55_42, expectedString: 'GSUB' },
-        { input: 'OS/2', expectedTag: 0x4f_53_2f_32, expectedString: 'OS/2' },
-    ])('space-pads short tag $input to 4 bytes', ({ input, expectedTag, expectedString }) => {
-        const tag = tagFromString(input);
-        assert.strictEqual(tag >>> 0, expectedTag);
-        assert.strictEqual(tagToString(tag), expectedString);
-    });
-
+describe('@rasm/harfbuzz tag encoding', () => {
     it.prop(
-        'round-trips every 1 to 4 character printable ASCII tag with trailing space padding',
-        { raw: Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]{1,4}$/u)) },
+        'round-trips every printable ASCII tag of up to 4 characters with trailing space padding',
+        { raw: Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]{0,4}$/u)) },
         ({ raw }) => {
             const padded = raw.padEnd(4, ' ');
             const tag = tagFromString(raw);

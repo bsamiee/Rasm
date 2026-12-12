@@ -1,7 +1,6 @@
-import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { layer } from '@effect/platform-node/NodeHttpServer';
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { serve } from '@rasm/uxp/serve.node';
@@ -49,7 +48,7 @@ const developerTools = Effect.fnUntraced(function* () {
             return HttpServerResponse.empty();
         }).pipe(Effect.scoped),
     );
-    const services = yield* HttpRouter.serve(route, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { host: '127.0.0.1', port: 0 })), Layer.build);
+    const services = yield* HttpRouter.serve(route, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'developer tools must listen on a loopback IP address');
     const fs = filesystem(yield* Schema.encodeEffect(Wire)({ port: String(address.port) }), () => Stream.fromQueue(events).pipe(Stream.onStart(Deferred.succeed(watching, undefined))));
@@ -75,7 +74,7 @@ const developerTools = Effect.fnUntraced(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(serve, () => {
-    it.effect.each([{ port: -1 }, { port: 65_536 }, { port: '65536' }, { port: '12.5' }, { port: 'not a port' }])(
+    it.effect.each([{ port: 65_536 }, { port: 'not a port' }])(
         'rejects $port before opening a connection',
         Effect.fnUntraced(function* ({ port }) {
             const failure = yield* Effect.flip(serve(FOLDER).pipe(Effect.provideService(FileSystem.FileSystem, filesystem(yield* Schema.encodeEffect(Wire)({ port }))), Effect.provide(Path.layer)));

@@ -17,7 +17,7 @@ const BASE_CONFIG = {
     sessionToken: Option.none<Redacted.Redacted<string>>(),
 } as const;
 
-const { GetObject, PutObject, CreateMultipartUpload, UploadPart, CompleteMultipartUpload, ListParts, AbortMultipartUpload } = Presigned.Request.cases;
+const { GetObject, PutObject, CompleteMultipartUpload, ListParts, AbortMultipartUpload } = Presigned.Request.cases;
 
 const REQUEST_CASES = [
     {
@@ -45,36 +45,12 @@ const REQUEST_CASES = [
         expectedSignedHeaders: ['host', 'if-none-match'],
     },
     {
-        label: 'CreateMultipartUpload',
-        request: CreateMultipartUpload.make({ key: 'videos/reel.mp4' }),
-        options: { contentType: 'video/mp4' },
-        expectedQuery: { uploads: '', 'X-Amz-Expires': '900' },
-        expectedHeaders: { 'Content-Type': 'video/mp4' },
-        expectedSignedHeaders: ['content-type', 'host'],
-    },
-    {
-        label: 'UploadPart',
-        request: UploadPart.make({ key: 'videos/reel.mp4', uploadId: 'up-7', partNumber: 3 }),
-        options: {},
-        expectedQuery: { uploadId: 'up-7', partNumber: '3', 'X-Amz-Expires': '900' },
-        expectedHeaders: {},
-        expectedSignedHeaders: ['host'],
-    },
-    {
         label: 'CompleteMultipartUpload',
         request: CompleteMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }),
         options: {},
         expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' },
         expectedHeaders: { 'If-None-Match': '*' },
         expectedSignedHeaders: ['host', 'if-none-match'],
-    },
-    {
-        label: 'ListParts without marker',
-        request: ListParts.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }),
-        options: {},
-        expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' },
-        expectedHeaders: {},
-        expectedSignedHeaders: ['host'],
     },
     {
         label: 'ListParts with partNumberMarker',

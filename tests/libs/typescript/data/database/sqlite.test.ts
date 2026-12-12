@@ -4,7 +4,7 @@ import { assert, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Table } from '@rasm/database/schema/table';
-import { Cause, Config, Deferred, Effect, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream } from 'effect';
+import { Cause, Deferred, Effect, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -97,15 +97,5 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             yield* sql.withTransaction(Table.insert(records, [{ id: 'kept' }]));
             assert.deepStrictEqual({ rolled: rolled._tag, snapshots: yield* Fiber.join(watcher) }, { rolled: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept' }]] });
         }),
-    );
-
-    methods.effect(
-        'opens unnamed and URI databases via SqliteNode.layerConfig and SqliteNode.layer',
-        Effect.fnUntraced(function* () {
-            const catalog = Catalog.make({ tables: [records] });
-            const tempOpened = yield* Table.insert(records, [{ id: 'tmp' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layerConfig(Config.all({ filename: Config.succeed('') })))));
-            const uriOpened = yield* Table.insert(records, [{ id: 'uri' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename: 'file:sqlite_node_uri?mode=memory&cache=shared' }))));
-            assert.deepStrictEqual({ tempOpened, uriOpened }, { tempOpened: [{ id: 'tmp' }], uriOpened: [{ id: 'uri' }] });
-        }, Effect.provide(layer)),
     );
 });

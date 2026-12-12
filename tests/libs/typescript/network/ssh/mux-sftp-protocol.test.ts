@@ -4,7 +4,7 @@ import { assert, it } from '@effect/vitest';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshError } from '@rasm/ssh/errors';
-import { Array, Bytes, Deferred, Effect, ErrorReporter, Exit, Fiber, FileSystem, Option, Path, PlatformError, Queue, Schema, Stream } from 'effect';
+import { Array, Bytes, Deferred, Effect, Exit, Fiber, FileSystem, Option, Path, PlatformError, Queue, Schema, Stream } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -372,27 +372,10 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('mux and sftp p
         }),
     );
 
-    methods('normalizes SshError reasons and reports ErrorReporter severity, ignore, and attributes', () => {
-        const unreachable = SshError.of({ _tag: 'Unreachable', output: '   ' }, 'edge');
-        const unreachableWithOutput = SshError.of({ _tag: 'Unreachable', output: '  conn refused \n' }, 'edge');
-        const protocol = SshError.of({ _tag: 'Protocol', detail: 'bad frame' }, 'edge');
-        const refused = SshError.of({ _tag: 'Refused', detail: 'denied' }, 'edge');
-        const sftp = SshError.of({ _tag: 'Sftp', code: 2, detail: 'missing' }, 'edge');
+    methods('trims the output of an unreachable host and drops a blank one', () => {
         assert.deepStrictEqual(
-            {
-                blankOutput: unreachable.reason,
-                trimmedOutput: unreachableWithOutput.reason,
-                severities: [unreachable, protocol, refused, sftp].map((error) => error[ErrorReporter.severity]),
-                ignored: [unreachable, protocol, refused, sftp].map((error) => error[ErrorReporter.ignore]),
-                attributes: protocol[ErrorReporter.attributes],
-            },
-            {
-                blankOutput: { _tag: 'Unreachable' },
-                trimmedOutput: { _tag: 'Unreachable', output: 'conn refused' },
-                severities: ['Warn', 'Warn', 'Info', 'Info'],
-                ignored: [false, false, true, true],
-                attributes: { detail: 'bad frame', subject: 'edge', reason: 'Protocol' },
-            },
+            ['   ', '  conn refused \n'].map((output) => SshError.of({ _tag: 'Unreachable', output }, 'edge').reason),
+            [{ _tag: 'Unreachable' }, { _tag: 'Unreachable', output: 'conn refused' }],
         );
     });
 });

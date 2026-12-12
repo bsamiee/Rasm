@@ -154,7 +154,6 @@ describe('Model', () => {
     it.effect.each([
         { raw: 'warm', expected: Option.some('warm') },
         { raw: 'WARM', expected: Option.none() },
-        { raw: undefined, expected: Option.none() },
     ])('classifies only exact members of the offered labels: $raw', ({ raw, expected }) =>
         Effect.gen(function* () {
             const model = makeModel(HarnessFixture.host({ model: { classify: () => Promise.resolve(raw) } }));

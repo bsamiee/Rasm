@@ -38,7 +38,6 @@ const CLIENT = { name: 'conformance-client', version: '1.0.0' } as const;
 const SESSION = 'Mcp-Session-Id';
 const SETTINGS = { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1) } as const;
 const SETTLED = Duration.seconds(5);
-const PEER = 'Upstream';
 const PEER_LABEL = 'mcp in Upstream';
 const PROXY_DEFAULTS = { presence: Stream.succeed(true), filters: { tools: { deny: ['secret'] } }, prefix: '' } satisfies ProxyOptions;
 const ROUTED: Record.ReadonlyRecord<string, string> = { 'resources/read': 'uri', 'tools/call': 'name', 'prompts/get': 'name' };
@@ -213,7 +212,6 @@ const Fixtures = {
     INSTRUCTIONS,
     issued: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
     lines: ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(Array.getSomes(Array.map(content, (block) => Schema.decodeUnknownOption(Lined)(block))), ({ text }) => text.split('\n')),
-    MANIFEST,
     names,
     opened: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake: connect = true }: { readonly handshake?: boolean } = {}) {
         const hosting = yield* hosted('192.0.2.10:7000');
@@ -266,8 +264,6 @@ const Fixtures = {
             called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))),
         };
     }),
-    PEER,
-    PEER_LABEL,
     proxied: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { presence = PROXY_DEFAULTS.presence, filters = PROXY_DEFAULTS.filters, prefix = PROXY_DEFAULTS.prefix, onCall }: ProxyOptions = {}) {
         const token = MutableRef.make('first');
         const rejected = MutableRef.make(0);
@@ -278,7 +274,19 @@ const Fixtures = {
         const handler = MutableRef.make((yield* upstream(protocol, hostState)).handler);
         const proxy = Layer.effectDiscard(
             Upstream.serve(
-                [Upstream.fromHttp({ peer: PEER, key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence, prefix, ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }) })],
+                [
+                    Upstream.fromHttp({
+                        peer: 'Upstream',
+                        key: PEER_LABEL,
+                        label: PEER_LABEL,
+                        endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })),
+                        refresh: Duration.infinity,
+                        filters,
+                        presence,
+                        prefix,
+                        ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }),
+                    }),
+                ],
                 {
                     route: (peers) => Effect.succeed(Array.headNonEmpty(peers)),
                 },

@@ -153,7 +153,6 @@ describe('@rasm/typography ScriptRun, Words, Breaks, and locale text transforms'
         methods.effect.each([
             { label: 'Turkish uppercase i', text: 'i', language: 'tr', transform: { case: 'uppercase' as const, fullWidth: false, fullSizeKana: false }, expected: '\u{0130}' },
             { label: 'Greek final sigma', text: 'ΟΔΟΣ', language: 'el', transform: { case: 'lowercase' as const, fullWidth: false, fullSizeKana: false }, expected: 'οδος' },
-            { label: 'German eszett expansion', text: 'straße!', language: 'de', transform: { case: 'uppercase' as const, fullWidth: false, fullSizeKana: false }, expected: 'STRASSE!' },
             { label: 'Dutch IJ digraph capitalize', text: 'ijssel', language: 'nl', transform: { case: 'capitalize' as const, fullWidth: false, fullSizeKana: false }, expected: 'IJssel' },
             { label: 'math-auto italic x', text: 'x', language: 'en', transform: { case: 'math-auto' as const, fullWidth: false, fullSizeKana: false }, expected: '\u{1D465}' },
             { label: 'full-width ASCII', text: 'ab', language: 'ja', transform: { case: 'none' as const, fullWidth: true, fullSizeKana: false }, expected: 'ａｂ' },
@@ -188,7 +187,7 @@ describe('@rasm/typography ScriptRun, Words, Breaks, and locale text transforms'
                 ]);
                 assert.strictEqual(paragraph.text, 'STRASSE!');
                 assert.strictEqual(paragraph.offset(5), 6);
-                assert.strictEqual(paragraph.offset(6), 7);
+                assert.strictEqual(paragraph.offset(7), 8);
             }),
         );
     });

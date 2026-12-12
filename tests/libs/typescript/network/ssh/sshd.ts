@@ -6,7 +6,7 @@ import { ExitError } from '@rasm/process/errors';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshError } from '@rasm/ssh/errors';
-import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, type PlatformError, Queue, Record, Schema, type Scope, Stream, String, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Record, Schema, Stream, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
@@ -19,37 +19,22 @@ interface SshdEndpoint {
     readonly dial: { readonly host: string; readonly port: number };
 }
 
-interface SshdFiles {
-    readonly client: string;
-    readonly server: string;
-    readonly authority: string;
-    readonly certified: string;
-    readonly certificate: string;
-}
-
-interface SshdRuntime {
-    readonly files: SshdFiles;
-    readonly trusted: string;
-    readonly signer: string;
-    readonly name: string;
-    readonly served: SshdEndpoint;
-    readonly execContainer: (...words: readonly string[]) => Effect.Effect<string, Cause.UnknownError>;
-    readonly execIgnore: (...words: readonly string[]) => Effect.Effect<void>;
-    readonly port: Effect.Effect<SshdEndpoint, Cause.UnknownError, Scope.Scope>;
-}
-
 declare module 'vitest' {
     interface ProvidedContext {
-        readonly sshd?:
-            | {
-                  readonly controlUrl: string;
-                  readonly files: SshdFiles;
-                  readonly trusted: string;
-                  readonly signer: string;
-                  readonly name: string;
-                  readonly served: SshdEndpoint;
-              }
-            | undefined;
+        readonly sshd: {
+            readonly controlUrl: string;
+            readonly files: {
+                readonly client: string;
+                readonly server: string;
+                readonly authority: string;
+                readonly certified: string;
+                readonly certificate: string;
+            };
+            readonly trusted: string;
+            readonly signer: string;
+            readonly name: string;
+            readonly served: SshdEndpoint;
+        };
     }
 }
 
@@ -69,115 +54,31 @@ const policy = [
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ExecBody = Schema.Struct({ words: Schema.Array(Schema.String) });
-const EmptyBody = Schema.Struct({});
-const ReleaseBody = Schema.Struct({ inside: Schema.Int });
 const ExecResponse = Schema.Struct({ exitCode: Schema.Int, stdout: Schema.String, output: Schema.String });
 const EndpointResponse = Schema.Struct({ inside: Schema.Int, dial: Schema.Struct({ host: Schema.String, port: Schema.Int }) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const postJson = <A, B>({ http, url, reqSchema, body, resSchema }: { readonly http: HttpClient.HttpClient; readonly url: string; readonly reqSchema: Schema.Codec<A, Schema.Json, never, never>; readonly body: A; readonly resSchema: Schema.Codec<B, Schema.Json, never, never> }): Effect.Effect<B, Cause.UnknownError> =>
-    Schema.encodeEffect(Schema.fromJsonString(reqSchema))(body).pipe(
-        Effect.flatMap((json) => http.execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(json, 'application/json')))),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(resSchema)),
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `sshd control request failed: ${url}`)),
-    );
-
-const boot = Effect.gen(function* () {
-    const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-    const keys = yield* fs.makeTempDirectoryScoped();
-    const keygen = (...args: readonly string[]) =>
-        Effect.filterOrFail(
-            spawner.exitCode(ChildProcess.make('ssh-keygen', ['-q', ...args], { stdin: 'ignore' })),
-            (code) => code === 0,
-            (code) => new Cause.UnknownError(code, `ssh-keygen ${args.join(' ')} exited ${code}`),
-        );
-    const files = Record.map({ client: 'client', server: 'server', authority: 'authority', certified: 'certified', certificate: 'certificate.pub' }, (name) => path.join(keys, name));
-    yield* Effect.forEach([files.client, files.server, files.authority, files.certified], (file) => keygen('-t', 'ed25519', '-N', '', '-C', '', '-f', file), { concurrency: 'unbounded' });
-    yield* Effect.all([keygen('-s', files.authority, '-I', 'client', '-n', 'root', `${files.certified}.pub`), keygen('-s', files.authority, '-I', 'server', '-h', '-n', principal, `${files.server}.pub`)], { concurrency: 'unbounded' });
-    yield* fs.rename(`${files.certified}-cert.pub`, files.certificate);
-    const readPublicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
-    const [trusted, signer, authorized] = yield* Effect.all([readPublicKey(files.server), readPublicKey(files.authority), readPublicKey(files.client)]);
-    const image = yield* Effect.tryPromise({
-        try: () =>
-            GenericContainer.fromDockerfile(fileURLToPath(new URL('./', import.meta.url)))
-                .withBuildkit()
-                .build('rasm/test-ssh', { deleteOnExit: false }),
-        catch: (cause) => new Cause.UnknownError(cause, 'rasm/test-ssh image failed to build'),
-    });
-    const defined = image
-        .withExposedPorts(served, ...spare)
-        .withTmpFs({ '/tmp': 'rw' })
-        .withCopyFilesToContainer([
-            { source: files.server, target: '/keys/server', mode: 0o600 },
-            { source: `${files.server}-cert.pub`, target: '/keys/server-cert.pub' },
-            { source: `${files.authority}.pub`, target: '/keys/authority.pub' },
-        ])
-        .withCopyContentToContainer([{ content: `${authorized}\n`, target: '/keys/authorized' }])
-        .withCommand(['/usr/sbin/sshd', '-D', '-e', '-p', `${served}`, ...policy])
-        .withWaitStrategy(Wait.forLogMessage(`Server listening on 0.0.0.0 port ${served}.`));
-    const container = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => defined.start(), catch: (cause) => new Cause.UnknownError(cause, 'sshd container failed to start') }));
-    return {
-        container,
-        files,
-        trusted,
-        signer,
-        spare,
-        mappedPort: (inside: number): SshdEndpoint => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } }),
-    };
-});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
     make: Effect.gen(function* () {
         const [fs, path, spawner, http] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, HttpClient.HttpClient]);
-        const shared: SshdRuntime = yield* UndefinedOr.match(inject('sshd'), {
-            onDefined: (held): Effect.Effect<SshdRuntime, Cause.UnknownError | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
-                Effect.succeed({
-                    files: held.files,
-                    trusted: held.trusted,
-                    signer: held.signer,
-                    name: held.name,
-                    served: held.served,
-                    execContainer: (...words) =>
-                        postJson({ http, url: `${held.controlUrl}/exec`, reqSchema: ExecBody, body: { words }, resSchema: ExecResponse }).pipe(
-                            Effect.filterOrFail(
-                                ({ exitCode }) => exitCode === 0,
-                                ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
-                            ),
-                            Effect.map(({ stdout }) => stdout),
-                        ),
-                    execIgnore: (...words) => Effect.ignore(postJson({ http, url: `${held.controlUrl}/exec`, reqSchema: ExecBody, body: { words }, resSchema: ExecResponse })),
-                    port: Effect.acquireRelease(postJson({ http, url: `${held.controlUrl}/port/acquire`, reqSchema: EmptyBody, body: {}, resSchema: EndpointResponse }), ({ inside }) =>
-                        Effect.ignore(postJson({ http, url: `${held.controlUrl}/port/release`, reqSchema: ReleaseBody, body: { inside }, resSchema: Schema.Json })),
-                    ),
-                }),
-            onUndefined: Effect.fnUntraced(function* () {
-                const booted = yield* boot;
-                const freePorts = yield* Queue.bounded<number>(spare.length);
-                yield* Queue.offerAll(freePorts, spare);
-                return {
-                    files: booted.files,
-                    trusted: booted.trusted,
-                    signer: booted.signer,
-                    name: booted.container.getHostname(),
-                    served: booted.mappedPort(served),
-                    execContainer: (...words) =>
-                        Effect.tryPromise({ try: () => booted.container.exec([...words]), catch: (cause) => new Cause.UnknownError(cause, `the container refused ${words.join(' ')}`) }).pipe(
-                            Effect.filterOrFail(
-                                ({ exitCode }) => exitCode === 0,
-                                ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
-                            ),
-                            Effect.map(({ stdout }) => stdout),
-                        ),
-                    execIgnore: (...words) => Effect.ignore(Effect.promise(() => booted.container.exec([...words]))),
-                    port: Effect.acquireRelease(Queue.take(freePorts), (taken) => Queue.offer(freePorts, taken)).pipe(Effect.map(booted.mappedPort)),
-                } satisfies SshdRuntime;
-            }),
-        });
-        const scratch = Effect.acquireRelease(shared.execContainer('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => shared.execIgnore('rm', '-rf', made));
+        const held = inject('sshd');
+        const post = <A>(route: string, body: Schema.Json, answer: Schema.Codec<A, Schema.Json>) =>
+            HttpClientRequest.post(`${held.controlUrl}${route}`).pipe(
+                HttpClientRequest.bodyJson(body),
+                Effect.flatMap(http.execute),
+                Effect.flatMap(HttpClientResponse.schemaBodyJson(answer)),
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `sshd control request failed: ${route}`)),
+            );
+        const exec = (...words: readonly string[]) =>
+            post('/exec', { words }, ExecResponse).pipe(
+                Effect.filterOrFail(
+                    ({ exitCode }) => exitCode === 0,
+                    ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
+                ),
+                Effect.map(({ stdout }) => stdout),
+            );
+        const scratch = Effect.acquireRelease(exec('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => Effect.ignore(exec('rm', '-rf', made)));
         const client = Effect.gen(function* () {
             const folder = yield* fs.makeTempDirectoryScoped();
             const ssh = yield* SshClient.make(folder);
@@ -189,24 +90,66 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
             return { ssh, folder };
         });
         return {
-            files: shared.files,
-            trusted: shared.trusted,
-            signer: shared.signer,
+            files: held.files,
+            trusted: held.trusted,
+            signer: held.signer,
             principal,
-            name: shared.name,
-            served: shared.served,
-            port: shared.port,
-            startSshd: (inside: number) => Effect.acquireRelease(shared.execContainer('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => shared.execIgnore('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `)),
+            name: held.name,
+            served: held.served,
+            port: Effect.acquireRelease(post('/port/acquire', {}, EndpointResponse), ({ inside }) => Effect.ignore(post('/port/release', { inside }, Schema.Json))),
+            startSshd: (inside: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => Effect.ignore(exec('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `))),
             scratch,
             hostFor: (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
-                Schema.decodeEffect(Destination)({ name, user: 'root', ...shared.served.dial, identity: { _tag: 'Key', file: shared.files.client }, trust: { _tag: 'HostKeys', keys: [shared.trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields }),
+                Schema.decodeEffect(Destination)({ name, user: 'root', ...held.served.dial, identity: { _tag: 'Key', file: held.files.client }, trust: { _tag: 'HostKeys', keys: [held.trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields }),
             client,
         };
     }),
 }) {
     // --- [LAYERS]
 
-    static readonly boot = boot;
+    static readonly boot = Effect.gen(function* () {
+        const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
+        const keys = yield* fs.makeTempDirectoryScoped();
+        const keygen = (...args: readonly string[]) =>
+            Effect.filterOrFail(
+                spawner.exitCode(ChildProcess.make('ssh-keygen', ['-q', ...args], { stdin: 'ignore' })),
+                (code) => code === 0,
+                (code) => new Cause.UnknownError(code, `ssh-keygen ${args.join(' ')} exited ${code}`),
+            );
+        const files = Record.map({ client: 'client', server: 'server', authority: 'authority', certified: 'certified', certificate: 'certificate.pub' }, (name) => path.join(keys, name));
+        yield* Effect.forEach([files.client, files.server, files.authority, files.certified], (file) => keygen('-t', 'ed25519', '-N', '', '-C', '', '-f', file), { concurrency: 'unbounded' });
+        yield* Effect.all([keygen('-s', files.authority, '-I', 'client', '-n', 'root', `${files.certified}.pub`), keygen('-s', files.authority, '-I', 'server', '-h', '-n', principal, `${files.server}.pub`)], { concurrency: 'unbounded' });
+        yield* fs.rename(`${files.certified}-cert.pub`, files.certificate);
+        const readPublicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
+        const [trusted, signer, authorized] = yield* Effect.all([readPublicKey(files.server), readPublicKey(files.authority), readPublicKey(files.client)]);
+        const image = yield* Effect.tryPromise({
+            try: () =>
+                GenericContainer.fromDockerfile(fileURLToPath(new URL('./', import.meta.url)))
+                    .withBuildkit()
+                    .build('rasm/test-ssh', { deleteOnExit: false }),
+            catch: (cause) => new Cause.UnknownError(cause, 'rasm/test-ssh image failed to build'),
+        });
+        const defined = image
+            .withExposedPorts(served, ...spare)
+            .withTmpFs({ '/tmp': 'rw' })
+            .withCopyFilesToContainer([
+                { source: files.server, target: '/keys/server', mode: 0o600 },
+                { source: `${files.server}-cert.pub`, target: '/keys/server-cert.pub' },
+                { source: `${files.authority}.pub`, target: '/keys/authority.pub' },
+            ])
+            .withCopyContentToContainer([{ content: `${authorized}\n`, target: '/keys/authorized' }])
+            .withCommand(['/usr/sbin/sshd', '-D', '-e', '-p', `${served}`, ...policy])
+            .withWaitStrategy(Wait.forLogMessage(`Server listening on 0.0.0.0 port ${served}.`));
+        const container = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => defined.start(), catch: (cause) => new Cause.UnknownError(cause, 'sshd container failed to start') }));
+        return {
+            container,
+            files,
+            trusted,
+            signer,
+            spare,
+            mappedPort: (inside: number): SshdEndpoint => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } }),
+        };
+    });
 
     static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(Layer.merge(layer, FetchHttpClient.layer)));
 

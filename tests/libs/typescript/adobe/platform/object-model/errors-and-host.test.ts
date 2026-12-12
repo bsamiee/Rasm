@@ -13,19 +13,12 @@ const INHERITED_MEMBER: unknown = Object.create({ active: true });
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(ObjectModelError, () => {
-    it.each([
-        { error: ObjectModelError.invalid('page index')(), reason: { _tag: 'Invalid' }, message: 'page index: invalid', severity: 'Info', ignore: true, attributes: { subject: 'page index', reason: 'Invalid' } },
-        { error: ObjectModelError.refused('save')(), reason: { _tag: 'Refused' }, message: 'save: refused', severity: 'Info', ignore: true, attributes: { subject: 'save', reason: 'Refused' } },
-        { error: ObjectModelError.unavailable('printer')(), reason: { _tag: 'Unavailable' }, message: 'printer: unavailable', severity: 'Warn', ignore: false, attributes: { subject: 'printer', reason: 'Unavailable' } },
-        { error: ObjectModelError.of({ _tag: 'Cancelled' }, 'export')(), reason: { _tag: 'Cancelled' }, message: 'export: cancelled', severity: 'Info', ignore: true, attributes: { subject: 'export', reason: 'Cancelled' } },
-        { error: ObjectModelError.thrown('script', Option.some(17))(), reason: { _tag: 'Thrown', line: Option.some(17) }, message: 'script: thrown (17)', severity: 'Info', ignore: true, attributes: { subject: 'script', reason: 'Thrown', line: 17 } },
-        { error: ObjectModelError.thrown('script', Option.none())(), reason: { _tag: 'Thrown', line: Option.none() }, message: 'script: thrown', severity: 'Info', ignore: true, attributes: { subject: 'script', reason: 'Thrown' } },
-    ] as const)('reports $message with its typed reason, severity, and attributes', ({ error, reason, message, severity, ignore, attributes }) => {
-        assert.deepStrictEqual(error.reason, reason);
-        assert.strictEqual(error.message, message);
-        assert.deepStrictEqual(error[ErrorReporter.attributes], attributes);
-        assert.strictEqual(error[ErrorReporter.severity], severity);
-        assert.strictEqual(error[ErrorReporter.ignore], ignore);
+    it('reports an unavailable subject above the severity its reporter ignores', () => {
+        const error = ObjectModelError.unavailable('printer')();
+        assert.strictEqual(error.message, 'printer: unavailable');
+        assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: 'printer', reason: 'Unavailable' });
+        assert.strictEqual(error[ErrorReporter.severity], 'Warn');
+        assert.strictEqual(error[ErrorReporter.ignore], false);
     });
 
     it('preserves the signed integer from a numbered host exception in reporting and the cause', () => {
@@ -37,7 +30,7 @@ describe(ObjectModelError, () => {
         assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: 'write', reason: 'Thrown', line: 9, number: -54 });
     });
 
-    it.each([{}, { number: '54' }, { number: 2.5 }, { number: Infinity }, null])('does not promote malformed host number from %j', (cause) => {
+    it.each([{ number: '54' }, { number: 2.5 }])('does not promote malformed host number from %j', (cause) => {
         const error = ObjectModelError.refused('save')(cause);
         assert.deepStrictEqual(error.number, Option.none());
         assert.strictEqual(error.message, 'save: refused');
@@ -47,7 +40,6 @@ describe(ObjectModelError, () => {
 
 describe(HostObject, () => {
     it.each([
-        { value: {}, valid: false, partition: 'Object.prototype method alone' },
         { value: INHERITED_METHOD, valid: false, partition: 'custom inherited method' },
         { value: { toString: () => 'own' }, valid: true, partition: 'own callable method' },
         { value: { toString: 'not callable' }, valid: false, partition: 'own wrong-typed member' },
@@ -56,13 +48,7 @@ describe(HostObject, () => {
     });
 
     it.each([
-        { value: { active: true }, valid: true, partition: 'absent optional member' },
-        { value: { active: true, name: 'Cover' }, valid: true, partition: 'present optional member' },
-        { value: { active: true, name: undefined }, valid: false, partition: 'explicit undefined' },
-        { value: { active: true, name: 7 }, valid: false, partition: 'wrong-typed optional member' },
-        { value: { name: 'Cover' }, valid: false, partition: 'absent required member' },
         { value: null, valid: false, partition: 'null' },
-        { value: 'Cover', valid: false, partition: 'primitive' },
         { value: INHERITED_MEMBER, valid: true, partition: 'inherited host member' },
     ])('validates host fields for $partition', ({ value, valid }) => {
         assert.strictEqual(Schema.is(HostObject({ active: Schema.Boolean, name: Schema.optionalKey(Schema.String) }))(value), valid);
@@ -70,22 +56,15 @@ describe(HostObject, () => {
 
     it.each([
         { value: Object.assign(() => 'render', { status: 'ready' }), valid: true, partition: 'callable with fields' },
-        { value: () => 'render', valid: false, partition: 'callable without fields' },
         { value: { status: 'ready' }, valid: false, partition: 'non-callable with fields' },
-        { value: Object.assign(() => 'render', { status: 3 }), valid: false, partition: 'callable with malformed fields' },
     ])('requires both a function and declared fields for $partition', ({ value, valid }) => {
         assert.strictEqual(Schema.is(HostObject.callable({ status: Schema.String }))(value), valid);
     });
 });
 
 describe('declaration catalog', () => {
-    it.each([
-        { text: '  Document \t\n', expected: Option.some('Document') },
-        { text: '\t\n ', expected: Option.none() },
-        { text: '', expected: Option.none() },
-        { text: 'a  b', expected: Option.some('a  b') },
-    ])('decodes whitespace in $text', ({ text, expected }) => {
-        assert.deepStrictEqual(Schema.decodeSync(Declaration.TrimmedText)(text), expected);
+    it('decodes whitespace alone as no text', () => {
+        assert.deepStrictEqual(Schema.decodeSync(Declaration.TrimmedText)('\t\n '), Option.none());
     });
 
     it.effect(

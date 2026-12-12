@@ -150,7 +150,7 @@ Written compiler options and project references:
 Vitest root layout and `@rasm/nx-vitest` inference:
 - Root `vitest.config.ts` loads shared options (`vitestConfig.base`, `vitestConfig.bounded`) from pure-JS `@rasm/testing/vitest`
 - `vitest.config.ts` sets `fsModuleCachePath: '.cache/vitest'` and `forceRerunTriggers: ['**/global-setup.ts']`
-- Five suites keep local `vitest.config.ts` files (`portfolio` plus `database`, `object-storage`, `webhooks`, `http` Workers suites)
+- Suites splitting into Vitest projects (Workers, container, or browser runs) keep a local `vitest.config.ts`, and root `vitest run` skips them
 - Workspace packages with `vitest` in `devDependencies` (not `peerDependencies`) and no local `vitest.config.ts` run as inline projects
 - Pure-Node inline projects use `pool: 'threads', isolate: false`; suites using `nx`, `@rasm/testing`, or `global-setup.ts` use `forks`
 - `vitestConfig.bounded` adds `--process-timeout` and `--process-timeout-worker-stacks` on `pool === 'forks'` when inspector is off

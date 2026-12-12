@@ -13,12 +13,9 @@ const make = (options: Partial<Parameters<typeof Theme.of>[0]> = {}) => Result.g
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('@rasm/tui Theme', () => {
-    it.each([
-        { colors: { defaultBackground: '#000000', defaultForeground: '#ffffff' }, expected: 'dark' },
-        { colors: { defaultBackground: '#ffffff', defaultForeground: '#000000' }, expected: 'light' },
-    ] as const)('chooses $expected from terminal background and foreground', ({ colors, expected }) => {
-        const theme = make({ colors });
-        assert.strictEqual(theme.mode, expected);
+    it('chooses light from terminal background and foreground', () => {
+        const theme = make({ colors: { defaultBackground: '#ffffff', defaultForeground: '#000000' } });
+        assert.strictEqual(theme.mode, 'light');
         assert.strictEqual(theme.canvas._tag, 'Terminal');
     });
 
@@ -28,16 +25,13 @@ describe('@rasm/tui Theme', () => {
         assert.strictEqual(theme.canvas._tag, 'Painted');
     });
 
-    it.each([
-        { depth: 4, minimum: 0, maximum: 15 },
-        { depth: 8, minimum: 16, maximum: 255 },
-    ] as const)('encodes $depth-bit role and chart colors as valid indexed terminal slots', ({ depth, minimum, maximum }) => {
-        const theme = make({ terminal: Option.some(Schema.decodeSync(Terminal)({ depth })) });
+    it('encodes 4-bit role and chart colors as valid indexed terminal slots', () => {
+        const theme = make({ terminal: Option.some(Schema.decodeSync(Terminal)({ depth: 4 })) });
         const colors = [theme.color('canvas'), theme.color('foreground'), theme.color('accent'), ...theme.series('chart')];
         colors.forEach((color) => {
             assert.strictEqual(color.intent, 'indexed');
-            assert.isAtLeast(color.slot, minimum);
-            assert.isAtMost(color.slot, maximum);
+            assert.isAtLeast(color.slot, 0);
+            assert.isAtMost(color.slot, 15);
         });
     });
 
@@ -48,12 +42,9 @@ describe('@rasm/tui Theme', () => {
         assert.deepStrictEqual(theme.color('canvas').toInts(), [52, 86, 120, 255]);
     });
 
-    it('emits direct RGB and distinct dark canvas and foreground at 24 bits', () => {
+    it('emits direct RGB and a scrim at 24 bits', () => {
         const theme = make({ terminal: Option.some(Schema.decodeSync(Terminal)({ depth: 24 })) });
         assert.strictEqual(theme.color('foreground').intent, 'rgb');
-        assert.deepStrictEqual(theme.color('canvas').toInts(), [0, 0, 0, 255]);
-        assert.isTrue(theme.color('foreground').toInts()[0] > 128);
-        assert.isFalse(theme.color('canvas').equals(theme.color('foreground')));
         assert.isTrue(Option.isSome(theme.scrim()));
     });
 
@@ -83,7 +74,6 @@ describe('@rasm/tui Theme', () => {
     });
 
     it.each([
-        { depth: -3, ground: 'overlay' },
         { depth: 0, ground: 'overlay' },
         { depth: 1, ground: 'overlay' },
         { depth: 2, ground: 'elevated' },

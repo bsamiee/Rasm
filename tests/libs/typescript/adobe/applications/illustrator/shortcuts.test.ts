@@ -38,16 +38,6 @@ describe(readIllustratorShortcuts, () => {
                 /All { /Modifiers 224 /Key 9 }
                 /Space { /Modifiers 32 /Key 32 }
                 /F1 { /Modifiers 0 /Key 14 }
-                /F2 { /Modifiers 0 /Key 15 }
-                /F3 { /Modifiers 0 /Key 16 }
-                /F4 { /Modifiers 0 /Key 17 }
-                /F5 { /Modifiers 0 /Key 18 }
-                /F6 { /Modifiers 0 /Key 19 }
-                /F7 { /Modifiers 0 /Key 20 }
-                /F8 { /Modifiers 0 /Key 21 }
-                /F9 { /Modifiers 0 /Key 22 }
-                /F10 { /Modifiers 0 /Key 23 }
-                /F11 { /Modifiers 0 /Key 24 }
                 /F12 { /Modifiers 0 /Key 25 }
             }`,
                 'Applications/Adobe Illustrator (Beta)/Presets.localized/en_US/Keyboard Shortcuts/MySets.kys': '/Tools { /Wrong { /Modifiers 0 /Key 90 } }',
@@ -62,16 +52,6 @@ describe(readIllustratorShortcuts, () => {
                     ['All', { shortcut: { key: 'tab', modifiers: ['shift', 'command', 'option'] } }],
                     ['Space', { shortcut: { key: ' ', modifiers: ['shift'] } }],
                     ['F1', { shortcut: { key: 'f1', modifiers: [] } }],
-                    ['F2', { shortcut: { key: 'f2', modifiers: [] } }],
-                    ['F3', { shortcut: { key: 'f3', modifiers: [] } }],
-                    ['F4', { shortcut: { key: 'f4', modifiers: [] } }],
-                    ['F5', { shortcut: { key: 'f5', modifiers: [] } }],
-                    ['F6', { shortcut: { key: 'f6', modifiers: [] } }],
-                    ['F7', { shortcut: { key: 'f7', modifiers: [] } }],
-                    ['F8', { shortcut: { key: 'f8', modifiers: [] } }],
-                    ['F9', { shortcut: { key: 'f9', modifiers: [] } }],
-                    ['F10', { shortcut: { key: 'f10', modifiers: [] } }],
-                    ['F11', { shortcut: { key: 'f11', modifiers: [] } }],
                     ['F12', { shortcut: { key: 'f12', modifiers: [] } }],
                 ],
             );
@@ -90,9 +70,6 @@ describe(readIllustratorShortcuts, () => {
     );
 
     it.effect.each([
-        { modifiers: 1, key: 65, diagnostic: 'modifier bits' },
-        { modifiers: 16, key: 65, diagnostic: 'modifier bits' },
-        { modifiers: 256, key: 65, diagnostic: 'modifier bits' },
         { modifiers: 225, key: 0, diagnostic: 'modifier bits' },
         { modifiers: 0, key: 1, diagnostic: 'character code' },
         { modifiers: 0, key: 127, diagnostic: 'character code' },

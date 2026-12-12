@@ -96,7 +96,6 @@ const Fixture = {
         const module = { Project: { getActiveProject }, Exporter: { exportSequenceFrame }, EventManager, Constants: options.constants ?? Constants };
         return {
             sequences,
-            project,
             exportSequenceFrame,
             emitter,
             ready: Deferred.await(ready),

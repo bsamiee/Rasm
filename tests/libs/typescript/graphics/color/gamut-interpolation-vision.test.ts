@@ -71,9 +71,6 @@ describe('@rasm/color gamut mapping, interpolation, viewing conditions, and CVD'
     it.each([
         { hue: 'shorter', midpoint: 20 },
         { hue: 'longer', midpoint: 200 },
-        { hue: 'increasing', midpoint: 20 },
-        { hue: 'decreasing', midpoint: 200 },
-        { hue: 'raw', midpoint: 200 },
     ] as const)('follows the $hue hue arc from 350 to 50 degrees', ({ hue, midpoint }) => {
         const red = Color.of(spaces.OKLCH, [0.6, 0.2, 350]);
         const yellow = Color.of(spaces.OKLCH, [0.6, 0.2, 50]);

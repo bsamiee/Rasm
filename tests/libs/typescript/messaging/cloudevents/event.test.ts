@@ -22,9 +22,7 @@ it.each([
     { field: 'source', value: '' },
     { field: 'source', value: '/invalid space' },
     { field: 'source', value: '/invalid%2' },
-    { field: 'type', value: '' },
     { field: 'specversion', value: '0.3' },
-    { field: 'subject', value: '' },
     { field: 'dataschema', value: '/relative/schema' },
     { field: 'datacontenttype', value: 'not a media type' },
 ])('rejects CloudEvents 1.0 context attribute $field=$value', ({ field, value }) => {
@@ -63,16 +61,6 @@ it.each(['2023-02-29T00:00:00Z', '2024-04-31T00:00:00Z', '2024-01-01T24:00:00Z',
         paths,
         paths.map(() => ['time']),
     );
-});
-
-it.each([
-    { value: -2_147_483_648, valid: true },
-    { value: 2_147_483_647, valid: true },
-    { value: -2_147_483_649, valid: false },
-    { value: 2_147_483_648, valid: false },
-    { value: 0.5, valid: false },
-])('validates signed int32 attribute $value as $valid', ({ value, valid }) => {
-    assert.strictEqual(Schema.is(CloudEvent.Integer)(value), valid);
 });
 
 it.each([

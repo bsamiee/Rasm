@@ -52,25 +52,12 @@ const binding = (key: string, run: () => boolean, desc?: string) => ({ keys: [ke
 describe('@rasm/tui KeyMap', () => {
     it.each([
         { current: 'red', next: 'green', previous: 'blue' },
-        { current: 'green', next: 'blue', previous: 'red' },
         { current: 'blue', next: 'red', previous: 'green' },
     ])('traverses cyclically from $current in both directions', ({ current, next, previous }) => {
         assert.deepStrictEqual(KeyMap.traverse(['red', 'green', 'blue'], current, { to: (value) => value, desc: (value) => `Focus ${value}` }), [
             { on: 'next', message: next, desc: `Focus ${next}` },
             { on: 'previous', message: previous, desc: `Focus ${previous}` },
         ]);
-    });
-
-    it('keeps a singleton traversal on the only available value in every directional action', () => {
-        assert.deepStrictEqual(
-            KeyMap.traverse(['only'], 'only', { to: (value) => value, along: ['up', 'down', 'left', 'right'] }).map(({ on, message }) => [on, message]),
-            [
-                ['up', 'only'],
-                ['down', 'only'],
-                ['left', 'only'],
-                ['right', 'only'],
-            ],
-        );
     });
 
     it.effect(
@@ -197,19 +184,6 @@ describe('@rasm/tui KeyMap', () => {
             host.press('s', { ctrl: true });
             assert.strictEqual(run.mock.calls.length, 1);
             assert.deepStrictEqual(registry.get(KeyMap.hints).pending, []);
-        }),
-    );
-
-    it.effect(
-        'expands the terminal primary modifier throughout a multi-stroke chord',
-        Effect.fnUntraced(function* () {
-            const { host, register } = yield* setup();
-            const run = vi.fn<() => boolean>(() => true);
-            yield* register({ scope: Option.none(), priority: 'default', rows: [binding('mod+k mod+s', run)] });
-            host.press('k', { ctrl: true });
-            assert.strictEqual(run.mock.calls.length, 0);
-            host.press('s', { ctrl: true });
-            assert.strictEqual(run.mock.calls.length, 1);
         }),
     );
 

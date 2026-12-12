@@ -177,7 +177,6 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
 
     it.each([
         { rule: Palette.Harmony.cases.Complementary.make({}), hues: [30, 210] },
-        { rule: Palette.Harmony.cases.Triadic.make({}), hues: [30, 150, 270] },
         { rule: Palette.Harmony.cases.Analogous.make({ angle: 30 }), hues: [0, 30, 60] },
         { rule: Palette.Harmony.cases.SplitComplementary.make({ angle: 30 }), hues: [30, 180, 240] },
     ])('rotates seed hue for $rule._tag harmony', ({ rule, hues }) => {

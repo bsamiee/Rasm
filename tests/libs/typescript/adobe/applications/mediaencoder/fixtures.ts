@@ -37,20 +37,16 @@ const Fixture = {
         accepts = true,
         getJob,
         categories,
-        items,
-        formats = ['H.264', 'QuickTime'],
         presets,
     }: {
         readonly accepts?: boolean | ((event: string) => boolean);
         readonly getJob?: (id: string) => unknown;
         readonly categories?: unknown;
-        readonly items?: unknown;
-        readonly formats?: unknown;
         readonly presets?: (format: string) => unknown;
     } = {}) => {
         const job = new RenderJob('j1', GROUP);
         const progressItem = { referenceId: 71, getProgressState: () => 'encoding' };
-        const category = { id: 'p2', getProgressItems: () => items ?? { length: 2, 0: { referenceId: 42, getProgressState: () => 'pending' }, 1: progressItem } };
+        const category = { id: 'p2', getProgressItems: () => ({ length: 2, 0: { referenceId: 42, getProgressState: () => 'pending' }, 1: progressItem }) };
         const preset = { getID: () => 'pr2', getFormatName: () => 'QuickTime', getSummaryJSON: () => '{}' };
         const queueReady = Deferred.makeUnsafe<void>();
         const folderReady = Deferred.makeUnsafe<void>();
@@ -79,15 +75,13 @@ const Fixture = {
         });
         const WatchFolder = Object.assign(() => undefined, { WATCH_FOLDER_ENCODER_STATUS_CHANGED: EVENTS.watched, getInstance: () => folder });
         const ProgressCategoryContainer = Object.assign(() => undefined, { getContainer: () => ({ getAllProgressCategories: () => categories ?? { length: 2, 0: { id: 'p1', getProgressItems: () => ({ length: 0 }) }, 1: category } }) });
-        const PresetManager = Object.assign(() => undefined, { getFormatNameList: () => formats, getPresetsForFormat: presets ?? ((format: string) => (format === 'QuickTime' ? [preset] : [{ getID: () => 'pr1', getFormatName: () => 'H.264', getSummaryJSON: () => '{}' }])) });
+        const PresetManager = Object.assign(() => undefined, { getFormatNameList: () => ['H.264', 'QuickTime'], getPresetsForFormat: presets ?? ((format: string) => (format === 'QuickTime' ? [preset] : [{ getID: () => 'pr1', getFormatName: () => 'H.264', getSummaryJSON: () => '{}' }])) });
         const module = { RenderQueue, WatchFolder, ProgressCategoryContainer, PresetManager };
         return {
             queue,
             folder,
             ready: Effect.all([Deferred.await(queueReady), Deferred.await(folderReady)], { discard: true }),
-            group: GROUP,
             job,
-            category,
             progressItem,
             preset,
             run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(MediaEncoder.layer), UxpHostFixture.withHostRequire({ mediaencoder: module })),

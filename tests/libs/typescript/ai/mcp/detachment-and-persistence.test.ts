@@ -9,7 +9,7 @@ import { Cli } from '@rasm/mcp/cli.node';
 import { ServerConfig } from '@rasm/mcp/client/server-config.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, ConfigProvider, Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Match, Option, Path, Queue, Schedule, Schema, Stdio, Stream } from 'effect';
+import { Array, Cause, ConfigProvider, Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Path, Queue, Schedule, Schema, Stdio, Stream } from 'effect';
 import { McpClient, McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServer } from 'effect/http';
 import { Host } from 'effect/net';
@@ -74,17 +74,12 @@ const launch = Effect.fnUntraced(function* <E, R>(folder: string, app: Layer.Lay
         Effect.scoped(
             Effect.gen(function* () {
                 const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
-                return yield* Match.valueTags(listening.address, { UnixPathAddress: Effect.die, InetAddressV4: ({ port }) => Effect.fromResult(Host.hostPortFromString(`127.0.0.1:${port}`)), InetAddressV6: ({ port }) => Effect.fromResult(Host.hostPortFromString(`[::1]:${port}`)) });
+                return yield* Effect.fromResult(Host.hostPortFromString(new URL(HttpServer.formatAddress(listening.address)).host));
             }),
         ),
     ]);
-    yield* Effect.acquireRelease(
-        Effect.sync(() => {
-            vi.stubEnv('MCPFIXTURE_OUTPUT_DIR', folder);
-            vi.stubEnv('MCPFIXTURE_STATE_DIR', folder);
-        }),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-    );
+    vi.stubEnv('MCPFIXTURE_OUTPUT_DIR', folder);
+    vi.stubEnv('MCPFIXTURE_STATE_DIR', folder);
     const serving = Cli.serve({
         manifest: { identifier: 'test.mcpfixture', version: '1.0.0' },
         instructions: [],

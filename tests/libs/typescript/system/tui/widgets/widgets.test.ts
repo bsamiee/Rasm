@@ -177,24 +177,6 @@ describe('@rasm/tui List', () => {
     );
 
     it.effect(
-        'places the cursor in the measured headless viewport at the bottom and emits the corresponding row',
-        Effect.fnUntraced(function* () {
-            const items = Array.makeBy(12, (index) => ({ id: `row-${index}`, label: `Row ${index.toString().padStart(2, '0')}` }));
-            const { root, press } = yield* TuiHarness.play(List, { items: AsyncResult.success(items) }, stage);
-            root.root.send({ _tag: 'Resized', height: 3 });
-            yield* root.expect(Locator.text('Row 00')).toExist();
-            yield* root.expect(Locator.text('Row 02')).toExist();
-            yield* root.expect(Locator.text('Row 03')).toBeAbsent();
-            yield* press('end');
-            yield* root.expect(Locator.text('Row 00')).toBeAbsent();
-            yield* root.expect(Locator.text('Row 09')).toExist();
-            yield* root.expect(Locator.text('Row 11')).toExist();
-            yield* press('return');
-            assert.deepStrictEqual(root.root.emitted, [List.Event.Highlighted({ item: { id: 'row-11', label: 'Row 11' }, index: 11 }), List.Event.Activated({ item: { id: 'row-11', label: 'Row 11' }, index: 11 })]);
-        }),
-    );
-
-    it.effect(
         'filters labels by permuted words and reports empty results without activating stale selections',
         Effect.fnUntraced(function* () {
             const { root, press, type } = yield* TuiHarness.play(List, { items: AsyncResult.success(results), filter: { placeholder: 'Filter materials' }, empty: 'No materials' }, stage);

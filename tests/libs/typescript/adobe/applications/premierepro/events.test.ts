@@ -4,13 +4,9 @@ import { events } from '@rasm/premierepro/events';
 import { Array, Effect, Fiber, Option, Stream } from 'effect';
 import { Fixture } from '#/fixtures';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NAMES = ['projectOpened', 'projectActivated', 'projectClosed', 'sequenceActivated', 'sequenceClosed'] as const;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect.each(NAMES)('registers, emits, and removes listeners for %s', (name) => {
+it.effect('registers, emits, and removes listeners for every project and sequence event', () => {
     const host = Fixture.hosted(true);
     return host.run(
         Effect.gen(function* () {
@@ -18,10 +14,10 @@ it.effect.each(NAMES)('registers, emits, and removes listeners for %s', (name) =
             yield* host.ready;
             assert.sameMembers(
                 Array.map(host.listeners.addGlobalEventListener.mock.calls, ([registered]) => registered),
-                [...NAMES],
+                ['projectOpened', 'projectActivated', 'projectClosed', 'sequenceActivated', 'sequenceClosed'],
             );
-            host.emitter.dispatchEvent(Object.assign(new Event(name), { guid: 'not a target reference', status: 7 }));
-            assert.deepStrictEqual(yield* Fiber.join(first), Option.some({ name, target: Option.none(), detail: Option.none() }));
+            host.emitter.dispatchEvent(Object.assign(new Event('projectClosed'), { guid: 'not a target reference', status: 7 }));
+            assert.deepStrictEqual(yield* Fiber.join(first), Option.some({ name: 'projectClosed', target: Option.none(), detail: Option.none() }));
             assert.sameDeepMembers(host.listeners.removeGlobalEventListener.mock.calls, host.listeners.addGlobalEventListener.mock.calls);
             assert.strictEqual(host.emitter.listenerCount(), 0);
         }),

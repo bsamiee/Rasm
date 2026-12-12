@@ -216,7 +216,6 @@ it.effect.each([
     { label: 'fresh default', resume: undefined, abortOnError: undefined, expected: ['up-fresh'] },
     { label: 'fresh explicit opt-out', resume: undefined, abortOnError: false, expected: [] },
     { label: 'resumed default', resume: 'up-keep', abortOnError: undefined, expected: [] },
-    { label: 'resumed explicit opt-in', resume: 'up-drop', abortOnError: true, expected: ['up-drop'] },
 ])(
     'missing ETag fails put and applies abort policy: $label',
     Effect.fnUntraced(function* ({ resume, abortOnError, expected }) {

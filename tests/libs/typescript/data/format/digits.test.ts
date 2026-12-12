@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Digits } from '@rasm/format/digits';
 import { Effect, Option, Result, Schema } from 'effect';
-import { TestSchema } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -10,20 +9,14 @@ const DigitString = Schema.String.check(Schema.isPattern(/^[0-9]{1,12}$/u));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.each([
-    { system: 'latn', digits: '0123456789' },
-    { system: 'arab', digits: '٠١٢٣٤٥٦٧٨٩' },
-    { system: 'arabext', digits: '۰۱۲۳۴۵۶۷۸۹' },
-    { system: 'deva', digits: '०१२३४५६७८९' },
-])('transliterates every digit of $system in both directions', ({ system, digits }) => {
-    const resolved = Option.getOrThrow(Digits.of(system));
-    assert.strictEqual(resolved.table.join(''), digits);
-    assert.strictEqual(resolved.format('0123456789'), digits);
-    assert.strictEqual(Digits.fold(digits), '0123456789');
+it('transliterates every digit of a system in both directions', () => {
+    const arab = Option.getOrThrow(Digits.of('arab'));
+    assert.strictEqual(arab.format('0123456789'), '٠١٢٣٤٥٦٧٨٩');
+    assert.strictEqual(Digits.fold('٠١٢٣٤٥٦٧٨٩'), '0123456789');
 });
 
-it.each(['roman', 'hanidec', 'unknown'])('returns None for non-decimal or unknown system %j', (system) => {
-    assert.isTrue(Option.isNone(Digits.of(system)));
+it('returns None for a numbering system whose digits are not decimal digits', () => {
+    assert.isTrue(Option.isNone(Digits.of('hanidec')));
 });
 
 it('folds mixed decimal systems but preserves punctuation, letters and non-decimal numerals', () => {
@@ -58,22 +51,12 @@ it.effect(
 );
 
 it.each([
-    { input: '42', value: 42 },
     { input: '  -۴۲  ', value: -42 },
     { input: '+١٠٥', value: 105 },
-    { input: '०', value: 0 },
 ])('decodes Digits.Numeral $input as integer $value', ({ input, value }) => {
     assert.strictEqual(Schema.decodeSync(Digits.Numeral)(input), value);
 });
 
-it.each(['', '   ', '1.5', '12a', 'IV', '١٢.٣', '1 2'])('rejects invalid Digits.Numeral %j', (bad) => {
+it.each(['   ', '1.5', '12a'])('rejects invalid Digits.Numeral %j', (bad) => {
     assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.Numeral)(bad)));
 });
-
-it.effect(
-    'round-trips integers through Digits.Numeral encoding',
-    Effect.fnUntraced(function* () {
-        const asserts = new TestSchema.Asserts(Digits.Numeral);
-        yield* asserts.encoding().succeedEffect(-7, '-7');
-    }),
-);

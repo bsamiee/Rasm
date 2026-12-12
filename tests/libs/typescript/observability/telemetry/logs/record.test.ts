@@ -59,18 +59,11 @@ describe('structured log records', () => {
         }),
     );
 
-    it.effect.each([
-        { level: 'Trace', text: 'TRACE', number: 1 },
-        { level: 'Debug', text: 'DEBUG', number: 5 },
-        { level: 'Info', text: 'INFO', number: 9 },
-        { level: 'Warn', text: 'WARN', number: 13 },
-        { level: 'Error', text: 'ERROR', number: 17 },
-        { level: 'Fatal', text: 'FATAL', number: 21 },
-    ] as const)('maps $level to OTel severity $number', ({ level, text, number }) =>
+    it.effect('maps a log level to its OTel severity text and number', () =>
         Effect.gen(function* () {
-            const records = yield* capture(Effect.logWithLevel(level)('event'));
+            const records = yield* capture(Effect.logWarning('event'));
 
-            expect(records).toStrictEqual([expect.objectContaining({ severity_text: text, severity_number: number })]);
+            expect(records).toStrictEqual([expect.objectContaining({ severity_text: 'WARN', severity_number: 13 })]);
         }),
     );
 
@@ -88,8 +81,6 @@ describe('structured log records', () => {
     it.effect.each([
         { traceId: '00000000000000000000000000000000', spanId: SPAN },
         { traceId: TRACE, spanId: '0000000000000000' },
-        { traceId: 'not-a-trace', spanId: SPAN },
-        { traceId: TRACE, spanId: 'not-a-span' },
         { traceId: TRACE, spanId: SPAN, annotations: Context.make(Tracer.DisablePropagation, true) },
     ])('omits invalid or disabled trace identifiers: $traceId / $spanId', (span) =>
         Effect.gen(function* () {

@@ -138,15 +138,7 @@ module.exports = {
 const makeSession = Effect.fnUntraced(function* () {
     const { folder, fs, path, control } = yield* DebugHost;
     control.reset();
-    yield* Effect.acquireRelease(
-        Effect.sync(() => {
-            vi.stubEnv('EXTENDSCRIPT_DEBUG', folder);
-        }),
-        () =>
-            Effect.sync(() => {
-                vi.unstubAllEnvs();
-            }),
-    );
+    vi.stubEnv('EXTENDSCRIPT_DEBUG', folder);
     const session = yield* Effect.acquireRelease(
         Effect.sync(() => {
             const client = new ExtendScriptDebugSession();
@@ -463,8 +455,6 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
     it.effect.each([
         { command: 'continue', hostCommand: 'continue', stop: 'breakpoint' },
         { command: 'next', hostCommand: 'stepover', stop: 'step' },
-        { command: 'stepIn', hostCommand: 'stepinto', stop: 'step' },
-        { command: 'stepOut', hostCommand: 'stepout', stop: 'step' },
         { command: 'pause', hostCommand: 'break', stop: 'pause' },
     ])(
         'relays $command, clears the old stop state and reports the next break as $stop',

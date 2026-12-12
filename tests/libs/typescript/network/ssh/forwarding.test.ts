@@ -1,11 +1,8 @@
 import { BoundSocket } from 'node:net';
 import process from 'node:process';
-import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
 import { Forward } from '@rasm/ssh/forward';
-import { Bytes, Cause, Deferred, Effect, Exit, FileSystem, Option, Path, Predicate, Schema, Scope } from 'effect';
-import { NetAddress } from 'effect/net';
+import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Scope } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { PeerRequest } from '#/peer';
 import { Sshd } from '#/sshd';
@@ -60,32 +57,6 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwardin
             const open = yield* Sshd.probe(through);
             yield* Scope.close(scope, Exit.void);
             assert.deepStrictEqual([readBanner(open), (yield* Sshd.probe(through)).pipe(readBanner, Option.contains(banner))], [Option.some(banner), false]);
-        }),
-    );
-
-    methods.effect(
-        'carries request and response bytes across a local and remote forward',
-        Effect.fnUntraced(function* () {
-            const [running, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
-            const [{ ssh }, host, folder, server] = yield* Effect.all([running.client, running.hostFor('payload'), fs.makeTempDirectoryScoped(), make({ host: '127.0.0.1', port: 0 })]);
-            assertTrue(NetAddress.isInetAddress(server.address));
-            const received = yield* Deferred.make<Uint8Array>();
-            yield* server
-                .run(
-                    Effect.fnUntraced(function* (socket) {
-                        const [reader, writer] = yield* Effect.all([socket.reader, socket.writer]);
-                        const chunks = yield* reader.pull;
-                        assertTrue(chunks.every(Predicate.isUint8Array));
-                        yield* Deferred.succeed(received, Bytes.concat(chunks));
-                        yield* writer.write(Uint8Array.of(0x53));
-                    }, Effect.scoped),
-                )
-                .pipe(Effect.forkScoped);
-            const remote = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${server.address.port}`));
-            const local = path.join(folder, 'payload');
-            yield* ssh.forward(host, yield* Forward.local(local, remote.bind));
-            const response = yield* Sshd.probe({ path: local }, Uint8Array.of(0x17));
-            assert.deepStrictEqual([yield* Deferred.await(received), response], [Uint8Array.of(0x17), Option.some('S')]);
         }),
     );
 

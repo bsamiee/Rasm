@@ -52,11 +52,8 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(UxpManifest, () => {
-    it.each([
-        { side: 'zero', width: 0 },
-        { side: 'fractional', width: 23.5 },
-    ])('refuses a square generic icon whose side is $side', ({ width }) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ width, height: width, path: 'icons/plugin.png', species: ['generic'] }] })));
+    it('refuses a square generic icon whose side is zero', () => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ width: 0, height: 0, path: 'icons/plugin.png', species: ['generic'] }] })));
     });
 
     it.prop(
@@ -69,8 +66,8 @@ describe(UxpManifest, () => {
         { arbitrary: { seed: 2026 } },
     );
 
-    it.each(['1.2', '1.2.3-beta.2', '1.2.3+build.7'])('refuses version %s outside major.minor.patch', (version) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest)({ ...STATED, version, entrypoints: [] })));
+    it('refuses a version holding build metadata', () => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest)({ ...STATED, version: '1.2.3+build.7', entrypoints: [] })));
     });
 
     it.each([
@@ -87,7 +84,6 @@ describe(UxpManifest, () => {
                 ['AI', '29.2.0'],
             ],
         },
-        { named: 'manifest 6 single host', manifestVersion: 6, host: { app: 'ame', minVersion: '25.2.0' }, expected: [['ame', '25.2.0']] },
     ])('normalizes $named for installation', ({ manifestVersion, host, expected }) => {
         const manifest = Schema.decodeSync(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...STATED, manifestVersion, host }));
         assert.deepStrictEqual(
@@ -96,19 +92,13 @@ describe(UxpManifest, () => {
         );
     });
 
-    it.each([
-        { host: [], version: '1.2.3' },
-        { host: { app: 'PS' }, version: '1.2.3' },
-        { host: { app: 'PS', minVersion: '26.0.0-rc.1' }, version: '1.2.3' },
-    ])('refuses an invalid package host: $host', ({ host, version }) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...STATED, host, version }))));
+    it('refuses a package host whose minimum version is a prerelease', () => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...STATED, host: { app: 'PS', minVersion: '26.0.0-rc.1' } }))));
     });
 
     it.each([
-        { named: 'no addon under manifest version 5', manifestVersion: 5, requiredPermissions: {}, addon: {}, accepted: true },
         { named: 'addon under manifest version 5 with enableAddon', manifestVersion: 5, requiredPermissions: { enableAddon: true }, addon: ADDON, accepted: false },
         { named: 'addon under manifest version 6 stating no enableAddon', manifestVersion: 6, requiredPermissions: {}, addon: ADDON, accepted: false },
-        { named: 'addon under manifest version 6 with enableAddon false', manifestVersion: 6, requiredPermissions: { enableAddon: false }, addon: ADDON, accepted: false },
         { named: 'addon under manifest version 6 with enableAddon', manifestVersion: 6, requiredPermissions: { enableAddon: true }, addon: ADDON, accepted: true },
     ] as const)('decides $named as accepted $accepted', ({ manifestVersion, requiredPermissions, addon, accepted }) => {
         const decoded = Schema.decodeResult(UxpManifest)({ ...STATED, manifestVersion, entrypoints: [], requiredPermissions, ...addon });

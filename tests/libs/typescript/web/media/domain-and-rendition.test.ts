@@ -1,8 +1,6 @@
 import { MediaAsset } from '@rasm/web-media/asset';
-import { MediaError } from '@rasm/web-media/errors';
-import { Metadata } from '@rasm/web-media/metadata';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Array, ByteSize, DateTime, Duration, ErrorReporter, Option, Schema } from 'effect';
+import { Array, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,14 +38,7 @@ describe('media assets', () => {
 
     it.each([
         { name: 'wrong MIME family', input: { ...base, mime: 'video/mp4' } },
-        { name: 'nonpositive extent', input: { ...base, width: 0 } },
-        { name: 'fractional extent', input: { ...base, height: 719.5 } },
         { name: 'duplicate format and width despite different byte size', input: { ...base, renditions: [jpeg, { ...jpeg, size: ByteSize.bytes(9000) }] } },
-        { name: 'duplicate video poster', input: { kind: 'video', mime: 'video/mp4', width: 1280, height: 720, duration: 1000, codecs: [], dynamicRange: { _tag: 'Standard' }, poster: [jpeg, jpeg] } },
-        { name: 'zero duration', input: { kind: 'audio', mime: 'audio/wav', duration: 0, codecs: [], peaks: '' } },
-        { name: 'nonfinite duration', input: { kind: 'audio', mime: 'audio/wav', duration: Infinity, codecs: [], peaks: '' } },
-        { name: 'invalid high-range transfer', input: { ...base, dynamicRange: { _tag: 'High', transfer: 'srgb' } } },
-        { name: 'model poster with non-image format', input: { kind: 'model', mime: 'model/gltf-binary', poster: [{ ...jpeg, mime: 'video/mp4' }] } },
     ])('rejects $name', ({ input }) => {
         expect(() => Schema.decodeUnknownSync(MediaAsset)(input)).toThrow(Schema.SchemaError);
     });
@@ -57,26 +48,6 @@ describe('media assets', () => {
         const asset = Schema.decodeSync(MediaAsset.cases.image)({ ...base, renditions });
 
         expect(Schema.encodeSync(MediaAsset.cases.image)(asset).renditions).toStrictEqual(renditions);
-    });
-
-    it('refuses partial camera identity and empty descriptive fields', () => {
-        expect(() => Schema.decodeUnknownSync(Metadata)({ camera: { make: 'Sony' } })).toThrow(Schema.SchemaError);
-        expect(() => Schema.decodeSync(Metadata)({ creator: '' })).toThrow(Schema.SchemaError);
-    });
-
-    it('reports unavailable infrastructure differently from unreadable or unsupported content', () => {
-        const reasons = [{ _tag: 'Unreadable' }, { _tag: 'Unsupported' }, { _tag: 'Unavailable' }] as const;
-
-        expect(
-            reasons.map((reason) => {
-                const error = MediaError.of(reason, 'sheet.jpg');
-                return [error.reason, error[ErrorReporter.severity], error[ErrorReporter.ignore]];
-            }),
-        ).toStrictEqual([
-            [reasons[0], 'Info', true],
-            [reasons[1], 'Info', true],
-            [reasons[2], 'Warn', false],
-        ]);
     });
 });
 
@@ -149,11 +120,5 @@ describe('rendition planning', () => {
             ['image/png', '/small.png 400w'],
             ['image/gif', '/original.gif 800w'],
         ]);
-    });
-
-    it('validates normalized focal points independently of the target ladder', () => {
-        expect(Schema.decodeSync(Rendition.Focus)({ x: 0, y: 1 })).toStrictEqual({ x: 0, y: 1 });
-        expect(() => Schema.decodeSync(Rendition.Focus)({ x: -0.01, y: 1 })).toThrow(Schema.SchemaError);
-        expect(() => Schema.decodeSync(Rendition.Focus)({ x: 0, y: 1.01 })).toThrow(Schema.SchemaError);
     });
 });

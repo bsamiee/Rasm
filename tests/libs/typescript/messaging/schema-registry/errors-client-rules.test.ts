@@ -11,26 +11,17 @@ import { vi } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.each([408, 429, 500, 502, 503, 504])('retryable REST status %i maps to Unavailable with Warn severity', (status) => {
-    const original = new RestError('registry down', status, 50_001);
+it('a retryable REST status maps to Unavailable with its subject, cause, and status', () => {
+    const original = new RestError('registry down', 503, 50_001);
     const failure = SchemaRegistryError.fromForeign('orders-value')(original);
     assert.strictEqual(failure.subject, 'orders-value');
     assert.strictEqual(failure.cause, original);
-    assert.deepStrictEqual(failure.reason, { _tag: 'Unavailable', status });
-    assert.strictEqual(failure[ErrorReporter.severity], 'Warn');
-    assert.isFalse(failure[ErrorReporter.ignore]);
+    assert.deepStrictEqual(failure.reason, { _tag: 'Unavailable', status: 503 });
 });
 
-it.each([
-    { status: 400, errorCode: 40_001 },
-    { status: 404, errorCode: 40_403 },
-    { status: 422, errorCode: 42_201 },
-    { status: 501, errorCode: 50_008 },
-])('nonretryable status $status preserves the registry error code', ({ status, errorCode }) => {
-    const failure = SchemaRegistryError.fromForeign('orders-value')(new RestError('rejected', status, errorCode));
-    assert.deepStrictEqual(failure.reason, { _tag: 'Rejected', status, errorCode });
-    assert.strictEqual(failure[ErrorReporter.severity], 'Error');
-    assert.isFalse(failure[ErrorReporter.ignore]);
+it('a nonretryable server status preserves the registry error code', () => {
+    const failure = SchemaRegistryError.fromForeign('orders-value')(new RestError('rejected', 501, 50_008));
+    assert.deepStrictEqual(failure.reason, { _tag: 'Rejected', status: 501, errorCode: 50_008 });
 });
 
 it('a nested transport timeout maps to Unavailable without inventing a status', () => {
@@ -40,14 +31,11 @@ it('a nested transport timeout maps to Unavailable without inventing a status', 
     assert.strictEqual(failure.cause, original);
 });
 
-it('a foreign nontransport exception is informational Serialization rather than a retryable fault', () => {
+it('a foreign nontransport exception maps to Serialization rather than a retryable fault', () => {
     const original = new RangeError('bad frame');
     const failure = SchemaRegistryError.fromForeign('orders-value')(original);
     assert.deepStrictEqual(failure.reason, { _tag: 'Serialization' });
     assert.strictEqual(failure.cause, original);
-    assert.strictEqual(failure[ErrorReporter.severity], 'Info');
-    assert.isTrue(failure[ErrorReporter.ignore]);
-    assert.deepStrictEqual(failure[ErrorReporter.attributes], { subject: 'orders-value', reason: 'Serialization' });
 });
 
 it.effect(

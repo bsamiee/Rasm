@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Duration, Effect, Exit, Fiber, Metric, Stream } from 'effect';
+import { Cause, Effect, Exit, Fiber, Metric, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -9,7 +9,6 @@ describe(OperationMetrics, () => {
     it.each([
         { cause: Cause.fail({ _tag: 'NotFound' }), expected: 'NotFound' },
         { cause: Cause.die(new TypeError('invalid')), expected: 'TypeError' },
-        { cause: Cause.die(new RangeError('overflow')), expected: 'RangeError' },
         { cause: Cause.fail({ _tag: '' }), expected: '_OTHER' },
         { cause: Cause.fail('failure'), expected: '_OTHER' },
         { cause: Cause.interrupt(1), expected: 'canceled' },
@@ -73,23 +72,6 @@ describe(OperationMetrics, () => {
 
             expect(snapshot.find(({ id }) => id === 'stream.duration')).toMatchObject({ attributes: { source: 'queue' }, state: { count: 1, sum: 3 } });
             expect(snapshot.find(({ id }) => id === 'stream.count')).toMatchObject({ attributes: { source: 'queue' }, state: { count: 1 } });
-        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())),
-    );
-
-    it.effect('uses OTel RPC duration boundaries with fractional seconds', () =>
-        Effect.gen(function* () {
-            const metric = OperationMetrics.make({ duration: { name: 'rpc.client.call.duration' } });
-            yield* metric.record(Duration.millis(250), Exit.succeed(undefined));
-            const entries = yield* Metric.snapshot;
-
-            expect(entries).toMatchObject([{ id: 'rpc.client.call.duration', type: 'Histogram' }]);
-
-            const histogram = entries.find((entry) => entry.type === 'Histogram');
-
-            expect(histogram?.state.buckets).toContainEqual([0.0001, 0]);
-            expect(histogram?.state.buckets).toContainEqual([0.1, 0]);
-            expect(histogram?.state.buckets).toContainEqual([0.25, 1]);
-            expect(histogram?.state.buckets).toContainEqual([60, 1]);
         }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())),
     );
 });

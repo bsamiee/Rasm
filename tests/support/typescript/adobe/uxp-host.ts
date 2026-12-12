@@ -12,21 +12,17 @@ class HostEmitter extends EventTarget {
     readonly #accepts: (event: string) => boolean;
     readonly #listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
     readonly #onAdd: ((type: string) => void) | undefined;
-    readonly #onRemove: ((type: string) => void) | undefined;
 
     constructor({
         accepts = true,
         onAdd,
-        onRemove,
     }: {
         readonly accepts?: boolean | ((event: string) => boolean);
         readonly onAdd?: (type: string) => void;
-        readonly onRemove?: (type: string) => void;
     } = {}) {
         super();
         this.#accepts = typeof accepts === 'function' ? accepts : () => accepts;
         this.#onAdd = onAdd;
-        this.#onRemove = onRemove;
     }
 
     subscribeToEvent(name: string) {
@@ -50,7 +46,6 @@ class HostEmitter extends EventTarget {
         if (Option.isSome(listener)) {
             this.#listeners.get(type)?.delete(listener.value);
         }
-        this.#onRemove?.(type);
     }
 
     listenerCount(type?: string) {

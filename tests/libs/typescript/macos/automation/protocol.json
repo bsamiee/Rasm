@@ -473,47 +473,7 @@
         "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":\"sub-1\",\"chunk\":true,\"result\":[{\"_tag\":\"session\",\"read\":{\"onConsole\":true,\"locked\":false,\"asleep\":false,\"secureInput\":false}},{\"_tag\":\"instances\",\"read\":[]}]}\n"
     },
     "errors": {
-        "actionable": [
-            { "_tag": "AutomationError", "subject": "app", "reason": "alreadyRunning", "values": [], "message": "app already running" },
-            { "_tag": "AutomationError", "subject": "step", "reason": "unansweredMayHaveRun", "values": [], "message": "step unanswered may have run" },
-            { "_tag": "AutomationError", "subject": "doc", "reason": "notOpen", "values": ["Notes"], "message": "doc not open Notes" },
-            { "_tag": "AutomationError", "subject": "step", "reason": "noChangeSeen", "values": [], "message": "step no change seen" },
-            { "_tag": "AutomationError", "subject": "step", "reason": "undelivered", "values": ["accessibility"], "message": "step undelivered accessibility" },
-            { "_tag": "AutomationError", "subject": "win", "reason": "frontElsewhere", "values": ["Finder"], "message": "win front elsewhere Finder" },
-            { "_tag": "AutomationError", "subject": "app", "reason": "absent", "values": [], "message": "app absent" },
-            { "_tag": "AutomationError", "subject": "win", "reason": "noBackingStore", "values": [], "message": "win no backing store" },
-            { "_tag": "AutomationError", "subject": "capture", "reason": "cancelled", "values": [], "message": "capture cancelled" }
-        ],
-        "reported": [
-            { "_tag": "AutomationError", "subject": "access", "reason": "privacy", "values": ["access denied"], "message": "access privacy access denied" },
-            { "_tag": "AutomationError", "subject": "app", "reason": "outsideClaim", "values": [], "message": "app outside claim" },
-            { "_tag": "AutomationError", "subject": "ax", "reason": "unanswered", "values": [], "message": "ax unanswered" },
-            { "_tag": "AutomationError", "subject": "btn", "reason": "disabled", "values": [], "message": "btn disabled" },
-            { "_tag": "AutomationError", "subject": "field", "reason": "secureField", "values": [], "message": "field secure field" },
-            { "_tag": "AutomationError", "subject": "field", "reason": "readBack", "values": ["actual"], "message": "field read back actual" },
-            { "_tag": "AutomationError", "subject": "op", "reason": "refused", "values": [], "message": "op refused" },
-            { "_tag": "AutomationError", "subject": "key", "reason": "systemShortcut", "values": [], "message": "key system shortcut" },
-            { "_tag": "AutomationError", "subject": "key", "reason": "keyFocusElsewhere", "values": ["Finder"], "message": "key key focus elsewhere Finder" },
-            { "_tag": "AutomationError", "subject": "win", "reason": "covered", "values": ["Modal"], "message": "win covered Modal" },
-            { "_tag": "AutomationError", "subject": "win", "reason": "closedToCapture", "values": [], "message": "win closed to capture" },
-            { "_tag": "AutomationError", "subject": "attr", "reason": "invalidValue", "values": ["bad"], "message": "attr invalid value bad" },
-            { "_tag": "AutomationError", "subject": "event", "reason": "pastReplyDeadline", "values": ["5s"], "message": "event past reply deadline 5s" },
-            { "_tag": "AutomationError", "subject": "app", "reason": "frontListHeld", "values": ["3"], "message": "app front list held 3" },
-            { "_tag": "AutomationError", "subject": "pt", "reason": "outsideWindow", "values": [], "message": "pt outside window" },
-            { "_tag": "AutomationError", "subject": "rect", "reason": "spansDisplays", "values": [], "message": "rect spans displays" },
-            { "_tag": "AutomationError", "subject": "rect", "reason": "outsideDisplays", "values": [], "message": "rect outside displays" },
-            { "_tag": "AutomationError", "subject": "enc", "reason": "noEncoder", "values": ["mov"], "message": "enc no encoder mov" },
-            { "_tag": "AutomationError", "subject": "session", "reason": "notOnConsole", "values": [], "message": "session not on console" },
-            { "_tag": "AutomationError", "subject": "session", "reason": "screenLocked", "values": [], "message": "session screen locked" },
-            { "_tag": "AutomationError", "subject": "session", "reason": "displayAsleep", "values": [], "message": "session display asleep" },
-            { "_tag": "AutomationError", "subject": "ax", "reason": "accessibility", "values": ["kAXErrorFailure"], "message": "ax accessibility kAXErrorFailure" },
-            { "_tag": "AutomationError", "subject": "ws", "reason": "windowServer", "values": ["CGError(1000)"], "message": "ws window server CGError(1000)" },
-            { "_tag": "AutomationError", "subject": "ae", "reason": "event", "values": ["ae undeclared"], "message": "ae event ae undeclared" },
-            { "_tag": "AutomationError", "subject": "proc", "reason": "process", "values": ["proc cancelled"], "message": "proc process proc cancelled" },
-            { "_tag": "AutomationError", "subject": "act", "reason": "attempts", "values": ["first"], "message": "act attempts first" },
-            { "_tag": "AutomationError", "subject": "io", "reason": "system", "values": ["Operation not permitted"], "message": "io system Operation not permitted" },
-            { "_tag": "AutomationError", "subject": "ns", "reason": "foundation", "values": ["NSCocoaErrorDomain"], "message": "ns foundation NSCocoaErrorDomain" }
-        ],
+        "actionable": { "_tag": "AutomationError", "subject": "app", "reason": "alreadyRunning", "values": [], "message": "app already running" },
         "search": [
             { "_tag": "SearchError", "reason": { "_tag": "Missing" }, "subject": "window", "query": "Prefs", "candidates": ["Document", "Inspector"], "message": "No window matching Prefs, candidates: Document and Inspector" },
             { "_tag": "SearchError", "reason": { "_tag": "Ambiguous" }, "subject": "button", "query": "Save", "candidates": ["Save", "Save As"], "message": "Multiple button matching Save, nearest: Save and Save As" }

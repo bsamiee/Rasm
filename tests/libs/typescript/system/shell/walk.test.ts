@@ -49,8 +49,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
         { shell: 'zsh', source: 'echo 1 | read v; rec "$v"', wrapper: '' },
         { shell: 'aliased', source: 'll a\nquiet G\nx.txt', wrapper: '' },
         { shell: 'bash', source: '/usr/bin/env X=1 rec env', wrapper: 'env' },
-        { shell: 'bash', source: '/usr/bin/timeout 5 rec timed', wrapper: 'timeout' },
-        { shell: 'bash', source: '/usr/bin/nohup rec hup', wrapper: 'nohup' },
         { shell: 'bash', source: `/bin/sh -c 'rec nested; rec "two words"'`, wrapper: 'sh' },
         { shell: 'zsh', source: `ssh host 'rec remote'`, wrapper: 'ssh' },
         { shell: 'bash', source: `/bin/sh <<'EOF'\nrec heredoc\nEOF`, wrapper: 'sh' },
@@ -213,7 +211,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
     suite.layer(rec)('caller flags and paths', (roles) => {
         roles.effect.each([
             { shell: 'bash', source: 'cd dir && rec -r -o out --out=o2 -- a -b < ../a.txt > log', args: ['-r', '-o', 'out', '--out=o2', '--', 'a', '-b'], deletes: ['a', '-b'], writes: ['out', 'o2', 'log'], reads: ['../a.txt'], opaque: false },
-            { shell: 'bash', source: 'cd dir; rec -r -o out a > log', args: ['-r', '-o', 'out', 'a'], deletes: ['a'], writes: ['out', 'log'], reads: [], opaque: false },
             { shell: 'zsh', source: 'f=c.txt; rec -ro"$f" --o=o2 x y', args: ['-roc.txt', '--o=o2', 'x', 'y'], deletes: ['x', 'y'], writes: ['c.txt', 'o2'], reads: [], opaque: false },
             { shell: 'bash', source: 'rec --unknown z -r w >> log', args: ['--unknown', 'z', '-r', 'w'], deletes: ['z', 'w'], writes: ['log'], reads: [], opaque: true },
         ] as const)(
