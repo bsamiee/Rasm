@@ -16,7 +16,7 @@ from rasm.records import Outcome
 from ...data._lifecycle.identity import Identity
 from ...data._lifecycle.registration import Resource
 from ...data._rna.snapshots import Snapshot
-from ...ui._drawing.canvas import Align, Canvas, DrawType, FontStyle, Rect, Shadow
+from ...ui._drawing.canvas import Align, Canvas, DrawType, FontStyle, Rect
 from ...ui._resources.previews import Textures
 from ...ui._resources.theme import display_color, Metrics, Spacing
 from .queue import Demands
@@ -102,7 +102,7 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
                 canvas.picture(texture, inner, blend="ALPHA_PREMULT")
             for number in (f"{held:.4g}" for held in item.value.to_list() if settings.show_values):
                 if canvas.measured(number, FontStyle(size=points))[0] <= inner.width:
-                    canvas.label(number, at=center, color=canvas.theme.text_hi, style=FontStyle(size=points, align=Align.CENTER, shadow=Some(Shadow.of(style))))
+                    canvas.label(number, at=center, color=canvas.theme.text_hi, style=FontStyle(size=style, align=Align.CENTER))
             if labeled:
                 with Canvas.clipped(rect, view=Some(view)):
                     canvas.label(item.label, at=(inner.x, inner.y), color=canvas.theme.text, style=FontStyle(size=points))

@@ -260,17 +260,12 @@ class RoutingRow(ConditionalRow, frozen=True):
             def targeted() -> tuple[tuple[bpy.types.ImageFormatSettings, Option[bpy.types.NodeCompositorFileOutputItem], Map[str, str]], ...]:
                 stored = FileItems.held(live, identity)
                 items = tuple((source, item) for source in file_output.sources for item in option.of_optional(stored.get(source.key)).to_list())
-                match live.format:
-                    case bpy.types.ImageFormatSettings(file_format="OPEN_EXR_MULTILAYER") as settings:
-                        return ((settings, NOTHING, Map.of_seq((item.name, source.name) for source, item in items)),)
-                    case bpy.types.ImageFormatSettings() as settings:
-                        return tuple(
-                            (held, Some(item), Map.of_seq((("", source.name),)))
-                            for source, item in items
-                            for held in option.of_optional(item.format if item.override_node_format else settings).to_list()
-                        )
-                    case _:
-                        return ()
+                settings = live.format
+                return (
+                    ((settings, NOTHING, Map.of_seq((item.name, source.name) for source, item in items)),)
+                    if settings.file_format == "OPEN_EXR_MULTILAYER"
+                    else tuple((item.format if item.override_node_format else settings, Some(item), Map.of_seq((("", source.name),))) for source, item in items)
+                )
 
             def written_at(settings: bpy.types.ImageFormatSettings, item: Option[bpy.types.NodeCompositorFileOutputItem], passes: Map[str, str]) -> Outcome[tuple[Written, ...]]:
                 individual = settings.views_format == "INDIVIDUAL" or (settings.file_format == "OPEN_EXR_MULTILAYER" and settings.views_format != "MULTIVIEW")

@@ -278,10 +278,7 @@ def image_formats(scene: bpy.types.Scene) -> tuple[bpy.types.ImageFormatSettings
         for node in tree.nodes
         if isinstance(node, bpy.types.CompositorNodeOutputFile)
     )
-    return (
-        scene.render.image_settings,
-        *(held for held in (*(node.format for node in nodes), *(item.format for node in nodes for item in node.file_output_items if item.override_node_format)) if held is not None),
-    )
+    return (scene.render.image_settings, *(node.format for node in nodes), *(item.format for node in nodes for item in node.file_output_items if item.override_node_format))
 
 
 def _captured(context: bpy.types.Context) -> Outcome[Snapshot]:

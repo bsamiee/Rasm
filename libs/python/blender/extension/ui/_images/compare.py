@@ -117,7 +117,7 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
         """Draws the plate in the editor's display channels, then the rule and captions over it."""
         (texture, names), metrics = state, canvas.metrics
         style, tint = metrics.preferences.ui_styles[0].widget, display_color(metrics.preferences.themes[0].image_editor.metadatatext)
-        strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(style).to_list()), (tint, (0.0, 0.0)))
+        strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(metrics).to_list()), (tint, (0.0, 0.0)))
 
         def pictured(plate: Rect, channels: str) -> None:
             """Draws the frame over the plate as the editor shows its display channels: color alone, color over the transparency checker, or one channel in gray."""

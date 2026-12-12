@@ -5,6 +5,7 @@ from contextlib import AbstractContextManager, contextmanager, ExitStack
 from enum import Enum
 from functools import cache, partial, reduce
 import math
+from types import MappingProxyType
 from typing import Final, Literal, Self
 
 import blf
@@ -23,7 +24,8 @@ from rasm.records import Fault, Outcome, Reason
 
 from ...data._lifecycle.registration import Resource
 from ...data._lifecycle.reports import Refusal
-from .._resources.theme import Checker, CLEAR, Color, Metrics, overlaps, Theme
+from ...data._rna.descriptors import Descriptor
+from .._resources.theme import Checker, CLEAR, Color, display_color, Metrics, overlaps, Theme
 from .._screens.areas import Located, region_in
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -47,7 +49,7 @@ class Align(Enum):
 
 QUAD: Final = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
 _CLIPPED: Final = frozenset({"UNIFORM_COLOR", "FLAT_COLOR", "SMOOTH_COLOR", "POLYLINE_UNIFORM_COLOR"})
-_BLURS: Final = frozenset({3, 5, 6})
+_SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item in Descriptor.of(bpy.types.ThemeUserInterface, ("text_shadow_type",), bpy.types.EnumProperty).prop.enum_items_static})
 UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
 
 DECODED: Final = """
@@ -72,25 +74,26 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Shadow(msgspec.Struct, frozen=True, kw_only=True):
-    """Text shadow, offset in device pixels, its level the blur Blender's font shadow types name."""
+    """Text shadow with the offset in device pixels and a level accepted by `blf.shadow`."""
 
     color: Color
     offset: tuple[float, float]
     level: int = 0
 
     @classmethod
-    def of(cls, style: bpy.types.ThemeFontStyle) -> Option[Self]:
-        """Reads a theme font style's shadow, Nothing for a style drawing none, a type `blf.shadow` lacks drawing unblurred."""
-        gray = style.shadow_value
-        return (
-            Some(cls(level=style.shadow if style.shadow in _BLURS else 0, color=(gray, gray, gray, style.shadow_alpha), offset=(style.shadow_offset_x, style.shadow_offset_y)))
-            if style.shadow
-            else NOTHING
-        )
+    def of(cls, metrics: Metrics) -> Option[Self]:
+        """Reads the active interface theme's text shadow and scales its offset like Blender."""
+        ui = metrics.preferences.themes[0].user_interface
+        match _SHADOW_LEVELS[ui.text_shadow_type]:
+            case 0:
+                return NOTHING
+            case level:
+                x, y = map(int, np.asarray(ui.text_shadow_offset))
+                return Some(cls(level=level, color=display_color(ui.text_shadow_color), offset=(int(metrics.scaled(x)), int(metrics.scaled(y)))))
 
 
 class FontStyle(msgspec.Struct, frozen=True, kw_only=True):
-    """Text size in device pixels or a theme font style's, with alignment and `blf` options, `shadow` the theme style's while unstated and `Some(Nothing)` none."""
+    """Text size in device pixels or a theme font style's. A theme font inherits the interface shadow unless an explicit override is supplied."""
 
     size: float | bpy.types.ThemeFontStyle
     align: Align = Align.START
@@ -391,7 +394,7 @@ def _restored[T](read: Callable[[], str], write: Callable[[T], None], kind: Type
 def _typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
     """Sets font size, a theme font style's at interface scale, and enables the shadow, wrap, clip, and rotation given, disabling each at scope exit."""
     font, size, wrap, clip, rotation = style.font, style.size, style.wrap, style.clip, style.rotation
-    shadow = style.shadow.default_with(lambda: Shadow.of(size) if isinstance(size, bpy.types.ThemeFontStyle) else NOTHING)
+    shadow = style.shadow.default_with(lambda: Shadow.of(metrics) if isinstance(size, bpy.types.ThemeFontStyle) else NOTHING)
     blf.size(font, metrics.font(size) if isinstance(size, bpy.types.ThemeFontStyle) else size)
     with ExitStack() as stack:
         for shade in shadow.to_list():
