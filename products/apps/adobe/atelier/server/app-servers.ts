@@ -7,7 +7,7 @@ import { Upstream } from '@rasm/mcp/client/upstream';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Duration, Effect, Equivalence, Function, Option, Record, Result, Stream, SubscriptionRef, Tuple } from 'effect';
+import { Array, Duration, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, SubscriptionRef, Tuple } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,7 +49,7 @@ const AppServers = {
         Effect.gen(function* () {
             const [{ changes }, server] = yield* Effect.all([ApplicationCatalog, AutomationClient]);
             return changes.pipe(
-                Stream.map(Array.filterMap((row: Listed) => Option.match(Record.get(NATIVE, row.product), { onNone: () => Result.failVoid, onSome: (served) => Result.succeed(Tuple.make(row, served)) }))),
+                Stream.map(Array.filterMap(Filter.fromPredicateOption((row: Listed) => Option.map(Record.get(NATIVE, row.product), (served) => Tuple.make(row, served))))),
                 Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([row]: readonly [Listed, (typeof NATIVE)[string]]) => row))),
                 Stream.map(
                     Array.map(([row, served]: readonly [Listed, (typeof NATIVE)[string]]) => {

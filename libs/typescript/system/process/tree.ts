@@ -1,4 +1,4 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, flow, Function, Graph, Iterable, Option, Order, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Record, Result, Schema, String, Struct, flow, pipe } from 'effect';
 import { run } from '#/child/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -97,17 +97,18 @@ const readOpenWrites = flow(
                     Array.dedupe(entries.map(Struct.get('path'))),
                     (path) =>
                         fs.stat(path).pipe(
-                            Effect.map(({ mtime }) => Option.match(mtime, { onNone: () => Result.failVoid, onSome: (date) => Result.succeed([path, DateTime.fromDateUnsafe(date)] as const) })),
+                            Effect.map(({ mtime }) =>
+                                mtime.pipe(
+                                    Option.map((date) => [path, DateTime.fromDateUnsafe(date)] as const),
+                                    Result.fromOption(Function.constVoid),
+                                ),
+                            ),
                             Effect.catchReasons('PlatformError', { NotFound: skipped, PermissionDenied: skipped }),
                         ),
                     { concurrency: 'unbounded' },
                 ),
             );
-            return pipe(
-                entries,
-                Array.filterMap((entry) => Option.match(Record.get(modified, entry.path), { onNone: () => Result.failVoid, onSome: (at) => Result.succeed({ ...entry, modified: at }) })),
-                Array.sortWith(Struct.get('modified'), Order.flip(DateTime.Order)),
-            );
+            return pipe(entries, Array.filterMap(Filter.fromPredicateOption((entry) => Option.map(Record.get(modified, entry.path), (at) => ({ ...entry, modified: at })))), Array.sortWith(Struct.get('modified'), Order.flip(DateTime.Order)));
         }),
     ),
     Effect.transposeOption,

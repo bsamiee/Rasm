@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { availableParallelism } from 'node:os';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, ByteSize, Effect, FileSystem, Function, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
+import { Array, ByteSize, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { ShellError } from '#/errors';
 import { Carapace } from '#/programs/carapace';
 
@@ -55,4 +55,6 @@ const main = Effect.gen(function* () {
     });
 });
 
-(import.meta.main ? () => runMain(main.pipe(Effect.provide(layer))) : Function.constVoid)();
+if (import.meta.main) {
+    runMain(main.pipe(Effect.provide(layer)));
+}

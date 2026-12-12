@@ -121,16 +121,19 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
         ],
     },
     'prefer-if-statement': {
-        valid: [`import { Array, Option } from 'effect'; const a = Option.map(x, act); Option.match(x, { onNone: () => skip(), onSome: act }); const run = () => Option.match(x, { onNone: () => undefined, onSome: read }); Array.match(xs, { onEmpty: () => 0, onNonEmpty: sum });`],
+        valid: [
+            `import { Array, Function, Option } from 'effect'; run(test ? act : Function.constVoid); const a = Option.map(x, act); Option.match(x, { onNone: () => skip(), onSome: act }); const run = () => Option.match(x, { onNone: () => undefined, onSome: read }); Array.match(xs, { onEmpty: () => 0, onNonEmpty: sum });`,
+        ],
         invalid: [
             {
-                code: `import { Array, Function, Option, UndefinedOr } from 'effect';\nOption.map(x, act);\nx.pipe(Option.filter(test), Option.tap(act));\nOption.match(x, { onNone: () => undefined, onSome: act });\nconst run = () => UndefinedOr.match(x, { onUndefined: Function.constVoid, onDefined: act });\nArray.match(xs, { onEmpty: () => {}, onNonEmpty: act });`,
+                code: `import { Array, Function, Option, UndefinedOr } from 'effect';\nOption.map(x, act);\nx.pipe(Option.filter(test), Option.tap(act));\nOption.match(x, { onNone: () => undefined, onSome: act });\nconst run = () => UndefinedOr.match(x, { onUndefined: Function.constVoid, onDefined: act });\nArray.match(xs, { onEmpty: () => {}, onNonEmpty: act });\n(test ? Function.constVoid : () => act())();`,
                 errors: [
                     ['statement', 2],
                     ['statement', 3],
                     ['statement', 4],
                     ['statement', 5],
                     ['statement', 6],
+                    ['statement', 7],
                 ],
             },
         ],

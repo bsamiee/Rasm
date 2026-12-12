@@ -1,4 +1,4 @@
-import { Array, Data, Effect, MutableHashMap, Option, Order, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Effect, Filter, MutableHashMap, Option, Order, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { DataProvider } from 'icu';
 import type { TypographyError } from '#/errors';
@@ -96,11 +96,14 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
         Order.Number,
     );
     readonly #candidates = Map.groupBy(
-        Array.filterMap(Array.window(this.#units, 2), ([preceding, following]) =>
-            choose(preceding, following, this.bidi.text.slice(preceding.span.end, following.span.start)).pipe(
-                Option.filter(() => !following.cut),
-                Option.flatMap(() => Array.findFirstIndex(this.runs, ({ span }) => span.contains(following.span.start - 1))),
-                Option.match({ onNone: () => Result.failVoid, onSome: (held) => Result.succeed({ held, facing: this.facing(following.span) }) }),
+        Array.filterMap(
+            Array.window(this.#units, 2),
+            Filter.fromPredicateOption(([preceding, following]) =>
+                choose(preceding, following, this.bidi.text.slice(preceding.span.end, following.span.start)).pipe(
+                    Option.filter(() => !following.cut),
+                    Option.flatMap(() => Array.findFirstIndex(this.runs, ({ span }) => span.contains(following.span.start - 1))),
+                    Option.map((held) => ({ held, facing: this.facing(following.span) })),
+                ),
             ),
         ),
         Struct.get('held'),

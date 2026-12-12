@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
-import { Array, Context, DateTime, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
+import { Array, Context, DateTime, Effect, Filter, Layer, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -33,11 +33,9 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             const values = new BigUint64Array(count);
             functions.CFDictionaryGetKeysAndValues(dictionary, keys, values);
             return Record.fromEntries(
-                Array.filterMap(Array.zip(keys, values), ([key, entry]) =>
-                    Option.match(Option.all([readValue(key).pipe(Option.filter(Predicate.or(Predicate.or(Predicate.isString, Predicate.isNumber), Predicate.isBigInt))), readValue(entry)]), {
-                        onNone: () => Result.failVoid,
-                        onSome: ([name, held]) => Result.succeed([String(name), held] as const),
-                    }),
+                Array.filterMap(
+                    Array.zip(keys, values),
+                    Filter.fromPredicateOption(([key, entry]) => Option.zipWith(readValue(key).pipe(Option.filter(Predicate.or(Predicate.or(Predicate.isString, Predicate.isNumber), Predicate.isBigInt))), readValue(entry), (name, held) => [String(name), held] as const)),
                 ),
             );
         };

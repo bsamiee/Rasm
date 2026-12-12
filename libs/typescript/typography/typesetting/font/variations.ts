@@ -1,4 +1,4 @@
-import { Array, Equivalence, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
+import { Array, Equivalence, Function, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { StyleTag, tagFromString, tagToString } from 'harfbuzzjs/constants';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
@@ -22,7 +22,10 @@ const resolve = (face: Face, style: CharacterStyle): Coordinates => {
         Oblique: ({ angle }): Coordinates => (Record.has(axes, registered.slant) ? { [registered.italic]: 0, [registered.slant]: -angle } : { [registered.italic]: angle > 0 ? 1 : 0 }),
     });
     return Record.filterMap({ [registered.weight]: style.weight, [registered.width]: style.width, ...slope, ...{ auto: { [registered.size]: style.size }, none: {} }[style.opticalSizing], ...style.variations }, (value, tag) =>
-        Option.match(Record.get(axes, tag), { onNone: () => Result.failVoid, onSome: ({ min, max }) => Result.succeed(Number.clamp(value, { minimum: min, maximum: max })) }),
+        Record.get(axes, tag).pipe(
+            Option.map(({ min, max }) => Number.clamp(value, { minimum: min, maximum: max })),
+            Result.fromOption(Function.constVoid),
+        ),
     );
 };
 

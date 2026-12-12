@@ -119,7 +119,7 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 |  [06]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`      |
 |  [07]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table       |
 |  [08]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason`     |
-|  [09]   | `Effect.void` branch arms     | `Effect.void` as ternary or `Match` arm        | `Effect.when(effect, Effect.succeed(flag))`          |
+|  [09]   | `Effect.void` branch arms     | `Effect.void` as ternary or `Match` arm        | `if (flag) { yield* effect; }`                       |
 |  [10]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
 |  [11]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
 |  [12]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |

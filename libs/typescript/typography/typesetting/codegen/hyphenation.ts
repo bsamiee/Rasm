@@ -111,7 +111,7 @@ const main = Effect.gen(function* () {
                     const alias = yield* fop.length === 0 ? Effect.succeedNone : Effect.asSome(canonical(fop.replaceAll('_', '-')));
                     return Option.all({ key: alias, target: Option.fromUndefinedOr(keys.get(code)) }).pipe(
                         Option.filter(({ key }) => !taken.has(key)),
-                        Option.match({ onNone: () => Result.failVoid, onSome: Result.succeed }),
+                        Result.fromOption(Function.constVoid),
                     );
                 }),
             ),
@@ -160,4 +160,6 @@ const main = Effect.gen(function* () {
     });
 }).pipe(Effect.scoped);
 
-(import.meta.main ? () => runMain(main.pipe(Effect.provide(layer))) : Function.constVoid)();
+if (import.meta.main) {
+    runMain(main.pipe(Effect.provide(layer)));
+}

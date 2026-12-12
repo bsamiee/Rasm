@@ -384,10 +384,10 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 }),
             ];
             const staged = Record.fromIterableBy(observed.staged, Struct.get('name'));
-            const altered = Array.filterMap(resolved.matched, (entry) =>
-                Option.match(Record.get(staged, entry.declared.name), {
-                    onNone: () => Result.failVoid,
-                    onSome: (desired) => {
+            const altered = Array.filterMap(
+                resolved.matched,
+                Filter.fromPredicateOption((entry) =>
+                    Option.map(Record.get(staged, entry.declared.name), (desired) => {
                         const { declared, table, live, fields } = entry;
                         const align = alignNamed(entry.previousIdentifier);
                         const checks = Array.filterMap(entry.definitions, Filter.fromPredicateOption(Struct.get('check')));
@@ -452,7 +452,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                         const adding = new Set(added.map(({ definition }) => definition.column.name));
                         const additions = desired.checks.filter(({ columns }) => Array.isReadonlyArrayNonEmpty(columns) && new Set(columns).isSubsetOf(adding));
                         const validated = Array.dedupe([...Array.difference(live.invalid.map(relabeled), [...obsoleteChecks.map(Struct.get('name')), ...droppedLinks]), ...[...tightened, ...missingChecks, ...additions, ...addedLinks].map(Struct.get('name'))]);
-                        return Result.succeed({
+                        return {
                             renames: [
                                 ...constraintRenames.entries().map(([from, to]) => sql`ALTER TABLE ${table} RENAME CONSTRAINT ${sql(from)} TO ${sql(to)}`),
                                 ...Array.filterMap(
@@ -512,9 +512,9 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                                 indexes: undeclared.map(Struct.get('name')),
                                 references: links.foreign.map(({ columns, target }) => ({ table: declared.name, columns: Array.map(columns, entry.renamed), target: resolved.resolveTarget(target).name })),
                             },
-                        });
-                    },
-                }),
+                        };
+                    }),
+                ),
             );
             const concurrent = altered.flatMap(Struct.get('concurrent'));
             return yield* resolved.plan({

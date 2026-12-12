@@ -24,7 +24,7 @@ const preferIfStatement = defineRule({
             return parent?.type === 'ExpressionStatement' || (isLastStep && isDropped(parent));
         };
         return {
-            Program: () =>
+            Program: () => {
                 Members.uses(sourceCode, { Option: ['andThen', 'flatMap', 'map', 'match', 'tap'], UndefinedOr: ['map', 'match'], Array: ['match'] }).forEach((member) => {
                     const step = Pipes.applied(sourceCode, member);
                     const empty = EMPTY_ARMS.map((name) => Nodes.property(step?.rest[0], name)).find((arm) => arm !== undefined);
@@ -33,7 +33,13 @@ const preferIfStatement = defineRule({
                     if (step !== undefined && (isVoid || (isDropped(step.node) && (isUndefined || Nodes.key(member) !== 'match')))) {
                         context.report({ node: step.node, messageId: 'statement' });
                     }
-                }),
+                });
+                Members.uses(sourceCode, { Function: ['constVoid'] }).forEach(({ parent }) => {
+                    if (parent?.type === 'ConditionalExpression' && parent.parent.type === 'CallExpression' && parent.parent.callee === parent) {
+                        context.report({ node: parent.parent, messageId: 'statement' });
+                    }
+                });
+            },
         };
     },
 });

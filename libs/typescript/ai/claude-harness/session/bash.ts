@@ -1,7 +1,7 @@
 import { run } from '@rasm/process/child/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, Result, String } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
@@ -22,10 +22,13 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
         const [engine, shell, fs, processes, path, random] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
         const [{ stdout }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });
         const variables = Record.fromEntries(
-            Array.filterMap(stdout.split('\0'), (entry) =>
-                String.indexOf('=')(entry).pipe(
-                    Option.filter((at) => at > 0),
-                    Option.match({ onNone: () => Result.failVoid, onSome: (at) => Result.succeed([entry.slice(0, at), entry.slice(at + 1)] as const) }),
+            Array.filterMap(
+                stdout.split('\0'),
+                Filter.fromPredicateOption((entry) =>
+                    String.indexOf('=')(entry).pipe(
+                        Option.filter((at) => at > 0),
+                        Option.map((at) => [entry.slice(0, at), entry.slice(at + 1)] as const),
+                    ),
                 ),
             ),
         );

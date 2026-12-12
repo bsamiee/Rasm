@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { spawn } from '@rasm/process/child/spawn';
 import { systemError } from '@rasm/process/posix/errno';
 import { ProcessTree } from '@rasm/process/tree';
-import { Config, Effect, Fiber, FileSystem, Function, HashSet, Option, Path, Record, Result, Schema, Stream } from 'effect';
+import { Config, Effect, Fiber, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 import { HarnessError } from '#/errors';
 import { Mod } from '#/plugin/mod';
@@ -80,4 +80,6 @@ const main = Effect.gen(function* () {
     yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
 
-(import.meta.main ? () => runMain(main.pipe(Effect.provide(layer))) : Function.constVoid)();
+if (import.meta.main) {
+    runMain(main.pipe(Effect.provide(layer)));
+}

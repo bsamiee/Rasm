@@ -262,10 +262,8 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
     const encodeSelect = Schema.encodeEffect(SelectRequest);
     const documentCodecs = Record.filterMap(declaredDocuments, (forms, field) =>
         Option.all([Option.fromUndefinedOr(forms), Record.get(columns, field)]).pipe(
-            Option.match({
-                onNone: () => Result.failVoid,
-                onSome: ([declaredForms, { schema }]) => Result.succeed(Function.flow(Schema.decodeUnknownEffect(Schema.Union([schema, ...declaredForms])), Effect.flatMap(Schema.encodeUnknownEffect(schema)))),
-            }),
+            Option.map(([declaredForms, { schema }]) => Function.flow(Schema.decodeUnknownEffect(Schema.Union([schema, ...declaredForms])), Effect.flatMap(Schema.encodeUnknownEffect(schema)))),
+            Result.fromOption(Function.constVoid),
         ),
     );
     const Key = Schema.Struct(Record.filter(table.schema.fields, (_, field) => keyFieldSet.has(field)));

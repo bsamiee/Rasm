@@ -6,7 +6,7 @@ import { DebugSession, ExitedEvent, Handles, InitializedEvent, OutputEvent, Resp
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
-import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Formatter, Function, Iterable, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Filter, Formatter, Function, Iterable, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
 import { ExtendScript } from '#/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -461,21 +461,21 @@ const buildBreakpointSet = (session: SessionState, engine: string) => ({
     '@engine': engine,
     '@flags': session.caught ? 0 : 1024,
     breakpoint: Record.collect(session.breakpoints, (file, requested) =>
-        Array.filterMap(requested, ({ line, condition, hitCondition, logMessage }) =>
-            Option.match(hostLine(session, file, line), {
-                onNone: () => Result.failVoid,
-                onSome: (target) => {
+        Array.filterMap(
+            requested,
+            Filter.fromPredicateOption(({ line, condition, hitCondition, logMessage }) =>
+                Option.map(hostLine(session, file, line), (target) => {
                     const parts = logMessage?.split(/\{(?<expression>[^{}]*)\}/u).map((part, index) => (index % 2 === 0 ? Formatter.formatJson(part) : `(${part})`));
                     const expressions = [...(condition !== undefined && condition.length > 0 ? [parts === undefined ? condition : `(${condition})`] : []), ...(parts === undefined ? [] : [`($.writeln(${parts.join(' + ')}), false)`])];
-                    return Result.succeed({
+                    return {
                         '@file': file,
                         '@line': target,
                         '@enabled': true as const,
                         ...(expressions.length > 0 ? { '#value': expressions.join(' && ') } : {}),
                         ...(hitCondition === undefined ? {} : { '@hits': hitCondition, '@count': 0 as const }),
-                    });
-                },
-            }),
+                    };
+                }),
+            ),
         ),
     ).flat(),
 });
