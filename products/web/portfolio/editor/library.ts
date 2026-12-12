@@ -55,7 +55,7 @@ const Library = <Msg>(
                         role: 'grid',
                         'aria-label': 'Source files',
                         tabindex: '-1',
-                        'data-chosen': Option.isSome(selected) ? '' : undefined,
+                        'data-chosen': selected.pipe(Option.as(''), Option.getOrUndefined),
                     })
                     .children(
                         items.map((asset) => {

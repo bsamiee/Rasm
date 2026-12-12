@@ -59,59 +59,61 @@ const PlacementFields = <Msg, R = never>(
                     },
                     onEmit: { Picked: ({ value: page }) => onChange({ ...pdf, page }) },
                 }),
-            image: (image) => [
-                RoleChoice(h, {
-                    key: `${prefix}-role`,
-                    props: { label: 'Image use', value: image.role, options: roles },
-                    onEmit: {
-                        Changed: (picked) =>
-                            onChange({
-                                ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']),
-                                ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }),
-                            }),
-                    },
-                }),
-                ...Match.value(image).pipe(
-                    Match.when({ role: 'photograph' }, ({ framing, ...photograph }) => [
-                        FramingChoice(h, {
-                            key: `${prefix}-framing`,
-                            props: { label: 'Framing', value: framing.mode, options: Array.map(framings, Struct.pick(['value', 'label'])) },
-                            onEmit: {
-                                Changed: (picked) =>
-                                    Array.findFirst(framings, (row) => row.value === picked.value).pipe(
-                                        Option.map((row) => onChange({ ...photograph, framing: row.framing })),
-                                        Option.getOrUndefined,
-                                    ),
-                            },
-                        }),
-                        ...(framing.mode === 'cover'
-                            ? [
-                                  h.div.class('field-pair').children(
-                                      Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
-                                          Slider(h, {
-                                              key: `${prefix}-focus-${axis}`,
-                                              props: { value: framing[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
-                                              onEmit: {
-                                                  Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...photograph, framing: { ...framing, [axis]: position } }) : undefined),
-                                                  Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...photograph, framing: { ...framing, [axis]: position } }) : undefined),
-                                              },
-                                              view: (slider) =>
-                                                  slider
-                                                      .root(h.div.class('slider'))
-                                                      .children(
-                                                          h.span.attr('data-field-label', '').children(`${direction} focal point`),
-                                                          slider.value(h.output).children(`${framing[axis]}`),
-                                                          slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
-                                                      ),
-                                          }),
-                                      ),
-                                  ),
-                              ]
-                            : []),
-                    ]),
-                    Match.orElse(() => []),
-                ),
-            ],
+            image: (image) => {
+                const cover = image.role === 'photograph' && image.framing.mode === 'cover' ? image.framing : undefined;
+                return [
+                    RoleChoice(h, {
+                        key: `${prefix}-role`,
+                        props: { label: 'Image use', value: image.role, options: roles },
+                        onEmit: {
+                            Changed: (picked) =>
+                                onChange({
+                                    ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']),
+                                    ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }),
+                                }),
+                        },
+                    }),
+                    ...(image.role === 'photograph'
+                        ? [
+                              FramingChoice(h, {
+                                  key: `${prefix}-framing`,
+                                  props: { label: 'Framing', value: image.framing.mode, options: Array.map(framings, Struct.pick(['value', 'label'])) },
+                                  onEmit: {
+                                      Changed: (picked) =>
+                                          Array.findFirst(framings, (row) => row.value === picked.value).pipe(
+                                              Option.map((row) => onChange({ ...image, framing: row.framing })),
+                                              Option.getOrUndefined,
+                                          ),
+                                  },
+                              }),
+                              ...(cover === undefined
+                                  ? []
+                                  : [
+                                        h.div.class('field-pair').children(
+                                            Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
+                                                Slider(h, {
+                                                    key: `${prefix}-focus-${axis}`,
+                                                    props: { value: cover[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
+                                                    onEmit: {
+                                                        Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
+                                                        Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
+                                                    },
+                                                    view: (slider) =>
+                                                        slider
+                                                            .root(h.div.class('slider'))
+                                                            .children(
+                                                                h.span.attr('data-field-label', '').children(`${direction} focal point`),
+                                                                slider.value(h.output).children(`${cover[axis]}`),
+                                                                slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
+                                                            ),
+                                                }),
+                                            ),
+                                        ),
+                                    ]),
+                          ]
+                        : []),
+                ];
+            },
             video: (video) => {
                 const images = Record.values(assets).filter(Asset.guards.image);
                 return h.div

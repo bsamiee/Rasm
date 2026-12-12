@@ -78,22 +78,18 @@ const DiscardUploadOutcome = Schema.TaggedUnion({
 
 const client = HttpApiClient.make(Api);
 
+const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>().pipe(
+    Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
+    Match.tag('PlacementConflictError', ({ placements }: PlacementConflictError) => RequestError.cases.PlacementConflictError.make({ placements })),
+    Match.tag('PreconditionFailedError', ({ revision }: PreconditionFailedError) => RequestError.cases.PreconditionFailedError.make({ revision })),
+    Match.tag('UploadRefusedError', ({ message }: UploadRefusedError) => RequestError.cases.UploadRefusedError.make({ message })),
+    Match.orElse(({ _tag }) => ({ _tag })),
+);
+
 const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effect<A, (typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>, failed: (error: typeof RequestError.Type) => B) =>
     client.pipe(
         Effect.flatMap(run),
-        Effect.catch((error) =>
-            Effect.succeed(
-                failed(
-                    Match.value(error).pipe(
-                        Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
-                        Match.tag('PlacementConflictError', ({ placements }: PlacementConflictError) => RequestError.cases.PlacementConflictError.make({ placements })),
-                        Match.tag('PreconditionFailedError', ({ revision }: PreconditionFailedError) => RequestError.cases.PreconditionFailedError.make({ revision })),
-                        Match.tag('UploadRefusedError', ({ message }: UploadRefusedError) => RequestError.cases.UploadRefusedError.make({ message })),
-                        Match.orElse(({ _tag }) => ({ _tag })),
-                    ),
-                ),
-            ),
-        ),
+        Effect.catch((error) => Effect.succeed(failed(toRequestError(error)))),
         Effect.provide(FetchHttpClient.layer),
     );
 

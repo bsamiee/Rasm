@@ -2,7 +2,7 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
-import { Button, Toolbar } from 'effect/ui/kit';
+import { Button } from 'effect/ui/kit';
 import { ArrowUpRight, Minus, Plus } from 'lucide';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -29,23 +29,18 @@ const Panzoom = Html.component({
                             .class('viewer-controls')
                             .attrs({ 'data-row': '', 'data-scroll': '' })
                             .children(
-                                Toolbar(h, {
-                                    key: 'panzoom-toolbar',
-                                    props: { items: [{ value: 'zoom-out' }, { value: 'fit' }, { value: 'zoom-in' }] },
-                                    view: (tb) =>
-                                        tb
-                                            .root(h.div)
-                                            .attrs({ 'aria-label': viewport.labels.zoom, 'data-row': '' })
-                                            .children(
-                                                Button(h, { element: viewport.zoomOut(tb.button({ element: h.button.key('zoom-out').class('button', 'button-ghost'), value: 'zoom-out' })) })
-                                                    .attr('aria-label', viewport.labels.zoomOut)
-                                                    .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
-                                                Button(h, { element: viewport.reset(tb.button({ element: h.button.key('fit').class('button', 'button-ghost'), value: 'fit' })) }).children('Fit'),
-                                                Button(h, { element: viewport.zoomIn(tb.button({ element: h.button.key('zoom-in').class('button', 'button-ghost'), value: 'zoom-in' })) })
-                                                    .attr('aria-label', viewport.labels.zoomIn)
-                                                    .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
-                                            ),
-                                }),
+                                viewport
+                                    .toolbar(h.div)
+                                    .attr('data-row', '')
+                                    .children(
+                                        Button(h, { element: viewport.zoomOut(h.button.key('zoom-out').class('button', 'button-ghost')) })
+                                            .attr('aria-label', viewport.labels.zoomOut)
+                                            .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
+                                        Button(h, { element: viewport.reset(h.button.key('fit').class('button', 'button-ghost')) }).children('Fit'),
+                                        Button(h, { element: viewport.zoomIn(h.button.key('zoom-in').class('button', 'button-ghost')) })
+                                            .attr('aria-label', viewport.labels.zoomIn)
+                                            .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
+                                    ),
                                 h.a
                                     .class('quiet-link')
                                     .attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' })

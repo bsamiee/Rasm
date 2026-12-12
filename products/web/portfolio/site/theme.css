@@ -801,12 +801,4 @@
         animation-duration: var(--duration-spatial-3);
         animation-timing-function: var(--ease-spatial);
     }
-
-    @media (prefers-reduced-motion: reduce) {
-        ::view-transition-group(*),
-        ::view-transition-old(*),
-        ::view-transition-new(*) {
-            animation: none;
-        }
-    }
 }

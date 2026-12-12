@@ -41,6 +41,18 @@ const MediaElementMessage = UiSchema.TaggedEnum({
 
 const sources = ({ renditions }: ImageAsset) => Array.map(renditions ?? [], ({ width, mime, href }) => ({ width, mime, src: href }));
 
+const imageFocus = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
+    Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focus: Rendition.Focus.make({ x: x / Placement.focus.maximum, y: y / Placement.focus.maximum }) })),
+    Match.orElse(() => ({})),
+);
+
+const imagePriority = Match.type<{ readonly priority: boolean; readonly active: boolean; readonly eager: boolean }>().pipe(
+    Match.when({ priority: true }, () => 'critical' as const),
+    Match.when({ active: true, eager: true }, () => 'visible' as const),
+    Match.when({ active: true }, () => 'deferred' as const),
+    Match.orElse(() => 'hidden' as const),
+);
+
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
 const MountVideoPlayback = Mount.make('VideoPlayback', { args: Struct.pick(MediaElementProps.fields, ['active']) }, (node: HTMLVideoElement, initialArgs, changes) =>
@@ -109,17 +121,9 @@ const MediaElement = Object.assign(
                                       src: image.asset.href,
                                       sources: expanded ? [] : sources(image.asset),
                                       alt,
-                                      ...Match.value(image).pipe(
-                                          Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focus: Rendition.Focus.make({ x: x / Placement.focus.maximum, y: y / Placement.focus.maximum }) })),
-                                          Match.orElse(() => ({})),
-                                      ),
+                                      ...imageFocus(image),
                                       sizes: '100vw',
-                                      priority: Match.value({ priority, active, eager: expanded || expands }).pipe(
-                                          Match.when({ priority: true }, () => 'critical' as const),
-                                          Match.when({ active: true, eager: true }, () => 'visible' as const),
-                                          Match.when({ active: true }, () => 'deferred' as const),
-                                          Match.orElse(() => 'hidden' as const),
-                                      ),
+                                      priority: imagePriority({ priority, active, eager: expanded || expands }),
                                   },
                               }),
                       }),

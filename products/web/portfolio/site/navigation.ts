@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Option, Ref, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Option, type Record, Ref, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { Command, Component, Mount } from 'effect/ui';
 import { Portfolio } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
@@ -150,7 +150,7 @@ const SiteNavigation = Object.assign(Mounted, {
             }),
         ).pipe(Effect.as(Component.noop)),
     ),
-    shownComposition: (entry: (typeof Portfolio.Entry)['Type'], selections: Readonly<Record<(typeof Portfolio.Entry)['Type']['id'], (typeof Portfolio.Composition)['Type']['id']>>) =>
+    shownComposition: (entry: (typeof Portfolio.Entry)['Type'], selections: Record.ReadonlyRecord<(typeof Portfolio.Entry)['Type']['id'], (typeof Portfolio.Composition)['Type']['id']>) =>
         Array.findFirst(entry.compositions, ({ id }) => id === selections[entry.id]).pipe(
             Option.orElse(() => Array.head(entry.compositions)),
             Option.map(Struct.get('id')),
