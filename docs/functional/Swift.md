@@ -53,11 +53,11 @@ struct Rule<Subject>: Sendable {
 
 ## [03]-[BRANCHING]
 
-Statements choosing a value rebuild as expressions, and a decision reading more than one value is one `switch` over a tuple:
+Code holds no `if`, `else`, or `guard`: a choice is one `switch` over the values that decide it, and absence continues through `map` and `flatMap`:
 
 | [INDEX] | [STATEMENT]                                 | [EXPRESSION]                                                                    |
 | :-----: | :------------------------------------------ | :------------------------------------------------------------------------------ |
-|  [01]   | `if let x { f(x) } else { fallback }`       | `x.map(f) ?? fallback`, `if let x { f(x) } else { throw .missing }` keeping `E` |
+|  [01]   | `if let x { f(x) } else { fallback }`       | `x.map(f) ?? fallback`, `switch x { case let x?: f(x); case nil: throw .missing }` |
 |  [02]   | `var v = a; if c { v = b }`, `switch c { }` | `let v = c ? b : a`, or a `switch` over the enum the `Bool` names               |
 |  [03]   | `if n < 0 { } else if n < 10 { }`           | `switch n { case ..<0: ...; case 0..<10: ... }`                                 |
 |  [04]   | `if case .x(let p) = v { p } else { nil }`  | `v.x`, `v[case: \.x]` on `Result` and `Optional`, `v.is(\.x)` for a `Bool`      |
@@ -77,9 +77,9 @@ extension Phase {
 ```
 
 - Refused pairs stand as arms in place of `default`, so a new case fails to compile until an arm decides it, and `where` holds a test one arm reads
-- Expression `if` and `switch` stand in a `return`, assignment, or closure body, one expression or `throw` per arm, a `let` ahead binding shared work
-- Arms running steps keep a statement `switch` returning from each, and a tuple subject evaluates every element, so one arm's costly read stays in it
-- `guard` binding a value later steps read or throwing ahead of them stays, as does an `if` or `guard` gating an effect with no value to choose
+- `switch` expressions stand in a `return`, assignment, or closure body, one expression or `throw` per arm, a `let` ahead binding shared work
+- Arms perform one call each, and a tuple subject evaluates every element, so one arm's costly read stays in it
+- `switch (cart, carrier)` with `case let (cart?, carrier?)` binds values together, and an effect waits on a state its type names, never on a `Bool`
 
 ## [04]-[ITERATION]
 
@@ -106,7 +106,7 @@ func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -
 - `TreeSet` shares unchanged nodes where `Set` copies its table, and `reduce(into:_:)` and `sequence(state:next:)` write uniquely held state in place
 - Without guaranteed tail calls, unfolds replace deep recursion, a `Deque` queues work, and `adjacentPairs().first { $0 == $1 }` finds a fixed point
 - `indirect enum` folds take one closure per case (`fold<R>(_ value: (Decimal) -> R, _ sum: (R, R) -> R) -> R`), so `fold({ $0 }, +)` evaluates
-- Kernels read `span` in `for x in span`, which borrows each element, and write `OutputSpan` through `Array(capacity:initializingWith:)`
+- Kernels fold `span.indices`, which borrows each element, and write `OutputSpan` through `Array(capacity:initializingWith:)`
 - Chains past the type-check limit split at a `let` or fuse (`reduce(0) { $0 + $1.value }`), and `{ String($0) }` checks faster than `String.init`
 
 ## [05]-[FAILURE]
@@ -114,23 +114,26 @@ func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -
 Absence is `T?`, an expected failure `throws(E)`, a stored outcome `Result`, a defect a trap, and independent checks accumulate:
 
 ```swift
+extension Result {
+    func refusals<Reason>() -> [Reason] where Failure == Rejected<Reason> { self[case: \.failure].map { [$0.first] + $0.rest } ?? [] }
+}
 struct Rejected<Failure: Error>: Error {
     let first: Failure, rest: ArraySlice<Failure>
     static func combine<each Value>(_ results: repeat Result<each Value, Self>) -> Result<(repeat each Value), Self> {
         var all: [Failure] = []
-        for case .failure(let rejected) in repeat each results { all += [rejected.first] + rejected.rest }
+        _ = (repeat all += (each results).refusals())
         return all.first.map { .failure(Self(first: $0, rest: all.dropFirst())) } ?? Result { () throws(Self) in (repeat try (each results).get()) }
     }
 }
 ```
 
-- Pack expansions stand only in argument lists, tuple elements, and `for`-`in` subjects, so reading a pack into one array is a `for` statement
+- Pack expansions stand only in argument lists and tuple elements, so one tuple of calls reads a pack into an array
 - `do throws(E)` binds `error` as `E` in `catch` with no cast, `catch where` answers one reason, and `throw .init(...)` infers `E`
 - Host failures convert once: `catch` throws the domain case holding `error`, and one generic function over `() throws -> T` serves every such call
 - Closure literals throw `any Error` unless they state `throws(E) in`, function references keep `E`, and non-throwing closures bind `E` to `Never`
 - `map`, `filter`, `count(where:)`, `mapValues`, `merge`, `Optional.map` and `flatMap`, `Result.get()`, `Result(catching:)`, `Mutex.withLock` keep `E`
-- `??`, `reduce`, `compactMap`, `Sequence.flatMap`, `first(where:)`, and `forEach` widen it, so `map` throws ahead of a fold and a `for` runs a search
-- `for try await` in place of a fold keeps a stream's `Failure`, a throwing `map` or `filter` widens it, and `mapError(_:)` names `E` again
+- `??`, `reduce`, `compactMap`, `Sequence.flatMap`, `first(where:)`, and `forEach` widen it, so a throwing `map` runs ahead of them
+- Folds, `map`, and `filter` over a throwing stream widen its `Failure`, and `mapError(_:)` names `E` again
 
 ## [06]-[EFFECTS]
 
@@ -140,20 +143,20 @@ Swift has no effect system, so a pure core returns effects as data and a shell p
 struct Gateway: Sendable { var charge: @Sendable (Order) async throws(Declined) -> Receipt }
 func settle(_ orders: [Order], through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
     await withTaskGroup { group in
-        for order in orders { group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order) }) } }
+        orders.forEach { order in group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order) }) } }
         return await Dictionary(uniqueKeysWithValues: group)
     }
 }
 ```
 
-- `async let` runs a fixed set of children, a task group any number by `mutating` `addTask` in a `for`, each a `Result`, as throwing groups widen `E`
+- `async let` runs a fixed set of children, a task group any number by `addTask` in `forEach`, each a `Result`, as throwing groups widen `E`
 - `await events.reduce(into: state) { state, event in await perform(state.apply(event)) }` over a `Sendable` stream is the whole shell
 - Nonisolated `async` functions run on the caller's actor, `@concurrent` moves work off it, and `Task.immediate` runs to its first suspension
 - `~Copyable` handle owners release in `deinit`, `consuming func close()` ends in `discard self`, `defer` awaits `withTaskCancellationShield` cleanup
 - `Mutex.withLock` returns the next action for its caller to perform unlocked, and `exchange(&queue, with: [])` or `take()` reads state and clears it
 - `makeStream(of:)` bridges a callback, `notifications(named:)` an observer, and `Observations { model.isReady }.contains(true)` awaits observed state
 - AsyncAlgorithms adds `merge`, `combineLatest`, `debounce(for:)`, `removeDuplicates()`, `chunks(ofCount:or:)`, and `share()`, which replays nothing
-- Statements stay in delegate and C callbacks, `unsafe` kernels, actor, `@Observable`, and `inout` writes, and `for` or `while let` loops over effects
+- Delegate, C callback, and `unsafe` kernel bodies hold one call, and effects run through `forEach` on a collection, `reduce(into:)` on a stream
 
 ## [07]-[DENSITY]
 
@@ -174,7 +177,7 @@ enum Channel: UInt8, CaseIterable, Codable, Sendable {
 
 - Raw values hold the column a decoder reads, one `traits` tuple every other, and synthesized `Comparable` ranks cases as declared without a raw value
 - `phase.case` reads a hashable `PartialCaseKeyPath` that `grouped(by: \.phase.case)` buckets on, and `Phase.allCasePaths` lists every case
-- One result builder on an `Array.init` lets `[Effect] { if shown { .hide(id) } }` replace `append`, its `buildPartialBlock` folding any part count
+- One result builder on an `Array.init` lets `[Effect] { shown.map(Effect.hide) }` replace `append`, its `buildPartialBlock` folding any part count
 - Members repeated across types become one protocol extension over the shared requirement, or an attached macro where they read declaration syntax
 
 ## [08]-[SMELLS]
@@ -183,12 +186,12 @@ Each smell names its rebuild:
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                                              |
 | :-----: | :-------------------------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | `guard test else { return a }`, `if test { return a }` chains   | Ternary, `else if` expression, or one `switch` with an arm per exit    |
+|  [01]   | `guard test else { return a }`, `if test { return a }` chains   | One `switch` with an arm per exit, `flatMap` chain                     |
 |  [02]   | Untyped `throws`, `any Error`, `.mapError { }.get()` chains     | `throws(E)`, one generic function converting host calls                |
 |  [03]   | `try?` or `catch` answering `nil` or `false` for a typed reason | `catch where` per answered reason, `switch Result(catching: f)`        |
 |  [04]   | `Task { }` per event, `AsyncStream { continuation in }`         | One consumer task over `makeStream(of:)`, `Task.immediate`             |
 |  [05]   | `addObserver` or `DispatchQueue` callbacks, `sleep` in a loop   | `notifications(named:)`, `Observations`, `actor`, `AsyncTimerSequence` |
-|  [06]   | `var` filled or `return` inside a `for`, effect in `forEach`    | `map`, `first(where:)`, `group.allSatisfy(\.self)`, `for` statement    |
+|  [06]   | `for`, `while`, `repeat`, `var` filled by a loop                | `map`, `first(where:)`, `group.allSatisfy(\.self)`, `forEach`          |
 |  [07]   | `enumerated()` reaching a neighbor, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(state:next:)`        |
 |  [08]   | ID wrapper, dictionary keyed by its value's ID, case reader     | `Tagged`, `IdentifiedArray`, `@CasePathable`                           |
 |  [09]   | One-use private helper, one-call wrapper over a standard member | Body or member at its caller (`removeAll(where:)`)                     |
