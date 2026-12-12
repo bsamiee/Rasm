@@ -5,9 +5,9 @@ import "c-family" as $family {search: "./../.config"};
 
 def triggers: {
     all: [
-        "^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml)",
+        "^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml|flake\\.(nix|lock))$",
         "^\\.config/(mise/(config\\.((macos|linux|windows)\\.)?toml|mise\\.lock)|miserc\\.toml|hk\\.pkl|c-family\\.json)",
-        "^\\.github/(actions/|(ci|format)\\.jq$|workflows/ci\\.yml$)",
+        "^\\.github/(actions/|(ci|format|diagnostics)\\.jq$|workflows/ci\\.yml$)",
         "^(libs/typescript/developer/nx|products/developer/nx/workspace|tools/(conformance|ast-grep))/"
     ],
     any: [""],
@@ -78,23 +78,22 @@ def selectors: {
 };
 
 def rows: [
-    {name: "Lint", when: "lint", runner: "ubuntu-26.04", mise: "ci-lint", hk: "--skip-step"},
-    {name: "Lint Java", when: "java", runner: "ubuntu-26.04", mise: "ci-java", hk: "--step", steps: ["javac", "pmd", "google-java-format"]},
-    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, steps: ["oxlint", "oxlint-config", "tsc"]},
-    {name: "Linux Python", when: "python", runner: "ubuntu-26.04", mise: "ci-python", group: "python", targets: "check,test,build,pack", root_targets: "check--python", uv_cache: true, hk: "--step", steps: ["ruff", "ruff-format", "ty-scripts", "vulture"]},
-    {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", mise: "ci-dotnet", group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: "--step", steps: ["dotnet-format", "dotnet-file-apps", "dotnet-file-app-style", "file-names"]},
-    {name: "Linux C++", when: "cpp", runner: "ubuntu-26.04", mise: "ci-cpp", group: "cpp-linux", targets: "check,test,build", root_targets: "check--cpp", cmake: "llvm", presets: true, hk: "--step", steps: ["clang-format", "clang-format-config", "clang-tidy-config", "cmake-presets", "gersemi", "vcpkg"]},
-    {name: "Rust check", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "check", root_targets: "check--rust", cargo: "check", hk: "--step", steps: ["rustfmt"]},
-    {name: "Rust test", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "test,build", cargo: "test"},
-    {name: "Rust Windows", when: "rust", runner: "windows-2025", mise: "ci-rust", group: "rust-win32", targets: "check", config: "clippy", cargo: "windows"},
-    {name: "Rust macOS", when: "rust_darwin", runner: "xcode-27", mise: "ci-derang", group: "rust-darwin", targets: "check,test,build", dotnet: true, cargo: "darwin"},
-    {name: "Browser", when: "browser", runner: "ubuntu-26.04", mise: "ci-browser", group: "browser", targets: "check,test,build,pack", batch: "false"},
-    {name: "macOS Swift", when: "apple", runner: "xcode-27", mise: "ci-apple", group: "apple", targets: "check,test,build", xcode: true, checks: true, save_pnpm: true, hk: "--step", steps: ["swiftlint", "swift-format", "plutil", "xcprojformatter"]},
-    {name: "macOS .NET", when: "dotnet", runner: "xcode-27", mise: "ci-dotnet-macos", group: "dotnet-darwin", targets: "check,test,build,pack", dotnet: true, cmake: "xcode", checks: true},
-    {name: "macOS C++ LLVM", when: "cpp", runner: "xcode-27", mise: "ci-cpp", group: "cpp-darwin", targets: "check,test,build", cmake: "llvm", presets: true},
-    {name: "macOS C++ Xcode build", when: "cpp", runner: "xcode-27", mise: "ci-cpp", group: "cpp-darwin", targets: "test,build", cmake: "xcode", presets: true},
-    {name: "macOS C++ Xcode lint", when: "cpp", runner: "xcode-27", mise: "ci-cpp", group: "cpp-darwin", targets: "check", cmake: "xcode"},
-    {name: "Windows", when: "dotnet", runner: "windows-2025", mise: "ci-dotnet", group: "dotnet-win32", targets: "check,test,build", dotnet: true, save_pnpm: true}
+    {name: "Lint", when: "lint", runner: "ubuntu-26.04", env: "ci-lint", timeout: 10, pnpm: false, deps: ["ast-grep"], hk: {kind: "skip"}},
+    {name: "Lint Java", when: "java", runner: "ubuntu-26.04", env: "ci-java", timeout: 10, pnpm: false, deps: [], hk: {kind: "step", steps: ["javac", "pmd", "google-java-format"]}},
+    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", env: "ci-ts", timeout: 30, deps: ["pnpm"], group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, hk: {kind: "step", steps: ["stylelint", "stylelint-config"], skip: ["oxlint", "oxlint-config", "tsc"]}},
+    {name: "Linux Python", when: "python", runner: "ubuntu-26.04", env: "ci-python", timeout: 30, deps: ["pnpm", "uv"], group: "python", targets: "check,test,build,pack", root_targets: "check--python", uv_cache: true, hk: {kind: "step", steps: ["ruff", "ruff-format", "ty-scripts", "vulture"]}},
+    {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", env: "ci-dotnet", timeout: 30, deps: ["pnpm", "msbuild-analyzer"], group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: {kind: "step", steps: ["dotnet-format", "dotnet-file-apps", "dotnet-file-app-style", "file-names"]}},
+    {name: "Linux C++", when: "cpp", runner: "ubuntu-26.04", env: "ci-cpp", timeout: 30, deps: ["pnpm", "vcpkg"], group: "cpp-linux", targets: "check,test,build", root_targets: "check--cpp", cmake: "llvm", presets: true, hk: {kind: "step", steps: ["clang-format", "clang-format-config", "clang-tidy-config", "cmake-presets", "gersemi", "vcpkg"]}},
+    {name: "Rust check", when: "rust", runner: "ubuntu-26.04", env: "ci-rust", timeout: 20, deps: ["pnpm"], group: "rust-linux", targets: "check", root_targets: "check--rust", cargo: "check", hk: {kind: "step", steps: ["rustfmt"]}},
+    {name: "Rust test", when: "rust", runner: "ubuntu-26.04", env: "ci-rust", timeout: 30, deps: ["pnpm"], group: "rust-linux", targets: "test,build", cargo: "test"},
+    {name: "Rust Windows", when: "rust", runner: "windows-2025", env: "ci-rust", timeout: 20, deps: ["pnpm"], group: "rust-win32", targets: "check", config: "clippy", cargo: "windows"},
+    {name: "Rust macOS", when: "rust_darwin", runner: "xcode-27", env: "ci-derang", timeout: 30, deps: ["pnpm", "msbuild-analyzer", "python"], group: "rust-darwin", targets: "check,test,build", dotnet: true, cargo: "darwin"},
+    {name: "Browser", when: "browser", runner: "ubuntu-26.04", env: "ci-browser", timeout: 30, deps: ["pnpm", "playwright"], group: "browser", targets: "check,test,build,pack", batch: "false"},
+    {name: "macOS Swift", when: "apple", runner: "xcode-27", env: "ci-apple", timeout: 30, deps: ["pnpm", "nx-swift"], group: "apple", targets: "check,test,build", xcode: true, checks: true, save_pnpm: true, hk: {kind: "step", steps: ["swiftlint", "swift-format", "plutil", "xcprojformatter"]}},
+    {name: "macOS .NET", when: "dotnet", runner: "xcode-27", env: "ci-dotnet-macos", timeout: 30, deps: ["pnpm", "msbuild-analyzer", "vcpkg"], group: "dotnet-darwin", targets: "check,test,build,pack", dotnet: true, cmake: "xcode", checks: true},
+    {name: "macOS C++ LLVM", when: "cpp", runner: "xcode-27", env: "ci-cpp", timeout: 30, deps: ["pnpm", "vcpkg"], group: "cpp-darwin", targets: "check,test,build", cmake: "llvm", presets: true},
+    {name: "macOS C++ Xcode", when: "cpp", runner: "xcode-27", env: "ci-cpp", timeout: 45, deps: ["pnpm", "vcpkg"], group: "cpp-darwin", targets: "check,test,build", cmake: "xcode", presets: true},
+    {name: "Windows", when: "dotnet", runner: "windows-2025", env: "ci-dotnet", timeout: 30, deps: ["pnpm", "msbuild-analyzer"], group: "dotnet-win32", targets: "check,test,build", dotnet: true, save_pnpm: true}
 ];
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -104,14 +103,22 @@ def rows: [
 def plan($base; $files; $uprojects):
     (triggers | map_values(join("|") as $re | [$files[] | select(test($re))] | select(length > 0))) as $hits
     | (selectors | map_values([("all" | select($hits.all or $base == "")), (.[] | select($hits[.]))] | select(length > 0))) as $fired
+    | (rows | group_by(.runner) | map({key: .[0].runner, value: ([.[].hk? | (.steps[]?, .skip[]?)] | unique)}) | from_entries) as $skip_by_runner
     | [rows[] | select($fired[.when])] as $selected
+    | [$selected[] | . as $row
+        | .hk |= (
+            if . == null then null
+            elif .kind == "skip" then "--skip-step \($skip_by_runner[$row.runner] | join(" "))"
+            else "--step \(.steps | join(" "))"
+            end
+          )
+        | del(.when)] as $built
     | {
         $base,
         files: ($files | length),
-        matrix: [$selected[] | . as {$runner, $steps}
-            | .hk |= ([strings | "\(.) \($steps // ([rows[] | select(.runner == $runner).steps[]?] | unique) | .[])"] | join(" "))
-            | del(.when, .steps)],
-        selected: [$selected[] | {row: .name, runner, mise, triggers: ($fired[.when] | join("` `"))} | map_values("`\(.)`")],
+        matrix: [$built[] | select(.runner != "windows-2025")],
+        windows: [$built[] | select(.runner == "windows-2025")],
+        selected: [$selected[] | {row: .name, runner, env, triggers: ($fired[.when] | join("` `"))} | map_values("`\(.)`")],
         skipped: [(rows - $selected)[].name],
         hits: [$hits | del(.any) | to_entries[] | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
         engines: ([select($fired.unreal) | $uprojects[].EngineAssociation | select(tonumber?)] | unique)
@@ -135,9 +142,9 @@ def members($group; $affected):
         "dotnet-darwin": [{when: {technologies: ["dotnet"], platforms: ["darwin"], host: [null]}}],
         "dotnet-win32": [{when: {host: ["metal"]}, then: false}, {when: {technologies: ["dotnet"], platforms: ["win32"]}}],
         "cpp-linux": [{when: {technologies: ["cpp"], platforms: [null, "linux"]}}, {when: {root: ["cpp"]}}],
-        "cpp-darwin": [{when: {technologies: ["cpp"], platforms: [null, "darwin"]}}],
+        "cpp-darwin": [{when: {technologies: ["cpp"], platforms: ["darwin"]}}],
         "rust-linux": [{when: {technologies: ["rust"], platforms: [null, "linux"]}}, {when: {root: ["rust"]}}],
-        "rust-win32": [{when: {technologies: ["rust"], platforms: [null, "win32"]}}],
+        "rust-win32": [{when: {technologies: ["rust"], platforms: ["win32"]}}],
         "rust-darwin": [{when: {technologies: ["rust"], platforms: ["darwin"]}}],
         browser: [{when: {technologies: ["playwright", "webdriverio", "webdriver"]}}, {when: {host: ["browser"]}}],
         apple: [{when: {technologies: ["swift", "xcode", "typescript", "vite", "vitest"], platforms: ["darwin"], host: [null]}}],
@@ -158,5 +165,5 @@ def configurations($projects):
 def tasks:
     select(length > 0)
     | "### [NX_TASKS]", "",
-      "Nx ran \(length) tasks for \(add(.[].ms) / 1000 | duration) of task time (\(group_by(.status) | map("\(length) `\(.[0].status)`") | join(", "))), failed tasks first, then slowest:", "",
+      "Nx ran \(length) tasks for \([0, .[].ms] | add / 1000 | duration) of task time (\(group_by(.status) | map("\(length) `\(.[0].status)`") | join(", "))), failed tasks first, then slowest:", "",
       (sort_by(.code == 0, -.ms)[:10] | map({task: "`\([.project, .target, .configuration | strings] | join(":"))`", status: "`\(.status)`", exit: .code, duration: (.ms / 1000 | duration)}) | table({exit: "-:", duration: "-:"}));

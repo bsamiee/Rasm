@@ -1,0 +1,27 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Windows toolchain
+description: Installs pinned Win64 toolchain binaries into D:\tools without mise or Node package dependencies
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    env:
+        description: CI environment slice (ci-rust or ci-dotnet)
+        required: true
+    tools-root:
+        description: Persistent directory holding installed Win64 toolchains
+        default: D:\tools
+
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+outputs:
+    tools-root:
+        description: Configured Win64 toolchain root directory
+
+# --- [RUNS] -----------------------------------------------------------------------------
+
+# Runner 2.338.2 caps JavaScript actions at node24 (actions/runner#4871), distinct from the installed nodejs_27 repo toolchain
+runs:
+    using: node24
+    main: src/index.mjs

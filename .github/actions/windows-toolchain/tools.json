@@ -1,0 +1,201 @@
+{
+    "dotnetDumpVersion": "10.0.750501",
+    "tools": {
+        "node": {
+            "env": ["base"],
+            "version": "27.0.0-alpha.0.2.0",
+            "url": "https://nodejs.org/dist/v27.0.0-alpha.0.2.0/node-v27.0.0-alpha.0.2.0-win-x64.zip",
+            "hash": "sha256:7e081d551d5cb74da7e8dc3fd3cc2b7b42cfb1eedac6ae53e5fd30a82ce3be2d",
+            "format": "zip",
+            "strip": 1,
+            "dest": "node"
+        },
+        "pnpm": {
+            "env": ["base"],
+            "version": "12.27.0",
+            "url": "https://github.com/pnpm/pnpm/releases/download/v12.27.0/pnpm-win32-x64.zip",
+            "hash": "sha256:0c8318242fc0e9b023d369385af8287ad48daddc3c51f5c862dbcba19bbcf674",
+            "format": "zip",
+            "dest": "bin"
+        },
+        "jq": {
+            "env": ["base"],
+            "version": "1.8.2",
+            "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-windows-amd64.exe",
+            "hash": "sha256:a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627",
+            "format": "exe",
+            "bin": "jq.exe"
+        },
+        "yq": {
+            "env": ["base"],
+            "version": "4.54.3",
+            "url": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_windows_amd64.exe",
+            "hash": "sha256:066ea0a09a282e47588ec1e1867280ff5ede458f7183617a2d99012e4e34f18a",
+            "format": "exe",
+            "bin": "yq.exe"
+        },
+        "rg": {
+            "env": ["base"],
+            "version": "16.0.0",
+            "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+            "hash": "sha256:f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
+            "format": "zip",
+            "strip": 1,
+            "dest": "bin"
+        },
+        "uv": {
+            "env": ["base"],
+            "version": "0.13.13",
+            "url": "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip",
+            "hash": "sha256:b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a",
+            "format": "zip",
+            "dest": "bin"
+        },
+        "hk": {
+            "env": ["base"],
+            "version": "2.15.0",
+            "url": "https://github.com/jdx/hk/releases/download/v2.15.0/hk-x86_64-pc-windows-msvc.zip",
+            "hash": "sha256:e0b0d9a7b95077800dcad75c46bcf29358c0ea908c9ebe151abac7b9a0cf97e9",
+            "format": "zip",
+            "dest": "bin"
+        },
+        "rustup-init": {
+            "env": ["ci-rust"],
+            "version": "1.28.2",
+            "url": "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe",
+            "hash": "sha256:38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db",
+            "format": "exe",
+            "bin": "rustup-init.exe"
+        },
+        "cargo-deny": {
+            "env": ["ci-rust"],
+            "version": "0.22.3",
+            "url": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-pc-windows-msvc.tar.gz",
+            "hash": "sha256:244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c",
+            "format": "tar.gz",
+            "strip": 1,
+            "dest": "bin"
+        },
+        "cargo-nextest": {
+            "env": ["ci-rust"],
+            "version": "0.9.152",
+            "url": "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-pc-windows-msvc.tar.gz",
+            "hash": "sha256:0384fc89a5a547d4fd5e183fcc101d31dba2837feafd8e64d5ea003a0ddb1941",
+            "format": "tar.gz",
+            "dest": "bin"
+        },
+        "cargo-shear": {
+            "env": ["ci-rust"],
+            "version": "1.14.1",
+            "url": "https://github.com/Boshen/cargo-shear/releases/download/v1.14.1/cargo-shear-x86_64-pc-windows-msvc.zip",
+            "hash": "sha256:439a3c203c177b06c538e13cfb7260972738b9e9e8dc6433d4ace416cf40eb36",
+            "format": "zip",
+            "dest": "bin"
+        },
+        "dotnet-10": {
+            "env": ["ci-dotnet"],
+            "version": "10.0.405",
+            "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip",
+            "hash": "sha512:0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282",
+            "format": "zip",
+            "dest": "dotnet"
+        },
+        "dotnet-11": {
+            "env": ["ci-dotnet"],
+            "version": "11.0.101",
+            "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-win-x64.zip",
+            "hash": "sha512:990af75124d50732a6a9455cef83ed6bdccb47e46a0aec558cddebcc7767efb7e2d84e1464dbf14f9343d00fbbee24ab43d3a82be0752e0736103a6be73d788f",
+            "format": "zip",
+            "dest": "dotnet"
+        },
+        "llvm": {
+            "env": ["ci-dotnet"],
+            "version": "23.1.7",
+            "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst",
+            "hash": "sha256:525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322",
+            "format": "tar.zst",
+            "strip": 1,
+            "dest": "llvm"
+        },
+        "clangsharp-src": {
+            "env": ["ci-dotnet"],
+            "version": "23.1.5",
+            "url": "https://github.com/dotnet/ClangSharp/archive/refs/tags/v23.1.5.tar.gz",
+            "hash": "sha256:4eab996e033a8cf9e45d1dcc23c89dafda33d5b701986560c621b745d201e5d0",
+            "format": "src",
+            "strip": 1
+        },
+        "yak": {
+            "env": ["ci-dotnet"],
+            "version": "0.19.1",
+            "url": "https://files.mcneel.com/yak/tools/0.19.1/win-x64/yak.exe",
+            "hash": "sha256:656221a1e887a702191b9811a477517d02b5f663be2cc6528f5e0c815da37d12",
+            "format": "exe",
+            "bin": "yak.exe"
+        },
+        "resvg": {
+            "env": ["ci-dotnet"],
+            "version": "0.50.0",
+            "url": "https://github.com/linebender/resvg/releases/download/v0.50.0/resvg-win-x86_64.zip",
+            "hash": "sha256:e4817e40ac63d3eb5c9e5762526cf6cc91f0cc108de38cd09dd60be765184efd",
+            "format": "zip",
+            "dest": "bin"
+        },
+        "usvg": {
+            "env": ["ci-dotnet"],
+            "version": "0.50.0",
+            "url": "https://github.com/linebender/resvg/releases/download/v0.50.0/usvg-win-x86_64.zip",
+            "hash": "sha256:f0caa55fe05fc21e1b9c81d3520173e66ebb1609c06fc6a3537729d2ba9bfa8f",
+            "format": "zip",
+            "dest": "bin"
+        },
+        "svg_to_ico": {
+            "env": ["ci-dotnet"],
+            "version": "1.3.1",
+            "url": "https://github.com/Ortham/svg_to_ico/releases/download/1.3.1/svg_to_ico.7z",
+            "hash": "sha256:64ae1c12c6c739600ef1cc16d44afea86f4d4edc62b7dfee705d65cfea74145d",
+            "format": "7z",
+            "dest": "bin"
+        },
+        "sqlite": {
+            "env": ["ci-rust", "ci-dotnet"],
+            "version": "3.54.1",
+            "url": "https://conda.anaconda.org/conda-forge/win-64/sqlite-3.54.1-hdb435a2_101.conda",
+            "hash": "sha256:85a65ea6663d9c52daaab3e6090429b716298add9b5f77f8b4d9640bf4074869",
+            "format": "conda",
+            "dest": "sqlite"
+        },
+        "libsqlite": {
+            "env": ["ci-rust", "ci-dotnet"],
+            "version": "3.54.1",
+            "url": "https://conda.anaconda.org/conda-forge/win-64/libsqlite-3.54.1-hf5d6505_101.conda",
+            "hash": "sha256:1f7ddd7d9383cf6ab6ee5a3a84e07a679a8539edc0ddd05fe476ff08142bf742",
+            "format": "conda",
+            "dest": "sqlite"
+        },
+        "pkgconf": {
+            "env": ["ci-rust", "ci-dotnet"],
+            "version": "3.0.11",
+            "url": "https://conda.anaconda.org/conda-forge/win-64/pkgconf-3.0.11-pkg_config_h92eb25d_1.conda",
+            "hash": "sha256:3ffee0c810ff1855ff6c054e6488315f2eb562d7869d410c4ab8a19900dd8e03",
+            "format": "conda",
+            "dest": "pkgconf"
+        },
+        "libpkgconf": {
+            "env": ["ci-rust", "ci-dotnet"],
+            "version": "3.0.11",
+            "url": "https://conda.anaconda.org/conda-forge/win-64/libpkgconf-3.0.11-h7a3f0e1_1.conda",
+            "hash": "sha256:c047fe6153d63abace3779524dab87a47d81b7efdb533733c5c282cfc13a01b1",
+            "format": "conda",
+            "dest": "pkgconf"
+        },
+        "make": {
+            "env": ["ci-rust", "ci-dotnet"],
+            "version": "4.4.1",
+            "url": "https://conda.anaconda.org/conda-forge/win-64/make-4.4.1-h29ce079_4.conda",
+            "hash": "sha256:81086f78db91dc8a740ff144857facf859b9cb46bf8169fb268db87257937501",
+            "format": "conda",
+            "dest": "make"
+        }
+    }
+}

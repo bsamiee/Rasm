@@ -52,6 +52,7 @@ jobs:
             deployment: false
         permissions:
             contents: write # pushes the release commit and tags, creates GitHub releases
+            id-token: write # exchanges for the niks3 OIDC token
         outputs:
             commit: ${{ steps.released.outputs.commit }}
             tags: ${{ steps.released.outputs.tags }}
@@ -75,12 +76,15 @@ jobs:
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
                   xcode-version: latest
-            - name: Install mise environment ci-release
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-release
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-release
-                  metal: true
-                  github-token: ''
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-release
+                  eval-cache: 'false'
+            - name: Prepare release workspace dependencies
+              run: nix run .#ci-release-setup -- pnpm msbuild-analyzer vcpkg
             - name: Configure Xcode CMake presets
               run: nx run-many --targets=configure --configuration=xcode
             - name: ${{ case(inputs.dry-run, 'Preview versions, tags, and GitHub releases', 'Version, tag, and create GitHub releases') }}
@@ -154,11 +158,15 @@ jobs:
                   fetch-tags: true
                   filter: blob:none
                   persist-credentials: false
-            - name: Install mise environment ci-browser
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-browser
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-browser
-                  github-token: ''
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-browser
+                  eval-cache: 'false'
+            - name: Prepare browser release dependencies
+              run: nix run .#ci-browser-setup -- pnpm playwright
             - &attach
               name: Attach release files to GitHub releases
               if: ${{ env.ATTACH != '' }}
@@ -205,12 +213,15 @@ jobs:
         steps:
             - *checkout
             - *xcode
-            - name: Install mise environment ci-release
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-release
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-release
-                  metal: ${{ needs.version.outputs.cmake == 'true' || needs.version.outputs.codesign == 'true' }}
-                  github-token: ''
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-release
+                  eval-cache: 'false'
+            - name: Prepare release workspace dependencies
+              run: nix run .#ci-release-setup -- pnpm msbuild-analyzer vcpkg
             - name: Configure Xcode CMake presets
               if: ${{ needs.version.outputs.cmake == 'true' }}
               run: nx run-many --targets=configure --configuration=xcode
@@ -273,23 +284,29 @@ jobs:
         environment: *release
         permissions:
             contents: write # uploads release assets
+            id-token: write # exchanges for the niks3 OIDC token
         container:
             image: ghcr.io/epicgames/unreal-engine:dev-slim-${{ matrix.engine }}
             credentials:
                 username: ${{ github.repository_owner }}
                 password: ${{ secrets.EPIC_GHCR_TOKEN }}
-            options: --memory=20g
+            options: --memory=20g -v /nix:/nix:ro -v /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
         env:
             ATTACH: ${{ matrix.projects }}
             HOME: /home/ue4
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - name: Install mise environment ci-unreal
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-unreal
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-unreal
-                  github-token: ''
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  install: skip
+                  dev-shell: .#ci-unreal
+                  eval-cache: 'false'
+            - name: Prepare Unreal release dependencies
+              run: nix run .#ci-unreal-setup -- pnpm
             - *attach
             - name: Upload Unreal failure reports
               if: ${{ failure() }}

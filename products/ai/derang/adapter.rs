@@ -339,18 +339,14 @@ impl Invocation {
 impl Environment {
     pub(crate) async fn of(folder: Option<Utf8PathBuf>, caller: &Utf8Path) -> Result<Self, DerangError> {
         let root = find_ancestor(caller, ".git").await?.unwrap_or_else(|| caller.to_owned());
-        let server = env::vars_os().filter(|(name, _)| !["VIRTUAL_ENV", "CONDA_PREFIX", "MallocSpaceEfficient"].map(OsStr::new).contains(&name.as_os_str())).collect::<BTreeMap<_, _>>();
-        let project = async |within: &Utf8Path| {
-            let mut held = Self { folder: within.to_owned(), variables: server.clone(), root: root.clone() };
-            if held.has_program("mise").await? {
-                let mise = Invocation::new("mise", ["env", "--json"]);
-                let stated = mise.decode::<BTreeMap<String, String>>(within, &mise.run(&held).await?)?;
-                held.variables.extend(stated.into_iter().map(|(name, value)| (name.into(), value.into())));
-            }
-            Ok::<_, DerangError>(held)
-        };
+        let server = env::vars_os()
+            .filter(|(name, _)| {
+                name.to_str()
+                    .is_none_or(|text| !matches!(text, "VIRTUAL_ENV" | "CONDA_PREFIX" | "MallocSpaceEfficient") && !["_FLAKENV_", "_DF_", "DIRENV_"].iter().any(|prefix| text.starts_with(prefix)))
+            })
+            .collect::<BTreeMap<_, _>>();
         let folder = folder.unwrap_or_else(|| caller.to_owned());
-        let (own, theirs) = tokio::join!(project(&folder), OptionFuture::from((folder != caller).then(|| project(caller))));
+        let (own, theirs) = tokio::join!(Self::resolve(&folder, &root, &server), OptionFuture::from((folder != caller).then(|| Self::resolve(caller, &root, &server))));
         let (mut own, theirs) = (own?, theirs.transpose()?);
         let paths = iter::chain([&own], &theirs).filter_map(|held| held.variables.get(OsStr::new("PATH"))).flat_map(env::split_paths);
         let path = env::join_paths(paths).map_err(io::Error::other)?;
@@ -358,17 +354,53 @@ impl Environment {
         Ok(own)
     }
 
-    async fn has_program(&self, name: &'static str) -> Result<bool, DerangError> {
+    async fn resolve(within: &Utf8Path, root: &Utf8Path, server: &BTreeMap<OsString, OsString>) -> Result<Self, DerangError> {
+        let mut held = Self { folder: within.to_owned(), variables: server.clone(), root: root.to_owned() };
+        if !held.has_program("flakenv").await? {
+            return Ok(held);
+        }
+        let flakenv = Invocation::new("flakenv", ["export", "json", "--clean"]);
+        let raw = flakenv.run(&held).await?;
+        if !raw.trim().is_empty() {
+            held.apply_overlay(flakenv.decode(within, &raw)?);
+        }
+        Ok(held)
+    }
+
+    fn apply_overlay(&mut self, stated: BTreeMap<String, Option<String>>) {
+        for (key, maybe_value) in stated {
+            match maybe_value {
+                Some(value) => {
+                    self.variables.insert(key.into(), value.into());
+                }
+                None => {
+                    self.variables.remove(OsStr::new(&key));
+                }
+            }
+        }
+    }
+
+    async fn find_program(&self, name: &'static str) -> Result<Result<Utf8PathBuf, which::Error>, DerangError> {
         let (search, folder) = (self.variables.get(OsStr::new("PATH")).cloned(), self.folder.clone());
         match task::spawn_blocking(move || which::which_in(name, search, folder)).await.map_err(io::Error::from)? {
+            Ok(path) => Ok(Ok(Utf8PathBuf::try_from(path).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?)),
+            Err(source) => Ok(Err(source)),
+        }
+    }
+
+    async fn has_program(&self, name: &'static str) -> Result<bool, DerangError> {
+        match self.find_program(name).await? {
             Ok(_) => Ok(true),
             Err(which::Error::CannotFindBinaryPath) => Ok(false),
             Err(source) => Err(Fault::Missing { name, folder: self.folder.clone(), source }.into()),
         }
     }
 
-    async fn install(&self, spec: &str) -> Result<Utf8PathBuf, DerangError> {
-        Ok(Invocation::new("mise", ["--cd", "/", "exec", spec, "--", "mise", "--cd", "/", "where", spec]).run(self).await?.into())
+    async fn program(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
+        match self.find_program(name).await? {
+            Ok(path) => Ok(path),
+            Err(source) => Err(Fault::Missing { name, folder: self.folder.clone(), source }.into()),
+        }
     }
 
     async fn interpreter(&self, python: Option<&Utf8Path>, script: Option<&Utf8Path>) -> Result<Utf8PathBuf, DerangError> {
@@ -459,8 +491,8 @@ impl Environment {
     async fn transport(&mut self, language: Language, interpreter: Option<&Utf8Path>) -> Result<(Transport, Option<Row>), DerangError> {
         let invocation = match language {
             Language::Javascript => {
-                let server = self.install("github:microsoft/vscode-js-debug[asset_pattern=js-debug-dap-*.tar.gz]@latest").await?.join("js-debug/src/dapDebugServer.js");
-                let invocation = Invocation::new("node", ["--disable-warning=DEP0169", server.as_str(), "0", Ipv4Addr::LOCALHOST.to_string().as_str()]);
+                let server = self.program("js-debug").await?;
+                let invocation = Invocation::new(server.as_str(), ["0", Ipv4Addr::LOCALHOST.to_string().as_str()]);
                 let temporary = tempfile::Builder::new()
                     .prefix("derang-")
                     .tempdir_in(["TMPDIR", "TEMP"].iter().find_map(|name| self.variables.get(OsStr::new(name))).map_or_else(|| Path::new("/tmp"), Path::new))?;
@@ -475,14 +507,19 @@ impl Environment {
             Language::Dotnet => {
                 let limit = HANDSHAKE.as_millis().to_string();
                 self.variables.extend(["DNCDBG_STARTUP_TIMEOUT", "DNCDBG_DAP_REQUEST_TIMEOUT"].map(|name| (name.into(), limit.clone().into())));
-                let spec = r"github:viewizard/dncdbg[matching_regex=^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$]@latest";
-                Invocation::new(self.install(spec).await?.join("dncdbg").as_str(), iter::empty::<&str>())
+                let binary = self.program("dncdbg").await?;
+                Invocation::new(binary.as_str(), iter::empty::<&str>())
             }
-            Language::Cpp if self.has_program("lldb-dap").await? => Invocation::new("lldb-dap", iter::empty::<&str>()),
-            Language::Cpp | Language::Swift => Invocation::new("xcrun", ["lldb-dap"]),
+            Language::Cpp => match self.find_program("lldb-dap").await? {
+                Ok(binary) => Invocation::new(binary.as_str(), iter::empty::<&str>()),
+                #[cfg(target_os = "macos")]
+                Err(which::Error::CannotFindBinaryPath) => Invocation::new("xcrun", ["lldb-dap"]),
+                Err(source) => return Err(Fault::Missing { name: "lldb-dap", folder: self.folder.clone(), source }.into()),
+            },
+            Language::Swift => Invocation::new("xcrun", ["lldb-dap"]),
             Language::Rust => {
-                let installed = self.install("github:vadimcn/codelldb[format=zip]@latest").await?;
-                Invocation::new(installed.join("extension/adapter/codelldb").as_str(), iter::empty::<&str>())
+                let binary = self.program("codelldb").await?;
+                Invocation::new(binary.as_str(), iter::empty::<&str>())
             }
             Language::Extendscript => {
                 let codes = CODE.iter().format_with(", ", |code, write| write(&format_args!("'{code}'")));
@@ -492,14 +529,10 @@ impl Environment {
                 let script = format!("ObjC.import('AppKit'); const bundle = {bundle}; bundle ? $.NSBundle.bundleWithURL({plugin}).executablePath.js : ''");
                 let helper = Invocation::new("osascript", ["-l", "JavaScript", "-e", script.as_str()]).run(self).await?;
                 let helper = helper.is_empty().not().then_some(helper).ok_or(Fault::Helper)?;
-                let spec = concat!(
-                    "http:extendscript-debug[format=zip,version_list_url=https://marketplace.visualstudio.com/items?itemName=adobe.extendscript-debug,version_order=semver,",
-                    r#"version_regex="version":"(\d+\.\d+\.\d+)","#,
-                    "url=https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/{{ version }}",
-                    "/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage]@latest",
-                );
-                let extension = self.install(spec).await?;
-                self.variables.extend([("EXTENDSCRIPT_DEBUG".into(), extension.into()), ("ELECTRON_RUN_AS_NODE".into(), "1".into())]);
+                if !self.variables.contains_key(OsStr::new("EXTENDSCRIPT_DEBUG")) {
+                    return Err(Fault::Environment { name: "EXTENDSCRIPT_DEBUG", folder: self.folder.clone() }.into());
+                }
+                self.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
                 self.folder = env!("CARGO_MANIFEST_DIR").into();
                 Invocation::new(&helper, ["-e", "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugSession }) => ExtendScriptDebugSession.start())"])
             }
@@ -509,17 +542,29 @@ impl Environment {
 
     async fn toolchain(&mut self, binary: Option<&Utf8Path>) -> Result<(Option<Value>, Option<Row>), DerangError> {
         let Some(binary) = binary else { return Ok((None, None)) };
-        let (Some(commit), true) = (search_image(binary, rustc_commit).await?, self.has_program("rustup").await?) else { return Ok((None, None)) };
-        let listed = Invocation::new("rustup", ["toolchain", "list", "--quiet"]).run(self).await?;
-        let candidates = stream::iter(listed.lines()).then(async |toolchain| {
-            let described = Invocation::new("rustup", ["run", toolchain, "rustc", "-vV"]).run(self).await?;
-            Ok::<_, DerangError>(described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str())).then_some(toolchain))
-        });
-        let Some(toolchain) = pin!(candidates.try_filter_map(|found| ready(Ok(found)))).try_next().await? else { return Ok((None, None)) };
-        let sources = Utf8PathBuf::from(Invocation::new("rustup", ["run", toolchain, "rustc", "--print", "sysroot"]).run(self).await?).join("lib/rustlib/src/rust");
-        self.variables.insert("RUSTUP_TOOLCHAIN".into(), toolchain.into());
+        let Some(commit) = search_image(binary, rustc_commit).await? else { return Ok((None, None)) };
+        let (sources, hint) = if self.has_program("rustup").await? {
+            let listed = Invocation::new("rustup", ["toolchain", "list", "--quiet"]).run(self).await?;
+            let candidates = stream::iter(listed.lines()).then(async |toolchain| {
+                let described = Invocation::new("rustup", ["run", toolchain, "rustc", "-vV"]).run(self).await?;
+                Ok::<_, DerangError>(described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str())).then_some(toolchain))
+            });
+            let Some(toolchain) = pin!(candidates.try_filter_map(|found| ready(Ok(found)))).try_next().await? else { return Ok((None, None)) };
+            let sources = Utf8PathBuf::from(Invocation::new("rustup", ["run", toolchain, "rustc", "--print", "sysroot"]).run(self).await?).join("lib/rustlib/src/rust");
+            self.variables.insert("RUSTUP_TOOLCHAIN".into(), toolchain.into());
+            (sources, format!("next: rustup component add rust-src --toolchain {toolchain}"))
+        } else if self.has_program("rustc").await? {
+            let described = Invocation::new("rustc", ["-vV"]).run(self).await?;
+            if !described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str())) {
+                return Ok((None, None));
+            }
+            let sources = Utf8PathBuf::from(Invocation::new("rustc", ["--print", "sysroot"]).run(self).await?).join("lib/rustlib/src/rust");
+            (sources, "next: ensure rust-src is installed in the devShell toolchain".to_owned())
+        } else {
+            return Ok((None, None));
+        };
         let present = fs_err::tokio::try_exists(&sources).await?;
-        let missing = Row::new(["source map"]).value(format_args!("{sources} missing")).facts([format_args!("next: rustup component add rust-src --toolchain {toolchain}")]);
+        let missing = Row::new(["source map"]).value(format_args!("{sources} missing")).facts([hint]);
         Ok((present.then(|| json!({ format!("{RUSTC}{commit}"): sources })), (!present).then_some(missing)))
     }
 }

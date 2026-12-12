@@ -2,6 +2,7 @@
 
 # Runs one host suite per dispatch on the runner holding its host application
 name: Host tests
+
 run-name: Host tests (${{ inputs.suite }})
 
 on:
@@ -50,6 +51,7 @@ jobs:
         timeout-minutes: 120
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         env:
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
             PROJECTS: ${{ case(inputs.suite == 'rhino-windows', 'Rasm.Rhino.Tests,Rasm.Rhino.Modeling.Tests,Rasm.Grasshopper.Tests', inputs.suite == 'rhino-macos', 'Rasm.Rhino.Tests,Rasm.Rhino.Modeling.Tests,Rasm.Grasshopper.Tests,Arches.Tests,Darkroom.Tests', 'Rasm.Metal.Tests') }}
@@ -68,11 +70,27 @@ jobs:
                   console="$(stat -f %u /dev/console)"
                   session="$(launchctl managername)"
                   [[ "${console}" == "${UID}" && "${session}" == Aqua ]] || { printf '::error title=No desktop session::Run the runner agent in the active Aqua session\n'; exit 1; }
-            - name: Install mise environment
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-dotnet-macos
+              if: ${{ inputs.suite != 'rhino-windows' }}
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ${{ case(inputs.suite == 'rhino-windows', 'ci-dotnet', 'ci-dotnet-macos') }}
-                  metal: ${{ inputs.suite == 'metal' }}
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-dotnet-macos
+                  eval-cache: 'false'
+            - name: Prepare macOS host test workspace
+              if: ${{ inputs.suite != 'rhino-windows' }}
+              run: nix run .#ci-dotnet-macos-setup -- pnpm msbuild-analyzer vcpkg
+            - name: Install Windows toolchain
+              if: ${{ inputs.suite == 'rhino-windows' }}
+              uses: $/.github/actions/windows-toolchain
+              with:
+                  env: ci-dotnet
+            - name: Prepare Windows host test workspace
+              if: ${{ inputs.suite == 'rhino-windows' }}
+              run: |-
+                  pnpm install --frozen-lockfile
+                  dotnet publish products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj --output products/developer/nx/dotnet/analyzer/dist
             - id: rhino
               name: Read Rhino for Windows major version
               if: ${{ inputs.suite == 'rhino-windows' }}
@@ -133,6 +151,7 @@ jobs:
         timeout-minutes: 60
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         env:
             BLENDER_TEST_ARTIFACTS: &blender-reports .artifacts/blender
             PROJECTS: ${{ case(inputs.suite == 'blender-ui', 'rasm-extension-tests', 'rasm-extension-tests,rasm-darkroom-tests') }}
@@ -140,10 +159,15 @@ jobs:
         steps:
             - *checkout
             - *desktop-session
-            - name: Install mise environment ci-blender
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-blender
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-blender
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-blender
+                  eval-cache: 'false'
+            - name: Prepare Blender host test workspace
+              run: nix run .#ci-blender-setup -- pnpm blender
             - name: Run Blender host tests
               run: nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
             - name: Upload Blender host test reports

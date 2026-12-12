@@ -1,6 +1,6 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Checks advisories and prunes superseded Actions caches daily
+# Checks advisories, workflow pin lockstep parity, and prunes superseded Actions caches daily
 name: Maintenance
 
 on:
@@ -27,54 +27,61 @@ defaults:
 jobs:
     # --- [CARGO]
 
-    # Checks Cargo.lock against RustSec advisories without the Nx cache, as new advisories leave the lock unchanged
+    # Checks Cargo.lock against RustSec advisories directly without pnpm or mise
     cargo:
         name: Check Cargo advisories
         runs-on: ubuntu-26.04
-        timeout-minutes: 5
+        timeout-minutes: 10
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         steps:
             - &checkout
               name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-            - name: Install mise environment ci-rust
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-advisories
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
               with:
-                  mise-env: ci-rust
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-advisories
             - name: Check Cargo.lock against RustSec advisories
-              env:
-                  NX_SKIP_NX_CACHE: 'true'
-              run: nx run rasm:check--rust --configuration=advisories
+              run: cargo deny check advisories
 
     # --- [ACTIONS]
 
-    # Checks pinned action versions against advisories through online jactionlint rules
+    # Checks pinned action versions against advisories, lockfile integrity, and shared jq module byte equality
     actions:
-        name: Check action pin advisories
+        name: Check action pins and shared jq modules
         runs-on: ubuntu-26.04
-        timeout-minutes: 5
+        timeout-minutes: 10
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         steps:
             - *checkout
-            - name: Install mise environment ci-actions
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-actions
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
               with:
-                  mise-env: ci-actions
-            - name: Lint workflows and actions with online pin checks
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-actions
+            - name: Lint workflows, verify lockfile, and check forge jq parity
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: jactionlint --strict-exit --online=strict --format github --show-doc-urls
+              run: |-
+                  jactionlint --strict-exit --online=strict --format github --show-doc-urls
+                  gh-actions-lock --verify-local
+                  forge="$(nix eval --raw .#inputs.forge.outPath)"
+                  cmp -s .github/format.jq "${forge}/.github/format.jq"
+                  cmp -s .github/diagnostics.jq "${forge}/.github/diagnostics.jq"
 
     # --- [CACHES]
 
     # Deletes all but the newest entry of each cache family per ref
     caches:
         name: Prune Actions caches
-        runs-on: ubuntu-26.04
+        runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions:
             actions: write # deletes superseded cache entries
@@ -85,17 +92,17 @@ jobs:
               with:
                   sparse-checkout: |-
                       .github/format.jq
-                      .github/maintenance.jq
+                      .github/diagnostics.jq
                   sparse-checkout-cone-mode: false
                   persist-credentials: false
-            - name: Delete superseded cache entries
+            - name: Delete superseded cache entries and summarize
               env:
                   GH_TOKEN: ${{ github.token }}
                   GH_REPO: ${{ github.repository }}
               run: |-
-                  gh api --paginate --slurp 'repos/{owner}/{repo}/actions/caches?per_page=100' | jq -L .github 'include "maintenance"; families' > "${RUNNER_TEMP}/families.json"
+                  gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" \
+                      | jq -L .github 'include "diagnostics"; cache_prune_families' > "${RUNNER_TEMP}/families.json"
                   jq -r '"::group::Delete \([.[].deleted[]] | length) superseded entries", (.[].deleted[] | .key), "::endgroup::"' "${RUNNER_TEMP}/families.json"
                   jq -r '.[].deleted[].id' "${RUNNER_TEMP}/families.json" | xargs -r -n 1 -P 4 gh cache delete
-            - name: Write cache family summary
-              run: |-
-                  jq -L .github -r --arg ref "${GITHUB_REF}" 'include "maintenance"; summary($ref; now)' "${RUNNER_TEMP}/families.json" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -r --arg ref "${GITHUB_REF}" 'include "diagnostics"; cache_prune_summary($ref; now)' "${RUNNER_TEMP}/families.json" \
+                      | tee -a "${GITHUB_STEP_SUMMARY}"

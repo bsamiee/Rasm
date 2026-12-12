@@ -7,7 +7,7 @@
         <_BindingVersionStamp>$(IntermediateOutputPath)bindings.version</_BindingVersionStamp>
         <_BindingLanguage>c</_BindingLanguage>
         <_BindingStandard>c23</_BindingStandard>
-        <_BindingExec>mise exec --</_BindingExec>
+        <_BindingExec></_BindingExec>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -20,11 +20,11 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Bindings" Condition="'@(BindingHeader)' != ''">
-        <NxRuntimeInput Include="mise current http:clangsharp;clang++ -dumpversion" />
+        <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
         <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" Condition="'$(NativeMember)' != ''" />
         <_BindingToolchainInput Include="$(MSBuildThisFileFullPath)" />
-        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise/mise.lock')" />
-        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise/config.toml" Condition="Exists('$(RepositoryRoot).config/mise/config.toml')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot)flake.lock" Condition="Exists('$(RepositoryRoot)flake.lock')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot)flake.nix" Condition="Exists('$(RepositoryRoot)flake.nix')" />
         <FileWrites Include="$(_BindingResourcesStamp);$(_BindingVersionStamp)" />
         <_BindingFlag Include="-ffreestanding;--target=arm64-apple-macos" />
     </ItemGroup>

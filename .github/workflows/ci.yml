@@ -49,10 +49,11 @@ jobs:
         timeout-minutes: 5
         permissions:
             contents: read
-            actions: read # lists green CI push runs for resolve-base
+            actions: read # lists green CI push runs for git-base
         outputs:
             base: ${{ steps.base.outputs.base }}
             matrix: ${{ steps.select.outputs.matrix }}
+            windows: ${{ steps.select.outputs.windows }}
             engines: ${{ steps.select.outputs.engines }}
         steps:
             - name: Check out history metadata
@@ -63,7 +64,7 @@ jobs:
                   persist-credentials: false
             - id: base
               name: Resolve comparison base
-              uses: $/.github/actions/resolve-base
+              uses: $/.github/actions/git-base
             - id: select
               name: Plan affected matrix rows and Unreal Engine versions
               env:
@@ -71,12 +72,12 @@ jobs:
               run: |-
                   git ls-files -z -- '*.uproject' | xargs -0 -r cat > "${RUNNER_TEMP}/uprojects.json"
                   plan="$({ [[ -z "${BASE}" ]] || git diff -z --name-only "${BASE}" HEAD; } | jq -Rsc -L .github --arg base "${BASE}" --slurpfile uprojects "${RUNNER_TEMP}/uprojects.json" 'include "ci"; plan($base; split("\u0000") - [""]; $uprojects)')"
-                  jq -r '"matrix=\(.matrix | tojson)", "engines=\(.engines | tojson)"' <<< "${plan}" >> "${GITHUB_OUTPUT}"
+                  jq -r '"matrix=\(.matrix | tojson)", "windows=\(.windows | tojson)", "engines=\(.engines | tojson)"' <<< "${plan}" >> "${GITHUB_OUTPUT}"
                   jq -r -L .github --arg repository "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --arg head "${GITHUB_SHA}" 'include "ci"; summary($repository; $head)' <<< "${plan}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
     # --- [CHECK]
 
-    # Runs one matrix row's hk steps and Nx tasks between cache restores and saves
+    # Runs one Unix matrix row's hk steps and Nx tasks between parallel cache restores and saves
     check:
         name: ${{ matrix.name }}
         needs: plan
@@ -86,10 +87,12 @@ jobs:
             matrix:
                 include: ${{ fromJSON(needs.plan.outputs.matrix) }}
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: 120
+        timeout-minutes: ${{ matrix.timeout }}
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         env:
+            CARGO_HOME: ${{ github.workspace }}/.cache/cargo-home
             NX_BASE: ${{ needs.plan.outputs.base }}
             NX_HEAD: ${{ github.sha }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: &nx-server ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
@@ -101,7 +104,7 @@ jobs:
         steps:
             # --- [SETUP]
 
-            # Restores caches and installs row tools
+            # Restores caches in parallel with Nix activation, then prepares row workspace dependencies
             - &checkout
               name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,9 +113,19 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
+            - id: disk-prune
+              name: Reclaim disk space on Linux when free space is below 40 GiB
+              if: ${{ runner.os == 'Linux' }}
+              background: true
+              run: |-
+                  avail="$(node -e 'const s = require("node:fs").statfsSync("/"); console.log(s.bavail * s.bsize)')"
+                  if (( avail < 42949672960 )); then
+                      printf '%s\n' /usr/local/lib/android /opt/hostedtoolcache /usr/share/dotnet /usr/local/share/powershell | sudo xargs -n 1 -P 0 rm -rf
+                  fi
             - id: pnpm-cache
               name: Restore pnpm store from S3
-              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.mise != 'ci-java' }}
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.pnpm != false }}
+              background: true
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: &bucket
                   RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
@@ -122,12 +135,13 @@ jobs:
                   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
                   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
               with:
-                  path: .cache/pnpm
-                  key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-                  restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+                  path: &pnpm-store .cache/pnpm
+                  key: pnpm-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+                  restore-keys: pnpm-v2-${{ runner.os }}-${{ runner.arch }}-
             - id: nuget-cache
               name: Restore NuGet package cache from S3
               if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.dotnet == true }}
+              background: true
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
@@ -137,20 +151,38 @@ jobs:
             - id: xcode-cache
               name: Restore Xcode compilation cache and SwiftPM packages from S3
               if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.xcode == true }}
+              background: true
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: &xcode-cache |-
                       ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-                      ~/Library/Developer/Xcode/DerivedData/Rasm-*/SourcePackages
+                      ~/Library/Developer/Xcode/DerivedData/*/SourcePackages
                       .cache/nx/workspace-data/xcode-packages
                   key: xcode-${{ runner.arch }}-${{ hashFiles('.config/xcode/xcode.xcconfig', 'Package.resolved') }}-${{ github.sha }}
                   restore-keys: |-
                       xcode-${{ runner.arch }}-${{ hashFiles('.config/xcode/xcode.xcconfig', 'Package.resolved') }}-
                       xcode-${{ runner.arch }}-
+            - id: cargo-cache
+              name: Restore Cargo state from S3
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.cargo != '' }}
+              background: true
+              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: &state |-
+                      .cache/cargo
+                      .artifacts/cargo/dylint
+                      ~/.dylint_drivers
+                      ${{ env.CARGO_HOME }}/registry/index
+                      ${{ env.CARGO_HOME }}/registry/cache
+                      ${{ env.CARGO_HOME }}/git/db
+                  key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+                  restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             - id: graph
               name: Restore Nx project graph cache
               if: ${{ matrix.group != '' }}
+              background: true
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: &graph |-
@@ -163,6 +195,7 @@ jobs:
             - id: vcpkg
               name: Restore vcpkg binary and registry cache
               if: ${{ matrix.cmake != '' }}
+              background: true
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: &vcpkg |-
@@ -170,19 +203,56 @@ jobs:
                       .cache/vcpkg/registries
                   key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-
                   restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-
+            - id: analyzers
+              name: Restore built Nx analyzers
+              if: ${{ contains(matrix.deps, 'msbuild-analyzer') || contains(matrix.deps, 'nx-swift') }}
+              background: true
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: &analyzers |-
+                      products/developer/nx/dotnet/analyzer/dist
+                      products/developer/nx/swift/analyzer/.build/out/Products/Release
+                  key: &analyzers-key analyzers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('products/developer/nx/dotnet/analyzer/**', '!products/developer/nx/dotnet/analyzer/dist/**', '!products/developer/nx/dotnet/analyzer/obj/**', '!products/developer/nx/dotnet/analyzer/bin/**', 'products/developer/nx/swift/analyzer/**', '!products/developer/nx/swift/analyzer/.build/**', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'NuGet.config', 'global.json', '.config/.globalconfig', '.config/ClangSharp.targets', '.editorconfig') }}
+            - id: uv-cache
+              name: Restore uv cache from S3
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.uv_cache == true }}
+              background: true
+              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: &uv-cache .cache/uv
+                  key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
+                  restore-keys: uv-${{ runner.os }}-${{ runner.arch }}-
             - name: Select newest Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
                   xcode-version: latest
             - id: tools
-              name: Install mise environment ${{ matrix.mise }}
-              uses: $/.github/actions/setup-runner
+              name: Setup Nix environment ${{ matrix.env }}
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ${{ matrix.mise }}
-                  analyzers: ${{ matrix.dotnet == true || matrix.xcode == true }}
-                  uv-cache: ${{ matrix.uv_cache == true }}
-                  metal: ${{ matrix.cmake == 'xcode' || matrix.xcode == true }}
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#${{ matrix.env }}
+                  upload: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+                  pin-name: ${{ format('{0}-{1}-{2}-{3}', github.event.repository.name, matrix.env, runner.os, runner.arch) }}
+            - wait: [disk-prune, pnpm-cache, nuget-cache, xcode-cache, cargo-cache, graph, vcpkg, analyzers, uv-cache]
+            - name: Prepare row workspace dependencies
+              if: ${{ matrix.deps != '' && matrix.deps[0] != null }}
+              env:
+                  ENV_NAME: ${{ matrix.env }}
+                  DEPS: ${{ toJSON(matrix.deps) }}
+                  ANALYZERS_HIT: ${{ steps.analyzers.outputs.cache-hit == 'true' }}
+              run: |-
+                  deps=()
+                  deps_raw="$(jq -r '.[]' <<< "${DEPS}")"
+                  while IFS= read -r dep; do
+                      if [[ -z "${dep}" ]]; then continue; fi
+                      if [[ "${ANALYZERS_HIT}" == 'true' && ( "${dep}" == 'msbuild-analyzer' || "${dep}" == 'nx-swift' || "${dep}" == 'analyzers' ) ]]; then continue; fi
+                      deps+=("${dep}")
+                  done <<< "${deps_raw}"
+                  [[ ${#deps[@]} -eq 0 ]] || nix run ".#${ENV_NAME}-setup" -- "${deps[@]}"
             - name: Import Apple Development certificate
               if: ${{ matrix.xcode == true && env.APPLE_SIGNING_ENABLED == 'true' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
@@ -227,21 +297,6 @@ jobs:
                   [[ -z "${NX_BASE}" ]] || scope=(--affected)
                   nx show projects "${scope[@]}" --json > "${RUNNER_TEMP}/affected.json"
                   jq -r -L .github --arg group "${GROUP}" --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; members($group; $affected[0]) | "list=\(.list)", "root=\(.root)"' .cache/nx/workspace-data/project-graph.json | tee -a "${GITHUB_OUTPUT}"
-            - id: state
-              name: Restore Cargo state from S3
-              if: ${{ !cancelled() && env.S3_CACHE_ENABLED == 'true' && matrix.cargo != '' && steps.projects.outputs.list != '' }}
-              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
-              env: *bucket
-              with:
-                  path: &state |-
-                      .cache/cargo
-                      .artifacts/cargo/dylint
-                      ~/.dylint_drivers
-                      ${{ env.CARGO_HOME }}/registry/index
-                      ${{ env.CARGO_HOME }}/registry/cache
-                      ${{ env.CARGO_HOME }}/git/db
-                  key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-                  restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             - name: Run Nx project tasks
               if: ${{ !cancelled() && steps.projects.outputs.list != '' }}
               env:
@@ -274,25 +329,29 @@ jobs:
                       done
                       exit "${failed}"
                   }
-            - name: Wait for background checks
-              wait-all: true
+            - wait-all: true
 
             # --- [CACHES]
 
-            # Saves changed caches on pushes
-            - id: pnpm-prune
-              name: Prune pnpm store before S3 save
+            # Saves changed caches on pushes in parallel before summarizing reports
+            - id: pnpm-check
+              name: Verify non-empty pnpm store before S3 save
               if: ${{ !cancelled() && github.event_name == 'push' && matrix.save_pnpm == true && steps.pnpm-cache.outcome == 'success' && steps.pnpm-cache.outputs.cache-hit != 'true' }}
-              run: pnpm store prune
+              run: |-
+                  [[ -d .cache/pnpm/store && -d node_modules ]] || exit 0
+                  store_file="$(find .cache/pnpm/store -maxdepth 3 -type f -print -quit 2>/dev/null || true)"
+                  [[ -z "${store_file}" ]] || printf 'ready=true\n' >> "${GITHUB_OUTPUT}"
             - name: Save pnpm store to S3
-              if: ${{ !cancelled() && steps.pnpm-prune.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.pnpm-check.outputs.ready == 'true' }}
+              background: true
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
-                  path: .cache/pnpm
+                  path: *pnpm-store
                   key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
             - name: Save NuGet package cache to S3
               if: ${{ !cancelled() && github.event_name == 'push' && steps.nuget-cache.outcome == 'success' && steps.nuget-cache.outputs.cache-hit != 'true' }}
+              background: true
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
@@ -300,20 +359,23 @@ jobs:
                   key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
             - name: Save Xcode compilation cache and SwiftPM packages to S3
               if: ${{ !cancelled() && github.event_name == 'push' && steps.xcode-cache.outcome == 'success' && steps.xcode-cache.outputs.cache-hit != 'true' }}
+              background: true
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: *xcode-cache
                   key: ${{ steps.xcode-cache.outputs.cache-primary-key }}
             - name: Save Cargo state to S3
-              if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+              background: true
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: *state
-                  key: ${{ steps.state.outputs.cache-primary-key }}
+                  key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
             - name: Save Nx project graph cache
               if: ${{ !cancelled() && github.event_name == 'push' && steps.graph.outcome == 'success' && !endsWith(steps.graph.outputs.cache-matched-key, hashFiles('.cache/nx/workspace-data/*.hash')) }}
+              background: true
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *graph
@@ -325,10 +387,27 @@ jobs:
                   find .cache/vcpkg/archives -name '*.zip' -print | while read -r archive; do grep -qxF "$(basename "${archive}" .zip)" "${RUNNER_TEMP}/abis" || rm "${archive}"; done
             - name: Save vcpkg binary and registry cache
               if: ${{ !cancelled() && github.event_name == 'push' && steps.vcpkg.outcome == 'success' && !endsWith(steps.vcpkg.outputs.cache-matched-key, hashFiles('.cache/vcpkg/archives/**')) }}
+              background: true
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *vcpkg
                   key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ hashFiles('.cache/vcpkg/archives/**') }}
+            - name: Save built Nx analyzers
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && (contains(matrix.deps, 'msbuild-analyzer') || contains(matrix.deps, 'nx-swift')) }}
+              background: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: *analyzers
+                  key: *analyzers-key
+            - name: Save uv cache to S3
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.uv-cache.outcome == 'success' && steps.uv-cache.outputs.cache-hit != 'true' && matrix.uv_cache == true }}
+              background: true
+              uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *uv-cache
+                  key: ${{ steps.uv-cache.outputs.cache-primary-key }}
+            - wait-all: true
 
             # --- [REPORTS]
 
@@ -339,14 +418,16 @@ jobs:
             - name: Collect macOS crash reports
               if: ${{ always() && runner.os == 'macOS' }}
               run: mkdir -p .artifacts/crashes && find ~/Library/Logs/DiagnosticReports -name '*.ips' -exec cp {} .artifacts/crashes/ \;
-            - name: Write Nx task summary
+            - &nx-summary
+              name: Write Nx task summary
               if: ${{ always() && matrix.group != '' }}
               run: |-
                   databases=(.cache/nx/workspace-data/*.db)
                   [[ -f "${databases[0]}" ]] || exit 0
                   node --input-type=module --eval 'import { DatabaseSync } from "node:sqlite"; using db = new DatabaseSync(process.argv[1], { readOnly: true }); let rows = []; try { rows = db.prepare("SELECT d.project, d.target, d.configuration, h.status, h.code, h.end - h.start AS ms FROM task_history h JOIN task_details d USING (hash)").all(); } catch {} console.log(JSON.stringify(rows));' "${databases[0]}" \
                       | jq -r -L .github 'include "ci"; tasks' | tee -a "${GITHUB_STEP_SUMMARY}"
-            - name: Upload row reports and Nx workspace data
+            - &upload-reports
+              name: Upload row reports and Nx workspace data
               if: ${{ always() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
@@ -369,6 +450,164 @@ jobs:
                       .cache/nx/workspace-data/project-graph.json
                       .cache/nx/workspace-data/*.db*
 
+    # --- [CHECK_WINDOWS]
+
+    # Runs Windows matrix rows with persistent D:\tools R2 caching and synchronous restores
+    check-windows:
+        name: ${{ matrix.name }}
+        needs: plan
+        if: ${{ needs.plan.outputs.windows != '[]' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.plan.outputs.windows) }}
+        runs-on: windows-2025
+        timeout-minutes: ${{ matrix.timeout }}
+        permissions:
+            contents: read
+        env:
+            CARGO_HOME: ${{ github.workspace }}/.cache/cargo-home
+            NX_BASE: ${{ needs.plan.outputs.base }}
+            NX_HEAD: ${{ github.sha }}
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER: *nx-server
+            NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
+            NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
+            S3_CACHE_ENABLED: ${{ secrets.AWS_ACCESS_KEY_ID != '' }}
+        steps:
+            - *checkout
+            - id: win-tools-cache
+              name: Restore D:\tools cache from S3
+              if: ${{ env.S3_CACHE_ENABLED == 'true' }}
+              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: D:\tools
+                  key: &win-tools-key windows-tools-v1-${{ matrix.env }}-${{ hashFiles('.github/actions/windows-toolchain/tools.json', '.github/actions/windows-toolchain/src/index.mjs', '.config/patches/ClangSharp.patch', 'rust-toolchain.toml') }}
+            - id: tools
+              name: Install Windows toolchain
+              uses: $/.github/actions/windows-toolchain
+              with:
+                  env: ${{ matrix.env }}
+            - name: Save D:\tools cache to S3
+              if: ${{ !cancelled() && github.event_name == 'push' && env.S3_CACHE_ENABLED == 'true' && steps.win-tools-cache.outcome == 'success' && steps.win-tools-cache.outputs.cache-hit != 'true' }}
+              uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: D:\tools
+                  key: *win-tools-key
+            - id: pnpm-cache
+              name: Restore pnpm store from S3
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.pnpm != false }}
+              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *pnpm-store
+                  key: pnpm-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+                  restore-keys: pnpm-v2-${{ runner.os }}-${{ runner.arch }}-
+            - id: nuget-cache
+              name: Restore NuGet package cache from S3
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.dotnet == true }}
+              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *nuget
+                  key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/packages.lock.json', 'Directory.Packages.props') }}
+                  restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
+            - id: cargo-cache
+              name: Restore Cargo state from S3
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.cargo != '' }}
+              uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *state
+                  key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+                  restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+            - id: graph
+              name: Restore Nx project graph cache
+              if: ${{ matrix.group != '' }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: *graph
+                  key: nx-${{ runner.os }}-${{ matrix.name }}-
+            - id: analyzers
+              name: Restore built Nx analyzers
+              if: ${{ contains(matrix.deps, 'msbuild-analyzer') }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: *analyzers
+                  key: *analyzers-key
+            - name: Install JavaScript packages
+              run: pnpm install --frozen-lockfile
+            - name: Build MSBuild Nx analyzer
+              if: ${{ contains(matrix.deps, 'msbuild-analyzer') && steps.analyzers.outputs.cache-hit != 'true' }}
+              run: dotnet publish products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj --output products/developer/nx/dotnet/analyzer/dist
+            - id: projects
+              name: Select row projects from project graph metadata
+              if: ${{ matrix.group != '' }}
+              env:
+                  GROUP: ${{ matrix.group }}
+              run: |-
+                  scope=()
+                  [[ -z "${NX_BASE}" ]] || scope=(--affected)
+                  nx show projects "${scope[@]}" --json > "${RUNNER_TEMP}/affected.json"
+                  jq -r -L .github --arg group "${GROUP}" --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; members($group; $affected[0]) | "list=\(.list)", "root=\(.root)"' .cache/nx/workspace-data/project-graph.json | tee -a "${GITHUB_OUTPUT}"
+            - name: Run Nx project tasks
+              if: ${{ steps.projects.outputs.list != '' }}
+              env:
+                  PROJECTS: ${{ steps.projects.outputs.list }}
+                  TARGETS: ${{ matrix.targets }}
+                  CONFIG: ${{ matrix.config }}
+              run: |-
+                  read -ra phases <<< "${TARGETS}"
+                  for phase in "${phases[@]}"; do
+                      nx run-many --projects="${PROJECTS}" --targets="${phase}" ${CONFIG:+--configuration="${CONFIG}"}
+                  done
+            - id: pnpm-check
+              name: Verify non-empty pnpm store before S3 save
+              if: ${{ !cancelled() && github.event_name == 'push' && matrix.save_pnpm == true && steps.pnpm-cache.outcome == 'success' && steps.pnpm-cache.outputs.cache-hit != 'true' }}
+              run: |-
+                  [[ -d .cache/pnpm/store && -d node_modules ]] || exit 0
+                  store_file="$(find .cache/pnpm/store -maxdepth 3 -type f -print -quit 2>/dev/null || true)"
+                  [[ -z "${store_file}" ]] || printf 'ready=true\n' >> "${GITHUB_OUTPUT}"
+            - name: Save pnpm store to S3
+              if: ${{ !cancelled() && steps.pnpm-check.outputs.ready == 'true' }}
+              uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *pnpm-store
+                  key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
+            - name: Save NuGet package cache to S3
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.nuget-cache.outcome == 'success' && steps.nuget-cache.outputs.cache-hit != 'true' }}
+              uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *nuget
+                  key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
+            - name: Save Cargo state to S3
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+              uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+              env: *bucket
+              with:
+                  path: *state
+                  key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+            - name: Save Nx project graph cache
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.graph.outcome == 'success' && !endsWith(steps.graph.outputs.cache-matched-key, hashFiles('.cache/nx/workspace-data/*.hash')) }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: *graph
+                  key: nx-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
+            - name: Save built Nx analyzers
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && contains(matrix.deps, 'msbuild-analyzer') }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: *analyzers
+                  key: *analyzers-key
+            - name: Analyze .NET crash dumps
+              if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
+              run: find .artifacts/dotnet -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
+            - *nx-summary
+            - *upload-reports
+
     # --- [UNREAL]
 
     # Runs Unreal Engine projects in Epic's engine container on pushes and dispatches
@@ -384,12 +623,13 @@ jobs:
         timeout-minutes: 120
         permissions:
             contents: read
+            id-token: write # exchanges for the niks3 OIDC token
         container:
             image: ghcr.io/epicgames/unreal-engine:dev-slim-${{ matrix.engine }}
             credentials:
                 username: ${{ github.repository_owner }}
                 password: ${{ secrets.EPIC_GHCR_TOKEN }}
-            options: --memory=20g
+            options: --memory=20g -v /nix:/nix:ro -v /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
         env:
             NX_BASE: ${{ needs.plan.outputs.base }}
             NX_HEAD: ${{ github.sha }}
@@ -399,10 +639,13 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - name: Install mise environment ci-unreal
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-unreal
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-unreal
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  install: skip
+                  dev-shell: .#ci-unreal
             - name: Run Unreal project tasks
               run: |-
                   scope=()
@@ -426,14 +669,24 @@ jobs:
     # Fails the required `CI` status check when any job neither passed nor skipped
     gate:
         name: CI
-        needs: [plan, check, unreal]
+        needs: [plan, check, check-windows, unreal]
         if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
-        permissions: {}
+        permissions:
+            contents: read
         steps:
-            - name: Require every job to pass or skip
+            - name: Check out jq modules
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  sparse-checkout: |-
+                      .github/format.jq
+                      .github/diagnostics.jq
+                  sparse-checkout-cone-mode: false
+                  persist-credentials: false
+            - name: Summarize upstream jobs and require pass or skip
               env:
                   NEEDS: ${{ toJSON(needs) }}
               run: |-
-                  jq 'to_entries | map(select(.value.result | IN("success", "skipped") | not) | "::error title=Job did not pass::\(.key): \(.value.result)\n") | add // empty | halt_error(1)' <<< "${NEEDS}"
+                  jq -r -L .github --arg server "${GITHUB_SERVER_URL}" --arg repo "${GITHUB_REPOSITORY}" --arg run_id "${GITHUB_RUN_ID}" 'include "diagnostics"; gate_summary($server; $repo; $run_id)' <<< "${NEEDS}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -r -L .github 'include "diagnostics"; gate_errors' <<< "${NEEDS}"

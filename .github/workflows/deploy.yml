@@ -3,7 +3,7 @@
 # Applies Pulumi cloud infrastructure stack on pushes matching deploy paths, Doppler secret changes, and dispatches
 name: Deploy
 
-run-name: ${{ github.event_name == 'repository_dispatch' && 'Apply Doppler secret change' || '' }}
+run-name: ${{ case(github.event_name == 'repository_dispatch', 'Apply Doppler secret change', '') }}
 
 on:
     push:
@@ -40,10 +40,10 @@ jobs:
         name: Plan deploy
         if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
         runs-on: ubuntu-slim
-        timeout-minutes: 4
+        timeout-minutes: 5
         permissions:
             contents: read
-            actions: read # lists green Deploy push runs for resolve-base
+            actions: read # lists green Deploy push runs for git-base
         outputs:
             affected: ${{ steps.affected.outputs.affected }}
             project: ${{ steps.affected.outputs.project }}
@@ -52,11 +52,11 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
-                  filter: blob:none
+                  filter: tree:0
                   persist-credentials: false
             - id: base
               name: Resolve last green deploy commit
-              uses: $/.github/actions/resolve-base
+              uses: $/.github/actions/git-base
             - id: affected
               name: Check whether deploy paths changed
               env:
@@ -84,7 +84,7 @@ jobs:
             url: https://app.pulumi.com/${{ github.repository_owner }}/${{ needs.plan.outputs.project || 'rasm-infra' }}
         permissions:
             contents: read
-            id-token: write # exchanges for Google Cloud credentials
+            id-token: write # exchanges for Google Cloud and niks3 OIDC tokens
         steps:
             - name: Check out target commit
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,11 +92,14 @@ jobs:
               with:
                   ref: ${{ case(github.event_name == 'push' && github.run_attempt == '1', github.sha, github.ref) }}
                   persist-credentials: false
-            - name: Install mise environment ci-deploy
-              uses: $/.github/actions/setup-runner
+            - name: Setup Nix environment ci-deploy
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e9fc41c5c94d78110809676040b177324e71567b # v1.0.0
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  mise-env: ci-deploy
+                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  dev-shell: .#ci-deploy
+            - name: Install JavaScript packages
+              run: nix run .#ci-deploy-setup -- pnpm
             - name: Authenticate to Google Cloud
               uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}

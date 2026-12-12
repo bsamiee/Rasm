@@ -249,6 +249,7 @@ catalog:
     '@effect/ai-openai-compat': 4.2.1
     '@effect/ai-openrouter': 4.2.1
     '@effect/ai-typesafe': 4.2.1
+    '@modelcontextprotocol/conformance': 0.2.0-alpha.12
     '@modelcontextprotocol/ext-apps': 2.1.0 # MCP application protocol and browser client
 
     # --- [USER_INTERFACE]

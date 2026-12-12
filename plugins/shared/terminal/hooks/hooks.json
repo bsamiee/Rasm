@@ -5,12 +5,32 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "command -v claude-env-init >/dev/null 2>&1 && claude-env-init || true"
+                        "command": "command -v flakenv >/dev/null 2>&1 && flakenv hook claude || true"
                     },
                     {
                         "type": "command",
                         "command": "zellij-agent-resume claude",
                         "async": true
+                    }
+                ]
+            }
+        ],
+        "CwdChanged": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "command -v flakenv >/dev/null 2>&1 && flakenv hook claude || true"
+                    }
+                ]
+            }
+        ],
+        "FileChanged": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "command -v flakenv >/dev/null 2>&1 && flakenv hook claude || true"
                     }
                 ]
             }

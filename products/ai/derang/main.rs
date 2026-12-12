@@ -122,6 +122,8 @@ enum Fault {
     Host { program: Utf8PathBuf, folder: Utf8PathBuf },
     #[error("{name} absent from the PATH of {folder}")]
     Missing { name: &'static str, folder: Utf8PathBuf, source: which::Error },
+    #[error("{name} absent from the environment of {folder}")]
+    Environment { name: &'static str, folder: Utf8PathBuf },
     #[error("{} absent, whose Helper (Plugin) runs the ExtendScript adapter", CODE.iter().format(" and "))]
     Helper,
     #[error("CoreCLR debugger pipe of process {pid} absent from {folder}: {}", fmt::from_fn(|text| match disabled {
