@@ -98,8 +98,9 @@ Library growth adds capability by generalizing models in place of multiplying wr
 ## [06]-[ERRORS]
 
 Every error module is named `errors.ts`, and every exported symbol in `errors.ts` ends with `Error` (`error.ts`, `failure.ts`, `failures.ts` stay banned):
-- Domain errors inherit directly from `Schema.TaggedError<Self, { readonly brand: unique symbol }>()('<Name>Error', ReasonError.fields({ ... }))`
-- `@rasm/errors/reason` (`ReasonError.{fields,schemaFields,format,input,schemaInput,attributes}`) derives `message` and OTel primitive attributes
+- Domain errors extend `ReasonError.tagged<Self>()('<Name>Error', { ... })` from `@rasm/errors/reason`, their cases as the only required argument
+- `ReasonError` supplies `of`, `from`, `message`, OTel attributes, and reporter settings, and a class overrides `severity` and `describe` as needed
+- Errors sent to clients extend `Schema.TaggedError` with no `cause` field, reading `ReasonError.{format,attributes}`
 - Names state exact domain scope (`ExitError`, `ReconciliationError`, `HttpSecurityError`) without colliding with native Effect errors
 - Error modules remain transport-agnostic; HTTP status and RFC 9457 problem mapping sit at server boundaries (`@rasm/http/message/problem`)
 - Severity and telemetry hooks use prototype getters (`override get [ErrorReporter.severity]()`) in place of instance fields

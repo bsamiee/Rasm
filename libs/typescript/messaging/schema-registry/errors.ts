@@ -9,15 +9,12 @@ const retriableStatuses: ReadonlySet<number> = new Set([408, 429, 500, 502, 503,
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class SchemaRegistryError extends Schema.TaggedError<SchemaRegistryError, { readonly brand: unique symbol }>()(
-    'SchemaRegistryError',
-    ReasonError.fields({
-        Unavailable: { status: Schema.optionalKey(Schema.Finite) },
-        Rejected: { status: Schema.Finite, errorCode: Schema.Finite },
-        Serialization: {},
-        Configuration: {},
-    }),
-) {
+class SchemaRegistryError extends ReasonError.tagged<SchemaRegistryError>()('SchemaRegistryError', {
+    Unavailable: { status: Schema.optionalKey(Schema.Finite) },
+    Rejected: { status: Schema.Finite, errorCode: Schema.Finite },
+    Serialization: {},
+    Configuration: {},
+}) {
     // --- [DESCRIPTORS]
 
     static readonly #severityByReason = {
@@ -28,10 +25,6 @@ class SchemaRegistryError extends Schema.TaggedError<SchemaRegistryError, { read
     } as const satisfies Record<SchemaRegistryError['reason']['_tag'], LogLevel.Severity>;
 
     // --- [CONSTRUCTORS]
-
-    static readonly of = (reason: SchemaRegistryError['reason'], subject: string, cause?: unknown) => SchemaRegistryError.make(ReasonError.input(reason, subject, cause));
-
-    static readonly from = (reason: SchemaRegistryError['reason'], subject: string) => (cause?: unknown) => SchemaRegistryError.of(reason, subject, cause);
 
     static readonly fromForeign = (subject: string) => (cause: unknown) =>
         SchemaRegistryError.of(
@@ -49,14 +42,6 @@ class SchemaRegistryError extends Schema.TaggedError<SchemaRegistryError, { read
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return SchemaRegistryError.#severityByReason[this.reason._tag];
-    }
-
-    override get [ErrorReporter.ignore](): boolean {
-        return this[ErrorReporter.severity] === 'Info';
-    }
-
-    override get [ErrorReporter.attributes]() {
-        return ReasonError.attributes(this);
     }
 }
 

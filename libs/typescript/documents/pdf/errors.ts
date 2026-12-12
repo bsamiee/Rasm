@@ -4,25 +4,22 @@ import { Standard } from '#/conformance/standard';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique symbol }>()(
-    'PdfError',
-    ReasonError.fields({
-        Malformed: {},
-        Missing: {},
-        Unavailable: {},
-        PasswordRequired: {},
-        PasswordRejected: {},
-        Unsupported: { engine: Schema.NonEmptyString },
-        Nonconforming: { engine: Schema.NonEmptyString, suggested: Schema.optionalKey(Standard) },
-        Engine: { engine: Schema.NonEmptyString },
-        Exit: { engine: Schema.NonEmptyString, code: Schema.Int },
-    }),
-) {
-    // --- [CONSTRUCTORS]
+class PdfError extends ReasonError.tagged<PdfError>()('PdfError', {
+    Malformed: {},
+    Missing: {},
+    Unavailable: {},
+    PasswordRequired: {},
+    PasswordRejected: {},
+    Unsupported: { engine: Schema.NonEmptyString },
+    Nonconforming: { engine: Schema.NonEmptyString, suggested: Schema.optionalKey(Standard) },
+    Engine: { engine: Schema.NonEmptyString },
+    Exit: { engine: Schema.NonEmptyString, code: Schema.Int },
+}) {
+    // --- [FORMATTING]
 
-    static readonly of = (reason: PdfError['reason'], subject: string, cause?: unknown) => PdfError.make(ReasonError.input(reason, subject, cause, (value) => (Schema.is(Standard)(value) ? Standard.designation(value) : undefined)));
-
-    static readonly from = (reason: PdfError['reason'], subject: string) => (cause?: unknown) => PdfError.of(reason, subject, cause);
+    static override describe(value: unknown) {
+        return Schema.is(Standard)(value) ? Standard.designation(value) : undefined;
+    }
 
     // --- [REPORTING]
 
@@ -30,14 +27,6 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return PdfError.#severity[this.reason._tag];
-    }
-
-    override get [ErrorReporter.ignore](): boolean {
-        return this[ErrorReporter.severity] === 'Info';
-    }
-
-    override get [ErrorReporter.attributes]() {
-        return ReasonError.attributes(this);
     }
 }
 

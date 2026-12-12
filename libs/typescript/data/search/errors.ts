@@ -10,9 +10,11 @@ const LIMITS = { nearest: 8, candidates: 100 } as const;
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class SearchError extends Schema.TaggedError<SearchError, { readonly brand: unique symbol }>()('SearchError', {
-    ...ReasonError.schemaFields({ Missing: {}, Ambiguous: {} }),
+    reason: Schema.TaggedUnion({ Missing: {}, Ambiguous: {} }),
+    subject: Schema.String,
     query: Schema.OptionFromOptionalKey(Schema.String),
     candidates: Schema.Array(Schema.String),
+    message: Schema.String,
 }) {
     // --- [CONSTRUCTORS]
 

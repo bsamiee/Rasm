@@ -1,24 +1,23 @@
-import { Array, ByteSize, Duration, Formatter, flow, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, ByteSize, Duration, ErrorReporter, Formatter, flow, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Reason = { readonly _tag: string; readonly [k: string]: unknown };
 type AttributePrimitive = string | number | boolean;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 
-const renderValue = (value: unknown, formatValue?: (value: unknown) => string | undefined): Option.Option<string> =>
-    Match.value(formatValue?.(value)).pipe(
+const renderValue = (value: unknown, describe: typeof ReasonError.describe): Option.Option<string> =>
+    Match.value(describe(value)).pipe(
         Match.when(Predicate.isString, Option.liftPredicate(String.isNonEmpty)),
         Match.orElse(() =>
             Match.value(value).pipe(
                 Match.when(Predicate.isNullish, () => Option.none()),
                 Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
                 Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
-                Match.when(Option.isOption, (option) => Option.flatMap(option, (inner) => renderValue(inner, formatValue))),
-                Match.when(isArray, (items) => Option.liftPredicate(Array.getSomes(items.map((item) => renderValue(item, formatValue))).join(', '), String.isNonEmpty)),
+                Match.when(Option.isOption, (option) => Option.flatMap(option, (inner) => renderValue(inner, describe))),
+                Match.when(isArray, (items) => Option.liftPredicate(Array.getSomes(items.map((item) => renderValue(item, describe))).join(', '), String.isNonEmpty)),
                 Match.when(Predicate.isString, Option.liftPredicate(String.isNonEmpty)),
                 Match.when(Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBoolean, Predicate.isBigInt)), (primitive) => Option.some(`${primitive}`)),
                 Match.orElse((other) => Option.liftPredicate(Formatter.format(other), String.isNonEmpty)),
@@ -35,50 +34,79 @@ const toPrimitiveAttribute = (value: unknown): Option.Option<AttributePrimitive>
         Match.orElse(() => Option.none()),
     );
 
-const ReasonError = {
-    fields: <const Cases extends Record<string, Schema.Struct.Fields>>(cases: Cases) => ({
-        reason: Schema.TaggedUnion(cases),
-        subject: Schema.String,
-        cause: Schema.optionalKey(Schema.Defect()),
-        message: Schema.String,
-    }),
-    schemaFields: <const Cases extends Record<string, Schema.Struct.Fields>>(cases: Cases) => ({
-        reason: Schema.TaggedUnion(cases),
-        subject: Schema.String,
-        message: Schema.String,
-    }),
-    format: (reason: Reason, subject: string, formatValue?: (value: unknown) => string | undefined): string => {
+// --- [ERRORS] --------------------------------------------------------------------------
+
+class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique symbol }>('ReasonError')({
+    reason: Schema.Struct({ _tag: Schema.String }),
+    subject: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+    message: Schema.String,
+}) {
+    // --- [CONSTRUCTORS]
+
+    static tagged<Self>() {
+        return <const Tag extends string, const Cases extends Record.ReadonlyRecord<string, Schema.Struct.Fields>>(tag: Tag, cases: Cases) =>
+            ReasonError.extend<
+                Self,
+                Pick<typeof ReasonError, 'describe'> & {
+                    readonly of: (reason: ReturnType<typeof Schema.TaggedUnion<Cases>>['Type'], subject: string, cause?: unknown) => Self;
+                    readonly from: (reason: ReturnType<typeof Schema.TaggedUnion<Cases>>['Type'], subject: string) => (cause?: unknown) => Self;
+                }
+            >(tag)({ _tag: Schema.tag(tag), reason: Schema.TaggedUnion(cases) });
+    }
+
+    static of(reason: ReasonError['reason'], subject: string, cause?: unknown): ReasonError {
+        return this.make({ reason, subject, ...(cause !== undefined && { cause }), message: ReasonError.format(reason, subject, this.describe) });
+    }
+
+    static from(reason: ReasonError['reason'], subject: string) {
+        return (cause?: unknown): ReasonError => this.of(reason, subject, cause);
+    }
+
+    // --- [FORMATTING]
+
+    static describe(_value: unknown): string | undefined {
+        return undefined;
+    }
+
+    static format(reason: ReasonError['reason'], subject: string, describe = ReasonError.describe): string {
         const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        const entries = Array.getSomes(Record.toEntries(Struct.omit(reason, ['_tag'])).map(([field, value]) => Option.map(renderValue(value, formatValue), (text) => [field, text] as const)));
+        const entries = Array.getSomes(Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])).map(([field, value]) => Option.map(renderValue(value, describe), (text) => [field, text] as const)));
         return Array.matchLeft(entries, {
             onEmpty: () => summary,
             onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`),
         });
-    },
-    input: <R extends { readonly _tag: string }>(reason: R, subject: string, ...options: readonly [cause?: unknown, formatValue?: (value: unknown) => string | undefined]) => ({
-        reason,
-        subject,
-        ...(options[0] === undefined ? {} : { cause: options[0] }),
-        message: ReasonError.format(reason, subject, options[1]),
-    }),
-    schemaInput: <R extends { readonly _tag: string }>(reason: R, subject: string, formatValue?: (value: unknown) => string | undefined) => ({
-        reason,
-        subject,
-        message: ReasonError.format(reason, subject, formatValue),
-    }),
-    attributes: (error: { readonly subject: string; readonly reason: Reason }): Record<string, AttributePrimitive | readonly AttributePrimitive[]> => ({
-        ...Record.fromEntries(
-            Array.getSomes(
-                Record.toEntries(Struct.omit(error.reason, ['_tag'])).map(([field, value]) => {
-                    const entry = (attribute: AttributePrimitive | readonly AttributePrimitive[]) => [field, attribute] as const;
-                    return isArray(value) ? Option.liftPredicate(Array.getSomes(value.map(toPrimitiveAttribute)), (items) => items.length === value.length).pipe(Option.map(entry)) : Option.map(toPrimitiveAttribute(value), entry);
-                }),
+    }
+
+    // --- [REPORTING]
+
+    static attributes(error: Pick<ReasonError, 'reason' | 'subject'>): Record.ReadonlyRecord<string, AttributePrimitive | readonly AttributePrimitive[]> {
+        return {
+            ...Record.fromEntries(
+                Array.getSomes(
+                    Record.toEntries<string, unknown>(Struct.omit(error.reason, ['_tag'])).map(([field, value]) => {
+                        const entry = (attribute: AttributePrimitive | readonly AttributePrimitive[]) => [field, attribute] as const;
+                        return isArray(value) ? Option.liftPredicate(Array.getSomes(value.map(toPrimitiveAttribute)), (items) => items.length === value.length).pipe(Option.map(entry)) : Option.map(toPrimitiveAttribute(value), entry);
+                    }),
+                ),
             ),
-        ),
-        subject: error.subject,
-        reason: error.reason._tag,
-    }),
-};
+            subject: error.subject,
+            reason: error.reason._tag,
+        };
+    }
+
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return 'Error';
+    }
+
+    override get [ErrorReporter.ignore](): boolean {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return ReasonError.attributes(this);
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

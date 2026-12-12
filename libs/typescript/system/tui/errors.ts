@@ -1,21 +1,12 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, Schema } from 'effect';
+import { ErrorReporter } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique symbol }>()(
-    'TuiError',
-    ReasonError.fields({
-        NotInteractive: {},
-        Unavailable: {},
-    }),
-) {
-    // --- [CONSTRUCTORS]
-
-    static readonly of = (reason: TuiError['reason'], subject: string, cause?: unknown) => TuiError.make(ReasonError.input(reason, subject, cause));
-
-    static readonly from = (reason: TuiError['reason'], subject: string) => (cause?: unknown) => TuiError.of(reason, subject, cause);
-
+class TuiError extends ReasonError.tagged<TuiError>()('TuiError', {
+    NotInteractive: {},
+    Unavailable: {},
+}) {
     // --- [REPORTING]
 
     override get [ErrorReporter.severity]() {
@@ -24,10 +15,6 @@ class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique sym
 
     override get [ErrorReporter.ignore]() {
         return false;
-    }
-
-    override get [ErrorReporter.attributes]() {
-        return ReasonError.attributes(this);
     }
 }
 

@@ -23,6 +23,10 @@ const ACTIONABLE = {
 } as const satisfies Record<string, LogLevel.Severity>;
 const ACTIONABLE_BY_REASON: Record<string, keyof typeof ACTIONABLE> = Record.mapEntries(ACTIONABLE, (_, tag) => [String.uncapitalize(tag), tag]);
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Reason = Schema.TaggedUnion({ ...Record.map(ACTIONABLE, () => ({})), Reported: { code: Schema.String, module: Schema.optionalKey(Schema.String) } });
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ForeignError extends Schema.Error<ForeignError, { readonly brand: unique symbol }>('ForeignError')({
@@ -39,9 +43,9 @@ class ForeignError extends Schema.Error<ForeignError, { readonly brand: unique s
 }
 
 class AutomationError extends Schema.TaggedError<AutomationError, { readonly brand: unique symbol }>()('AutomationError', {
-    ...Struct.evolve(ReasonError.schemaFields({ ...Record.map(ACTIONABLE, () => ({})), Reported: { code: Schema.String, module: Schema.optionalKey(Schema.String) } }), {
-        reason: (reason) => reason.check(Schema.makeFilter(reason.matchOrElse({ Reported: ({ code, module }) => (module === undefined ? !Record.has(ACTIONABLE_BY_REASON, code) : module !== 'AutomationError') }, Function.constTrue), { expected: 'non-colliding AutomationError reason' })),
-    }),
+    reason: Reason.check(Schema.makeFilter(Reason.matchOrElse({ Reported: ({ code, module }) => (module === undefined ? !Record.has(ACTIONABLE_BY_REASON, code) : module !== 'AutomationError') }, Function.constTrue), { expected: 'non-colliding AutomationError reason' })),
+    subject: Schema.String,
+    message: Schema.String,
     ...Struct.pick(ForeignError.fields, ['recoverySuggestion', 'cause']),
     values: Schema.Array(Schema.String),
 }) {

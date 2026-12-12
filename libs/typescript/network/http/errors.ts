@@ -3,28 +3,19 @@ import { Array, DateTime, Duration, Effect, ErrorReporter, type LogLevel, Option
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class HttpSecurityError extends Schema.TaggedError<HttpSecurityError, { readonly brand: unique symbol }>()(
-    'HttpSecurityError',
-    ReasonError.fields({
-        Protocol: { protocol: Schema.String },
-        Credentials: {},
-        Port: { port: Schema.Int },
-        Host: { host: Schema.String },
-        Address: { address: Schema.String },
-        Redirect: { location: Schema.String },
-        Unsigned: {},
-        Mismatch: {},
-        Stale: { skew: Schema.Duration },
-        Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
-        Authority: { authority: Schema.optionalKey(Schema.String) },
-    }),
-) {
-    // --- [CONSTRUCTORS]
-
-    static readonly of = (reason: HttpSecurityError['reason'], subject: string, cause?: unknown) => HttpSecurityError.make(ReasonError.input(reason, subject, cause));
-
-    static readonly from = (reason: HttpSecurityError['reason'], subject: string) => (cause?: unknown) => HttpSecurityError.of(reason, subject, cause);
-
+class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()('HttpSecurityError', {
+    Protocol: { protocol: Schema.String },
+    Credentials: {},
+    Port: { port: Schema.Int },
+    Host: { host: Schema.String },
+    Address: { address: Schema.String },
+    Redirect: { location: Schema.String },
+    Unsigned: {},
+    Mismatch: {},
+    Stale: { skew: Schema.Duration },
+    Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
+    Authority: { authority: Schema.optionalKey(Schema.String) },
+}) {
     // --- [FRESHNESS]
 
     static readonly rejectStale = (subject: string, tolerance: Duration.Duration, { issued, expires = Option.none() }: { readonly issued: Option.Option<DateTime.Utc>; readonly expires?: Option.Option<DateTime.Utc> }) =>
@@ -40,14 +31,6 @@ class HttpSecurityError extends Schema.TaggedError<HttpSecurityError, { readonly
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return HttpSecurityError.fields.reason.isAnyOf(['Unsigned', 'Mismatch', 'Stale'])(this.reason) ? 'Info' : 'Warn';
-    }
-
-    override get [ErrorReporter.ignore](): boolean {
-        return this[ErrorReporter.severity] === 'Info';
-    }
-
-    override get [ErrorReporter.attributes]() {
-        return ReasonError.attributes(this);
     }
 }
 

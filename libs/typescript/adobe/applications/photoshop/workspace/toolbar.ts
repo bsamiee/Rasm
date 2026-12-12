@@ -140,7 +140,7 @@ const toolbar = {
             ),
         ),
         apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.PointerInput.Type) {
-            const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), ObjectModelError.of({ _tag: 'Unavailable' }, 'active document'))]);
+            const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), ObjectModelError.from({ _tag: 'Unavailable' }, 'active document'))]);
             const samples = Array.prepend(path, pointer);
             const points = Array.map(samples, ([x, y]): readonly [number, number] => [x, y]);
             const pressured = new Set(Array.map(samples, (sample) => sample[2])).size > 1;

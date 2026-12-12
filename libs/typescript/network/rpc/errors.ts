@@ -6,7 +6,7 @@ import type { OpenRpc } from 'effect/rpc';
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique symbol }>()('RpcError', {
-    ...ReasonError.schemaFields({
+    reason: Schema.TaggedUnion({
         Unauthorized: { detail: Schema.optionalKey(Schema.String) },
         Forbidden: { detail: Schema.optionalKey(Schema.String) },
         NotFound: { resource: Schema.optionalKey(Schema.String) },
@@ -15,6 +15,8 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
         RateLimited: { retryAfter: Schema.Duration },
         Unavailable: { detail: Schema.optionalKey(Schema.String), retryAfter: Schema.optionalKey(Schema.Duration) },
     }),
+    subject: Schema.String,
+    message: Schema.String,
     code: Schema.Int,
 }) {
     // --- [DESCRIPTORS]
@@ -33,7 +35,7 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: RpcError['reason'], subject: string): RpcError => RpcError.make({ ...ReasonError.schemaInput(reason, subject), code: RpcError.#byReason[reason._tag].code });
+    static readonly of = (reason: RpcError['reason'], subject: string): RpcError => RpcError.make({ reason, subject, message: ReasonError.format(reason, subject), code: RpcError.#byReason[reason._tag].code });
 
     static readonly from = (reason: RpcError['reason'], subject: string) => () => RpcError.of(reason, subject);
 
