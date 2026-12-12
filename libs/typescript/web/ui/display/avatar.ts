@@ -1,6 +1,7 @@
-import { Array, Option, Result, Schema, Struct } from 'effect';
+import { Array, Result, Schema, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
 import { AvatarProps, Avatar as KitAvatar } from 'effect/ui/kit';
+import { BoundedCache } from '#/cache';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -9,7 +10,10 @@ const SEGMENTER_CACHE_LIMIT = 32;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const segmenterCache = new Map<string, { readonly grapheme: Intl.Segmenter; readonly word: Intl.Segmenter }>();
+const segmentersFor = BoundedCache.make(SEGMENTER_CACHE_LIMIT, (tag: string) => {
+    const resolved = tag === '' ? undefined : tag;
+    return { grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }), word: new Intl.Segmenter(resolved, { granularity: 'word' }) };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,17 +29,7 @@ const Avatar = Html.component({
     view: (h) => {
         const { name } = h.props;
         const { locale } = h.reads;
-        const tag = locale?.baseName ?? '';
-        const { grapheme, word } = Option.getOrElse(Option.fromUndefinedOr(segmenterCache.get(tag)), () => {
-            const oldest = segmenterCache.size >= SEGMENTER_CACHE_LIMIT ? segmenterCache.keys().next() : undefined;
-            if (oldest !== undefined && oldest.done !== true) {
-                segmenterCache.delete(oldest.value);
-            }
-            const resolved = tag === '' ? undefined : tag;
-            const created = { grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }), word: new Intl.Segmenter(resolved, { granularity: 'word' }) };
-            segmenterCache.set(tag, created);
-            return created;
-        });
+        const { grapheme, word } = segmentersFor(locale?.baseName ?? '');
         const leads = Array.filterMap(Array.fromIterable(word.segment(name)), ({ isWordLike, segment }) => {
             const first = isWordLike === true ? grapheme.segment(segment).containing(0)?.segment : undefined;
             return first === undefined ? Result.failVoid : Result.succeed(first);

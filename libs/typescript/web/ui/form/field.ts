@@ -9,11 +9,9 @@ const Path = Schema.Array(Schema.PropertyKey);
 
 const FieldEvents = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Left: {} });
 
-const InputRef: Schema.Codec<Renderer.Ref<HTMLInputElement>, string> = Renderer.Ref;
+const refSchema = <Node>(): Schema.Codec<Renderer.Ref<Node>, string> => Renderer.Ref;
 
-const TextAreaRef: Schema.Codec<Renderer.Ref<HTMLTextAreaElement>, string> = Renderer.Ref;
-
-const ControlRef = Schema.Union([InputRef, TextAreaRef]);
+const InputType = Schema.Literals(['text', 'email', 'url', 'tel', 'search', 'password']);
 
 const SharedProps = {
     id: Schema.optional(Schema.String),
@@ -26,13 +24,19 @@ const SharedProps = {
     errors: Schema.String.pipe(Schema.Array, Schema.optional),
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const ControlProps = {
+    ...SharedProps,
+    placeholder: Schema.optional(Schema.String),
+    name: Schema.optional(Schema.String),
+    autofocus: Schema.optional(Schema.Boolean),
+    value: Schema.String,
+};
 
-const narrowRef = <Node>(ref: Renderer.Ref<HTMLInputElement> | Renderer.Ref<HTMLTextAreaElement>): Renderer.Ref<Node> => ({
-    name: ref.name,
-    key: ref.key,
-    at: (row) => narrowRef<Node>(ref.at(row)),
-});
+const FieldProps = Schema.Union([
+    Schema.Struct({ ...ControlProps, type: Schema.Literal('textarea'), ref: Schema.optional(refSchema<HTMLTextAreaElement>()) }),
+    Schema.Struct({ ...ControlProps, type: Schema.optional(InputType), ref: Schema.optional(refSchema<HTMLInputElement>()) }),
+    Schema.Struct({ ...ControlProps, type: Schema.optional(Schema.Union([InputType, Schema.Literal('textarea')])), ref: Schema.optional(Schema.Undefined) }),
+]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -69,15 +73,7 @@ const Parts = Html.component({ name: 'FormFieldParts', props: Schema.Struct(Shar
 const Field = Object.assign(
     Html.component({
         name: 'FormField',
-        props: Schema.Struct({
-            ...SharedProps,
-            placeholder: Schema.optional(Schema.String),
-            name: Schema.optional(Schema.String),
-            type: Schema.optional(Schema.Literals(['text', 'email', 'url', 'tel', 'search', 'password', 'textarea'])),
-            autofocus: Schema.optional(Schema.Boolean),
-            ref: Schema.optional(ControlRef),
-            value: Schema.String,
-        }),
+        props: FieldProps,
         model: Schema.Null,
         message: FieldEvents,
         events: FieldEvents,
@@ -85,25 +81,32 @@ const Field = Object.assign(
         init: () => null,
         update: ($, message) => $.emit(message),
         view: (h) => {
-            const { placeholder, name, type = 'text', autofocus, ref, value } = h.props;
+            const { props } = h;
+            const attributes = { name: props.name, placeholder: props.placeholder, autofocus: props.autofocus === true ? '' : undefined };
             return Parts(h, {
-                props: { ...Struct.pick(h.props, Struct.keys(SharedProps)), filled: String.isNonEmpty(value) },
-                view: (field) => {
-                    const attributes = { name, placeholder, autofocus: autofocus === true ? '' : undefined };
-                    const inputEl = field.control(h.input).attrs({ ...attributes, type });
-                    const textareaEl = field.control(h.textarea).attrs(attributes);
-                    return field.root(h.div).children(
+                props: { ...Struct.pick(props, Struct.keys(SharedProps)), filled: String.isNonEmpty(props.value) },
+                view: (field) =>
+                    field.root(h.div).children(
                         field.label(h.label),
                         field.description?.(h.p),
                         field.error(h.div)?.children(field.errors.map((e) => h.p.key(e).children(e))),
-                        type === 'textarea'
-                            ? (ref === undefined ? textareaEl : textareaEl.ref(narrowRef<HTMLTextAreaElement>(ref)))
-                                  .value(value)
-                                  .on('input', ({ value: edited }) => FieldEvents.Edited({ value: edited }))
+                        props.type === 'textarea'
+                            ? (props.ref === undefined ? field.control(h.textarea).attrs(attributes) : field.control(h.textarea).attrs(attributes).ref(props.ref))
+                                  .value(props.value)
+                                  .on('input', ({ value }) => FieldEvents.Edited({ value }))
                                   .on('blur', FieldEvents.Left())
-                            : Input(h, { element: ref === undefined ? inputEl : inputEl.ref(narrowRef<HTMLInputElement>(ref)), props: { value, disabled: field.disabled }, onUpdate: ({ value: edited }) => FieldEvents.Edited({ value: edited }) }).on('blur', FieldEvents.Left()),
-                    );
-                },
+                            : Input(h, {
+                                  element:
+                                      props.ref === undefined
+                                          ? field.control(h.input).attrs({ ...attributes, type: props.type ?? 'text' })
+                                          : field
+                                                .control(h.input)
+                                                .attrs({ ...attributes, type: props.type ?? 'text' })
+                                                .ref(props.ref),
+                                  props: { value: props.value, disabled: field.disabled },
+                                  onUpdate: ({ value }) => FieldEvents.Edited({ value }),
+                              }).on('blur', FieldEvents.Left()),
+                    ),
             });
         },
     }),

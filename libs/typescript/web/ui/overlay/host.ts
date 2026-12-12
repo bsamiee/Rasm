@@ -3,6 +3,7 @@ import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, type Component, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
+import { BoundedCache } from '#/cache';
 import { Field } from '#/form/field';
 import { Messages } from '#/messages';
 
@@ -266,24 +267,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const patternCache = new Map<string, Map<string, Option.Option<RegExp>>>();
-
-const compilePattern = (source: string, flags: string): Option.Option<RegExp> => {
-    const bucket = Option.getOrElse(Option.fromUndefinedOr(patternCache.get(flags)), () => {
-        const created = new Map<string, Option.Option<RegExp>>();
-        patternCache.set(flags, created);
-        return created;
-    });
-    return Option.getOrElse(Option.fromUndefinedOr(bucket.get(source)), () => {
-        const oldest = bucket.size >= REGEX_CACHE_LIMIT ? bucket.keys().next() : undefined;
-        if (oldest !== undefined && oldest.done !== true) {
-            bucket.delete(oldest.value);
-        }
-        const compiled = Result.getSuccess(Result.try(() => new RegExp(source, flags)));
-        bucket.set(source, compiled);
-        return compiled;
-    });
-};
+const compilePattern = BoundedCache.make(REGEX_CACHE_LIMIT, (flags: string) => BoundedCache.make(REGEX_CACHE_LIMIT, (source: string) => Result.getSuccess(Result.try(() => new RegExp(source, flags)))));
 
 const promptValidator = Function.memoize(({ required, minLength, maxLength, pattern }: (typeof PromptProps)['Type']) => {
     const r = Validation.Rule;
@@ -294,7 +278,7 @@ const promptValidator = Function.memoize(({ required, minLength, maxLength, patt
                 ...Array.fromNullishOr(minLength).map((m) => r.minLength(m.length, m.message)),
                 ...Array.fromNullishOr(maxLength).map((m) => r.maxLength(m.length, m.message)),
                 ...Array.fromNullishOr(pattern).flatMap((p) =>
-                    compilePattern(p.source, p.flags ?? 'u').pipe(
+                    compilePattern(p.flags ?? 'u')(p.source).pipe(
                         Option.map((compiled) => r.pattern(compiled, p.message)),
                         Option.toArray,
                     ),

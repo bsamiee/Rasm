@@ -82,13 +82,14 @@ const transform = ({ x, y, scale }: Pick<State, 'x' | 'y' | 'scale'>) => `transl
 
 const scaleAt = (node: HTMLElement, factor: number, x: number, y: number, r = node.getBoundingClientRect()) => Action.Scale({ factor, origin: Point.make({ x: x - r.left, y: y - r.top }) });
 
-const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'> & { readonly onPreview?: ((action: typeof Action.Type) => Effect.Effect<void>) | undefined }): Stream.Stream<typeof Action.Type> =>
+const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'> & { readonly onPreview?: ((action: Option.Option<typeof Action.Type>) => Effect.Effect<void>) | undefined }): Stream.Stream<typeof Action.Type> =>
     Stream.callback<typeof Action.Type>((out) =>
         Effect.gen(function* () {
             const panRef = yield* Ref.make<Option.Option<PanSession>>(Option.none());
             const pinchingRef = yield* Ref.make(false);
             const touchesRef = yield* Ref.make(HashSet.empty<number>());
             const panEvents = yield* Effect.acquireRelease(Queue.make<RawGesture>(), Queue.shutdown);
+            const resetPreview = onPreview === undefined ? Effect.void : onPreview(Option.none());
             const cancelPan = Ref.getAndSet(panRef, Option.none()).pipe(
                 Effect.flatMap(
                     Option.match({
@@ -96,7 +97,7 @@ const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'
                         onSome: (session) =>
                             Effect.sync(() => {
                                 session.end();
-                            }),
+                            }).pipe(Effect.andThen(resetPreview)),
                     }),
                 ),
             );
@@ -143,8 +144,8 @@ const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'
                 incoming,
                 RawGesture.$match({
                     PinchStarted: () => Ref.set(pinchingRef, true).pipe(Effect.andThen(cancelPan)),
-                    PinchMoved: ({ factor, point }) => (onPreview === undefined || factor <= 0 ? Effect.void : onPreview(scaleAt(node, factor, point.x, point.y))),
-                    PinchEnded: ({ factor, point }) => Ref.set(pinchingRef, false).pipe(Effect.andThen(factor > 0 && factor !== 1 ? Queue.offer(out, scaleAt(node, factor, point.x, point.y)).pipe(Effect.asVoid) : Effect.void)),
+                    PinchMoved: ({ factor, point }) => (onPreview === undefined || factor <= 0 ? Effect.void : onPreview(Option.some(scaleAt(node, factor, point.x, point.y)))),
+                    PinchEnded: ({ factor, point }) => Ref.set(pinchingRef, false).pipe(Effect.andThen(factor > 0 && factor !== 1 ? Queue.offer(out, scaleAt(node, factor, point.x, point.y)).pipe(Effect.asVoid) : resetPreview)),
                     PointerDown: Effect.fnUntraced(function* ({ event }) {
                         if (event.pointerType !== 'mouse') {
                             yield* Ref.update(touchesRef, HashSet.add(event.pointerId));
@@ -170,24 +171,15 @@ const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'
                         yield* Ref.set(panRef, Option.some(session));
                     }),
                     PointerReleased: ({ pointerId }) => Ref.update(touchesRef, HashSet.remove(pointerId)),
-                    PanMoved: ({ session, delta, offset }) =>
-                        Ref.get(panRef).pipe(
-                            Effect.flatMap((active) => {
-                                if (!Option.exists(active, (current) => current === session)) {
-                                    return Effect.void;
-                                }
-                                if (onPreview !== undefined) {
-                                    return onPreview(Action.Pan({ delta: offset }));
-                                }
-                                return delta.x === 0 && delta.y === 0 ? Effect.void : Queue.offer(out, Action.Pan({ delta })).pipe(Effect.asVoid);
-                            }),
-                        ),
-                    PanEnded: ({ session, offset }) =>
-                        Ref.get(panRef).pipe(
-                            Effect.flatMap((active) =>
-                                Option.exists(active, (current) => current === session) ? Ref.set(panRef, Option.none()).pipe(Effect.andThen(onPreview !== undefined && (offset.x !== 0 || offset.y !== 0) ? Queue.offer(out, Action.Pan({ delta: offset })).pipe(Effect.asVoid) : Effect.void)) : Effect.void,
-                            ),
-                        ),
+                    PanMoved: ({ session, delta, offset }) => {
+                        const emitDelta = delta.x === 0 && delta.y === 0 ? Effect.void : Queue.offer(out, Action.Pan({ delta })).pipe(Effect.asVoid);
+                        const step = onPreview === undefined ? emitDelta : onPreview(Option.some(Action.Pan({ delta: offset })));
+                        return Ref.get(panRef).pipe(Effect.flatMap((active) => (Option.exists(active, (current) => current === session) ? step : Effect.void)));
+                    },
+                    PanEnded: ({ session, offset }) => {
+                        const finish = onPreview !== undefined && (offset.x !== 0 || offset.y !== 0) ? Queue.offer(out, Action.Pan({ delta: offset })).pipe(Effect.asVoid) : resetPreview;
+                        return Ref.get(panRef).pipe(Effect.flatMap((active) => (Option.exists(active, (current) => current === session) ? Ref.set(panRef, Option.none()).pipe(Effect.andThen(finish)) : Effect.void)));
+                    },
                 }),
             ).pipe(Effect.forkScoped);
         }),
@@ -201,11 +193,12 @@ const Frame = Mount.makeStream('ViewportFrame', { args: { wheel: Options.fields.
             yield* Stream.runForEach(changes, (next) => Ref.set(latest, next)).pipe(Effect.forkScoped);
             const onPreview = Option.match(surface, {
                 onNone: () => undefined,
-                onSome: (el) => (action: typeof Action.Type) =>
+                onSome: (el) => (action: Option.Option<typeof Action.Type>) =>
                     Ref.get(latest).pipe(
                         Effect.flatMap(({ state, bounds }) =>
                             Effect.sync(() => {
-                                el.style.setProperty('transform', transform(apply(state, action, bounds)));
+                                const projected = Option.match(action, { onNone: () => state, onSome: (pending) => apply(state, pending, bounds) });
+                                el.style.setProperty('transform', transform(projected));
                             }),
                         ),
                     ),

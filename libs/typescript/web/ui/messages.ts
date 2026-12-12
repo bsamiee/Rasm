@@ -2,6 +2,7 @@ import { Locale } from '@rasm/format/locale';
 import { Array, Match, Option, pipe, Record, Schema, String, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
 import { DirectionProvider } from 'effect/ui/kit';
+import { BoundedCache } from '#/cache';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -105,24 +106,10 @@ const resolveEntry = Match.type<Message>().pipe(
     Match.orElse((plural) => (formatters: { readonly number: Intl.NumberFormat; readonly plural: Intl.PluralRules; readonly list: Intl.ListFormat }) => (count: number) => (plural[formatters.plural.select(count)] ?? plural.other)(formatters.number.format(count))),
 );
 
-const boundedCache = <K, V>(limit: number, compute: (key: K) => V) => {
-    const entries = new Map<K, V>();
-    return (key: K): V =>
-        Option.getOrElse(Option.fromUndefinedOr(entries.get(key)), () => {
-            const oldest = entries.size >= limit ? entries.keys().next() : undefined;
-            if (oldest !== undefined && oldest.done !== true) {
-                entries.delete(oldest.value);
-            }
-            const value = compute(key);
-            entries.set(key, value);
-            return value;
-        });
-};
-
 const make = <const Table extends Record.ReadonlyRecord<string, Message>>(source: string, row: Table, translations: Record.ReadonlyRecord<string, Shape<NoInfer<Table>>>) => {
     const fallback = { locale: new Intl.Locale(source), row };
     const rows = Record.mapKeys(translations, (tag) => new Intl.Locale(tag).baseName);
-    const resolveFor = boundedCache<string, { readonly [K in keyof Table]: ResolvedEntry<Table[K]> } | { readonly [K in keyof Table]: ResolvedEntry<Shape<Table>[K]> }>(CACHE_LIMIT, (baseName) => {
+    const resolveFor = BoundedCache.make<string, { readonly [K in keyof Table]: ResolvedEntry<Table[K]> } | { readonly [K in keyof Table]: ResolvedEntry<Shape<Table>[K]> }>(CACHE_LIMIT, (baseName) => {
         const locale = new Intl.Locale(baseName);
         const matched = pipe(
             [locale.baseName, locale.maximize().baseName],

@@ -8,7 +8,7 @@ import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
-import { Chunk, Effect, Fiber, Option, Ref, Schema, Stream } from 'effect';
+import { Chunk, Deferred, Effect, Exit, Fiber, Option, Ref, Schema, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing';
@@ -323,7 +323,15 @@ describe('viewport, carousel and section state', () => {
     it.live(
         'emits exactly one Scale action per ctrl+wheel zoom gesture without double-scaling',
         Effect.fnUntraced(function* () {
-            const target = Object.assign(new EventTarget(), {
+            const wheelReady = yield* Deferred.make<void>();
+            const rawTarget = new EventTarget();
+            const target = Object.assign(rawTarget, {
+                addEventListener: (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+                    EventTarget.prototype.addEventListener.call(rawTarget, type, listener, options);
+                    if (type === 'wheel') {
+                        Deferred.doneUnsafe(wheelReady, Exit.void);
+                    }
+                },
                 getBoundingClientRect: () => ({ left: 10, top: 20, right: 210, bottom: 180, width: 200, height: 160, x: 10, y: 20, toJSON: () => ({}) }),
                 offsetWidth: 200,
                 offsetHeight: 160,
@@ -339,27 +347,29 @@ describe('viewport, carousel and section state', () => {
                     }),
             );
             const node = document.createElement('div');
-            const previews = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
+            const previews = yield* Ref.make(Chunk.empty<Option.Option<typeof Viewport.Action.Type>>());
             const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
+            const emittedOne = yield* Deferred.make<void>();
             const fiber = yield* Viewport.gestures(node, {
                 wheel: 0.02,
                 onPreview: (action) => Ref.update(previews, Chunk.append(action)),
             }).pipe(
-                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action))),
+                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action)).pipe(Effect.andThen(Deferred.succeed(emittedOne, undefined)))),
                 Effect.forkScoped,
             );
-            yield* Effect.sleep('20 millis');
+            yield* Deferred.await(wheelReady);
             const wheelEvent = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey: true, deltaY: -20, deltaMode: 0, clientX: 60, clientY: 50 });
             target.dispatchEvent(wheelEvent);
             yield* Effect.sync(frameHost.flush);
             yield* Effect.sleep('170 millis');
             yield* Effect.sync(frameHost.flush);
-            yield* Effect.sleep('20 millis');
+            yield* Deferred.await(emittedOne);
             yield* Fiber.interrupt(fiber);
             const actions = Chunk.toReadonlyArray(yield* Ref.get(emitted));
             const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
             assert.isTrue(wheelEvent.defaultPrevented);
             assert.lengthOf(previewActions, 1);
+            assert.isTrue(Option.isSome(previewActions[0] ?? Option.none()));
             assert.lengthOf(actions, 1);
             const [first] = actions;
             assert.strictEqual(first?._tag, 'Scale');
@@ -367,6 +377,58 @@ describe('viewport, carousel and section state', () => {
                 assert.approximately(first.factor, Math.exp(0.4), 1e-6);
                 assert.deepStrictEqual(first.origin, { x: 50, y: 30 });
             }
+        }, Effect.scoped),
+    );
+
+    it.effect(
+        'resets preview transform when a pinch gesture ends at unit scale without emitting an action',
+        Effect.fnUntraced(function* () {
+            const gestureReady = yield* Deferred.make<void>();
+            const previewReset = yield* Deferred.make<void>();
+            const rawTarget = new EventTarget();
+            const target = Object.assign(rawTarget, {
+                addEventListener: (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+                    EventTarget.prototype.addEventListener.call(rawTarget, type, listener, options);
+                    if (type === 'gestureend') {
+                        Deferred.doneUnsafe(gestureReady, Exit.void);
+                    }
+                },
+                getBoundingClientRect: () => ({ left: 10, top: 20, right: 210, bottom: 180, width: 200, height: 160, x: 10, y: 20, toJSON: () => ({}) }),
+                offsetWidth: 200,
+                offsetHeight: 160,
+                ownerDocument: { defaultView: null },
+            });
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    vi.stubGlobal('document', { createElement: () => target });
+                }),
+                () =>
+                    Effect.sync(() => {
+                        vi.unstubAllGlobals();
+                    }),
+            );
+            const node = document.createElement('div');
+            const previews = yield* Ref.make(Chunk.empty<Option.Option<typeof Viewport.Action.Type>>());
+            const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
+            const fiber = yield* Viewport.gestures(node, {
+                wheel: 0.02,
+                onPreview: (action) => Ref.update(previews, Chunk.append(action)).pipe(Effect.andThen(Option.isNone(action) ? Deferred.succeed(previewReset, undefined) : Effect.void)),
+            }).pipe(
+                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action))),
+                Effect.forkScoped,
+            );
+            yield* Deferred.await(gestureReady);
+            target.dispatchEvent(Object.assign(new Event('gesturestart', { cancelable: true }), { scale: 1, rotation: 0, clientX: 60, clientY: 50 }));
+            target.dispatchEvent(Object.assign(new Event('gesturechange', { cancelable: true }), { scale: 1.5, rotation: 0, clientX: 60, clientY: 50 }));
+            yield* Effect.sync(frameHost.flush);
+            target.dispatchEvent(Object.assign(new Event('gestureend', { cancelable: true }), { scale: 1, rotation: 0, clientX: 60, clientY: 50 }));
+            yield* Deferred.await(previewReset);
+            yield* Fiber.interrupt(fiber);
+            const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
+            assert.isAbove(previewActions.length, 1);
+            assert.isTrue(Option.isSome(previewActions[0] ?? Option.none()));
+            assert.isTrue(Option.isNone(previewActions.at(-1) ?? Option.some(Viewport.Action.Reset())));
+            assert.deepStrictEqual(Chunk.toReadonlyArray(yield* Ref.get(emitted)), []);
         }, Effect.scoped),
     );
 
