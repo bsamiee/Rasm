@@ -235,6 +235,47 @@ describe('@rasm/tui List', () => {
             ]);
         }),
     );
+
+    it.effect(
+        'ranks label hits above detail hits, supports cross-field and negated queries, and highlights matched spans in label and detail',
+        Effect.fnUntraced(function* () {
+            const detailed = [
+                { id: 'detail', label: 'Settings', detail: 'Cobalt theme' },
+                { id: 'label', label: 'Cobalt studio', detail: 'Workspace theme' },
+                { id: 'excluded', label: 'Cobalt draft', detail: 'Temporary' },
+            ] as const;
+            const { root, press, type } = yield* TuiHarness.play(List, { items: AsyncResult.success(detailed), filter: { placeholder: 'Search' } }, stage);
+            root.root.send({ _tag: 'Resized', height: 4 });
+            yield* type('cobalt theme -draft');
+            yield* root.expect(Locator.text('Cobalt studio')).toExist();
+            yield* root.expect(Locator.text('Settings')).toExist();
+            yield* root.expect(Locator.text('Cobalt draft')).toBeAbsent();
+            const spans = root.root.all(Locator.tag('span')).map(Locator.textOf);
+            assert.include(spans, 'Cobalt');
+            assert.include(spans, 'theme');
+            yield* press('return');
+            assert.deepStrictEqual(root.root.emitted, [List.Event.Activated({ item: detailed[1], index: 0 })]);
+        }),
+    );
+
+    it.effect(
+        'filters columnar cells and highlights per-cell matched spans without cross-cell offset drift',
+        Effect.fnUntraced(function* () {
+            const rows = [
+                { id: 'row-a', label: 'Primary', cells: ['Cobalt', 'v4.2', 'Ready'] },
+                { id: 'row-b', label: 'Secondary', cells: ['Amber', 'v1.0', 'Paused'] },
+            ] as const;
+            const columns = [{ title: 'Name' }, { title: 'Version' }, { title: 'Status' }] as const;
+            const { root, type } = yield* TuiHarness.play(List, { items: AsyncResult.success(rows), columns, filter: { placeholder: 'Filter table' } }, stage);
+            root.root.send({ _tag: 'Resized', height: 4 });
+            yield* type('cobalt ready');
+            yield* root.expect(Locator.text('Cobalt')).toExist();
+            yield* root.expect(Locator.text('Ready')).toExist();
+            yield* root.expect(Locator.text('Amber')).toBeAbsent();
+            const spans = root.root.all(Locator.tag('span')).map(Locator.textOf);
+            assert.deepStrictEqual(spans, ['Cobalt', 'Ready']);
+        }),
+    );
 });
 
 describe('@rasm/tui Progress', () => {

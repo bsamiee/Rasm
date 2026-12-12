@@ -2,7 +2,7 @@ import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
-import { Array, Cause, Function, Match, Number, Option, pipe, Schema, String, UndefinedOr } from 'effect';
+import { Array, Cause, Function, Match, Number, Option, pipe, Schema, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Mount, UiSchema, Virtualizer } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -49,19 +49,22 @@ const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ranked = Function.memoize((items: readonly Item[]) => Query.default.index(items, (item) => [item.label, ...Option.toArray(Option.fromUndefinedOr(item.detail)), ...(item.cells ?? [])]));
+const ranked = Function.memoize((items: readonly Item[]) =>
+    Query.default.fields(items, {
+        fields: {
+            label: { value: (item) => item.label, weight: 3 },
+            detail: { value: (item) => item.detail ?? '', weight: 1.5 },
+            cells: { value: (item) => item.cells ?? [], weight: 1 },
+        },
+    }),
+);
 
-const visible = (items: AsyncResult.AsyncResult<readonly Item[], string>, query: string) =>
+const visibleItems = (items: AsyncResult.AsyncResult<readonly Item[], string>, query: string): readonly Item[] =>
     items.pipe(
         AsyncResult.value,
         Option.match({
-            onNone: () => [],
-            onSome: (all) =>
-                String.isEmpty(query.trim())
-                    ? all.map((item) => ({ item, ranges: [] }))
-                    : ranked(all)
-                          .matches(query)
-                          .map(({ item, name, ranges }) => ({ item, ranges: name === item.label ? ranges : [] })),
+            onNone: Array.empty,
+            onSome: (all) => ranked(all).rank(query),
         }),
     );
 
@@ -85,40 +88,43 @@ const component = OpenTui.component({
     reads: { theme: Theme.shared },
 }).make({
     init: () => ({ cursor: 0, query: '', marked: [], viewport: Virtualizer.init(State.props(0)) }),
-    update: ($, message) => {
-        const items = visible($.props.items, $.model.query).map(({ item }) => item);
-        const current = Array.get(items, $.model.cursor);
-        const moved = (cursor: number) => {
-            const next = State.place($.model, { length: items.length, cursor });
-            return Array.get(items, next.cursor).pipe(
-                Option.filter(() => next.cursor !== $.model.cursor),
-                Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }),
-            );
-        };
-        return Message.match(message, {
-            Moved: ({ by }) => moved($.model.cursor + by),
-            Paged: ({ by }) => moved($.model.cursor + by * Math.max(1, $.model.viewport.height)),
-            First: () => moved(0),
-            Last: () => moved(items.length - 1),
-            Picked: ({ index }) => moved(index),
-            Activated: () =>
-                current.pipe(
-                    Option.filter((item) => item.disabled !== true),
-                    Option.match({ onNone: () => $.model, onSome: (item) => $.emit(Event.Activated({ item, index: $.model.cursor })) }),
-                ),
-            Toggled: () =>
-                Option.match(current, {
-                    onNone: () => $.model,
-                    onSome: ({ id }) => {
-                        const marked = Array.contains($.model.marked, id) ? $.model.marked.filter((held) => held !== id) : Array.append($.model.marked, id);
-                        return $.evolve({ marked }).emit(Event.Marked({ ids: marked }));
-                    },
-                }),
-            Queried: ({ query }) => $.evolve({ query, ...State.place($.model, { length: visible($.props.items, query).length, cursor: 0 }) }),
-            Resized: ({ height }) => $.evolve(State.place($.model, { length: items.length, cursor: $.model.cursor, height })),
-            Scrolled: ({ start }) => $.evolve({ viewport: State.scroll($.model.viewport, { length: items.length, start }) }),
-        });
-    },
+    update: ($, message) =>
+        Match.value(message).pipe(
+            Match.tag('Queried', ({ query }) => $.evolve({ query, ...State.place($.model, { length: visibleItems($.props.items, query).length, cursor: 0 }) })),
+            Match.orElse((other) => {
+                const items = visibleItems($.props.items, $.model.query);
+                const current = Array.get(items, $.model.cursor);
+                const moved = (cursor: number) => {
+                    const next = State.place($.model, { length: items.length, cursor });
+                    return Array.get(items, next.cursor).pipe(
+                        Option.filter(() => next.cursor !== $.model.cursor),
+                        Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }),
+                    );
+                };
+                return Match.valueTags(other, {
+                    Moved: ({ by }) => moved($.model.cursor + by),
+                    Paged: ({ by }) => moved($.model.cursor + by * Math.max(1, $.model.viewport.height)),
+                    First: () => moved(0),
+                    Last: () => moved(items.length - 1),
+                    Picked: ({ index }) => moved(index),
+                    Activated: () =>
+                        current.pipe(
+                            Option.filter((item) => item.disabled !== true),
+                            Option.match({ onNone: () => $.model, onSome: (item) => $.emit(Event.Activated({ item, index: $.model.cursor })) }),
+                        ),
+                    Toggled: () =>
+                        Option.match(current, {
+                            onNone: () => $.model,
+                            onSome: ({ id }) => {
+                                const marked = Array.contains($.model.marked, id) ? $.model.marked.filter((held) => held !== id) : Array.append($.model.marked, id);
+                                return $.evolve({ marked }).emit(Event.Marked({ ids: marked }));
+                            },
+                        }),
+                    Resized: ({ height }) => $.evolve(State.place($.model, { length: items.length, cursor: $.model.cursor, height })),
+                    Scrolled: ({ start }) => $.evolve({ viewport: State.scroll($.model.viewport, { length: items.length, start }) }),
+                });
+            }),
+        ),
     subscriptions: ({ props, model }) => [
         props.focused !== false &&
             KeyMap.subscribe([
@@ -136,9 +142,9 @@ const component = OpenTui.component({
                     on: 'accept',
                     message: Message.Activated(),
                     desc: pipe(
-                        Array.get(visible(props.items, model.query), model.cursor),
-                        Option.filter(({ item }) => item.disabled !== true),
-                        Option.map(({ item }) => item.label),
+                        Array.get(visibleItems(props.items, model.query), model.cursor),
+                        Option.filter((item) => item.disabled !== true),
+                        Option.map((item) => item.label),
                         Option.getOrUndefined,
                     ),
                 },
@@ -149,14 +155,18 @@ const component = OpenTui.component({
         const { theme } = h.reads;
         const { items, ground, empty, filter, columns } = h.props;
         const focused = h.props.focused !== false;
-        const shown = visible(items, model.query);
+        const shown = items.pipe(
+            AsyncResult.value,
+            Option.match({
+                onNone: Array.empty,
+                onSome: (all) => ranked(all).matches(model.query),
+            }),
+        );
         const { offset, height } = model.viewport;
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
         const position = Option.liftPredicate(shown.length, (count) => count > 0).pipe(Option.map((count) => `${format.number(model.cursor + 1)}/${format.number(count)}`));
-        const label = ({ item, ranges }: (typeof shown)[number], style: OpenTui.TagStyleMap['text']) => {
-            const [last, parts] = Array.mapAccum(ranges, 0, (from, [start, end]) => [end, [item.label.slice(from, start), h.span.style(theme.text('accent', { ground, emphasis: { bold: true, underline: true } })).children(item.label.slice(start, end))]] as const);
-            return h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...parts.flat(), item.label.slice(last));
-        };
+        const highlighted = (content: string, ranges: readonly (readonly [number, number])[], style: OpenTui.TagStyleMap['text']) =>
+            h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...Query.segments(content, ranges).map((segment) => (segment.matched ? h.span.style(theme.text('accent', { ground, emphasis: { bold: true, underline: true } })).children(segment.text) : segment.text)));
         const rows = shown.slice(offset, offset + height).map((entry, at) => {
             const { box, text } = theme.row({ ground, selected: offset + at === model.cursor, focused });
             const style = Match.value({ disabled: entry.item.disabled === true, marked: Array.contains(model.marked, entry.item.id) }).pipe(
@@ -170,12 +180,19 @@ const component = OpenTui.component({
                 .on('mousedown', Message.Picked({ index: offset + at }))
                 .children(
                     columns === undefined
-                        ? [label(entry, style), entry.item.detail !== undefined && h.text.style({ ...theme.text('muted', { ground }), wrapMode: 'none', truncate: true }).children(entry.item.detail)]
+                        ? [highlighted(entry.item.label, entry.spans.label, style), entry.item.detail !== undefined && highlighted(entry.item.detail, entry.spans.detail, theme.text('muted', { ground }))]
                         : columns.map(({ title, grow = 1 }, column) =>
                               h.box
                                   .key(title)
                                   .style({ flexGrow: grow, flexBasis: 0 })
-                                  .children(Array.get(entry.item.cells ?? [], column).pipe(Option.match({ onNone: () => (column === 0 ? label(entry, style) : null), onSome: (cell) => h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(cell) }))),
+                                  .children(
+                                      Array.get(entry.item.cells ?? [], column).pipe(
+                                          Option.match({
+                                              onNone: () => (column === 0 ? highlighted(entry.item.label, entry.spans.label, style) : null),
+                                              onSome: (cell) => highlighted(cell, entry.spans.cells[column] ?? [], style),
+                                          }),
+                                      ),
+                                  ),
                           ),
                 );
         });

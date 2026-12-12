@@ -19,6 +19,7 @@
     },
     "exports": {
         "./errors": "./errors.ts",
+        "./grammar": "./grammar.ts",
         "./query": "./query.ts",
         "./package.json": "./package.json"
     },
@@ -28,6 +29,7 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
+            "./grammar": "./dist/grammar.js",
             "./query": "./dist/query.js",
             "./package.json": "./package.json"
         },
