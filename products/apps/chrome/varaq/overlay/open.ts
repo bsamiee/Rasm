@@ -1,5 +1,6 @@
 import { ContentUi } from '@rasm/web-extension/content-ui';
 import { Shortcut } from '@rasm/web-extension/shortcut';
+import { Option } from 'effect';
 import { Message } from '#/message';
 import stylesheet from '#/overlay/surface.css?inline';
 
@@ -33,7 +34,12 @@ const open = (key: string, held: boolean, zoom: number): Promise<void> | undefin
     if (!top) {
         return undefined;
     }
-    const { surface, signal } = ContentUi.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, zoom });
+    const opened = ContentUi.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, zoom });
+    if (Option.isNone(opened)) {
+        closing.abort();
+        return undefined;
+    }
+    const { surface, signal } = opened.value;
     const frame = document.createElement('iframe');
     const loaded = Promise.withResolvers<void>();
     const end = (): void => {

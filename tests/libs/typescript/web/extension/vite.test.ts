@@ -1,17 +1,19 @@
 import { dirname, join, relative } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Effect, ErrorReporter, FileSystem, Option, Record, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
-import { build, mergeConfig, resolveConfig } from 'vite';
-import { assert, it } from 'vitest';
+import { build, mergeConfig, type PluginOption, resolveConfig } from 'vite';
+import { assert, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = { manifest_version: 3, name: 'Fixture Extension', version: '1.0.0', minimum_chrome_version: '144' } as const;
-const PAGES = ['popup.html', 'options.html', 'settings.html', 'panel.html', 'devtools.html', 'newtab.html', 'sandbox.html', 'help.html'] as const;
+const PAGES = ['popup.html', 'options.html', 'settings.html', 'panel.html', 'devtools.html', 'newtab.html', 'sandbox.html', 'help.html', 'viewer.html'] as const;
 const PAGE_ENTRIES = {
+    message_serialization: 'structured_clone',
     background: { service_worker: 'scripts/worker.js', type: 'module' },
     action: { default_popup: '/popup.html' },
     options_page: 'options.html',
@@ -19,19 +21,26 @@ const PAGE_ENTRIES = {
     side_panel: { default_path: 'panel.html' },
     devtools_page: 'devtools.html',
     chrome_url_overrides: { newtab: 'newtab.html' },
+    mime_types_handler: { 'application/pdf': { handler_url: 'viewer.html' } },
     sandbox: { pages: ['sandbox.html'] },
     web_accessible_resources: [{ resources: ['help.html', './help.html', 'icons/*', 'guide.txt'], matches: ['https://example.test/*'] }],
 } as const;
 const MESSAGES = { title: { message: 'Drawing tools' } };
+const VIRTUAL_TOKEN: PluginOption = {
+    name: 'fixture:virtual-token',
+    resolveId: (id) => (id === 'virtual:token' ? '\0virtual:token' : undefined),
+    load: (id) => (id === '\0virtual:token' ? 'export const token = "forwarded";' : undefined),
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
-const WorkerOutput = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Finite]));
+const WorkerOutput = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Finite, Schema.String]));
+const ScriptPaths = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const prepare = Effect.fnUntraced(function* (manifest: unknown, files: Readonly<Record<string, string>> = {}) {
+const prepare = Effect.fnUntraced(function* (manifest: unknown, files: Record.ReadonlyRecord<string, string> = {}) {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-web-extension-' });
     yield* Effect.forEach(
@@ -45,7 +54,7 @@ const prepare = Effect.fnUntraced(function* (manifest: unknown, files: Readonly<
     return yield* fs.realPath(root);
 });
 
-const config = (root: string) => mergeConfig(chromeExtension(), { configFile: false, root, logLevel: 'silent', build: { outDir: 'out' } });
+const config = (root: string, options?: { readonly plugins?: readonly PluginOption[] }) => mergeConfig(chromeExtension(options), { configFile: false, root, logLevel: 'silent', build: { outDir: 'out' } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -80,6 +89,14 @@ it('rejects the MV2 manifest instead of treating it as an extension-less website
         const failure = yield* Effect.flip(chromeExtension.entries(root));
         assert.instanceOf(failure, Schema.SchemaError);
         assert.include(failure.message, 'manifest_version');
+    }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
+
+it('rejects an unknown message_serialization value', () =>
+    Effect.gen(function* () {
+        const root = yield* prepare({ ...MANIFEST, message_serialization: 'cbor' });
+        const failure = yield* Effect.flip(chromeExtension.entries(root));
+        assert.instanceOf(failure, Schema.SchemaError);
+        assert.include(failure.message, 'message_serialization');
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 
 it('identifies a declared entry whose source is missing', () =>
@@ -132,23 +149,79 @@ it('builds a Chrome-targeted MV3 worker, popup, locale and manifest-declared ico
         );
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 
-it('bundles default and named injection functions together with their transitive dependency and preserves their results', () =>
+it('bundles default and named injection functions with transitive dependencies and forwarded plugins', () =>
     Effect.gen(function* () {
         const root = yield* prepare(
             { ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } },
             {
                 'package.json': '{"type":"module"}',
-                'worker.ts': 'import greet, { count } from "./inject.ts?injection"; console.log(JSON.stringify([greet("Ada"), count(4, 7)]));',
-                'inject.ts': 'import { greeting } from "./greeting"; export default (name: string) => greeting(name); export const count = (a: number, b: number) => a + b;',
+                'worker.ts': 'import greet, { count, forwarded } from "./inject.ts?injection"; console.log(JSON.stringify([greet("Ada"), count(4, 7), forwarded()]));',
+                'inject.ts': 'import { token } from "virtual:token"; import { greeting } from "./greeting"; export default (name: string) => greeting(name); export const count = (a: number, b: number) => a + b; export const forwarded = () => token;',
                 'greeting.ts': 'export const greeting = (name: string) => `Hello, ${name}!`;',
             },
         );
-        yield* Effect.promise(() => build(config(root)));
+        yield* Effect.promise(() => build(config(root, { plugins: [VIRTUAL_TOKEN] })));
         const handle = yield* ChildProcess.make(process.execPath, [join(root, 'out', 'worker.js')]);
         const { code, stdout, stderr } = yield* Effect.all({ code: handle.exitCode, stdout: handle.stdout.pipe(Stream.decodeText, Stream.mkString), stderr: handle.stderr.pipe(Stream.decodeText, Stream.mkString) }, { concurrency: 'unbounded' });
         assert.strictEqual(code, 0, stderr);
-        assert.deepStrictEqual(yield* Schema.decodeEffect(WorkerOutput)(stdout), ['Hello, Ada!', 11]);
+        assert.deepStrictEqual(yield* Schema.decodeEffect(WorkerOutput)(stdout), ['Hello, Ada!', 11, 'forwarded']);
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
+
+it('emits classic IIFE ?script assets for root and nested entries, forwards plugins, stays re-injection safe, and leaks no globals', () =>
+    Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* prepare(
+            { ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } },
+            {
+                'package.json': '{"type":"module"}',
+                'worker.ts': 'import { token } from "virtual:token"; import * as rootScript from "./root.ts?script"; import * as first from "./a/host.ts?script"; import * as second from "./b/host.ts?script"; console.log(JSON.stringify([token, rootScript.path, first.path, second.path]));',
+                'root.ts': 'export const exportedValue = "no-leak"; globalThis.last = "root";',
+                'a/host.ts': 'import { token } from "virtual:token"; export const helper = token; const label = `a:${token}`; globalThis.runs = (globalThis.runs ?? 0) + 1; globalThis.last = label;',
+                'b/host.ts': 'const label = "b"; globalThis.last = label;',
+            },
+        );
+        yield* Effect.promise(() => build(config(root, { plugins: [VIRTUAL_TOKEN] })));
+        const handle = yield* ChildProcess.make(process.execPath, [join(root, 'out', 'worker.js')]);
+        const { code, stdout, stderr } = yield* Effect.all({ code: handle.exitCode, stdout: handle.stdout.pipe(Stream.decodeText, Stream.mkString), stderr: handle.stderr.pipe(Stream.decodeText, Stream.mkString) }, { concurrency: 'unbounded' });
+        assert.strictEqual(code, 0, stderr);
+        assert.deepStrictEqual(yield* Schema.decodeEffect(ScriptPaths)(stdout), ['forwarded', 'scripts/root.js', 'scripts/a/host.js', 'scripts/b/host.js']);
+        const [rootCode, firstCode, secondCode] = yield* Effect.all([fs.readFileString(join(root, 'out', 'scripts/root.js')), fs.readFileString(join(root, 'out', 'scripts/a/host.js')), fs.readFileString(join(root, 'out', 'scripts/b/host.js'))], { concurrency: 'unbounded' });
+        const sandbox: { runs: number; last: string; script?: unknown; exportedValue?: unknown; helper?: unknown } = { runs: 0, last: '' };
+        const vmContext = createContext(sandbox);
+        runInContext(rootCode, vmContext);
+        assert.deepStrictEqual({ last: sandbox.last, script: sandbox.script, exportedValue: sandbox.exportedValue }, { last: 'root', script: undefined, exportedValue: undefined });
+        runInContext(firstCode, vmContext);
+        runInContext(firstCode, vmContext);
+        assert.deepStrictEqual({ runs: sandbox.runs, last: sandbox.last, script: sandbox.script, helper: sandbox.helper }, { runs: 2, last: 'a:forwarded', script: undefined, helper: undefined });
+        runInContext(secondCode, vmContext);
+        assert.strictEqual(sandbox.last, 'b');
+    }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
+
+it('rejects ?script entries outside the extension root and colliding ?script outputs', () => {
+    expect.assertions(2);
+
+    return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const parent = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-web-extension-parent-' });
+        const outside = join(parent, 'outside.ts');
+        yield* fs.writeFileString(outside, 'globalThis.escaped = true;');
+        const outsideRoot = join(parent, 'ext');
+        yield* fs.makeDirectory(outsideRoot, { recursive: true });
+        yield* fs.writeFileString(join(outsideRoot, 'manifest.json'), yield* Schema.encodeEffect(Json)({ ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } }));
+        yield* fs.writeFileString(join(outsideRoot, 'worker.ts'), 'import * as escaped from "../outside.ts?script"; console.log(escaped.path);');
+        yield* Effect.promise(() => expect(build(config(outsideRoot))).rejects.toThrow('must be inside root'));
+
+        const collisionRoot = yield* prepare(
+            { ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } },
+            {
+                'worker.ts': 'import * as tsFile from "./dup/host.ts?script"; import * as tsxFile from "./dup/host.tsx?script"; console.log(tsFile.path, tsxFile.path);',
+                'dup/host.ts': 'globalThis.a = 1;',
+                'dup/host.tsx': 'globalThis.b = 2;',
+            },
+        );
+        yield* Effect.promise(() => expect(build(config(collisionRoot))).rejects.toThrow('collision'));
+    }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
+});
 
 it.each([
     { reason: { _tag: 'Unavailable' } as const, subject: 'Tab zoom', expected: { tag: 'Unavailable', severity: 'Warn', ignore: false } },

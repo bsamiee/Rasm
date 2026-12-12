@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-extension",
     "version": "0.1.0",
-    "description": "Browser extension content UI in a shadow root on the top layer, page zoom sync between service worker and content script, page localization, and Vite MV3 bundling",
+    "description": "Chrome MV3 extension primitives for content UI, programmatic scripting, storage, localization, shortcuts, and Vite bundling",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -9,6 +9,7 @@
         "directory": "libs/typescript/web/extension"
     },
     "files": [
+        "client.d.ts",
         "dist/**/*.js",
         "dist/**/*.d.ts"
     ],
@@ -18,10 +19,15 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./client": {
+            "types": "./client.d.ts"
+        },
         "./content-ui": "./content-ui.ts",
         "./errors": "./errors.ts",
         "./localize": "./localize.ts",
+        "./scripting": "./scripting.ts",
         "./shortcut": "./shortcut.ts",
+        "./storage": "./storage.ts",
         "./vite.node": "./vite.node.ts",
         "./zoom": "./zoom.ts",
         "./package.json": "./package.json"
@@ -31,10 +37,15 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./client": {
+                "types": "./client.d.ts"
+            },
             "./content-ui": "./dist/content-ui.js",
             "./errors": "./dist/errors.js",
             "./localize": "./dist/localize.js",
+            "./scripting": "./dist/scripting.js",
             "./shortcut": "./dist/shortcut.js",
+            "./storage": "./dist/storage.js",
             "./vite.node": "./dist/vite.node.js",
             "./zoom": "./dist/zoom.js",
             "./package.json": "./package.json"
