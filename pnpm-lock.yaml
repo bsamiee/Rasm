@@ -234,9 +234,6 @@ catalogs:
     '@nx/oxlint':
       specifier: 24.2.0-canary.20261208-a946edc
       version: 24.2.0-canary.20261208-a946edc
-    '@octokit/webhooks-methods':
-      specifier: 6.0.0
-      version: 6.0.0
     '@opentelemetry/api-config':
       specifier: 0.302.0
       version: 0.302.0
@@ -714,9 +711,6 @@ catalogs:
     statuses:
       specifier: 3.0.0
       version: 3.0.0
-    stripe:
-      specifier: 23.4.0-alpha.1
-      version: 23.4.0-alpha.1
     structured-headers:
       specifier: 2.1.1
       version: 2.1.1
@@ -753,9 +747,6 @@ catalogs:
     svgo:
       specifier: 4.1.0
       version: 4.1.0
-    svix:
-      specifier: 2.11.2
-      version: 2.11.2
     testcontainers:
       specifier: 12.2.2
       version: 12.2.2
@@ -3031,6 +3022,9 @@ importers:
       '@material-symbols/svg-400':
         specifier: 'catalog:'
         version: 0.50.0
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/graphics/color
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../../libs/typescript/data/search
@@ -3040,6 +3034,9 @@ importers:
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/media
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/ui
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
@@ -3050,6 +3047,9 @@ importers:
       '@types/chrome':
         specifier: 'catalog:'
         version: 0.3.10
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       '@types/web':
         specifier: 'catalog:'
         version: 0.0.369(patch_hash=a5fde3afb755aec8480f6f9a63a767de5b8ed29a703fdb388ff7fb8e817623ae)
@@ -3804,9 +3804,6 @@ importers:
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../libs/typescript/macos/automation
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/developer/nx
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../../../libs/typescript/adobe/platform/object-model
@@ -4713,9 +4710,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      color-space:
-        specifier: 'catalog:'
-        version: 3.6.0(patch_hash=77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa)
       colorjs.io:
         specifier: 'catalog:'
         version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
@@ -4932,36 +4926,21 @@ importers:
 
   tests/libs/typescript/messaging/webhooks:
     devDependencies:
-      '@cloudflare/vitest-plugin':
-        specifier: 'catalog:'
-        version: 1.11.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(vitest@5.2.0-beta.1)
-      '@cloudflare/workers-types':
-        specifier: 'catalog:'
-        version: 5.20261208.1
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
-      '@octokit/webhooks-methods':
-        specifier: 'catalog:'
-        version: 6.0.0
       '@rasm/http':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/http
-      '@rasm/testing':
-        specifier: workspace:*
-        version: link:../../../../support/typescript
       '@rasm/webhooks':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/messaging/webhooks
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      cf:
-        specifier: 'catalog:'
-        version: 1.0.0(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
       cloudevents:
         specifier: 'catalog:'
         version: 10.0.0
@@ -4971,15 +4950,6 @@ importers:
       standardwebhooks:
         specifier: 'catalog:'
         version: 1.4.2
-      stripe:
-        specifier: 'catalog:'
-        version: 23.4.0-alpha.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
-      svix:
-        specifier: 'catalog:'
-        version: 2.11.2
-      vite:
-        specifier: 'catalog:'
-        version: 8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
@@ -5481,9 +5451,6 @@ importers:
 
   tests/products/developer/nx/chrome:
     devDependencies:
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
@@ -5511,9 +5478,6 @@ importers:
 
   tests/products/developer/nx/claude-code:
     devDependencies:
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
@@ -5538,9 +5502,6 @@ importers:
 
   tests/products/developer/nx/cpp:
     devDependencies:
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
@@ -5565,9 +5526,6 @@ importers:
 
   tests/products/developer/nx/docker:
     devDependencies:
-      '@nx/devkit':
-        specifier: 'catalog:'
-        version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -5823,9 +5781,6 @@ importers:
 
   tests/products/developer/nx/unreal:
     devDependencies:
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2))
@@ -8544,10 +8499,6 @@ packages:
 
   '@nx/workspace@24.2.0-canary.20261208-a946edc':
     resolution: {integrity: sha512-Xs+4DGrO6mDrhEpQwggNWMedrmWR3w5uHBbxJAkvyWPnHd174Vn7EmApQXY6fLbBbfKauIrKeweN3deEatGeFw==}
-
-  '@octokit/webhooks-methods@6.0.0':
-    resolution: {integrity: sha512-MFlzzoDJVw/GcbfzVC1RLR36QqkTLUf79vLVO3D+xn7r0QgxnFoLZgtrzxiQErAjFUOdH6fas2KeQJ1yr/qaXQ==}
-    engines: {node: '>= 20'}
 
   '@opentelemetry/api-config@0.302.0':
     resolution: {integrity: sha512-IJboc3K8crc3KMNmDA4Q3G1KYsVwWU9qma+RjEORA8o0KQ17DnC6ARilFBEFEY+ur4IG6cFqJ5YgTkDRWgw85Q==}
@@ -14125,15 +14076,6 @@ packages:
     resolution: {integrity: sha512-1tB5mhVo7U+ETBKNf92xT4hrQa3pm0MZ0PQvuDnWgAAGHDsfp4lPSpiS6psrSiet87wyGPh9ft6wmhOMQ0hDiw==}
     engines: {node: '>=14.16'}
 
-  stripe@23.4.0-alpha.1:
-    resolution: {integrity: sha512-moqHBGNVlk8xvFvKucEep6FSmBVKUfCBgYNC+xjMwLK2tuQysmEEMR9cR46//N370kIH/GISALhsqbiRiYTfxA==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      '@types/node': '>=20'
-    peerDependenciesMeta:
-      '@types/node':
-        optional: true
-
   strnum@2.5.1:
     resolution: {integrity: sha512-UM4nTLWzQiDBseVxUGxN0wJzIk0UU89Qi7pKXz9qISo+lhviJikTuikBsK/oFRlpvYHvSdz0TVoLyQ+sEpYwxA==}
 
@@ -14220,10 +14162,6 @@ packages:
     resolution: {integrity: sha512-bkxnTg1kSU0guhIBmibA6UUhrQmPVA1XsQLN+ylCd+UWzbnLkySOcXpyk1mrl05f+pcaCx2eHb+sp6BgMZWX+Q==}
     engines: {node: '>=16'}
     hasBin: true
-
-  svix@2.11.2:
-    resolution: {integrity: sha512-03yLoKb/nD111sw9nNhREAbdJ3HR/Pt9SmI9YUmCsL8AzUUXLwY4P2eTbxIVldDcjmNQt73p6SzRgW/wPZNH4w==}
-    engines: {node: '>=22'}
 
   tar-fs@2.1.5:
     resolution: {integrity: sha512-OboTd8mmMhZDNPV+UjQcK9yKAatXu2aJ+r1w4im1Otd4M4fl2hwvdoXUxIYHFTHWK/3y3FarBP70v3vwmGlOxw==}
@@ -17445,8 +17383,6 @@ snapshots:
       - '@swc-node/register'
       - '@swc/core'
       - typescript
-
-  '@octokit/webhooks-methods@6.0.0': {}
 
   '@opentelemetry/api-config@0.302.0': {}
 
@@ -22984,10 +22920,6 @@ snapshots:
 
   strip-json-comments@5.0.3: {}
 
-  stripe@23.4.0-alpha.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)):
-    optionalDependencies:
-      '@types/node': 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-
   strnum@2.5.1:
     dependencies:
       anynum: 1.0.1
@@ -23083,10 +23015,6 @@ snapshots:
       csso: 5.0.5
       picocolors: 1.1.1
       sax: 1.6.1
-
-  svix@2.11.2:
-    dependencies:
-      standardwebhooks: 1.4.2
 
   tar-fs@2.1.5:
     dependencies:

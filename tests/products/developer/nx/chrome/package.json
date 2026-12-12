@@ -4,7 +4,6 @@
     "description": "@rasm/nx-chrome suites over Chrome extension manifests, delivery, Web Store publishing, and version actions",
     "type": "module",
     "devDependencies": {
-        "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-chrome": "workspace:*",

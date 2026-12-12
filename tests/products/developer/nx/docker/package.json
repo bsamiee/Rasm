@@ -4,7 +4,6 @@
     "description": "@rasm/nx-docker suites over the Docker Engine targets, the engine edges of packages requiring an engine client, and the image tag upgrade executor, in temporary workspaces",
     "type": "module",
     "devDependencies": {
-        "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-docker": "workspace:*",
         "@rasm/testing": "workspace:*",

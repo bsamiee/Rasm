@@ -4,7 +4,6 @@
     "description": "@rasm/nx-unreal suites over Unreal Engine projects, plugins, engine identity hashing, Fab packaging, and version actions",
     "type": "module",
     "devDependencies": {
-        "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx-unreal": "workspace:*",
         "@rasm/testing": "workspace:*",
