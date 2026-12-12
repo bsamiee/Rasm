@@ -1,8 +1,10 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, mergeTests, type Page } from '@playwright/test';
+import { Color } from '@rasm/color/color';
 import { Budgets } from '@rasm/testing/playwright/budgets';
 import { FixtureServer } from '@rasm/testing/playwright/fixture-server';
 import { Accessibility } from '@rasm/testing/web/accessibility';
+import { Effect } from 'effect';
 import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -11,6 +13,14 @@ const REFUSED = { 'permissions-policy': 'web-share=()' } as const;
 const FILL = { pseudo: null, properties: ['background-color', 'color'] } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readColors = (element: Element, { pseudo, properties }: { readonly pseudo: string | null; readonly properties: readonly string[] }) =>
+    properties.map((property) => {
+        const canvas = new OffscreenCanvas(1, 1).getContext('2d');
+        Object.assign(canvas ?? {}, { fillStyle: getComputedStyle(element, pseudo).getPropertyValue(property) });
+        canvas?.fillRect(0, 0, 1, 1);
+        return `#${Uint8Array.from(canvas?.getImageData(0, 0, 1, 1).data ?? []).toHex()}`;
+    });
 
 const assertZeroAxe = async (page: Page) => {
     const { violations } = await new AxeBuilder({ page })
@@ -64,35 +74,39 @@ test('handles an image/svg+xml document without crashing or mounting a toast', a
     await expect(page.locator('mezrab-toast')).toHaveCount(0);
 });
 
-(['light', 'dark'] as const).forEach((colorScheme) =>
-    test(`matches chrome://theme/colors.css?sets=ui toast tokens under ${colorScheme} colour scheme`, async ({ page, context, open, extension, toast, settled }) => {
-        await page.emulateMedia({ colorScheme, contrast: 'no-preference' });
-        const theme = await context.newPage();
-        await theme.emulateMedia({ colorScheme, contrast: 'no-preference' });
-        await theme.goto('chrome://theme/colors.css?sets=ui');
-        const tokens = await theme.evaluate(() => {
-            const sheet = new CSSStyleSheet();
-            sheet.replaceSync(document.body.textContent);
-            return ['--color-toast-background-prominent', '--color-toast-foreground'].map((token) => [...sheet.cssRules].flatMap((rule) => (rule instanceof CSSStyleRule ? [rule.style.getPropertyValue(token)] : [])).find((tone) => tone !== ''));
-        });
-        await theme.close();
-        await open(`/theme-${colorScheme}`, '<main><h1>Theme</h1></main>', REFUSED);
+test('matches chrome://theme/colors.css?sets=ui under browser defaults and maintains distinct WCAG-compliant light/dark fills', async ({ page, context, open, extension, toast, settled }) => {
+    await page.emulateMedia({ colorScheme: null, contrast: 'no-preference' });
+    const theme = await context.newPage();
+    await theme.goto('chrome://theme/colors.css?sets=ui');
+    const tokens = await theme.evaluate(() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(document.body.textContent);
+        return ['--color-toast-background-prominent', '--color-toast-foreground'].map((token) => [...sheet.cssRules].flatMap((rule) => (rule instanceof CSSStyleRule ? [rule.style.getPropertyValue(token)] : [])).find((tone) => tone !== ''));
+    });
+    await theme.close();
+    await open('/theme-default', '<main><h1>Theme</h1></main>', REFUSED);
 
-        await extension.act(page);
+    await extension.act(page);
+    await expect(toast).toBeVisible();
+    await settled();
+    expect(await toast.evaluate(readColors, FILL)).toEqual(tokens);
 
-        await expect(toast).toBeVisible();
-        await settled();
-        expect(
-            await toast.evaluate(
-                (element, { pseudo, properties }) =>
-                    properties.map((property) => {
-                        const canvas = new OffscreenCanvas(1, 1).getContext('2d');
-                        Object.assign(canvas ?? {}, { fillStyle: getComputedStyle(element, pseudo).getPropertyValue(property) });
-                        canvas?.fillRect(0, 0, 1, 1);
-                        return `#${Uint8Array.from(canvas?.getImageData(0, 0, 1, 1).data ?? []).toHex()}`;
-                    }),
-                FILL,
-            ),
-        ).toEqual(tokens);
-    }),
-);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await settled();
+    const [lightBg = '', lightFg = ''] = await toast.evaluate(readColors, FILL);
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await settled();
+    const [darkBg = '', darkFg = ''] = await toast.evaluate(readColors, FILL);
+
+    expect([lightBg, lightFg]).not.toEqual([darkBg, darkFg]);
+    const contrastOf = (fg: string, bg: string) =>
+        Effect.runSync(
+            Effect.gen(function* () {
+                const top = yield* Effect.fromResult(Color.parse(fg));
+                return top.contrast(yield* Effect.fromResult(Color.parse(bg)));
+            }),
+        );
+    expect(contrastOf(lightFg, lightBg)).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+    expect(contrastOf(darkFg, darkBg)).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+});

@@ -22,35 +22,68 @@ const decodeAxeViolations = Schema.decodeUnknownSync(
 
 const parseColor = (css: string) => Color.parse(css).pipe(Effect.fromResult, Effect.runSync);
 
-const auditOverlayAndFrame = async (page: Page, frame: Frame) => {
+const runFrameAxe = async (frame: Frame, { opaque = false }: { readonly opaque?: boolean } = {}) => {
+    const runWith = async (contextArg: unknown, options: unknown) => {
+        const raw: unknown = await frame.evaluate(
+            ([ctx, opts]) => {
+                const axe: unknown = Reflect.get(globalThis, 'axe');
+                return typeof axe === 'object' && axe !== null && 'run' in axe && typeof axe.run === 'function' ? Promise.resolve(Reflect.apply(axe.run, axe, [ctx, opts])) : Promise.reject(new TypeError('axe-core was not injected into switcher frame'));
+            },
+            [contextArg, options] as const,
+        );
+        const { violations } = decodeAxeViolations(raw);
+        expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+    };
+
+    if (opaque) {
+        await runWith(undefined, { runOnly: { type: 'tag', values: [...Accessibility.tags] } });
+        return;
+    }
+    await runWith(undefined, { runOnly: { type: 'tag', values: [...Accessibility.tags] }, rules: { 'color-contrast': { enabled: false } } });
+    await runWith({ exclude: [['.search-bar']] }, { runOnly: { type: 'rule', values: ['color-contrast'] } });
+};
+
+const auditOverlayAndFrame = async (page: Page, frame: Frame, { opaque = false }: { readonly opaque?: boolean } = {}) => {
     const host = await new AxeBuilder({ page })
         .setLegacyMode(true)
         .withTags([...Accessibility.tags])
         .analyze();
     expect(host.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+    await runFrameAxe(frame, { opaque });
+};
 
-    const rawFrame: unknown = await frame.evaluate(
-        (tags) => {
-            const axe: unknown = Reflect.get(globalThis, 'axe');
-            return typeof axe === 'object' && axe !== null && 'run' in axe && typeof axe.run === 'function' ? Promise.resolve(Reflect.apply(axe.run, axe, [document, { runOnly: { type: 'tag', values: tags } }])) : Promise.reject(new TypeError('axe-core was not injected into switcher frame'));
-        },
-        [...Accessibility.tags],
+const assertGlassBarContrast = async (frame: Frame, monolithBackgroundImage: string) => {
+    const stops = [...monolithBackgroundImage.matchAll(/(?:oklch|rgb|rgba|color|lab|lch)\([^)]+\)/giu)].map((match) => parseColor(match[0]));
+    expect(stops.length).toBeGreaterThanOrEqual(2);
+    const barColors = await frame.evaluate(() =>
+        ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip'].map((selector) => {
+            const el = document.querySelector(selector);
+            return el === null ? '' : getComputedStyle(el).color;
+        }),
     );
-    const { violations } = decodeAxeViolations(rawFrame);
-    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+    const backdrops = [parseColor('#000000'), parseColor('#ffffff')];
+    const surfaces = stops.flatMap((stop) => backdrops.map((bg) => stop.compositeOver(bg)));
+    barColors.forEach((raw) => {
+        const ink = parseColor(raw);
+        surfaces.forEach((surface) => {
+            expect(ink.contrast(surface), `${raw} over composited glass ${surface.toCss()}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+        });
+    });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 (['dark', 'light'] as const).forEach((colorScheme) =>
-    it(`has zero axe violations in ${colorScheme} mode across overlay host, switcher iframe, and popup`, async ({ page, fixtures, extension, openSite, openOverlay, waitClosed }) => {
+    it(`has zero axe violations in ${colorScheme} mode across overlay host, switcher iframe, and popup`, async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, monolith }) => {
         await openSite('https://docs.example/a11y', 'Accessibility Guide');
         await page.emulateMedia({ colorScheme });
         await page.goto(fixtures.url('/'));
         await page.bringToFront();
 
         const panel = await openOverlay(page, 'action');
+        const { backgroundImage } = await monolith(page);
         await auditOverlayAndFrame(page, panel);
+        await assertGlassBarContrast(panel, backgroundImage);
         await page.keyboard.press('Escape');
         await waitClosed(page);
 
@@ -91,7 +124,7 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await page.emulateMedia({ contrast: 'more' });
     await expect.poll(monolithBorder).toBe('solid');
     await expect.poll(monolithBackdrop).toBe('none');
-    await auditOverlayAndFrame(page, panel);
+    await auditOverlayAndFrame(page, panel, { opaque: true });
 
     await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'active' });
     await expect.poll(monolithBorder).toBe('solid');

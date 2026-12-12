@@ -44,7 +44,7 @@ const it = Extension.test.extend<{
     open: ({ context, page }, use) =>
         use((path, body, headers = {}) => {
             const { origin, href } = new URL(path, 'https://page.test/');
-            return Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', headers, body: `<!doctype html><title>Page</title>${body}` }))).pipe(Effect.andThen(Effect.promise(() => page.goto(href))), Effect.asVoid, Effect.runPromise);
+            return Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', headers, body: `<!doctype html><html lang="en"><title>Page</title>${body}</html>` }))).pipe(Effect.andThen(Effect.promise(() => page.goto(href))), Effect.asVoid, Effect.runPromise);
         }),
     copied: ({ page }, use) => use(() => page.evaluate(() => navigator.clipboard.readText())),
     toast: ({ page }, use) => use(page.getByRole('status')),

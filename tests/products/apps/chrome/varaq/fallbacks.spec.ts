@@ -6,16 +6,13 @@ import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('falls back to direct MRU switch without mounting overlay when host document lacks focus', async ({ page, context, fixtures, extension, openSite }) => {
-    await openSite('https://mru-target.example/', 'MRU Target');
+it('falls back to direct MRU switch without mounting overlay when host document lacks focus', async ({ page, fixtures, extension, openSite }) => {
     await page.goto(fixtures.url('/'));
     await page.bringToFront();
 
     const worker = await extension.liveWorker();
     const firstTabId = await worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.id ?? -1));
-    const distraction = context.waitForEvent('page');
-    const secondWindowId = await worker.evaluate(() => browser.windows.create({ url: 'about:blank', focused: true }).then((win) => win?.id ?? -1));
-    await distraction;
+    await openSite('https://mru-target.example/', 'MRU Target');
 
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
     await extension.messages.watch();
@@ -32,7 +29,6 @@ it('falls back to direct MRU switch without mounting overlay when host document 
     await extension.messages.waitFor({ kind: 'port-in', channel: 'varaq-host', tag: 'Blurred' });
     await expect(page.locator('varaq-switcher')).toHaveCount(0);
     await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url ?? ''))).toBe('https://mru-target.example/');
-    await worker.evaluate((winId) => (winId === -1 ? undefined : browser.windows.remove(winId)), secondWindowId);
 });
 
 it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome:// and file:// tabs and opens popup.html Latched', async ({ page, extension, openSite }, info) => {
@@ -133,14 +129,17 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
 
 it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, openOverlay, waitClosed }) => {
     const worker = await extension.reload({ enableInIncognito: true });
+    const incogWorkerPromise = context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === extension.id && candidate !== worker);
     const opened = context.waitForEvent('page');
     const winId = await worker.evaluate((url) => browser.windows.create({ incognito: true, url }).then((win) => win?.id ?? -1), fixtures.url('/'));
-    const incognito = await opened;
+    const [incognito, incognitoWorker] = await Promise.all([opened, incogWorkerPromise]);
     await incognito.waitForLoadState('load');
     await incognito.bringToFront();
+    await expect.poll(() => incognitoWorker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe('');
 
     const panel = await openOverlay(incognito, 'action');
     await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
+    expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
     await incognito.keyboard.type('/c');
     await expect(panel.locator('.empty')).toBeVisible();
     await incognito.keyboard.press('Escape');

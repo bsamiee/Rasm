@@ -7,13 +7,13 @@
     },
     "references": [
         {
-            "path": "../../../../../libs/typescript/graphics/color"
-        },
-        {
-            "path": "../../../../../products/apps/chrome/varaq/tsconfig.lib.json"
+            "path": "../../../../../products/apps/chrome/varaq"
         },
         {
             "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../libs/typescript/graphics/color"
         }
     ]
 }

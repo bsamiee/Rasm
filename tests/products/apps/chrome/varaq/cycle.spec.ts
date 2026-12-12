@@ -166,7 +166,8 @@ it('toggles Split View with Alt+Enter and restores recently closed tabs via /c',
 
     await page.keyboard.type('/c');
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Closed Notes');
-    await page.keyboard.press('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter').catch(() => undefined);
     await waitClosed(page);
     await expect.poll(activeTabUrl).toBe('https://closed-doc.example/notes');
 });
