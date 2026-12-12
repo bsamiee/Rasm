@@ -1,15 +1,14 @@
-@layer reset, tokens, base, components;
+@layer tokens, base;
 
-/* --- [RESET] ------------------------------------------------------------------------ */
+/* --- [TOKENS] ----------------------------------------------------------------------- */
 
-@layer reset {
-    *,
-    ::before,
-    ::after {
-        box-sizing: border-box;
-    }
-
+@layer tokens {
     :root {
+        --seed: oklch(67.75% 0.1815 288.2deg);
+        --border: light-dark(oklch(from var(--seed) 20% 0.02 h / 0.2), oklch(100% 0 0deg / 0.2));
+        --surface: light-dark(oklch(from var(--seed) 97% 0.006 h), oklch(from var(--seed) 18% 0.02 h));
+        --ink: light-dark(oklch(from var(--seed) 18% 0.02 h), oklch(from var(--seed) 96% 0.006 h));
+
         color-scheme: light dark;
 
         &[data-incognito] {
@@ -18,66 +17,43 @@
     }
 }
 
-/* --- [TOKENS] ----------------------------------------------------------------------- */
-
-@layer tokens {
-    :root {
-        --accent: oklch(67.75% 0.1815 288.2deg);
-        --border: light-dark(oklch(20% 0.02 288deg / 0.2), oklch(100% 0 0deg / 0.2));
-        --surface: light-dark(oklch(97% 0.006 288deg), oklch(18% 0.02 288deg));
-        --ink: light-dark(oklch(18% 0.02 288deg), oklch(96% 0.006 288deg));
-        --font-ui: system-ui, sans-serif;
-    }
-}
-
 /* --- [BASE] ------------------------------------------------------------------------- */
 
 @layer base {
     body {
+        padding: 12px;
         margin: 0;
-        font-family: var(--font-ui);
-        font-size: 0.8125rem;
-        line-height: 1.5;
+        font:
+            0.8125rem/1.5 system-ui,
+            sans-serif;
         color: var(--ink);
         background: var(--surface);
     }
 
     :focus-visible {
-        outline: 2px solid var(--accent);
+        outline: 2px solid if(media(forced-colors: active): Highlight; else: var(--seed));
         outline-offset: 2px;
-
-        @media (forced-colors: active) {
-            outline-color: Highlight;
-        }
     }
-}
 
-/* --- [COMPONENTS] ------------------------------------------------------------------- */
-
-@layer components {
     form {
         display: grid;
         gap: 12px;
-        padding: 12px;
     }
 
     label {
         display: flex;
-        gap: 12px;
         align-items: center;
         justify-content: space-between;
     }
 
     button {
         justify-self: start;
-        padding-block: 4px;
-        padding-inline: 10px;
+        padding: 6px;
         font: inherit;
         color: inherit;
         cursor: pointer;
         background: transparent;
         border: 1px solid var(--border);
         border-radius: 6px;
-        corner-shape: squircle;
     }
 }

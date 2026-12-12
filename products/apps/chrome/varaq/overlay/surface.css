@@ -1,17 +1,4 @@
-@layer reset, tokens, base, components, motion;
-
-/* --- [RESET] ------------------------------------------------------------------------ */
-
-@layer reset {
-    :host > [popover] {
-        zoom: calc(1 / var(--page-zoom));
-        color-scheme: light dark;
-
-        &[data-incognito] {
-            color-scheme: dark;
-        }
-    }
-}
+@layer tokens, components;
 
 /* --- [TOKENS] ----------------------------------------------------------------------- */
 
@@ -20,42 +7,29 @@
         --page-zoom: 1;
         --seed: oklch(67.75% 0.1815 288.2deg);
         --panel-block: 209px;
-        --edge: 16px;
-        --panel-inline: min(1040px, 100cqi - 2 * var(--edge));
-        --top: max(var(--edge), 38% - var(--panel-block) / 2);
         --glass-start: light-dark(oklch(from var(--seed) 97.5% 0.014 h / 0.78), oklch(from var(--seed) 17.5% 0.032 h / 0.76));
         --glass-end: light-dark(oklch(from var(--seed) 92.5% 0.024 h / 0.86), oklch(from var(--seed) 12% 0.024 h / 0.84));
         --glass-opaque: light-dark(oklch(from var(--seed) 96% 0.012 h), oklch(from var(--seed) 15% 0.024 h));
         --hairline: light-dark(oklch(from var(--seed) 24% 0.04 h / 0.16), oklch(100% 0 0deg / 0.14));
         --specular-top: light-dark(oklch(100% 0 0deg / 0.78), oklch(from var(--seed) 92% 0.04 h / 0.24));
-        --shadow-key: light-dark(oklch(16% 0.03 288deg / 0.18), oklch(0% 0 0deg / 0.52));
-        --shadow-ambient: light-dark(oklch(24% 0.06 288deg / 0.12), oklch(0% 0 0deg / 0.34));
-        --material: linear-gradient(180deg in oklab, var(--glass-start), var(--glass-end));
+        --shadow-key: light-dark(oklch(from var(--seed) 16% 0.03 h / 0.18), oklch(0% 0 0deg / 0.52));
         --backdrop: blur(28px) saturate(1.75);
-        --base: transparent;
         --ease-out: cubic-bezier(0.4, 0, 1, 1);
         --ease-in: linear(0, 0 44%, 0.5 72%, 1);
-        --duration-out: 140ms;
-        --duration-in: 160ms;
 
         @media (prefers-reduced-transparency: reduce) {
             --backdrop: none;
-            --material: none;
-            --base: var(--glass-opaque);
-            --hairline: light-dark(oklch(22% 0.03 288deg / 0.28), oklch(92% 0.02 288deg / 0.24));
+            --glass-start: var(--glass-opaque);
+            --glass-end: var(--glass-opaque);
         }
 
         @media (prefers-contrast: more), (forced-colors: active) {
             --backdrop: none;
-            --material: none;
-            --base: Canvas;
+            --glass-start: Canvas;
+            --glass-end: Canvas;
             --hairline: CanvasText;
             --specular-top: transparent;
-        }
-
-        @media (forced-colors: active) {
             --shadow-key: transparent;
-            --shadow-ambient: transparent;
         }
     }
 }
@@ -65,21 +39,21 @@
 @layer components {
     :host > [popover] {
         --opacity: 0;
-        --fade: var(--duration-out) if(media(prefers-reduced-motion: reduce): step-start; else: var(--ease-out));
+        --fade: 140ms if(media(prefers-reduced-motion: reduce): step-start; else: var(--ease-out));
 
+        all: unset;
         position: fixed;
         inset: 0;
-        inline-size: auto;
-        block-size: auto;
-        padding: 0;
-        margin: 0;
         container-type: size;
-        overflow: visible;
-        background: transparent;
-        border: 0;
+        zoom: calc(1 / var(--page-zoom));
+        color-scheme: light dark;
         transition:
             display var(--fade) allow-discrete,
             overlay var(--fade) allow-discrete;
+
+        &[data-incognito] {
+            color-scheme: dark;
+        }
 
         &[inert] {
             visibility: hidden;
@@ -87,15 +61,15 @@
 
         &:popover-open:not([inert]) {
             --opacity: 1;
-            --fade: var(--duration-in) if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in));
+            --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in));
         }
 
         &::before,
         > iframe {
             position: absolute;
-            inset-block-start: var(--top);
+            inset-block-start: max(16px, 38% - var(--panel-block) / 2);
             inset-inline: 0;
-            inline-size: var(--panel-inline);
+            inline-size: min(1040px, 100cqi - 32px);
             block-size: var(--panel-block);
             margin-inline: auto;
             border: 0;
@@ -106,24 +80,16 @@
         }
 
         &::before {
-            z-index: 0;
+            z-index: -1;
             pointer-events: none;
             content: '';
-            background: var(--material) var(--base);
+            background: linear-gradient(180deg in oklab, var(--glass-start), var(--glass-end));
             border: if(media(forced-colors: active) or media(prefers-contrast: more): 1.5px solid CanvasText; else: none);
             box-shadow:
                 inset 0 1px 0 var(--specular-top),
                 inset 0 0 0 1px var(--hairline),
-                0 20px 54px -8px var(--shadow-key),
-                0 6px 20px -4px var(--shadow-ambient);
+                0 20px 54px -8px var(--shadow-key);
             backdrop-filter: var(--backdrop);
-        }
-
-        > iframe {
-            z-index: 1;
-            display: block;
-            overflow: hidden;
-            background: transparent;
         }
     }
 }
