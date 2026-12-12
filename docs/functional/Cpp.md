@@ -1,199 +1,195 @@
 # [CPP]
 
-Functional, expression-oriented C++26: shapes, signatures, decisions, traversals, failures, effects, and derived code.
+Expression-oriented C++26 that LLVM 23 and Apple clang 21 both compile, so without contracts, reflection, or senders.
 
 ## [01]-[SHAPES]
 
-Declared types hold an invariant a constructor or decoder enforces, name a case consumers visit, or own operations, and every other shape goes:
+Fields one event sets together are one value, held or absent, so no later line tests whether they agree:
 
 ```cpp
-template <typename Value, auto Holds>
-class Refined {
-public:
-    consteval Refined(Value value) pre(Holds(value))
-        : value_{value} {}
+struct Key {
+    std::uint64_t revision;
+    std::array<double, 2> measures;
 
-    static constexpr auto refine = std::views::filter(Holds) | std::views::transform([](auto value) { return Refined{std::in_place, value}; });
-
-    constexpr auto value(this auto&& self) -> auto&& { return std::forward_like<decltype(self)>(self.value_); }
-
-private:
-    constexpr Refined(std::in_place_t, Value value)
-        : value_{value} {}
-
-    Value value_;
+    auto operator==(const Key&) const -> bool = default;
 };
+
+struct Built {
+    Key key;
+    std::vector<Stroke> strokes;
+};
+
+auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key, std::invocable<const Key&> auto build) -> const Built& {
+    return held && held->key == key ? *held : held.emplace(key, std::invoke(build, key));
+}
 ```
 
-- `using Quantity = Refined<int, [](int n) { return n > 0; }>;` takes `Quantity count = 3;` and refuses `-2` while compiling
-- `inputs | Quantity::refine` keeps each valid input, and `std::optional{raw} | Quantity::refine` holds at most one
-- Types read once stay inferred, and restatements derive from their owner: mirrors by `consteval` `define_aggregate`, a variant's kind by `index()`
-- Classes differing by a predicate or state become one template, kinds carrying data one `std::variant`, kinds carrying rows one annotated enumeration
-- `Order<State = std::variant<Draft, Placed, Paid>>` holds the runtime sum, and `pay(Order<Placed>, Receipt) -> Order<Paid>` takes a proven state
-- `enum class Account_id : std::uint64_t {};` is a newtype: `Account_id{42}` builds it, arithmetic refuses it, and `std::to_underlying` reads it
-- Recursive alternatives hold `std::indirect<T>` and open hierarchies `std::polymorphic<Base>`, values that copy deep and propagate `const`
-- Operations sit as hidden friends or in the type's namespace, so argument-dependent lookup finds them and no overload set spans unrelated types
+- Keys hold inputs themselves, so a debugger names the one that changed, and a digest stands for inputs of varying length alone
+- Rebuilds refilling kept buffers hold a `std::optional<Key>`, reset before the refill and set after, so a throw leaves no key on partial strokes
+- Key doubles sit in `std::array`, as `-Wfloat-equal` refuses them as members, and compare as `std::bit_cast` integers where one can be NaN
+- Declared types enforce an invariant, name a case, own operations, or name fields a function returns, as `std::pair` and `std::tuple` name none
+- Fields one state alone uses become an alternative of a `std::variant` beside shared fields, and one assignment enters a state or clears it
+- `struct Nearness { double distance; double depth; auto operator<=>(const Nearness&) const = default; };` orders by 2 measures in one `<`
+- `raw_{(holds(raw) ? void() : std::abort(), raw)}` in a `consteval` constructor refuses a literal, and `decode` returns `std::optional<Refined>`
+- Objects held by address delete both moves, which deletes both copies, and allocate at construction what their release needs, as it cannot fail
 
 ## [02]-[FUNCTIONS]
 
-Functions are constant objects of one polymorphic call operator, written data-first, with data-last and pipeable forms derived:
+Functions take their subject first, then what it cannot supply, and a partial step returns an `optional` its callers continue:
+- `borrowed(Value* _Nullable found [[clang::lifetimebound]])` is `found == nullptr ? std::nullopt : std::optional<Value&>{*found}`
+- `at(std::span<Row, N> rows, index)` is `index < rows.size() ? std::optional<Row&>{rows[index]} : std::nullopt`, as a hardened `[]` ends the process
+- `row_at(t, i)` is `borrowed(t).and_then([i](const Table& held [[clang::lifetimebound]]) { return at(std::span{held.rows}, i); })`, written once
+- `[[clang::lifetimebound]]` on each parameter a result points into, lambdas included, warns of a temporary or local owner behind it
+- Spans enter by value, as a `lifetimebound` `Rows&` refuses a local `std::span`, and a local `optional<T&>` returns whole, as `*found` warns
+- Callbacks enter last, by value (`std::invocable<const Row&> auto visit`), a stateful one as `std::ref`, and a `std::function` stores a copyable one
+- Values one branch reads stay in its arm or arrive as a callable (`deliver(kind, make)`), as arguments evaluate before their callee tests
+- `template <auto Function>` writes one body for N callees or fields (`widest<&Row::width>(rows)`), and a `std::integral_constant` picks an overload
+
+## [03]-[BRANCHING]
+
+Bodies hold no statement that chooses, as each decision is a sum visited once, an outcome continued, or one conditional expression:
 
 ```cpp
-template <typename... Arms>
-struct Overloaded : Arms..., std::ranges::range_adaptor_closure<Overloaded<Arms...>> {
-    using Arms::operator()...;
+inline constexpr Overloaded decide{
+    [](const Idle&, const Pressed& press) { return Step{.next = Dragging{press.at}, .commands = {Draw{press.at}}}; },
+    [](const Dragging& drag, const Released& release) { return Step{.next = Idle{}, .commands = {Draw{drag.from}, Notify{release.at}}}; },
+    [](const Idle& idle, const Released&) { return Step{.next = idle}; },
+    [](const Dragging& drag, const Pressed&) { return Step{.next = drag}; },
 };
+```
 
-template <typename... Arms>
-Overloaded(Arms...) -> Overloaded<Arms...>;
+| [INDEX] | [DECISION]                | [EXPRESSION]                                                              |
+| :-----: | :------------------------ | :------------------------------------------------------------------------ |
+|  [01]   | Default and its override  | `const T v = c ? b : a;`, `std::min`, `std::max`, or `std::clamp`         |
+|  [02]   | Lookup that can miss      | `row_at(t, i).transform(f).value_or(d)`                                   |
+|  [03]   | Steps that can refuse     | `require(a, E::a).and_then(g).transform(h)`, `or_else` for another source |
+|  [04]   | Tests of one value joined | `(std::invoke(tests, value) && ...)` returned by a lambda holding `tests` |
+|  [05]   | Effect that can be absent | `std::optional<Command>` or a list of them, which the caller performs     |
 
-template <auto Direct>
-inline constexpr Overloaded dual{
-    [](auto&&... args)
-        requires std::invocable<decltype(Direct), decltype(args)...>
-    { return std::invoke(Direct, std::forward<decltype(args)>(args)...); },
-    [](auto&&... args) {
-        return Overloaded{[... bound = std::forward<decltype(args)>(args)](auto&& data) {
-            return std::invoke(Direct, std::forward<decltype(data)>(data), bound...);
-        }};
+- `Overloaded` inherits its arms, and refused pairs stand as arms in place of a generic one, so a new alternative fails to compile until one takes it
+- Alternatives sharing a body take one arm, `const One_of<Cash, Voucher> auto&`, over `concept One_of = (std::same_as<Value, Cases> || ...)`
+- Conditions 2 functions test are an alternative the state lacks, which holds what both read, and one `decide` tests it
+- Behavior per enumerator is a `switch` returning from each `case` with no `default`, so `-Wswitch` names a missing one, ending in a trap for a cast
+
+## [04]-[ITERATION]
+
+Traversals name their result through the `std::ranges` or `std::views` member both compilers have, unlike `enumerate`, `chunk`, `slide`, and `stride`:
+
+| [INDEX] | [TRAVERSAL]           | [MEMBER]                                                                                              |
+| :-----: | :-------------------- | :---------------------------------------------------------------------------------------------------- |
+|  [01]   | Accumulator, prefixes | `fold_left(r, init, step)`, `fold_left_with_iter` keeping the end, `std::transform_exclusive_scan`    |
+|  [02]   | Counter, pairs        | `indices(n)`, `zip(indices(n), r)`, `zip_transform(f, a, b)`, `indices(a * b)` to `i / b` and `i % b` |
+|  [03]   | Batches, neighbors    | `indices((n + w - 1) / w)` to `s.subspan(i * w, std::min(w, n - i * w))`, `adjacent_transform<N>(f)`  |
+|  [04]   | Search, key runs      | `find_if`, `find_last_if`, `contains`, `any_of`, `take_while`, `chunk_by(same)`                       |
+|  [05]   | Edit, collect, effect | `std::erase_if`, `partition`, `append_range`, `ranges::to<std::flat_map<Key, Value>>()`, `for_each`   |
+
+- Trees fold by `[](this const auto& self, const Line& line) -> double { ... }`, with `views::transform(self)` over the `std::vector<Line>` of an arm
+- Nearest folds into `std::optional<Hit>{}` by `!held || next < *held ? next : held`, as `nullopt` sorts lowest and `ranges::min` traps on no element
+- `transform(decode) | views::join` over `optional` results runs `decode` once, where `transform | filter | ranges::to` runs it up to 3 times
+- `-fexperimental-library` makes `optional` a range, which `views::join` flattens and `for_each(row_at(t, i), effect)` visits
+- Worklists and fixed points no member covers are one generic algorithm over `next`, and callers pass steps to it in place of their own loop
+- Apple clang iterates no `vector` or `span` of `std::expected`, while a `std::array` of them and a `transform` yielding them compile
+- `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
+- Code run per frame refills one vector through `assign_range`, as `ranges::to` allocates each time
+
+## [05]-[FAILURE]
+
+Absence is `std::optional`, an expected failure `std::expected`, one function stops at a refusal, and one converts exceptions:
+
+```cpp
+template <std::ranges::forward_range Rows, typename Check>
+constexpr auto each(const Rows& rows, Check check) {
+    const auto refused = std::ranges::find_if(rows, [&check](const auto& row) { return !std::invoke(check, row).has_value(); });
+    return refused == std::ranges::end(rows) ? decltype(auto(std::invoke(check, *refused))){} : std::invoke(check, *refused);
+}
+
+template <std::ranges::sized_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Rows>>>
+constexpr auto traverse(const Rows& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
+    std::vector<typename Out::value_type> values;
+    values.reserve(std::ranges::size(rows));
+    const auto append = [&values](auto value) { values.push_back(std::move(value)); };
+    return each(rows, [&](const auto& row) { return std::invoke(decode, row).transform(append); }).transform([&] { return std::move(values); });
+}
+
+template <typename Refuse, typename Work, typename Error = std::invoke_result_t<Refuse&>>
+auto catching(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
+    return std::expected<void, Error>{}.transform(std::move(work));
+} catch (const std::exception& caught) {
+    return std::unexpected{std::invoke(refuse, caught)};
+} catch (...) {
+    return std::unexpected{std::invoke(refuse)};
+}
+```
+
+- `each(std::array{parts...}, std::identity{})` returns the first refusal of its parts, and an empty success where each one holds
+- `each` runs `check` twice on a refused row, so checks and decoders are pure, and effects on a row sit in a continuation it accepts
+- `fold_left` over `std::expected<State, E>` moves its state every step, so it fits small states and `traverse` fills one vector in place
+- `catching` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
+- `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
+- Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
+- Steps return values, or `optional<T&>` in `and_then`, as `transform(&Row::width)` yields a reference `expected` and Apple clang's `optional` refuse
+- Defects stop at `__builtin_verbose_trap("<category>", "<reason>")`, named in a debugger's stack, where `std::unreachable()` returns a wrong answer
+
+## [06]-[EFFECTS]
+
+Cores return effects as data, and one member runs every host callback through the same entry:
+
+```cpp
+auto receive(std::invocable auto decode) noexcept -> void {
+    report_(catching(refuse, [&] { std::ranges::for_each(std::invoke(decode), [this](const Event& event) { advance(event); }); }));
+}
+
+auto advance(const Event& event) -> void {
+    auto [next, commands] = std::visit(decide, phase_, event);
+    phase_ = std::move(next);
+    std::ranges::for_each(commands, std::ref(perform_));
+}
+```
+
+- Overrides hold one line, `receive([&press] { return pressed_at(press); })`, whose `std::optional<Event>` is empty for an event nothing handles
+- `report_` takes the whole outcome, as clang-tidy refuses a dropped one, and an event states its time, so `decide` reads no clock
+- Overrides alike but for their body hand one function a callable, `entered(mouse, [&](const Entered& at) { ... })`, and it locks and tests once
+- `phase_` takes its next state, any mutex released, ahead of the commands, as one can re-enter `receive`
+- Writes that act on a change read `std::exchange(slot, next) != next`, which writes and answers in one expression
+- Paired host calls sit in one function taking `std::invocable auto work`, where a `boost::scope::scope_exit` holds the second
+- C handles are `std::unique_ptr<T, Releases<Close>>`, one pointer wide over `template <auto Close> struct Releases`, filled by `std::out_ptr(handle)`
+- C calls writing an argument take one function, `double out{}; return read(raw, &out) ? std::optional{out} : std::nullopt;`, as failure writes none
+
+## [07]-[DENSITY]
+
+Repeated declarations collapse into one derivation over a binding pack, a table, or a template parameter:
+
+```cpp
+inline constexpr Overloaded each_leaf{
+    [](this const auto&, const Scalar auto& leaf, const auto& visit) -> void { std::invoke(visit, leaf); },
+    [](this const auto& self, const Choice auto& choice, const auto& visit) -> void { choice.visit([&](const auto& held) { self(held, visit); }); },
+    [](this const auto& self, const std::ranges::input_range auto& rows, const auto& visit) -> void {
+        std::ranges::for_each(rows, [&](const auto& row) { self(row, visit); });
+    },
+    [](this const auto& self, const Record auto& record, const auto& visit) -> void {
+        const auto& [... fields] = record;
+        [&](const auto&... held) { (self(held, visit), ...); }(fields...);
     },
 };
 ```
 
-- `Overloaded` is one overload set and one range adaptor closure, so `visit` takes it as arms and `|` pipes a range into it
-- `sum_of = dual<f>` runs `sum_of(items, key)` and `items | sum_of(key)`, as overload resolution prefers the arm constrained on `f` accepting them
-- Operations are `inline constexpr` lambdas, as templates and overload sets are no values, and lambdas pass as template arguments
-- Callables enter as `std::invocable<Item> auto` to inline, `std::function_ref<R(Item) const>` to borrow, or `std::copyable_function` to own
-
-## [03]-[BRANCHING]
-
-C++26 has no match expression, so branches become sums visited exhaustively, predicates composed as values, and modes resolved by overloads:
-- `payment.visit<double>(Overloaded{arms...})` fixes one result, and arms name their alternatives, so a new one breaks each fold until an arm takes it
-- Alternatives sharing a body take one arm, `const One_of<Cash, Voucher> auto&`, over `concept One_of = (std::same_as<Value, Cases> || ...)`
-- `every(tests...)` returns `[=](const auto& value) { return (std::invoke(tests, value) && ...); }` over predicates and `bool` members alike
-- Choices on a `bool` take `?:` (`holds ? std::optional{value} : std::nullopt`), and choices by comparison `ranges::min`, `max`, or `clamp`
-- Held `optional` and `expected` values take `transform(arm).value_or(fallback)`, effects one `for (Item& item : found)` over `and_then` steps
-- Lookups one arm reads stay inside it (`exact ? find(key).transform(arm).value_or(0) : scan(key)`), as a name above the branch runs them for both
-- Behavior per enumerator takes a `switch` returning from every `case` with no `default`, so a new enumerator warns, and ends in `std::unreachable()`
-- Modes enter as `std::cw<Mode::exact>`, and overloads taking `std::constant_wrapper<Mode::exact>` select while compiling, so no body tests a flag
-- Trusted values meet `pre` contracts and untrusted values decode into `std::expected`, so early returns stay only in handlers refusing an event
-
-## [04]-[ITERATION]
-
-Each loop shape has a fold, view, or recursion scheme naming what its body leaves implicit:
-
-```cpp
-inline constexpr auto total = [](this const auto& self, const Line& line) -> double {
-    return line.visit(Overloaded{
-        [](const Item& item) { return item.price * item.quantity; },
-        [&](const std::indirect<Bundle>& bundle) {
-            return (1.0 - bundle->rate) * std::ranges::fold_left(bundle->lines | std::views::transform(self), 0.0, std::plus{});
-        },
-    });
-};
-```
-
-- `Line` is `std::variant<Item, std::indirect<Bundle>>` and `Bundle` holds `std::vector<Line> lines`, so `self` folds the tree with no helper
-- Accumulator -> `fold_left(r, State{}, step)`, `fold_left_first` with no identity, `fold_right`, or `fold_left_with_iter` keeping the end
-- Successive states -> `flux::ref(r).scan(f, init)`, `prescan(f, init)`, `scan_first(f)`, `flux::unfold(step, seed)`, or `std::generator`
-- Counters, parallel arrays, or neighbors -> `views::indices(n)`, `enumerate`, `zip`, `zip_transform`, `pairwise_transform`, `adjacent_transform<N>`
-- Batches, windows, strides, key runs, or products -> `chunk(n)`, `slide(n)`, `stride(n)`, `chunk_by(same)`, `cartesian_product`, `concat`
-- `break` -> `take_while`, `find_if`, `find_last_if`, or `contains`, and a filter on a computed value -> `join` over `optional` results of `transform`
-- Neighbors of one index -> `std::min(room(i - 1), room(i + 1))`, calls of one lambda testing its own bounds
-- Parallel fold -> `std::transform_reduce(std::execution::par_unseq, first, last, init, reduce, map)` with an associative, commutative `reduce`
-- `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
-
-## [05]-[FAILURE]
-
-Absence is `std::optional`, failure `std::expected`, defects contracts, and exceptions convert at one boundary, as C++ has no `try` expression:
-
-```cpp
-template <typename Decode, std::ranges::input_range Range, typename Outcome = std::invoke_result_t<Decode&, std::ranges::range_reference_t<Range>>>
-auto traverse(Range&& range, Decode decode) {
-    using Held = std::expected<immer::vector<typename Outcome::value_type>, typename Outcome::error_type>;
-    return std::ranges::fold_left(range, Held{}, [&](Held held, auto&& element) {
-        return std::move(held).and_then([&](auto values) {
-            return std::invoke(decode, element).transform([&](auto value) { return std::move(values).push_back(std::move(value)); });
-        });
-    });
-}
-
-template <typename Work, typename Map, typename Error = std::invoke_result_t<Map&, std::exception_ptr>>
-constexpr auto catching(Work work, Map map) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
-    return std::expected<void, Error>{}.transform(std::move(work));
-} catch (...) {
-    return std::unexpected{std::invoke(map, std::current_exception())};
-}
-```
-
-- `optional` and `expected` take total steps by `transform`, failing ones by `and_then`, recovery by `or_else`, a wider error by `transform_error`
-- `traverse` decodes nothing past the first failure, and `immer::vector` appends to an rvalue in place, so the fold copies no prefix
-- Folds keeping every error call `or_else` before `and_then` per step, so a failed prefix appends the step's error and a valid one continues
-- `catching` lifts `work` through `expected<void, E>{}.transform`, so `void` and valued work share its function-try-block
-- `map` reads `std::exception_ptr_cast<E>(caught)`, a `std::optional<const E&>` that `transform` and `value_or` continue
-- `pre(whole > 0)`, `post(result : std::isfinite(result))`, and `contract_assert` state defects, and by-value parameters `post` reads must be `const`
-
-## [06]-[EFFECTS]
-
-Cores return effects as data, senders describe asynchronous work as values, and dependencies arrive through the receiver's environment:
-
-```cpp
-inline constexpr struct Get_catalog : std::forwarding_query_t {
-    constexpr auto operator()(const auto& env) const noexcept -> decltype(env.query(*this)) { return env.query(*this); }
-} get_catalog{};
-
-auto quote(std::execution::scheduler auto pool, const Order<>& order) {
-    namespace ex = std::execution;
-    return ex::when_all(ex::starts_on(pool, ex::just(order) | ex::then(subtotal)), ex::read_env(get_catalog) | ex::then(&Catalog::markup))
-           | ex::then(std::multiplies{});
-}
-```
-
-- `decide(const Account&, const Event&) -> std::vector<Command>` stays pure, and the shell visits each `Command` alternative with its client
-- Shells run `this_thread::sync_wait(write_env(quote(pool, order), prop{get_catalog, catalog}))`, and only forwarding queries cross adaptors
-- `then`, `upon_error`, and `upon_stopped` map one channel, `let_value`, `let_error`, and `let_stopped` continue it with a sender
-- `spawn(work, scope.get_token())` refuses work with an error completion, and `scope.join()` is a sender completing once that work ends
-- `task<T, Env>` writes a sender as a coroutine, and `co_yield with_error{e}` completes it by an error its `error_types` lists
-- Paired host calls sit in one function taking `std::invocable auto work`, which invokes `work` while a `boost::scope::scope_exit` holds the second
-- Owners allocate at construction what their release needs, so release paths are `noexcept` and hold no step that fails
-- Conditional writes stay `if (slot != next) { slot = next; }`, as `slot = test ? next : slot` writes either way, and event loops `while (!answer)`
-- `std::exchange(slot, next)` reads an old value and writes a new one in one expression, for handoffs, one-time releases, and list walks
-- C calls take arrays as `std::array{a, b}.data()`, alive until the full expression ends, and fill the object their caller returns
-
-## [07]-[DENSITY]
-
-Repeated declarations collapse into one derivation over reflection, annotations, or a structured binding pack:
-
-```cpp
-template <auto Project, typename Enum>
-constexpr auto derive(Enum value) {
-    constexpr auto& [... enumerators] = [:std::meta::reflect_constant_array(std::meta::enumerators_of(^^Enum)):];
-    static_assert(std::ranges::equal(std::array{std::to_underlying([:enumerators:])...}, std::views::indices(sizeof...(enumerators))));
-    static constexpr std::array rows{Project(enumerators)...};
-    return rows[std::to_underlying(value)];
-}
-```
-
-- `derive<Project>` builds one row per enumerator while compiling, `Project` a `consteval` lambda over the enumerator's `std::meta::info`
-- Projections returning `identifier_of(e)` name a tier, and ones returning `extract<Rate>(annotations_of_with_type(e, ^^Rate)[0])` read its rate
-- `enum class Tier { gold [[=Rate{0.1}]] }` keeps each row on its enumerator, and boundary decoders refuse values no enumerator names
-- `const auto& [... fields] = record;` binds members as a pack in a template, folds derive hashes or codecs, and `Record{mix(a, b)...}` blends 2 packs
-- `template for` repeats a statement per element of a constant range, the statement form C++ keeps for bodies no fold expression holds
+- `each_leaf(row, visit)` reaches a field added later, which a list misses, and a union fails to compile until decoded to a variant
+- `self` is the whole `Overloaded`, `Choice` tests `valueless_by_exception()`, and `Record` is an aggregate and no `input_range`, so one arm fits each
+- Packs pass through a lambda, as clang-analyzer reads a fold over bindings as uninitialized, and one `visit` fills one vector in place of N joined
+- `traits(Kind) -> Traits` holds a row per enumerator in one `switch`, and `ranges::find(magic_enum::enum_values<Kind>(), host, host_of)` reverses it
+- `magic_enum::enum_cast<Kind>(raw)` decodes C input, and values outside -128 to 127 drop silently without `customize::enum_range` or `as_flags<>`
+- `std::array{Column{.name = "width", .value = &Row::width}, ...}` drives each reader, members of unlike types taking `std::tuple` and `std::apply`
+- Rows with default member initializers state what differs, and rows of C structs copy one base value, as a designated list must name every C field
 
 ## [08]-[SMELLS]
 
-Each smell sits beside the rebuild that deletes it:
+Each smell names its rebuild:
 
-| [INDEX] | [SMELL]                                                        | [REBUILD]                                                              |
-| :-----: | :------------------------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | Class per refined value or state, `status` field methods test  | `Refined<Value, Holds>` over a predicate, `Order<State>` over a state  |
-|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`    | `std::variant` visited by `Overloaded`, `std::polymorphic` when open   |
-|  [03]   | Function pointer with a `void*` context, holder field per type | `std::shared_ptr<Base>`, which keeps each object's own deleter         |
-|  [04]   | Copy and move members all deleted by name                      | Deleted move constructor and assignment, which delete the copies too   |
-|  [05]   | Wrapper class per C handle with a destructor                   | `std::unique_ptr` with a lambda deleter type, filled by `std::out_ptr` |
-|  [06]   | `switch` of constants, or a table parallel to the enum         | `derive` over identifiers or annotations                               |
-|  [07]   | Loop with `push_back` and an early `return` on failure         | `traverse(range, decode)`                                              |
-|  [08]   | Out-parameters filled into mutable locals                      | Returned tuple bound by `auto [...]`, or a `std::inplace_vector`       |
-|  [09]   | Sentinel return (`-1`, `nullptr`, end iterator)                | `std::optional<T&>`, `std::optional<T>`, or `std::expected<T, E>`      |
-|  [10]   | `views::transform(&Item::price)` over prvalue elements         | Lambda returning the member by value, as the projection dangles        |
-|  [11]   | `return *found` on a local `std::optional<T&>`                 | `std::optional<T&>` returned whole, or an iterator's element           |
+| [INDEX] | [SMELL]                                                      | [REBUILD]                                                       |
+| :-----: | :----------------------------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | Functions alike but for a member, constant, `const`, or body | `template <auto Member>`, `this auto&& self`, callable argument |
+|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`  | `std::variant` visited by `Overloaded`                          |
+|  [03]   | `views::transform(&Item::price)` over prvalue elements       | Lambda returning the member by value, as the projection dangles |
+|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions   | `Overloaded` arm per concept or alternative                     |
+|  [05]   | `using` or `typedef` naming a type that has a name           | Type itself, or a `struct` deriving from it as its own concept  |
+|  [06]   | Wrapper or helper one caller reads, hand copy of a member    | Body at its caller, member itself (`std::format("{:?}", text)`) |

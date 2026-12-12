@@ -1,10 +1,10 @@
 # [METAL]
 
-Metal Shading Language device functions and kernels written as typed expressions over values.
+Metal Shading Language 4.1 under relaxed math, precise functions, and every warning as an error, written as typed expressions over values.
 
 ## [01]-[SHAPES]
 
-One record whose fields span every case replaces a tag, a union, and the `switch` reading them:
+One record with fields spanning every case replaces a tag, a union, and the `switch` reading them:
 
 ```metal
 struct Shape {
@@ -14,39 +14,36 @@ struct Shape {
 
 static inline auto signed_distance(const Shape shape, const float2 p) -> float {
     const float2 q = abs(p) - shape.half_extent;
-    return length(max(q, 0.0F)) + min(max(q.x, q.y), 0.0F) - shape.radius;
+    return fast::length(max(q, 0.0F)) + min(max(q.x, q.y), 0.0F) - shape.radius;
 }
 ```
 
 - `Shape{float2(0.0F), r}` is a disk, `{e, 0.0F}` a box, `{float2(l, 0.0F), r}` a stadium, and `{e, r}` a rounded box, and every lane runs one formula
-- Declared shapes hold an invariant a private constructor enforces behind `of(v)`, a case consumers match, owned operations, or a host-shared layout
-- Argument-only records, tag lists beside their table, and copies of a host struct or vertex output yield to attributes, table rows, and one header
-- Thin types along one axis become one type over it: `vec<T, N>` per width, `Quantity<struct Meters>` per unit, `template <Config C>` per setting
+- Declared types hold an invariant, a case consumers match, operations they own, or a layout a host shares, and other groups of floats are one vector
+- `const auto [mean, spread] = measured(p)` names a returned vector's lanes or a struct's fields, and a lambda captures one as `[mean = mean]` alone
+- One C header both sides compile, tags as `typedef enum Mode : uint32_t`, replaces a mirrored struct, and fields typed per side keep `static_assert`
 - Cases sharing no formula keep a `uint` tag beside their fields, as Metal refuses derived classes and virtual functions
-- Metal 4.1 generic pointers and `this` exclude `constant`, so records pass by value into inlined helpers and as `constant T&` into calls
-- `uniform<T>` accepts a constant or another `uniform`, while `make_uniform(x)` wraps any value unchecked and each read assumes it uniform
+- Records pass by value, as fields nothing reads never load, and by `const device T&` where a test rejects most, as a value loads before its test
+- Value parameters and a template `const T&` take `constant`, plain `const float4&` refuses it, and a `const constant` member runs on `constant` alone
 
 ## [02]-[FUNCTIONS]
 
-Header functions are `static inline` and take the subject first among at most 3 parameters, configuration enters once through a closure, and one operator composes stages:
+Header functions are `static inline`, take their subject first among at most 3 parameters, and receive what callers differ in as a closure:
 
 ```metal
-template <typename T, typename F>
-static constexpr auto operator|(const T value, const F stage) -> decltype(stage(value)) {
-    return stage(value);
-}
-
-static inline auto exposed(const float stops) {
-    return [gain = exp2(stops)](const auto c) { return c * gain; };
+template <typename Tap>
+static inline auto dispersed(const Tap tap, const float2 at, const float2 spread) -> decltype(tap(at)) {
+    const auto center = tap(at);
+    return {tap(at - spread).r, center.g, tap(at + spread).b, center.a};
 }
 ```
 
-- `c | exposed(stops)` calls data-first and `exposed(stops)` alone is a data-last stage of one body, and `(v | ... | stages)` composes a pack
-- Hosts fill what parameters and texture sizes alone derive, `log2_base` in place of `base`, and init-captures run `exp2(stops)` once per built stage
-- Generic lambdas take `float` and `float4` alike, and `template <typename T, int N>` deduces element type and width from `vec<T, N>`
-- Kernels read sizes from `[[threads_per_grid]]`, `[[threads_per_simdgroup]]`, and `get_width()`, so no argument repeats a dispatch or texture size
-- Quotients group uniform operands, `p * (2.0F / extent)`, so the divide reads uniforms alone, except where a `floor` or bit-exact host reads them
-- `[[visible]]` functions are values a `visible_function_table<float3(float3)>` calls per thread, and hosts compose `[[stitchable]]` ones into graphs
+- `[&](const float2 p) { return layer.sample(p); }` taps a `SwiftUI::Layer` as `half4`, `image.sample(linear, p)` a texture as `float4`
+- Stages configured once are closures a function returns, `[gain = exp2(stops)](const auto c) { return c * decltype(c.x)(gain); }`, `half4` included
+- Metal refuses `auto` parameters, `[]<uint... K>`, lambdas inside `decltype`, and calls to program-scope lambdas, so closures are template arguments
+- Arithmetic on uniforms stands where it is read, since Metal runs it once per dispatch, so hosts pass authored values and no reciprocal or `exp2`
+- Texture reads, barriers, run-time folds, and precise `powr`, `sin`, `atan2`, `fmod`, or `normalize` hold uniform work per thread, not `fast::` forms
+- Statistics one pass reduces reach later ones in a `constant` buffer, as a 1x1 texture read keeps every value derived from it per thread
 
 ## [03]-[BRANCHING]
 
@@ -57,60 +54,48 @@ static inline auto composite(const float4 source, const float4 destination, cons
     const uint2 code = (uint2(op) >> uint2(0U, 2U)) & 3U;
     const float2 share = float2(code >> 1U) * float2(destination.a, source.a);
     const float2 factor = select(share, 1.0F - share, bool2(code & 1U));
-    return fma(source, factor.x, destination * factor.y);
+    return source * factor.x + destination * factor.y;
 }
 ```
 
-- Factor codes 0 to 3 decode to 0, 1, α, and 1 − α, so 4 bits name every pair, `src_over` is `13U`, and `plus` is `5U`, with no `switch` or table
-- Contiguous host tags shift their 4 bits out of one constant, `uint(codes >> (4U * op)) & 15U`, its rows `13UL << (4U * src_over)` joined by `|`
+- Factor codes 0 to 3 decode to 0, 1, α, and 1 − α, `src_over` as `13U`, and `uint(codes >> (4U * op)) & 15U` reads a host tag's 4 bits from a `ulong`
 - `select(fallback, value, mask)` takes `bool` vectors, which `?:` refuses, and runs both arms with their reads in every lane, so both arms stay total
 - Scalar `?:` skips a costly arm or a read in SIMD-groups failing its test, `any(mask) ? select(a, lit(), mask) : a`, its statements in closure `lit`
-- Run-time picks nest `select` among vectors and index a lane among scalars, `select(a, b, bool4(i > 3U))[i & 3U]`, as matrices take a stack slot
+- Run-time picks index a lane, `float4(a, b, c, d)[i]`, and nest `select` among vectors, as an indexed matrix takes a stack slot
+- `switch` returns from each case of a shared enum without `default`, so `-Wswitch` names a missing case, and one `return` after it covers a bad tag
 
 Divergent lanes of a SIMD-group run both arms, so the time a tag becomes known picks its encoding:
 
-| [INDEX] | [TAG_KNOWN]        | [ENCODING]                                                                     | [DISPATCH]                  |
-| :-----: | :----------------- | :----------------------------------------------------------------------------- | :-------------------------- |
-|  [01]   | Compile time       | Template argument picking an overload or a row                                 | One instantiation per case  |
-|  [02]   | Pipeline creation  | `[[function_constant]]` value read by `select`                                 | Specialization deletes arms |
-|  [03]   | Dispatch           | `flag ? f(a) : f(b)` over one closure `f`, `make_uniform(mode)` indexing a row | No divergence, one arm runs |
-|  [04]   | Thread, same shape | Bits of one `uint` decoded into coefficients, a `constant` row                 | No branch                   |
-|  [05]   | Thread, open set   | Tag indexing a `visible_function_table<Signature>`                             | Indirect call               |
-|  [06]   | Thread, numeric    | `select`, `mix(a, b, step(edge, x))`, `clamp`, `fmedian3`                      | No branch                   |
+| [INDEX] | [TAG_KNOWN]        | [ENCODING]                                          | [DISPATCH]                      |
+| :-----: | :----------------- | :-------------------------------------------------- | :------------------------------ |
+|  [01]   | Compile time       | Template argument picking an overload or a row      | One instantiation per case      |
+|  [02]   | Pipeline creation  | `[[function_constant]]` value passed as an argument | Specialization deletes arms     |
+|  [03]   | Dispatch           | `flag ? f(a) : f(b)` over one closure `f`           | One arm runs, all arms compile  |
+|  [04]   | Thread, same shape | Bits of one `uint` decoded into coefficients        | No branch                       |
+|  [05]   | Thread, open set   | `switch` returning from each case                   | Every arm with a live lane runs |
 
 ## [04]-[ITERATION]
 
-Grids map, SIMD-group collectives fold and scan, and any associative merge folds across lanes through one butterfly:
+Grids map, `simd_sum` and `simd_prefix_exclusive_sum` fold lanes, packs unroll constant counts, and run-time counts fold through a self call:
 
 ```metal
-static inline auto merge(const float3 a, const float3 b) -> float3 {
-    const float n = a.x + b.x;
-    const float delta = b.y - a.y;
-    const float share = b.x / max(n, 1.0F);
-    return float3(n, fma(delta, share, a.y), fma(delta * delta * a.x, share, a.z + b.z));
-}
-
-template <typename T, typename F, ushort... Mask>
-static inline auto butterfly(const T value, const F op, integer_sequence<ushort, Mask...>) -> T {
-    return (value | ... | [op](const T acc) { return op(acc, simd_shuffle_xor(acc, Mask)); });
+static inline auto strongest(const array<float3, 9> window, constant float3x3* const weights, const uint count) -> float3 {
+    const auto peak = [=](const auto& self, const float3 held, const uint index) -> float3 {
+        const auto response = [=](const auto... tap) { return (... + (window[tap] * weights[index][tap / 3U][tap % 3U])); };
+        return index < count ? self(self, max(held, abs(response(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U))), index + 1U) : held;
+    };
+    return peak(peak, float3(0.0F), 0U);
 }
 ```
 
-- `merge` combines `float3(count, mean, m2)` Welford states, and states stay vectors, as `simd_shuffle_xor` refuses a struct
-- Samples enter as `float3(float(present), select(0.0F, x, present), 0.0F)`, so an absent one is `float3(0.0F)`, the identity of `merge`
-- `butterfly(m, merge, integer_sequence<ushort, 16, 8, 4, 2, 1>{})` unrolls through `operator|` at compile time and leaves the result in every lane
-- `simd_sum`, `simd_max`, and `simd_prefix_inclusive_sum` hold built-in monoids, and `butterfly` holds every other
-- Run-time trip counts, barriers included, tail-call under one `?:` through `const auto& self`, the other arm a scalar, vector, or call
-- Steps pass what they derive beside the state, a best candidate with its distance, and end a record or matrix in `done(state)` or `then(a, b)`
-- AIR from `metal -S -emit-llvm` shows stack slots as `alloca` and uninlined closures, functions, and recursion as calls outside `air.` and `llvm.`
-- Lambdas still left as calls take `__attribute__((always_inline))`, functions `[[gnu::always_inline]]`, and large stages derived values as arguments
-- Tail calls over a 2D window step `at` with `select(at + int2(1, 0), int2(first.x, at.y + 1), bool2(at.x == last.x))`, so nested loops become one
-- Sums over a run-time window subtract the prefix-sum entries at its ends, so reads stay constant and rounding grows with the running total
-- 3×3 stencils fold over `integer_sequence<int, D...>`, tap `D` reading `image.read(edge, p, int2(D % 3 - 1, D / 3 - 1))`
-- Binomial weights derive from tap distance `r` on each axis, `2 - r` over 3 taps and `6 - r * (r + 3) / 2` over 5, where a table would be typed
-- Windows take `simd_shuffle_and_fill_down(value, next, delta, modulo)` and `const auto [left, right] = image.block_read<2, 1>(edge, p)`
-- `matmul2d` takes lvalue `tensor.slice` tiles into a `cooperative_tensor`, and `matmul2d_cooperative_tensor_layout::linear` gives a thread whole rows
-- `reduce_rows(product, peaks, reduction_operation::max, reduction_operation_identity<float>::max_identity)` overrides an identity defaulting to 0
+- Self calls loop as the last act of a `?:` chain in their own lambda, beside scalar, vector, or call arms, or of an `if` in a `void` fold that stores
+- `: state` of a struct or 3+ columns recurses where `: done(state)` loops, as can a self call in a second lambda or beside a closure called twice
+- Best-candidate folds hold candidate and score in one vector, `float4(select(held.rgb, c, d < held.a), min(held.a, d))`, so `: state` loops
+- Recursion past the stack `maxCallStackDepth` reserves returns wrong values or hangs the GPU, and shader validation alone names a stack overflow
+- AIR from `metal -S -emit-llvm` shows recursion as a function calling itself, and `-O0` and `-O1` keep every one, so debug libraries keep the default
+- Closures called twice at any depth below a step take `__attribute__((always_inline))` after their parameters, or arguments in place of captures
+- `if (more) { [[clang::musttail]] return self(self, next); } return held;` loops with any state or call and refuses a wrapped self call
+- Window folds step `at` to `select(at + int2(by.x, 0), int2(first.x, at.y + by.y), bool2(at.x + by.x > last.x))`, `by` 1 or a tile load's group size
 
 ## [05]-[FAILURE]
 
@@ -120,80 +105,94 @@ Metal has no exceptions or optional type, so a float holds absence as NaN and an
 static inline auto hit(const float3 origin, const float3 direction, const float4 sphere) -> float {
     const float3 offset = origin - sphere.xyz;
     const float b = dot(offset, direction);
-    const float t = -b - sqrt(fma(b, b, fma(sphere.w, sphere.w, -length_squared(offset))));
+    const float t = -b - sqrt(b * b - length_squared(offset) + sphere.w * sphere.w);
     return select(NAN, t, t > 0.0F);
 }
 ```
 
 - `sqrt` of a negative discriminant returns NaN, and comparisons with NaN are false, so `t > 0.0F` rejects misses and hits behind the origin
-- Libraries compile with `-fmetal-math-mode=safe` and `-ffp-contract=off`, so NaN survives and each `a * b + c` states `fma(a, b, c)`
-- `#pragma METAL fp math_mode(fast)` covers the scope it opens and lambdas inside it alone, so a helper taken out of that scope repeats the pragma
 - `fmin` and `fmax` return whichever operand is not NaN, so `fmin(hit(o, d, a), hit(o, d, b))` keeps the nearest hit and stays NaN where both miss
-- `clamp` and `select(INFINITY, x, x > t)` drop NaN, so clamps follow `isfinite(t)` and folds of arguments `x` end in `select(r, NAN, any(isnan(x)))`
+- `clamp`, `min`, `max`, `smoothstep`, and `fast::sin` drop NaN, so `isfinite(t)` runs first and folds of `x` end in `select(r, NAN, any(isnan(x)))`
 - `~0U` is an absent index under `simd_min(select(~0U, lane, found))` and 0 an absent count under `simd_sum`, so absent values fold away
-- Independent checks OR their fault bits, `(0U | ... | checks)` within a thread and `simd_or` across lanes, so every fault reports at once
 - `assert` expands to `((void) 0)` in every build, so `static_assert` holds each invariant a constant expression decides
+
+`-fmetal-math-mode=relaxed` keeps NaN, reorders arithmetic, and fuses `a * b + c`, where `fast` folds `x / x` to 1 and `safe` divides slowly:
+
+| [INDEX] | [EXPRESSION]                           | [FORM]                                                 | [REASON]                              |
+| :-----: | :------------------------------------- | :----------------------------------------------------- | :------------------------------------ |
+|  [01]   | `powr`, `exp`, `log`, `sqrt`, `length` | `fast::` on pixel and unit values, `exp2`, `log2`      | Precise slow path, none in base 2     |
+|  [02]   | `normalize(v)`                         | `v * fast::rsqrt(length_squared(v) + FLT_MIN)`         | `fast::` of 0 is NaN, `max` drops NaN |
+|  [03]   | `sin(M_PI_F * t)`, `cos(x)`            | `sinpi(t)`, `fast::cos(x)`                             | Exact quarter turns, slow `cos`       |
+|  [04]   | `atan2(y, x)`, `tanh(x)`               | `precise::` at `(0, 0)` and past 43                    | `fast::` gives NaN, `tanh` 0 too      |
+|  [05]   | `fmod(i, n)`, `i - n * floor(i / n)`   | `%`, `p - n * floor(p / n)` at `p = floor(i) + 0.5F`   | Relaxed `/` gives `n`, `fmod` a sign  |
+|  [06]   | `sqrt(a * a - b * b)`, `1.0F - a / b`  | `sqrt((a - b) * (a + b))`, `1.0F - min(a / b, 1.0F)`   | Relaxed falls below 0 at `a == b`     |
+|  [07]   | `x != x`, `(a - b) - error`            | `isnan(x)`, body of `math_mode(safe)`, `contract(off)` | Relaxed math can fold both            |
+
+- `#pragma METAL fp math_mode(safe)` opens a body or follows every include, reaches lambdas but no called function, and fuses without `contract(off)`
+- `precise::` names a call deciding a sign, a hash, or an error term, as a library's fast function flag reaches calls inside `math_mode(safe)`
 
 ## [06]-[EFFECTS]
 
-Kernel bodies are the imperative shell: each reads, calls pure functions, runs collectives, and writes once:
+Kernel bodies are the imperative shell: each reads, calls pure functions, and writes once, and one window serves every value derived from it:
 
 ```metal
-[[kernel]] void partition(const device float4* items [[buffer(0)]],
-                          device float4* parted [[buffer(1)]],
-                          uint index [[thread_position_in_grid]],
-                          uint lane [[thread_index_in_simdgroup]]) {
-    const float4 item = items[index];
-    const bool live = all(isfinite(item)) && item.w > 0.0F;
-    const uint rank = simd_prefix_exclusive_sum(uint(live));
-    parted[index - lane + select(simd_sum(uint(live)) + lane - rank, rank, live)] = item;
+[[kernel]] void edges(texture2d<float, access::write> out [[texture(0)]],
+                      texture2d<float, access::read> source [[texture(1)]],
+                      constant float3x3* weights [[buffer(0)]],
+                      constant uint& count [[buffer(1)]],
+                      uint2 at [[thread_position_in_grid]]) {
+    constexpr sampler edge(coord::pixel, address::clamp_to_edge);
+    const auto window = [&](const auto... tap) { return array<float3, 9>{{source.read(edge, int2(at), int2(tap % 3 - 1, tap / 3 - 1)).rgb...}}; };
+    out.write(float4(strongest(window(0, 1, 2, 3, 4, 5, 6, 7, 8), weights, count), 1.0F), at);
 }
 ```
 
-- From `index - lane`, a 1D grid's SIMD-group start, live items take slot `rank` and dropped ones the live count plus `lane - rank`, all distinct
+- `edges` reads 9 texels for any `count`, where one pass per weight set reads 9 each and holds a scratch texture between passes
+- Thresholds and marks fold into the pass reading them, and `[[stitchable]]` functions joined in one `MTLFunctionStitchingGraph` run as one pass
+- Windows load into `threadgroup` memory from 5x5 over 32-bit float texels, as direct reads are quicker at 3x3 and over 16-bit texels
+- Neighbors of positive weights `a` and `b` fixed by position take one linear `sample` at `b / (a + b)`, rounded to 1/256, scaled by `a + b`
+- Scratch textures hold the channels their reader uses, one for a scalar although `write` takes `float4`, and pixel labels take `texture2d<int>`
 - Stores and atomics some lanes skip take one `if`, as Metal has no masked store, `select` runs both arms, and adding 0 still contends for its word
-- Threadgroup stages run through one closure `pass(count, effect)`, which strides `effect` by `threads_per_threadgroup` and ends in its barrier
-- Dispatch-uniform values only shader code derives run once per threadgroup in `made` of `shared(slot, index, made)`, after texture reads
-- Dense appends add a SIMD-group's live count once from its `simd_is_first()` lane and share the old count through `simd_broadcast_first`
-- Collectives run before any conditional, as one inside a branch reduces active lanes alone
-- `atomic_thread_fence(flags, memory_order_release, thread_scope_device)` and `threadgroup_barrier(flags)` order no more memory than a consumer reads
+- Collectives, and `fwidth` or mipmapped `sample` in a fragment, run before any conditional, as a branch drops its inactive lanes from each
+- Appends add a SIMD-group's `simd_sum` in one `simd_is_first()` atomic, and `simd_prefix_exclusive_sum` ranks lanes after its `simd_broadcast_first`
 
 ## [07]-[DENSITY]
 
-Variants collapse along the axis they vary: element types into one template, flags into function constants, lanes and single-read taps into pack expansions, and multi-read taps into a tail call over a constant count:
+Variants collapse along the axis they vary: functions and element types into one template, flags into function constants, lanes and taps into packs:
 
 ```metal
-constant bool accumulating [[function_constant(0)]];
+constant bool masked [[function_constant(0)]];
 
-template <typename T>
-[[kernel]] void axpy(const device T* x [[buffer(0)]], device T* y [[buffer(1)]], constant T& a [[buffer(2)]], uint i [[thread_position_in_grid]]) {
-    y[i] = fma(a, x[i], select(T(0), y[i], accumulating));
+inline auto inverted(const float4 color) -> float4 { return float4(color.a - color.rgb, color.a); }
+
+template <auto& Step>
+[[kernel]] void pass(texture2d<float, access::write> out [[texture(0)]],
+                     texture2d<float, access::read> image [[texture(1)]],
+                     texture2d<float, access::read> mask [[texture(2), function_constant(masked)]],
+                     uint2 at [[thread_position_in_grid]]) {
+    const float4 color = image.read(at);
+    out.write(mix(color, Step(color), masked ? mask.read(at).r : 1.0F), at);
 }
 
-template [[host_name("axpy_half")]] [[kernel]] void axpy<half>(const device half*, device half*, constant half&, uint);
+template [[host_name("inverted")]] [[kernel]] decltype(pass<inverted>) pass<inverted>;
 ```
 
-- `accumulating` folds at pipeline creation, so its false variant never loads `y[i]`, and one body serves scaling and accumulation
-- Arguments marked `[[texture(1), function_constant(graded)]]` exist in variants with `graded` true alone, so a flag deletes its binding with its arm
-- Template kernels exist only through explicit instantiation, and a second one without `[[host_name]]` collides with the first's name
-- Lambdas expand values as `[&](const auto... lane) { (f(lane), ...); }(0U, 1U, 2U, 3U)`, as `[]<uint... K>` is a C++20 extension `-Werror` refuses
-- Lanes expand `T(f(v[I])...)` over `make_index_sequence<vec_elements_v<T>>`, and `T(v[(I + K) % N]...)` rotates them
-- Metal 4.1 evaluates matrix products, `transpose`, `determinant`, and `plus<T>` as constants, so `constexpr constant` matrices derive from others
+- `[[host_name]]` names every instantiation, `[[stitchable]]` included, as a second one without it collides with the first's name
+- Template arguments are `inline` functions, even in headers, as kernels over a `static` one or an unnamed-namespace type never reach the library
+- Function constants pick an algorithm, as a uniform tag compiles every arm, and sliders stay uniforms, as each constant value compiles a pipeline
+- Tags a function constant picks leave their record and enter headers as arguments, as kernels reading one need `newFunctionWithName:constantValues:`
+- `masked` folds at pipeline creation, so a false one deletes the mask's binding with its read and one body serves both variants
+- `constexpr constant` matrices derive from others through products, `transpose`, and `determinant`, and no math function is constant, `min` included
 
 ## [08]-[SMELLS]
 
 Each smell takes the rebuild beside it:
 
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                           |
-| :-----: | :-------------------------------------------------------------- | :------------------------------------------------------------------ |
-|  [01]   | `enum class Kind`, a union, and a `switch` per formula          | One record whose fields span the cases, as `Shape` spans four       |
-|  [02]   | Struct carrying `operator+`, sum and counter mutated in loops   | Free `merge(float3, float3)` passed to `butterfly`                  |
-|  [03]   | Result struct `{float mean; float spread;}`                     | `float2` named by `const auto [mean, spread]`                       |
-|  [04]   | `return -1.0F` for no hit, `Maybe<T>{value, present}` per float | NaN under safe math, `fmin` folds, `isfinite` at the boundary       |
-|  [05]   | `switch (op)` over blend modes, `rank == 1 ? x : y` by rank     | Bits decoded into one formula's coefficients, `template <int Rank>` |
-|  [06]   | `float m; if (c) m = a; else m = b;`, an `if` mutating `.rgb`   | `const float m = select(b, a, c);`, `float4(mix(c.rgb, r, w), c.a)` |
-|  [07]   | `output.write(fallback, position); return;` before costly work  | One `write` of `valid ? texel() : fallback`, statements in `texel`  |
-|  [08]   | `if (index >= count) return;` beside a `count` argument         | `dispatchThreads` of `count` threads, which launches none past it   |
-|  [09]   | `for` loop to a run-time exit, `[&]` closure built in each step | Tail call with a step budget, closures built before it              |
-|  [10]   | Mutable `t1`, `t2`, and `winding += 1` or `-= 1` by case        | Sum of `select(-1, 1, upward)` over both roots                      |
-|  [11]   | Kernel copied per element type or per flag                      | One template with `[[host_name]]` lines, function constants         |
+| [INDEX] | [SMELL]                                                        | [REBUILD]                                                           |
+| :-----: | :------------------------------------------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `return -1.0F` for no hit, `Optional<float>` per distance      | NaN, `fmin` folds, `isfinite` at the boundary                       |
+|  [02]   | `switch (op)` over cases of one formula, `rank == 1 ? x : y`   | Bits decoded into coefficients, `template <int Rank>`               |
+|  [03]   | `float m; if (c) m = a; else m = b;`, an `if` mutating `.rgb`  | `const float m = select(b, a, c);`, `float4(mix(c.rgb, r, w), c.a)` |
+|  [04]   | `out.write(fallback, at); return;` before costly work          | One `write` of `valid ? texel() : fallback`, statements in `texel`  |
+|  [05]   | `if (index >= count) return;` beside a `count` argument        | `dispatchThreads` of `count` threads, which starts none past it     |
+|  [06]   | Uniform field holding `1.0F / x`, `threadgroup` slot beside it | Expression in the body                                              |
