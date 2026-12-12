@@ -188,7 +188,10 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
                 view: (t) =>
                     h.div.attr('data-overlay', '').children(
                         ToasterRelay(h, {}),
-                        t.viewport(h.div.attr('data-overlay-toasts', '')).children(t.toasts.map(Overlay.#toast(h, t, Messages.builtin(h.reads.locale).close))),
+                        t
+                            .viewport(h.div.attr('data-overlay-toasts', ''))
+                            .attr('role', 'log')
+                            .children(t.toasts.map(Overlay.#toast(h, t, Messages.builtin(h.reads.locale).close))),
                         h.reads.layers.map((e) => Overlay.#surface(h, e)),
                     ),
             }),

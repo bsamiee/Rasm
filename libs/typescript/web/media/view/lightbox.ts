@@ -91,17 +91,19 @@ const Lightbox = Html.component({
                     key: `viewport-${index}`,
                     props: zoom,
                     view: (viewport) => {
-                        const keys = HtmlKeyboard.shortcuts(
-                            [...(viewport.scale > zoom.bounds.minimum ? [] : Record.collect(arrows[h.reads.locale?.getTextInfo().direction ?? 'ltr'], (key, by) => ({ key, at: target(by) }))), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }]
-                                .filter(({ at }) => at !== index)
-                                .map(({ key, at }) => ({ key, message: Message.Moved({ index: at }) })),
-                        );
+                        const slideKeys = (allowArrows: boolean) =>
+                            HtmlKeyboard.shortcuts(
+                                [...(allowArrows ? Record.collect(arrows[Messages.direction(h.reads)], (key, by) => ({ key, at: target(by) })) : []), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }].filter(({ at }) => at !== index).map(({ key, at }) => ({ key, message: Message.Moved({ index: at }) })),
+                            );
+                        const keys = slideKeys(viewport.scale <= zoom.bounds.minimum);
+                        const filmstripKeys = slideKeys(true);
                         return h.div
                             .attrs({ 'data-media-lightbox': '' })
                             .on('keydown', keys, { preventDefault: true })
                             .children(
                                 viewport
                                     .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
+                                    .on('keydown', keys, { preventDefault: true })
                                     .style({ viewTransitionName: `media-lightbox-${h.id('stage')}`, viewTransitionClass: 'directional' })
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
                                 items.length > 1
@@ -126,6 +128,7 @@ const Lightbox = Html.component({
                                           view: (strip) =>
                                               strip
                                                   .root(h.div.attr('data-media-lightbox-filmstrip', '').style({ '--hero-width': `${filmstripLayout.heroWidth}px` }))
+                                                  .on('keydown', filmstripKeys, { preventDefault: true })
                                                   .children(
                                                       strip.items.map((entry) =>
                                                           strip.item(h.div.key(entry.id).attr('data-media-lightbox-thumb', ''), entry).children(Picture(h, { key: `thumb-${entry.id}`, props: { ...entry.value, alt: Alt.cases.Decorative.make({}), sizes: `${filmstripLayout.heroWidth}px`, priority: 'deferred' } })),

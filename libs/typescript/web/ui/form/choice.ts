@@ -4,6 +4,7 @@ import { Html } from 'effect/ui/html';
 import { makeRadioGroup, makeSelect } from 'effect/ui/kit';
 import { Indexed } from '#/collection/indexed';
 import { Field } from '#/form/field';
+import { Messages } from '#/messages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,6 +24,7 @@ const Choice = {
             props: Schema.Struct({
                 label: Schema.String,
                 description: Schema.optional(Schema.String),
+                placeholder: Schema.optional(Schema.String),
                 path: Schema.optional(Field.Path),
                 required: Schema.optional(Schema.Boolean),
                 disabled: Schema.optional(Schema.Boolean),
@@ -34,11 +36,12 @@ const Choice = {
             model: Model,
             message: ChoiceMessage,
             events: ChoiceEvents,
+            reads: { locale: { provider: Messages.Locale, optional: true } },
         }).make({
             init: () => ({ open: false }),
             update: { Changed: ($, { value: chosen }) => $.evolve({ open: false }).emit(ChoiceEvents.Changed({ value: chosen })), SetOpen: ($, { open }) => $.evolve({ open }) },
             view: (h, model) => {
-                const { control = 'radios', options, value: chosen, required, disabled } = h.props;
+                const { label, placeholder, control = 'radios', options, value: chosen, required } = h.props;
                 const keyed = Indexed.entries(options);
                 const picked = Indexed.findKey(options, equivalent, chosen);
                 const controlId = h.id('control');
@@ -48,20 +51,28 @@ const Choice = {
                         Option.getOrUndefined,
                     );
                 return Field.Parts(h, {
-                    props: { ...Struct.pick(h.props, ['label', 'description', 'path', 'required', 'disabled', 'errors']), id: control === 'select' ? controlId : undefined, filled: chosen !== null },
+                    props: { ...Struct.pick(h.props, ['label', 'description', 'path', 'disabled', 'errors']), id: control === 'select' ? controlId : undefined, filled: chosen !== null },
                     view: (field) => {
                         const notes = [field.description?.(h.p), field.error(h.div)?.children(field.errors.map((e) => h.p.key(e).children(e)))];
                         return control === 'select'
-                            ? field.root(h.div).children(
-                                  field.label(h.label),
-                                  notes,
-                                  SelectControl(h, {
-                                      key: 'select',
-                                      props: { id: controlId, open: model.open, items: keyed.map(({ key, label, disabled: d }) => ({ value: key, label, disabled: d })), value: picked, required, disabled: field.disabled },
-                                      onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Settled: () => undefined },
-                                      view: (s) =>
+                            ? SelectControl(h, {
+                                  key: 'select',
+                                  props: {
+                                      id: controlId,
+                                      open: model.open,
+                                      items: keyed.map(({ key, label: itemLabel, disabled }) => ({ value: key, label: itemLabel, disabled })),
+                                      value: picked,
+                                      placeholder: placeholder ?? Messages.builtin(h.reads.locale).select({ label }),
+                                      required,
+                                      disabled: field.disabled,
+                                  },
+                                  onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Settled: () => undefined },
+                                  view: (s) =>
+                                      field.root(h.div).children(
+                                          s.label(h.div.attr('data-field-label', '')).children(label),
+                                          notes,
                                           h.div.attr('data-overlay-anchor', '').children(
-                                              field.control(s.trigger(h.button)).attr('data-choice-trigger', '').children(s.value(h.span), s.icon(h.span).attr('data-choice-icon', '')),
+                                              s.trigger(field.member(h.button)).attrs({ 'data-field-control': '', 'data-field-path': field.encodedPath, 'data-choice-trigger': '' }).children(s.value(h.span), s.icon(h.span).attr('data-choice-icon', '')),
                                               s.mounted
                                                   ? s.positioner(h.div).children(
                                                         s.popup(h.div.attr('data-surface', 'elevated')).children(
@@ -77,22 +88,28 @@ const Choice = {
                                                     )
                                                   : undefined,
                                           ),
-                                  }),
-                              )
+                                      ),
+                              })
                             : field.group(h.fieldset).children(
                                   field.legend(h.legend),
                                   notes,
                                   RadioControl(h, {
                                       key: 'radios',
-                                      props: { value: picked, items: keyed.map(({ key, disabled: d }) => ({ value: key, disabled: d })), disabled, required, invalid: field.invalid },
+                                      props: { value: picked, items: keyed.map(({ key, disabled }) => ({ value: key, disabled })), disabled: field.disabled, required, invalid: field.invalid },
                                       onEmit: { Picked: ({ value: next }) => emitKey(next) },
                                       view: (r) =>
-                                          r.root(h.div.attr('data-choice', '')).children(
+                                          r.root(h.div.attrs({ 'data-choice': '', 'aria-label': label })).children(
                                               keyed.map((o, i) => {
                                                   const labelId = h.id('choice-label', o.key);
                                                   const descId = o.description === undefined ? undefined : h.id('choice-description', o.key);
                                                   return r
-                                                      .radio({ element: h.button.key(o.key).attrs({ 'data-choice-option': '', 'data-field-path': i === 0 ? field.encodedPath : undefined, 'aria-labelledby': labelId, 'aria-describedby': descId }), value: o.key })
+                                                      .radio({
+                                                          element: field
+                                                              .member(h.button)
+                                                              .key(o.key)
+                                                              .attrs({ 'data-choice-option': '', 'data-field-path': i === 0 ? field.encodedPath : undefined, 'aria-labelledby': labelId, 'aria-describedby': descId }),
+                                                          value: o.key,
+                                                      })
                                                       .children(
                                                           h.span.attr('data-choice-indicator', '').children(r.indicator({ element: h.span, value: o.key })),
                                                           h.span.attrs({ id: labelId, 'data-choice-label': '' }).children(o.label),
