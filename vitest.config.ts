@@ -2,7 +2,7 @@ import { existsSync, globSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest';
-import { defaultExclude, defaultInclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
+import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -42,8 +42,7 @@ const projects = await Promise.all(
                       {
                           test: {
                               name,
-                              dir: import.meta.dirname,
-                              include: defaultInclude.map((pattern) => `${root}/${pattern}`),
+                              dir: root,
                               env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
                               exclude: [...defaultExclude, '**/*.spec.ts', '**/*.browser.test.ts', '**/*.workers.test.ts'],
                               ...(hasGlobalSetup && { globalSetup: [globalSetup] }),
