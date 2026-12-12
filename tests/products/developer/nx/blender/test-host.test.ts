@@ -39,7 +39,7 @@ const setupSuite = async (workspace: Workspace) => {
         'libs/python/blender/uv.lock': 'version = 1\n',
         'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender-host"]\n',
         'tests/support/python/blender-host/project.json': '{ "name": "rasm-blender-host" }',
-        'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
+        'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
         'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '1.2.3'),
         'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
         'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
@@ -128,7 +128,7 @@ describe('@rasm/nx-blender:test-host', () => {
             'libs/python/blender/uv.lock': 'version = 1\n',
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../tests/libs/python/blender/*", "../../../tests/support/python/blender-host"]\n',
             'tests/support/python/blender-host/project.json': '{ "name": "rasm-blender-host" }',
-            'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
+            'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
             'tests/libs/python/blender/extension/blender_manifest.toml': MANIFEST('probe_ext', '1.0.0'),
             'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "probe-tests"\nversion = "0.1.0"\n',
             'tests/libs/python/blender/extension/test_basic.py': 'def test_basic(): pass\n',
@@ -148,7 +148,7 @@ describe('@rasm/nx-blender:test-host', () => {
             'libs/python/blender/uv.lock': 'version = 1\n',
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/support/python/blender-host"]\n',
             'tests/support/python/blender-host/project.json': '{ "name": "rasm-blender-host" }',
-            'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
+            'tests/support/python/blender-host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
             'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '1.2.3'),
             'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
             'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
@@ -249,7 +249,7 @@ describe('@rasm/nx-blender:test-host', () => {
         expect(invocation[4]).toContain('-m blender_ui');
     });
 
-    it('records GPU-keyed baselines via Ratchet, gates regressions via Policy, appends TSV ledger, and skips gating in smoke mode', async ({ workspace }) => {
+    it('records the first gated run as a GPU-keyed baseline, gates regressions via Policy, appends TSV ledger, and skips gating in smoke mode', async ({ workspace }) => {
         await setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
         const dump = join(workspace.root, 'gpu.txt');
@@ -258,36 +258,37 @@ describe('@rasm/nx-blender:test-host', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(fast, dump) });
 
         const filtered = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'update' }, { __unparsed__: ['-k', 'alpha'] }).catch((error: unknown) => error);
-        const missing = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' }).catch((error: unknown) => error);
+        const created = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' });
+        const baselineFile = join(workspace.root, 'tests/benchmarks/baselines/blender/darwin-arm64-metal/rasm-darkroom-bench.json');
+        const baselineExists = existsSync(baselineFile);
 
         const updated = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' }, { updateBaseline: true });
         const [mode, gpu, cycles, disabled, args] = readFileSync(dump, 'utf-8').trim().split('|');
-        const baselineFile = join(workspace.root, 'tests/benchmarks/baselines/blender/darwin-arm64-metal/rasm-darkroom-bench.json');
         const ledger = 'tests/benchmarks/ledger/decision.tsv';
         workspace.committed();
         const passed = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' });
         const ledgerHasBench = readFileSync(join(workspace.root, ledger), 'utf-8').includes('test_bench_alpha');
 
         expect({
-            filtered: refused(/partial filtered/u)(filtered),
-            missing: refused(/missing .*baseline/u)(missing),
+            filtered: refused(/not a partial one/u)(filtered),
+            created,
+            baselineExists,
             packageSelected: args?.includes('--package rasm-darkroom-bench'),
             benchmarkSamples: args?.includes('--benchmark-save-data'),
             benchmarkDiscovery: args?.includes('-o python_files=bench_*.py'),
             updated,
             invoked: [mode, gpu, cycles, disabled],
-            baselineExists: existsSync(baselineFile),
             passed,
             ledgerHasBench,
         }).toStrictEqual({
             filtered: true,
-            missing: true,
+            created: { success: true },
+            baselineExists: true,
             packageSelected: true,
             benchmarkSamples: true,
             benchmarkDiscovery: true,
             updated: { success: true },
             invoked: ['bench', 'metal', '1', '0'],
-            baselineExists: true,
             passed: { success: true },
             ledgerHasBench: true,
         });

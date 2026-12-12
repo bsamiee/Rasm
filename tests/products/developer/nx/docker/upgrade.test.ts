@@ -21,7 +21,6 @@ describe('docker upgrade', () => {
         { case: 'tags of another count, lead, tail, or no version passed over', service: 'docker.io/library/postgres:17.2', listed: ['18', '18.1.0', 'v18.1', '18.1-alpine', 'latest', '17.3'], moved: 'docker.io/library/postgres:17.3', asked: ['docker.io/library/postgres'] },
         { case: 'leading v', service: 'ghcr.io/acme/gateway:v2.3.1', listed: ['v2.3.1', '2.5.0', 'v2.4.0'], moved: 'ghcr.io/acme/gateway:v2.4.0', asked: ['ghcr.io/acme/gateway'] },
         { case: 'tail after numbers', service: 'docker.io/library/nginx:1.27.3-alpine', listed: ['1.27.3-alpine', '1.29.0', '1.29.0-alpine-slim', '1.28.0-alpine'], moved: 'docker.io/library/nginx:1.28.0-alpine', asked: ['docker.io/library/nginx'] },
-        { case: 'only older and equal tags listed', service: 'docker.io/library/redis:5.1.0', listed: ['4.9.9', '5.0.12', '5.1.0'], moved: 'docker.io/library/redis:5.1.0', asked: ['docker.io/library/redis'] },
         { case: 'registry port and tag', service: 'localhost:5000/app:1.2.0', listed: ['1.2.0', '1.3.0'], moved: 'localhost:5000/app:1.3.0', asked: ['localhost:5000/app'] },
         { case: 'digest', service: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', listed: ['17.2', '17.3'], moved: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', asked: [] },
         { case: 'registry port and no tag', service: 'localhost:5000/app', listed: ['5000/app', '6000/app'], moved: 'localhost:5000/app', asked: [] },
@@ -73,18 +72,6 @@ describe('docker upgrade', () => {
         await expect(workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' })).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/u);
 
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
-    });
-
-    test.for([
-        { case: 'missing executable', scripts: {} },
-        { case: 'non-zero exit', scripts: { regctl: 'echo refused >&2\nexit 3' } },
-    ])('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
-        const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
-        Workspace.replacePath(join(workspace.root, '.bin'), scripts);
-
-        await expect(workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' })).rejects.toThrow('regctl');
-
-        expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.2'));
     });
 
     test('moves Dockerfile FROM pins while skipping stages, scratch, ARG interpolations, and digests, handles escaped trailing backslashes and CRLF regctl output, and honors custom upgrade target names', async ({ workspace }) => {

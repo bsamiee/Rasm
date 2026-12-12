@@ -1,20 +1,16 @@
-import { effect } from '@effect/vitest';
-import { type ProjectGraph, readJson } from '@nx/devkit';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, type Record, Schema } from 'effect';
+import { Effect, type Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
-import { assert, describe, expect } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
 
 const MANIFEST_FILE = 'plugins/claude/delegate/.claude-plugin/plugin.json';
-const GRAPH: ProjectGraph = { nodes: { delegate: { name: 'delegate', type: 'app', data: { root: 'plugins/claude/delegate' } } }, dependencies: {} };
 
 const manifestText = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
 
@@ -37,26 +33,7 @@ const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, fi
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-claude-code version actions', () => {
-    const propTree = createTreeWithEmptyWorkspace();
-    propTree.write(MANIFEST_FILE, manifestText('1.0.0'));
-    const initialized = Workspace.versionActions(ClaudeCodeVersionActions, { tree: propTree, graph: GRAPH, project: 'delegate' });
-
-    effect.prop(
-        'rewrites plugin.json version cleanly and reads it back',
-        { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
-        Effect.fnUntraced(function* ({ parts }) {
-            const version = parts.join('.');
-            const actions = yield* Effect.promise(() => initialized);
-            propTree.write(MANIFEST_FILE, manifestText('1.0.0'));
-
-            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
-
-            assert.deepStrictEqual([propTree.read(MANIFEST_FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [manifestText(version), { currentVersion: version, manifestPath: MANIFEST_FILE }]);
-        }),
-        { arbitrary: { seed: 42_002 } },
-    );
-
-    it('updates marketplace archive url using ReleaseVersion and GitHub remote slug, dropping sha256 and version', async ({ workspace }) => {
+    it('writes plugin.json and the archive url of the marketplace its options name, using ReleaseVersion and GitHub remote slug, dropping sha256 and version', async ({ workspace }) => {
         const marketplace = `{
     "name": "rasm",
     "plugins": [
@@ -81,19 +58,20 @@ describe('@rasm/nx-claude-code version actions', () => {
             'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
             'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
             [MANIFEST_FILE]: manifestText('0.1.0'),
-            '.claude-plugin/marketplace.json': marketplace,
+            'custom/marketplace.json': marketplace,
         });
         const git = workspace.committed();
         git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
-        const graph = await workspace.graph(plugin);
+        const graph = await workspace.graph(plugin, { marketplace: 'custom/marketplace.json' });
         const tree = new FsTree(workspace.root, false);
         const actions = await Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project: '@rasm/delegate', release: readNxJson(workspace.root).release });
 
         const logs = await actions.updateProjectVersion(tree, '0.2.0');
-        const updated = tree.read('.claude-plugin/marketplace.json', 'utf-8') ?? '';
 
-        expect(logs).toStrictEqual([`wrote: ${MANIFEST_FILE}`, 'wrote: .claude-plugin/marketplace.json']);
-        expect(updated).toBe(`{
+        expect(logs).toStrictEqual([`wrote: ${MANIFEST_FILE}`, 'wrote: custom/marketplace.json']);
+        expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('0.2.0'));
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.2.0', manifestPath: MANIFEST_FILE });
+        expect(tree.read('custom/marketplace.json', 'utf-8')).toBe(`{
     "name": "rasm",
     "plugins": [
         {
@@ -123,30 +101,8 @@ describe('@rasm/nx-claude-code version actions', () => {
         const shadowed = '{ "name": "delegate", "version": "1.0.0", "version": "5.5.5" }';
         tree.write(MANIFEST_FILE, shadowed);
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${MANIFEST_FILE} states version 5.5.5 once 1.1.0 is written`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${MANIFEST_FILE}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
         expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(shadowed);
-    });
-
-    it('honors custom marketplace path via versionActionsOptions', async ({ workspace }) => {
-        workspace.write({
-            'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-            'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
-            [MANIFEST_FILE]: manifestText('0.1.0'),
-            'custom/marketplace.json': Formatter.formatJson({ name: 'custom', plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/acme/repo/releases/download/old/delegate.zip' } }] }),
-        });
-        const git = workspace.committed();
-        git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
-        const graph = await workspace.graph(plugin, { marketplace: 'custom/marketplace.json' });
-        const tree = new FsTree(workspace.root, false);
-        const actions = await Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project: '@rasm/delegate', release: readNxJson(workspace.root).release });
-
-        const logs = await actions.updateProjectVersion(tree, '0.3.0');
-
-        expect(logs).toStrictEqual([`wrote: ${MANIFEST_FILE}`, 'wrote: custom/marketplace.json']);
-        expect(readJson(tree, 'custom/marketplace.json')).toStrictEqual({
-            name: 'custom',
-            plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.3.0/delegate.zip' } }],
-        });
     });
 
     it('does not partially write plugin.json when marketplace.json fails to decode', async ({ workspace }) => {

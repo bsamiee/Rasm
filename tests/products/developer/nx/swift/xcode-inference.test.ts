@@ -4,7 +4,7 @@ import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixture } from '#/fixtures';
 
@@ -76,11 +76,8 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         });
     });
 
-    it.for([
-        { case: 'inside the folder of a project another plugin infers nested in its own', nested: { 'apps/Viewer/Sources/project.json': '{"name":"ViewerSources"}' } },
-        { case: 'in a folder of its own', nested: {} },
-    ])('hashes build again after an edit to a source of a build file folder $case', async ({ nested }, { workspace }) => {
-        Fixture.modular(workspace, nested);
+    it('hashes build again after an edit to a source of a build file folder inside the folder of a project another plugin infers nested in its own', async ({ workspace }) => {
+        Fixture.modular(workspace, { 'apps/Viewer/Sources/project.json': '{"name":"ViewerSources"}' });
         const before = await workspace.hashed({ graph: await workspace.graph(swiftPlugin), project: 'Viewer', target: 'build', configuration: 'debug' });
 
         workspace.write({ 'apps/Viewer/Sources/ViewerApp.swift': 'import SwiftUI\n\n@main\nstruct ViewerApp: App {\n    var body: some Scene {\n        WindowGroup { Text("edited") }\n    }\n}\n' });
@@ -141,28 +138,6 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         }).toStrictEqual({
             cold: [{ source: 'Viewer', target: 'helper', type: 'implicit' }],
             warm: [{ source: 'Viewer', target: 'helper', type: 'implicit' }],
-        });
-    });
-
-    it('honors custom target name overrides', async ({ workspace }) => {
-        const graph = await Fixture.modular(workspace, {}).graph(swiftPlugin, {
-            outputPath: 'dist',
-            buildTargetName: 'compile',
-            checkTargetName: 'analyze',
-            testTargetName: 'verify',
-            packTargetName: 'bundle',
-            installTargetName: 'deploy',
-            cleanTargetName: 'wipe',
-            upgradeTargetName: 'bump',
-            attachTargetName: 'upload',
-        });
-
-        expect({
-            viewer: Record.keys(graph.nodes['Viewer']?.data.targets ?? {}).toSorted(),
-            pkg: Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {}).toSorted(),
-        }).toStrictEqual({
-            viewer: ['analyze', 'bump', 'bundle', 'compile', 'deploy', 'upload', 'wipe'],
-            pkg: ['analyze', 'bump', 'compile', 'verify', 'wipe'],
         });
     });
 

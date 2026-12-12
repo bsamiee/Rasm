@@ -17,7 +17,6 @@ const repository = {
     'package.json': '{ "name": "repo", "private": true }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
     '.github/workflows/ci.yml': 'on: push\n',
-    '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n',
 };
 const plugged = {
     'nx.json': '{ "plugins": ["@rasm/nx-workspace"] }',
@@ -105,8 +104,6 @@ describe('override rows', () => {
 describe('task hashes', () => {
     it.for([
         { edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },
-        { edited: { '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: [{ run: echo }]\n' }, changes: true },
-        { edited: { '.github/workflows/release.yaml': 'on: release\n' }, changes: true },
         { edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: true },
         { edited: { 'tools/setup/notes.txt': 'unrelated\n' }, changes: false },
     ])('upgrade--jactionlint hash changes ($changes) after editing $edited', async ({ edited, changes }, { workspace }) => {

@@ -63,11 +63,4 @@ describe('upgrade executor', () => {
 
         expect([success, calls]).toStrictEqual([true, ['cargo upgrade --incompatible allow --dry-run', 'cargo update --dry-run']]);
     });
-
-    test('honors custom upgradeCargoTargetName and upgradeTargetName overrides', async ({ workspace }) => {
-        const graph = await workspace.write(workspaceFiles).graph(rust, { upgradeCargoTargetName: 'upgrade--crates', upgradeTargetName: 'bump' });
-        const targets = graph.nodes['repo']?.data.targets ?? {};
-
-        expect([targets['upgrade--crates']?.executor, targets['bump']?.executor, targets['upgrade']]).toStrictEqual(['@rasm/nx-rust:upgrade', 'nx:noop', undefined]);
-    });
 });

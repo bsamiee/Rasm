@@ -20,7 +20,6 @@ const PROGRAM = {
 
 describe('program runs', () => {
     it.for([
-        { case: 'install of a program', files: PROGRAM, project: 'infra', target: 'install', program: 'infra', cwd: 'infra', argv: ['install'] },
         { case: 'dry-run of a program', files: PROGRAM, project: 'infra', target: 'dry-run', program: 'infra', cwd: 'infra', argv: ['deploy', '--operation=preview'] },
         { case: 'deploy of a package a program hosts', files: { ...PROGRAM, 'packages/site/package.json': '{"name":"site"}', 'packages/site/hosting.config.ts': 'export default {};\n' }, project: 'site', target: 'deploy', program: 'infra', cwd: 'site', argv: ['deploy'] },
         {

@@ -51,7 +51,7 @@ describe('pytest-benchmark decoder', () => {
 });
 
 describe('@rasm/nx-python:bench executor', () => {
-    test('passes -p no:randomly, pins threads, gates baselines with git ratchet, supports memory and smoke modes, and refuses filtered updates', { timeout: 120_000 }, async ({ workspace }) => {
+    test('passes -p no:randomly, pins threads, records the first gated run as baseline, gates with git ratchet, supports memory and smoke modes, and refuses partial runs', { timeout: 120_000 }, async ({ workspace }) => {
         const files = uv.workspace([], [], ['pytest>=9']);
         uv.lock(workspace, {
             ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
@@ -60,7 +60,7 @@ describe('@rasm/nx-python:bench executor', () => {
             'tests/benchmarks/python/library/bench_memory.py': 'import pytest\n\n@pytest.mark.limit_memory("10 MB")\ndef test_mem() -> None:\n    assert True\n',
             'tests/benchmarks/ledger/decision.tsv': 'timestamp\tcommit\tsuite\tbenchmark\tmetric\tbaseline\tcandidate\tdelta_pct\tp_value\tdecision\tvariable\tnotes\n',
         });
-        const graph = await workspace.graph(python, { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
+        const graph = await workspace.graph(python, { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', benchPlugins: ['bench_support'] });
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
 
         const argsLog = join(workspace.root, 'uv-args.log');
@@ -83,15 +83,16 @@ describe('@rasm/nx-python:bench executor', () => {
             'leak.json': pytestBenchmarkJson({ seconds: 0.001, extraLeaks: 1 }),
         });
 
-        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines/python'), suite: 'library', platform, arch });
+        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'python', suite: 'library', platform, arch });
 
         vi.stubEnv('FIXTURE_PYTEST_JSON', baseFile);
         const smoke = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
         const memory = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'memory' });
 
-        await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench' })).rejects.toSatisfy(refused(/missing/u));
-
-        const created = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
+        const ungated = existsSync(baselinePath);
+        const created = await workspace.execute(bench, { graph, project: 'library', target: 'bench' });
+        const baselineExists = existsSync(baselinePath);
+        const updated = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
         workspace.committed();
         const recorded = readFileSync(baselinePath, 'utf-8');
         const steady = await workspace.execute(bench, { graph, project: 'library', target: 'bench' });
@@ -114,29 +115,32 @@ describe('@rasm/nx-python:bench executor', () => {
             ledgerRecordedRejection: ledger.includes('revert\tpython\tzero-tolerance') && ledger.includes('revert\tpython\tmedian-regression'),
             smoke: smoke.success,
             memory: memory.success,
+            ungated,
             created: created.success,
-            baselineExists: existsSync(baselinePath),
+            baselineExists,
+            updated: updated.success,
             steady: steady.success,
             slowCheck: refused(/floor-guard rejected benchmark run/u)(slowCheck),
             slowUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(slowUpdate),
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
-            filteredUpdate: refused(/partial filtered/u)(filteredUpdate),
+            filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
             disabledRandomly: loggedArgs.includes('-p no:randomly -p no:timeout'),
             savedData: loggedArgs.includes('--benchmark-save-data'),
-            rasmBench: loggedArgs.includes('-p rasm_bench'),
+            harness: loggedArgs.includes('-p bench_support'),
             memrayFlag: loggedArgs.includes('-p memray'),
             memorySelection: loggedArgs.includes('python_files=bench_*.py test_mem_*.py') && loggedArgs.includes('-m limit_memory or limit_leaks'),
-            inferredEnv: benchOptions.env,
             pinnedEnv: readFileSync(envLog, 'utf-8').trim(),
         }).toStrictEqual({
-            baselinesDir: 'tests/benchmarks/baselines/python',
+            baselinesDir: 'tests/benchmarks/baselines',
             ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
             ledgerRecordedRejection: true,
             smoke: true,
             memory: true,
+            ungated: false,
             created: true,
             baselineExists: true,
+            updated: true,
             steady: true,
             slowCheck: true,
             slowUpdate: true,
@@ -145,10 +149,9 @@ describe('@rasm/nx-python:bench executor', () => {
             baselineUntouched: true,
             disabledRandomly: true,
             savedData: true,
-            rasmBench: true,
+            harness: true,
             memrayFlag: platform !== 'win32',
             memorySelection: true,
-            inferredEnv: { VECLIB_MAXIMUM_THREADS: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', OIIO_THREADS: '1', PYTHONHASHSEED: '0' },
             pinnedEnv: '1|1|1|1|0',
         });
     });

@@ -1,5 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
 import python from '@rasm/nx-python';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
@@ -30,7 +28,7 @@ const PYTHON = {
 describe('@rasm/nx-python under Windows path separators', () => {
     test('hands Nx posix roots, inputs, outputs, and working folders for nested members and a parent-relative output folder', async ({ workspace }) => {
         ['python', 'other'].forEach((folder) => {
-            execFileSync(...workspace.write(PYTHON).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
+            uv.lock(workspace, PYTHON, folder);
         });
 
         const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}' });

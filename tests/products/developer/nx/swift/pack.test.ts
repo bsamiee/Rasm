@@ -37,13 +37,10 @@ describe(pack, () => {
         });
     });
 
-    it('exports with ExportOptions.plist and creates a disk image under release, skipping notarization cleanly when ASC_API credentials are absent', async ({ workspace, onTestFinished }) => {
+    it('exports with ExportOptions.plist and creates a disk image under release, skipping notarization cleanly when ASC_API credentials are absent', async ({ workspace }) => {
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'].forEach((key) => {
             vi.stubEnv(key, undefined);
-        });
-        onTestFinished(() => {
-            log.mockRestore();
         });
         workspace.write({
             ...ARCHIVE,
@@ -71,7 +68,10 @@ printf 'dmg\n' > "$last"
 `,
         });
 
-        const { success } = await pack({ release: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ graph: { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, project: 'Viewer', target: 'pack', configuration: 'release' }));
+        const { success } = await pack(
+            { release: true, exportOptions: '.config/xcode/ExportOptions.plist', exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] },
+            workspace.context({ graph: { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, project: 'Viewer', target: 'pack', configuration: 'release' }),
+        );
 
         expect({
             success,
@@ -86,13 +86,10 @@ printf 'dmg\n' > "$last"
         });
     });
 
-    it('previews packaging in dryRun mode without writing any file', async ({ workspace, onTestFinished }) => {
+    it('previews packaging in dryRun mode without writing any file', async ({ workspace }) => {
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'].forEach((key) => {
             vi.stubEnv(key, undefined);
-        });
-        onTestFinished(() => {
-            log.mockRestore();
         });
 
         const { success } = await pack({ release: true, dryRun: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ graph: { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, project: 'Viewer', target: 'pack', configuration: 'release' }));

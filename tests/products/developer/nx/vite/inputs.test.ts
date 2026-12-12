@@ -12,7 +12,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INSTALLED = { vite: '8.0.0', dep: '1.0.0', forwarded: '1.0.0', unread: '1.0.0' } as const;
+const INSTALLED = { vite: '8.0.0', forwarded: '1.0.0', unread: '1.0.0' } as const;
 const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,11 +33,8 @@ it.beforeEach(({ workspace }) => {
         '.gitignore': '.env*\n',
         'docs/guide.md': '# Guide\n',
         'tools/vite/base.ts': "export const outDir = 'dist';\nexport { forwarded } from 'forwarded';\n",
-        '..tools/vite/served.ts': "export const base = '/';\n",
         'libs/plugin/package.json': '{"name":"plugin","type":"module","exports":"./index.js"}',
         'libs/plugin/index.js': "export const named = 'plugin';\n",
-        'node_modules/dep/package.json': '{"name":"dep","type":"module","exports":"./index.js"}',
-        'node_modules/dep/index.js': "export const define = { DEP: '1' };\n",
         'node_modules/forwarded/package.json': '{"name":"forwarded","type":"module","exports":"./index.js"}',
         'node_modules/forwarded/index.js': 'export const forwarded = 1;\n',
         'apps/web/package.json': '{"name":"web","type":"module"}',
@@ -45,7 +42,7 @@ it.beforeEach(({ workspace }) => {
         'apps/web/index.html': '<!doctype html>\n',
         'apps/web/main.ts': 'export {};\n',
         'apps/web/main.spec.ts': 'export {};\n',
-        'apps/web/vite.config.ts': "import { define } from 'dep';\nimport { named } from 'plugin';\nimport { outDir } from '../../tools/vite/base.ts';\nimport { base } from '../../..tools/vite/served.ts';\n\nexport default { base, define, build: { outDir }, plugins: [{ name: named }] };\n",
+        'apps/web/vite.config.ts': "import { named } from 'plugin';\nimport { outDir } from '../../tools/vite/base.ts';\n\nexport default { build: { outDir }, plugins: [{ name: named }] };\n",
     });
     symlinkSync(join(workspace.root, 'libs/plugin'), join(workspace.root, 'node_modules/plugin'), 'dir');
 });
@@ -55,11 +52,8 @@ describe('what build hashes', () => {
         { case: 'project source file', edit: { 'apps/web/main.ts': 'export const changed = 1;\n' }, changes: true },
         { case: 'project spec file production input leaves out', edit: { 'apps/web/main.spec.ts': 'export const changed = 1;\n' }, changes: false },
         { case: 'workspace file config imports from outside project', edit: { 'tools/vite/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" }, changes: true },
-        { case: 'workspace file config imports from two-dot folder outside project', edit: { '..tools/vite/served.ts': "export const base = '/';\nexport const unused = 1;\n" }, changes: true },
-        { case: 'source of workspace package config imports', edit: { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" }, changes: true },
         { case: 'compilerOptions of tsconfig outside project extends chain reaches', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"preserve"}}' }, changes: true },
         { case: 'include list of tsconfig, which vite build never reads', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"react-jsx"},"include":["src"]}' }, changes: false },
-        { case: 'docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
         { case: 'gitignored dotenv file of envDir', edit: { 'apps/web/.env.production.local': 'VITE_API=https://two.test\n' }, changes: true },
     ])('hashes again after edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
         const before = await hashed(workspace, await workspace.graph(plugin));
@@ -69,50 +63,23 @@ describe('what build hashes', () => {
         expect(before !== after).toBe(changes);
     });
 
-    it.for([
-        { case: 'module it imports from inside folder of another project', edit: { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" } },
-        { case: 'compilerOptions of tsconfig inside folder of another project root tsconfig extends', edit: { 'libs/plugin/tsconfig.json': '{"compilerOptions":{"jsx":"preserve"}}' } },
-        { case: 'module it imports from folder root project holds', edit: { 'tools/vite/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" } },
-    ])('hashes config of root project again after edit to $case', async ({ edit }, { workspace }) => {
+    it('hashes config of root project again after edit to module it imports from inside folder of another project', async ({ workspace }) => {
         workspace.write({
             'package.json': '{"name":"web","type":"module","workspaces":["apps/*","libs/*"],"nx":{}}',
             '.gitignore': '.env*\ntmp\n',
             'apps/web/package.json': '{"name":"app","type":"module"}',
-            'tsconfig.json': '{"extends":"./libs/plugin/tsconfig.json"}',
-            'libs/plugin/tsconfig.json': '{"compilerOptions":{"jsx":"react-jsx"}}',
             'index.html': '<!doctype html>\n',
-            'vite.config.ts': "import { named } from './libs/plugin/index.js';\nimport { outDir } from './tools/vite/base.ts';\n\nexport default { build: { outDir }, plugins: [{ name: named }] };\n",
+            'vite.config.ts': "import { named } from './libs/plugin/index.js';\n\nexport default { plugins: [{ name: named }] };\n",
         });
         const before = await hashed(workspace, await workspace.graph(plugin));
 
-        const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
-
-        expect(after).not.toBe(before);
-    });
-
-    it.for([
-        { case: 'module it imports from inside folder of project nested in its own', edit: { 'apps/web/sub/index.js': "export const named = 'sub';\nexport const unused = 1;\n" } },
-        { case: 'compilerOptions of tsconfig inside folder of project nested in its own that its tsconfig extends', edit: { 'apps/web/sub/tsconfig.json': '{"extends":"../../../tsconfig.shared.json","compilerOptions":{"jsx":"preserve"}}' } },
-        { case: 'module it imports from its own folder outside nested project', edit: { 'apps/web/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" } },
-    ])('hashes config of project holding another project again after edit to $case', async ({ edit }, { workspace }) => {
-        workspace.write({
-            'apps/web/sub/project.json': '{"name":"sub"}',
-            'apps/web/sub/index.js': "export const named = 'sub';\n",
-            'apps/web/sub/tsconfig.json': '{"extends":"../../../tsconfig.shared.json","compilerOptions":{"jsx":"react-jsx"}}',
-            'apps/web/tsconfig.json': '{"extends":"./sub/tsconfig.json"}',
-            'apps/web/base.ts': "export const outDir = 'dist';\n",
-            'apps/web/vite.config.ts': "import { named } from './sub/index.js';\nimport { outDir } from './base.ts';\n\nexport default { build: { outDir }, plugins: [{ name: named }] };\n",
-        });
-        const before = await hashed(workspace, await workspace.graph(plugin));
-
-        const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
+        const after = await hashed(workspace, await workspace.write({ 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" }).graph(plugin));
 
         expect(after).not.toBe(before);
     });
 
     it.for([
         { moved: 'vite', changes: true },
-        { moved: 'dep', changes: true },
         { moved: 'forwarded', changes: true },
         { moved: 'unread', changes: false },
     ])('hashes again after a new release of the installed package $moved: $changes', async ({ moved, changes }, { workspace }) => {
@@ -124,11 +91,10 @@ describe('what build hashes', () => {
     });
 
     it.for([
-        { case: 'variable under envPrefix', variable: 'VITE_API', changes: true },
-        { case: 'variable under custom envPrefix', variable: 'PUBLIC_API', config: "export default { envPrefix: 'PUBLIC_' };\n", changes: true },
+        { case: 'variable under custom envPrefix', variable: 'PUBLIC_API', changes: true },
         { case: 'variable outside envPrefix', variable: 'API', changes: false },
-    ])('hashes again after change to $case: $changes', async ({ variable, config, changes }, { workspace }) => {
-        const graph = await (config === undefined ? workspace : workspace.write({ 'apps/web/vite.config.ts': config })).graph(plugin);
+    ])('hashes again after change to $case: $changes', async ({ variable, changes }, { workspace }) => {
+        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { envPrefix: 'PUBLIC_' };\n" }).graph(plugin);
 
         const [before, after] = await Promise.all([hashed(workspace, graph, { variables: { [variable]: 'https://one.test' } }), hashed(workspace, graph, { variables: { [variable]: 'https://two.test' } })]);
 

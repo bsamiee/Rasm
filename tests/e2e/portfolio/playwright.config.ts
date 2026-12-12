@@ -1,5 +1,5 @@
 import { config } from '@rasm/testing/playwright/config';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
-export default config(import.meta.dirname);
+export default config;

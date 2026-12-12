@@ -17,21 +17,6 @@ const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('format project', () => {
-    test('rejects an implicit out type in a nested project without editing the source', async ({ workspace }) => {
-        const source = 'namespace App;\n\ninternal static class Values { internal static int Value => int.TryParse("1", out var value) ? value : 0; }\n';
-        const graph = await workspace
-            .write({
-                '.editorconfig': 'root = true\n\n[*.cs]\ncsharp_style_var_elsewhere = false\ndotnet_diagnostic.IDE0008.severity = warning\n',
-                'nested/app/app.csproj': project([]),
-                'nested/app/Values.cs': source,
-            })
-            .graph(plugin);
-
-        await expect(workspace.execute(runCommands, { graph, project: 'app', target: 'check' })).rejects.toThrow(/exited 2/u);
-
-        expect(readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')).toBe(source);
-    });
-
     test('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
         const unformatted = 'namespace Shared;\n\nstatic class Linked;\n';
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';

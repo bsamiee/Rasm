@@ -33,13 +33,6 @@ describe('@rasm/nx-blender under Windows path separators', () => {
     it('emits strictly workspace-relative POSIX paths across every root, input, output, and target option', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph(blender, { testSupport: 'tests/support/python/blender-host' });
 
-        expect(Workspace.unportable(graph)).toStrictEqual([]);
-        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['rasm-darkroom', 'rasm-darkroom-tests', 'rasm-extension-tests']);
-    });
-
-    it('leaks no host workspace root into any inferred target configuration', async ({ workspace }) => {
-        const graph = await workspace.write(FILES).graph(blender, { testSupport: 'tests/support/python/blender-host' });
-
         const leaking = Record.keys(
             Record.filter(
                 Record.map(graph.nodes, ({ data }) => Formatter.formatJson(data.targets)),
@@ -47,6 +40,8 @@ describe('@rasm/nx-blender under Windows path separators', () => {
             ),
         );
 
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(leaking).toStrictEqual([]);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['rasm-darkroom', 'rasm-darkroom-tests', 'rasm-extension-tests']);
     });
 });

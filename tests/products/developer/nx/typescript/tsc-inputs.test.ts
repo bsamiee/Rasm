@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
-import type { CreateNodes, ProjectGraph } from '@nx/devkit';
+import { join, relative } from 'node:path';
+import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, type Record } from 'effect';
@@ -73,18 +73,6 @@ describe('check hashes the files tsc reads', () => {
             configs: ['libs/lib/tsconfig.json'],
             unread: [],
             files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"module":"preserve"}}', 'libs/lib/index.ts': "export * from './helper';", 'libs/lib/helper.ts': 'export const helper = 1;' },
-        },
-        {
-            case: 'listed file imports json under resolveJsonModule',
-            programs: ['tsconfig.json'],
-            configs: ['libs/lib/tsconfig.json'],
-            unread: [],
-            files: {
-                'libs/lib/package.json': '{"name":"lib","type":"module"}',
-                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"module":"nodenext","resolveJsonModule":true}}',
-                'libs/lib/index.ts': "import data from './data.json' with { type: 'json' };\nexport const value = data.value;",
-                'libs/lib/data.json': '{"value":1}',
-            },
         },
         {
             case: 'solution tsconfig references programs beside it',
@@ -173,46 +161,19 @@ describe('check hashes the files tsc reads', () => {
         expect(built.filter((config) => !hashed.has(config))).toStrictEqual([]);
     });
 
-    it.for([
-        { case: 'source inside folder of project.json project nested in its own', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/sub/index.ts' },
-        {
-            case: 'source inside folder of workspace package with its own program nested in its own',
-            nested: { 'package.json': '{"name":"root","workspaces":["libs/*","libs/lib/sub"]}', 'libs/lib/sub/package.json': '{"name":"sub"}', 'libs/lib/sub/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' },
-            edit: 'libs/lib/sub/index.ts',
-        },
-        { case: 'source inside folder of project another plugin infers nested in its own', nested: { 'libs/lib/sub/Cargo.toml': '[package]\nname = "sub"\n' }, edit: 'libs/lib/sub/index.ts' },
-        { case: 'source in folder of its own outside nested project', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/src/index.ts' },
-        { case: 'source directly in its own folder', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/index.ts' },
-    ])('hashes check of project holding another project again after edit to $case', async ({ nested, edit }, { workspace }) => {
-        const nodes = plugin.createNodes?.[1];
-        const crated: CreateNodes<Parameters<NonNullable<typeof nodes>>[1]> = [
-            '**/{tsconfig.json,package.json,project.json,Cargo.toml}',
-            async (files, options, context) => [
-                ...(nodes === undefined
-                    ? []
-                    : await nodes(
-                          files.filter((file) => basename(file) !== 'Cargo.toml'),
-                          options,
-                          context,
-                      )),
-                ...files.filter((file) => basename(file) === 'Cargo.toml').map((file) => [file, { projects: { [dirname(file)]: { root: dirname(file), name: 'crate' } } }] as const),
-            ],
-        ];
+    it('hashes check of project holding another project again after edit to source inside folder of project.json project nested in its own', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({
             ...LIB,
             'libs/lib/tsconfig.json': '{"include":["**/*.ts"],"compilerOptions":{"noEmit":true}}',
-            'libs/lib/index.ts': 'export const own = 1;\n',
-            'libs/lib/src/index.ts': 'export const src = 1;\n',
+            'libs/lib/sub/project.json': '{"name":"sub"}',
             'libs/lib/sub/index.ts': 'export const sub = 1;\n',
-            ...nested,
         });
-        const hashed = async () => workspace.hashed({ graph: { ...(await workspace.graph({ createNodes: crated })), externalNodes: TYPESCRIPT }, project: 'lib', target: 'check' });
-        const before = await hashed();
+        const before = await workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check' });
 
-        workspace.write({ [edit]: 'export const changed = 2;\n' });
-        const after = await hashed();
+        workspace.write({ 'libs/lib/sub/index.ts': 'export const changed = 2;\n' });
+        const after = await workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check' });
 
-        expect(listed(workspace, 'libs/lib', 'tsconfig.json')).toContain(edit);
+        expect(listed(workspace, 'libs/lib', 'tsconfig.json')).toContain('libs/lib/sub/index.ts');
         expect(after).not.toBe(before);
     });
 

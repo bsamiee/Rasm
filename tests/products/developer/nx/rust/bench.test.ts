@@ -63,8 +63,8 @@ describe('benchmark inference and execution', () => {
 
     test.afterEach(() => vi.unstubAllEnvs());
 
-    test('isolates instrumented profiles, decodes Criterion per-operation timings, gates zero retained bytes, and refuses a loosened git ratchet', { timeout: 120_000 }, async ({ workspace }) => {
-        const graph = await workspace.write(sources).graph(rust);
+    test('isolates instrumented profiles, decodes Criterion per-operation timings, records the first gated run as baseline, gates zero retained bytes, and refuses a loosened git ratchet', { timeout: 120_000 }, async ({ workspace }) => {
+        const graph = await workspace.write(sources).graph(rust, { baselinesPath: 'baselines', ledgerPath: 'ledger/decision.tsv' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         workspace.committed();
 
@@ -76,7 +76,7 @@ describe('benchmark inference and execution', () => {
                     executor: '@rasm/nx-rust:bench',
                     cache: false,
                     parallelism: false,
-                    options: { baselinesDir: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv', profile: 'timing' },
+                    options: { baselinesDir: 'baselines', ledgerPath: 'ledger/decision.tsv', profile: 'timing' },
                     configurations: {
                         smoke: { profile: 'smoke' },
                         update: { updateBaseline: true },
@@ -91,12 +91,13 @@ describe('benchmark inference and execution', () => {
         });
 
         const task = { graph, project: 'bench_fixture', target: 'bench' };
-        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}` });
+        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}` });
         const timing = baseline('timing');
         const alloc = baseline('alloc');
         const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
         const smokeUpdated = existsSync(timing);
-        const missing = await workspace.execute(bench, task).catch((error: unknown) => error);
+        const created = await workspace.execute(bench, task);
+        const createdFile = existsSync(timing);
         const updated = await workspace.execute(bench, { ...task, configuration: 'update' });
         const decoded = Schema.decodeSync(Schema.fromJsonString(Suite))(readFileSync(timing, 'utf-8'));
         const updatedAlloc = await workspace.execute(bench, { ...task, configuration: 'update-alloc' });
@@ -114,7 +115,8 @@ describe('benchmark inference and execution', () => {
         expect({
             smoke: smoke.success,
             smokeUpdated,
-            missing: refused(/missing/u)(missing),
+            created: created.success,
+            createdFile,
             updated: updated.success,
             updatedAlloc: updatedAlloc.success,
             updatedCounters: updatedCounters.success,
@@ -124,11 +126,12 @@ describe('benchmark inference and execution', () => {
             loosened: refused(/floor-guard rejected loosened benchmark baseline/u)(loosened),
             counterRegression: refused(/instructions/u)(counterRegression),
             unchanged: readFileSync(alloc, 'utf-8') === prior,
-            recorded: readFileSync(join(workspace.root, 'tests/benchmarks/ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
+            recorded: readFileSync(join(workspace.root, 'ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
         }).toStrictEqual({
             smoke: true,
             smokeUpdated: false,
-            missing: true,
+            created: true,
+            createdFile: true,
             updated: true,
             updatedAlloc: true,
             updatedCounters: true,
@@ -143,7 +146,7 @@ describe('benchmark inference and execution', () => {
     });
 
     test('captures the committed Tango binary, compares raw CSV samples, and refuses a dirty capture', { timeout: 120_000 }, async ({ workspace }) => {
-        const graph = await workspace.write(sources).graph(rust);
+        const graph = await workspace.write(sources).graph(rust, { ledgerPath: 'ledger/decision.tsv' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         workspace.committed();
         const task = { graph, project: 'bench_fixture', target: 'bench' };

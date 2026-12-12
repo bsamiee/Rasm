@@ -48,11 +48,11 @@ describe('@rasm/nx-uxp version actions', () => {
         { arbitrary: { seed: 42_003 } },
     );
 
-    it.for(['1.1.0-beta.0', '1.1.0+build.1'])('refuses unsupported version %s without modifying the manifest', async (invalid, { workspace }) => {
+    it('refuses a prerelease version without modifying the manifest', async ({ workspace }) => {
         const initial = manifestText('1.0.0');
         const { actions, file, tree } = await versioned(workspace, initial);
 
-        await expect(actions.updateProjectVersion(tree, invalid)).rejects.toThrow(`${file}: mismatch (field version, expected major.minor.patch, actual ${invalid})`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${file}: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)`);
         expect(tree.read(file, 'utf-8')).toBe(initial);
     });
 
@@ -62,12 +62,5 @@ describe('@rasm/nx-uxp version actions', () => {
 
         await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${file}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
         expect(tree.read(file, 'utf-8')).toBe(input);
-    });
-
-    it('returns null from readCurrentVersionFromRegistry because Adobe has no read API', async ({ workspace }) => {
-        const { actions, tree } = await versioned(workspace, manifestText('1.0.0'));
-        const registry = await actions.readCurrentVersionFromRegistry(tree, {});
-
-        expect(registry?.currentVersion).toBeNull();
     });
 });

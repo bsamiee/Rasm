@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { basename, join, posix } from 'node:path';
+import { basename, posix } from 'node:path';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import type { Workspace } from '@rasm/testing/nx/workspace';
 import { pipe, Predicate, Record, String, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
@@ -27,8 +25,6 @@ const WORDS = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locked = (workspace: Workspace, folder = '.') => execFileSync(...workspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(workspace.root, folder) }));
-
 const sourced = (folder: string) => ({ 'pyproject.toml': `[project]\nname = "uv-tutorial"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n\n[tool.uv.sources]\nwords = { path = "${folder}" }\n` });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -39,7 +35,7 @@ describe('uv roots without a project table', () => {
         { case: 'Nx workspace root, by project.json beside it', folder: '.', files: { 'project.json': '{ "name": "named" }' }, name: 'named', checkTarget: 'check--python' },
         { case: 'Nx workspace root, by package.json beside it', folder: '.', files: { 'package.json': '{ "name": "packaged" }' }, name: 'packaged', checkTarget: 'check--python' },
     ])('are project owning lock check and upgrade, named in $case', async ({ folder, files, name, checkTarget }, { workspace }) => {
-        locked(workspace.write({ ...Record.mapKeys(VIRTUAL, (file) => posix.join(folder, file)), ...files }), folder);
+        uv.lock(workspace, { ...Record.mapKeys(VIRTUAL, (file) => posix.join(folder, file)), ...files }, folder);
 
         const graph = await workspace.graph(python);
         const result = await workspace.execute(runCommands, { graph, project: name, target: checkTarget });
@@ -48,7 +44,7 @@ describe('uv roots without a project table', () => {
     });
 
     test('are a project named by the folder at an Nx workspace root no other plugin names', async ({ workspace }) => {
-        locked(workspace.write(VIRTUAL));
+        uv.lock(workspace, VIRTUAL);
 
         const graph = await workspace.graph(python);
 
@@ -58,7 +54,7 @@ describe('uv roots without a project table', () => {
 
 describe('uv workspace members', () => {
     test('gives each member the delivery targets its manifest allows, with only the bare release tag and zero technology:* tags', async ({ workspace }) => {
-        locked(workspace.write({ ...MEMBERS, 'nx.json': '{"release":{"projects":["tag:release"]}}' }));
+        uv.lock(workspace, { ...MEMBERS, 'nx.json': '{"release":{"projects":["tag:release"]}}' });
 
         const graph = await workspace.graph(python);
 
@@ -83,7 +79,7 @@ describe('uv workspace members', () => {
     });
 
     test('absorbs Pixi root targets (upgrade--pixi and clean -c cache pixi clean) when a pixi.lock exists', async ({ workspace }) => {
-        locked(workspace.write({ ...MEMBERS, '.config/pixi.toml': '[workspace]\nname = "repo"\n', '.config/pixi.lock': 'version: 6\n' }));
+        uv.lock(workspace, { ...MEMBERS, '.config/pixi.toml': '[workspace]\nname = "repo"\n', '.config/pixi.lock': 'version: 6\n' });
 
         const graph = await workspace.graph(python);
         const rootNode = graph.nodes['uv-tutorial']?.data;
@@ -104,7 +100,11 @@ describe('uv workspace members', () => {
         { case: 'locked manifests', edit: {}, success: true },
         { case: 'dependency added after locking', edit: { 'nested/proj/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["internal"]\n\n[tool.uv.sources]\ninternal = { workspace = true }\n${uv.built}` }, success: false },
     ])('checks lock of nested workspace from its own folder, given $case', async ({ edit, success }, { workspace }) => {
-        locked(workspace.write(Record.mapKeys(MEMBERS, (file) => `nested/proj/${file}`)), 'nested/proj');
+        uv.lock(
+            workspace,
+            Record.mapKeys(MEMBERS, (file) => `nested/proj/${file}`),
+            'nested/proj',
+        );
         const graph = await workspace.write(edit).graph(python);
 
         const ran = await workspace
@@ -117,12 +117,10 @@ describe('uv workspace members', () => {
     });
 
     test('gives member dependency on each member manifest declares and on none dependency groups only install', async ({ workspace }) => {
-        locked(
-            workspace.write({
-                ...MEMBERS,
-                'pyproject.toml': '[project]\nname = "uv-tutorial"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["library"]\n\n[dependency-groups]\ndev = ["internal"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n\n[tool.uv.sources]\nlibrary = { workspace = true }\ninternal = { workspace = true }\n',
-            }),
-        );
+        uv.lock(workspace, {
+            ...MEMBERS,
+            'pyproject.toml': '[project]\nname = "uv-tutorial"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["library"]\n\n[dependency-groups]\ndev = ["internal"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n\n[tool.uv.sources]\nlibrary = { workspace = true }\ninternal = { workspace = true }\n',
+        });
 
         const graph = await workspace.graph(python);
 
@@ -130,7 +128,7 @@ describe('uv workspace members', () => {
     });
 
     test('links a member to a dependency a project.json renames', async ({ workspace }) => {
-        locked(workspace.write({ ...MEMBERS, 'proj/library/project.json': '{ "name": "renamed" }' }));
+        uv.lock(workspace, { ...MEMBERS, 'proj/library/project.json': '{ "name": "renamed" }' });
 
         const graph = await workspace.graph(python);
 
@@ -138,12 +136,10 @@ describe('uv workspace members', () => {
     });
 
     test('reads and links the literal member folder when its name is also a glob', async ({ workspace }) => {
-        locked(
-            workspace.write({
-                ...Record.mapKeys(MEMBERS, (file) => file.replace('proj/library/', 'proj/[infra]/')),
-                'proj/i/pyproject.toml': '[project]\nname = "unrelated"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n',
-            }),
-        );
+        uv.lock(workspace, {
+            ...Record.mapKeys(MEMBERS, (file) => file.replace('proj/library/', 'proj/[infra]/')),
+            'proj/i/pyproject.toml': '[project]\nname = "unrelated"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n',
+        });
 
         const graph = await workspace.graph(python);
 
@@ -154,11 +150,11 @@ describe('uv workspace members', () => {
         { case: 'gains', before: 'other/words', after: 'vendor/words', edges: [['terms'], ['terms', 'words']] },
         { case: 'loses', before: 'vendor/words', after: 'other/words', edges: [['terms', 'words'], ['terms']] },
     ])('rebuilds over the cached graph the dependency of a member that the source mapping of the root manifest $case', async ({ before, after, edges }, { workspace }) => {
-        locked(workspace.write({ ...WORDS, ...sourced(before) }), 'vendor/words');
-        locked(workspace);
+        uv.lock(workspace, { ...WORDS, ...sourced(before) }, 'vendor/words');
+        uv.lock(workspace, {});
         const first = await workspace.built(python);
 
-        locked(workspace.write(sourced(after)));
+        uv.lock(workspace, sourced(after));
         const second = await workspace.built(python, undefined, first.projectFileMapCache);
 
         expect([first, second].map(({ projectGraph }) => (projectGraph.dependencies['library'] ?? []).map(Struct.get('target')).toSorted())).toStrictEqual(edges);

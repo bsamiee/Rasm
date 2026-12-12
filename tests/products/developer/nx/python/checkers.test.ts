@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import python from '@rasm/nx-python';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -25,8 +24,7 @@ describe('checker targets', () => {
         { case: 'at the Nx workspace root', folder: '.', repeats: true },
         { case: 'in a nested folder, below the pytest configuration', folder: 'nested', repeats: false },
     ])('runs member check and test of a uv root $case in one environment per dependency group under environmentPath, each tool cache beside them, and reuses each', async ({ folder, repeats }, { workspace, check }) => {
-        workspace.write({ ...Record.mapKeys({ ...uv.workspace(['mypy'], [], ['pytest>=8']), ...uv.tested }, (file) => posix.join(folder, file)), 'pytest.toml': '[pytest]\n' });
-        execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
+        uv.lock(workspace, { ...Record.mapKeys({ ...uv.workspace(['mypy'], [], ['pytest>=8']), ...uv.tested }, (file) => posix.join(folder, file)), 'pytest.toml': '[pytest]\n' }, folder);
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
@@ -53,8 +51,7 @@ describe('checker targets', () => {
     });
 
     test('checks a non-root uv owner that is its only member with mypy and ty under one merged check target', async ({ workspace, check }) => {
-        workspace.write({ 'solo/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[dependency-groups]\ndev = ["mypy", "ty"]\n`, 'solo/src/library/__init__.py': uv.library['proj/library/src/library/__init__.py'] });
-        execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'solo') }));
+        uv.lock(workspace, { 'solo/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[dependency-groups]\ndev = ["mypy", "ty"]\n`, 'solo/src/library/__init__.py': uv.library['proj/library/src/library/__init__.py'] }, 'solo');
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
         const passed = await check({ graph, project: 'library', target: 'check' });

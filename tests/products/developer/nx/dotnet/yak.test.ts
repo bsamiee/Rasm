@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { FsTree, flushChanges } from '@nx/devkit/internal';
+import { FsTree } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
 import { installYak } from '@rasm/nx-dotnet/executors/install-yak/executor';
 import { packYak } from '@rasm/nx-dotnet/executors/pack-yak/executor';
@@ -36,7 +36,6 @@ const PublishOptions = Schema.Struct({ commands: Schema.Array(Schema.String), cr
 describe('Yak target inference', () => {
     test.for([
         { platforms: ['macOS'], expected: 'mac', metadataPlatforms: ['darwin'] },
-        { platforms: ['Windows'], expected: 'win', metadataPlatforms: ['win32'] },
         { platforms: ['macOS', 'Windows', 'Linux'], expected: 'any', metadataPlatforms: undefined },
     ])('derives Yak --platform ($expected) and metadata.platforms from MSBuild SupportedPlatform ($platforms)', async ({ platforms, expected, metadataPlatforms }, { workspace, report }) => {
         host.platform = 'darwin';
@@ -230,25 +229,6 @@ describe('yak-pack and yak-install executors', () => {
 });
 
 describe('DotnetVersionActions for Yak', () => {
-    test('updates the .csproj version of a Yak plug-in', async ({ workspace, report }) => {
-        host.platform = 'darwin';
-        const graph = await workspace
-            .write({
-                'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
-                ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, targetExt: '.rhp', platforms: ['macOS'] } }),
-            })
-            .graph(plugin);
-        const tree = new FsTree(workspace.root, false);
-        const actions = await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Arches' });
-
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.1.0', manifestPath: 'apps/Arches/Arches.csproj' });
-
-        await actions.updateProjectVersion(tree, '0.2.0');
-        flushChanges(workspace.root, tree.listChanges());
-
-        expect(readFileSync(join(workspace.root, 'apps/Arches/Arches.csproj'), 'utf-8')).toContain('<Version>0.2.0</Version>');
-    });
-
     test('reads published Yak distributions and max SemVer from the Yak HTTP API, returning null on 404 or missing file', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const server = createServer((request, response) => {

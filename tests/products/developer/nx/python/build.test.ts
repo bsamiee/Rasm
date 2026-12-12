@@ -24,7 +24,7 @@ describe('python build', () => {
         { case: 'no plugin options', options: undefined, folder: 'dist/' },
         { case: 'outputPath', options: { outputPath: '.artifacts/uv/{projectName}' }, folder: '.artifacts/uv/my-lib/' },
     ])('writes the sdist and wheel of a member only to the outputs it declares, with $case', async ({ options, folder }, { workspace }) => {
-        execFileSync(...workspace.write(MEMBER).spawned('uv', ['lock', '--offline', '--quiet']));
+        uv.lock(workspace, MEMBER);
         const graph = await workspace.graph(python, options);
         const before = workspace.files('tmp');
 
@@ -43,7 +43,7 @@ describe('python build', () => {
     });
 
     test('changes the build hash of a member after an edit to each source file uv packs into its sdist', async ({ workspace }) => {
-        execFileSync(...workspace.write(MEMBER).spawned('uv', ['lock', '--offline', '--quiet']));
+        uv.lock(workspace, MEMBER);
         const graph = await workspace.graph(python);
         const sources = workspace.files();
         await workspace.run({ graph, project: 'my-lib', target: 'build' });

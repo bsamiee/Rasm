@@ -71,7 +71,7 @@ const test = it
             return Effect.succeed(HttpClientResponse.fromWeb(request, answers.get(key)?.clone() ?? Response.json({ error: `${key} is unknown` }, { status: 404 })));
         });
         transport.client = client;
-        const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
             Effect.gen(function* () {
                 const response = yield* client.execute(HttpClientRequest.fromWeb(input instanceof Request ? input : new Request(input, init)));
                 return new Response(yield* response.arrayBuffer, { status: response.status, headers: Struct.keys(response.headers).map((header): [string, string] => [header, response.headers[header] ?? '']) });
@@ -79,7 +79,6 @@ const test = it
         );
         onTestFinished(() => {
             transport.client = undefined;
-            spy.mockRestore();
         });
         return answers;
     });

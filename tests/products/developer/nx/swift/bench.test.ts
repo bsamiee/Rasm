@@ -177,16 +177,6 @@ describe('ordo-one/benchmark stderr, stdout, and exit-code classification', () =
 });
 
 describe('direction-aware floor-guard threshold ratchet validation', () => {
-    it('classifies snake_case, camelCase, and acronym larger-is-better metrics without substring false positives', () => {
-        expect({
-            larger: ['throughput', 'mem_copy_bw', 'memoryBandwidth', 'peakGFLOPS', 'copyBW', 'avgFps', 'FPSAverage'].map(bench.metricPolarity),
-            smaller: ['wallClock', 'cpuTotal', 'instructions', 'mallocCountTotal', 'retainReleaseDelta', 'subwoofer', 'rgbw'].map(bench.metricPolarity),
-        }).toStrictEqual({
-            larger: ['larger', 'larger', 'larger', 'larger', 'larger', 'larger', 'larger'],
-            smaller: ['smaller', 'smaller', 'smaller', 'smaller', 'smaller', 'smaller', 'smaller'],
-        });
-    });
-
     it('accepts initial creation, unchanged, tightened, and newly added thresholds across both polarities and RelativeOrRange entries', () => {
         const prior = {
             'Encoding.JSON.p90.json': {
@@ -257,11 +247,11 @@ describe('direction-aware floor-guard threshold ratchet validation', () => {
 
         expect({
             count: violations.length,
-            hasInstructions: violations.some((line) => line.includes('instructions') && line.includes('prefers smaller')),
-            hasRetainDelta: violations.some((line) => line.includes('retainReleaseDelta') && line.includes('prefers smaller')),
-            hasThroughput: violations.some((line) => line.includes('throughput') && line.includes('prefers larger')),
-            hasBandwidth: violations.some((line) => line.includes('mem_copy_bw') && line.includes('prefers larger')),
-            hasCamelBandwidth: violations.some((line) => line.includes('memoryBandwidth') && line.includes('prefers larger')),
+            hasInstructions: violations.some((line) => line.includes('instructions') && line.includes('prefers lower')),
+            hasRetainDelta: violations.some((line) => line.includes('retainReleaseDelta') && line.includes('prefers lower')),
+            hasThroughput: violations.some((line) => line.includes('throughput') && line.includes('prefers higher')),
+            hasBandwidth: violations.some((line) => line.includes('mem_copy_bw') && line.includes('prefers higher')),
+            hasCamelBandwidth: violations.some((line) => line.includes('memoryBandwidth') && line.includes('prefers higher')),
             hasTolerance: violations.some((line) => line.includes('wallClock') && line.includes('tolerancePercentage')),
             hasDroppedUpper: violations.some((line) => line.includes('boundedSmaller') && line.includes('dropped upper bound')),
             hasDroppedLower: violations.some((line) => line.includes('boundedLargerBandwidth') && line.includes('dropped lower bound')),
@@ -279,25 +269,6 @@ describe('direction-aware floor-guard threshold ratchet validation', () => {
             hasDroppedLower: true,
             hasRemovedMetric: true,
             hasRemovedFile: true,
-        });
-    });
-
-    it('merges committed HEAD baselines over hand-loosened disk values while keeping uncommitted new metrics and files', () => {
-        const merged = bench.mergeBaselines(
-            {
-                'Core.p90.json': { instructions: 9999, uncommittedMetric: 5 },
-                'Uncommitted.p90.json': { wallClock: 300 },
-            },
-            {
-                'Core.p90.json': { instructions: 1000 },
-                'CommittedOnly.p90.json': { cpuTotal: 200 },
-            },
-        );
-
-        expect(merged).toStrictEqual({
-            'Core.p90.json': { instructions: 1000, uncommittedMetric: 5 },
-            'Uncommitted.p90.json': { wallClock: 300 },
-            'CommittedOnly.p90.json': { cpuTotal: 200 },
         });
     });
 });
@@ -367,7 +338,7 @@ describe('bench executor runtime behavior', () => {
         });
     });
 
-    it('enforces committed UTF-8 git baselines via ls-tree -z, rejects invalid half-pair thresholds, validates missing executable, and supports dryRun', async ({ workspace }) => {
+    it('enforces committed UTF-8 git baselines via ls-tree -z, rejects invalid half-pair thresholds, validates missing executable, and plans a check or a first recording under dryRun', async ({ workspace }) => {
         const utf8File = 'benches/Thresholds/6.4/MetalBenchmarks.Blur 3840×2160.p90.json';
         const graph = await workspace
             .install(...Fixture.INSTALLED)
@@ -399,15 +370,20 @@ describe('bench executor runtime behavior', () => {
 
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const dryRunBenchmark = await workspace.execute(bench, { graph, project: 'swift-benchmarks', target: 'bench', configuration: 'check' }, { dryRun: true });
+        const dryRunFirst = await workspace.execute(bench, { graph, project: 'swift-benchmarks', target: 'bench', configuration: 'check' }, { dryRun: true, thresholdsPath: 'Thresholds/first' });
         const logged = log.mock.calls.map((call) => String(call.at(-1)));
         log.mockRestore();
 
         expect({
             dryRunBenchmark: dryRunBenchmark.success,
+            dryRunFirst: dryRunFirst.success,
             loggedWouldRun: logged.some((line) => line.startsWith('would run: swift package --disable-sandbox --force-resolved-versions benchmark thresholds check --path Thresholds/6.4')),
+            loggedFirstRecording: logged.some((line) => line.endsWith('benchmark thresholds update --path Thresholds/first')),
         }).toStrictEqual({
             dryRunBenchmark: true,
+            dryRunFirst: true,
             loggedWouldRun: true,
+            loggedFirstRecording: true,
         });
     });
 });

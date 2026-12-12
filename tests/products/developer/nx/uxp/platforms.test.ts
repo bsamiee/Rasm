@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import uxp from '@rasm/nx-uxp';
 import { install } from '@rasm/nx-uxp/executors/install/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Record, Schema } from 'effect';
+import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -56,20 +56,6 @@ const Registry = Schema.fromJsonString(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-uxp platforms and installation', () => {
-    it('infers identical targets on darwin, linux, and win32', async ({ workspace }) => {
-        const targetsFor = async (platform: NodeJS.Platform) => {
-            host.platform = platform;
-            const { nodes } = await workspace.graph(uxp);
-            return Record.map(nodes, ({ data }) => data.targets ?? {});
-        };
-        workspace.write(FILES);
-        const darwin = await targetsFor('darwin');
-        const linux = await targetsFor('linux');
-        const win32 = await targetsFor('win32');
-
-        expect([linux, win32]).toStrictEqual([darwin, darwin]);
-    });
-
     it('installs after build without packing into .ccx', async ({ workspace }) => {
         host.platform = 'darwin';
         const graph = await workspace

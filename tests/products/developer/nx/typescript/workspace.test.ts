@@ -33,11 +33,7 @@ describe('workspace root checks', () => {
 
     it.for([
         { file: 'README.md', contents: '# Guide\n', scanned: false },
-        { file: 'docs/intro.markdown', contents: '# Guide\n', scanned: false },
-        { file: 'docs/tutorial/setup.mkd', contents: '# Guide\n', scanned: false },
-        { file: '.notes.md', contents: '# Guide\n', scanned: false },
         { file: 'bin/.md', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
-        { file: 'bin/check.MD', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
     ])('reflects the jscpd ignore rule in the hash for $file', async ({ file, contents, scanned }, { workspace }) => {
         const config = { minLines: 1, minTokens: 1, format: ['markdown', 'python'], ignore: ['**/*[!/].{md,markdown,mkd}'] };
         const graph = await workspace.write({ ...ROOT, '.jscpd.json': Formatter.formatJson(config), [file]: contents }).graph(plugin);

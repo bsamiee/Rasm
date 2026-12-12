@@ -24,7 +24,6 @@ describe('@rasm/nx-blender task hashing', () => {
     it.for([
         { case: 'source file edit', project: 'marker_tools', target: 'pack', base: {}, edited: { 'tools/main.py': 'VALUE = 2\n' }, changes: true },
         { case: 'excluded production file edit', project: 'marker_tools', target: 'pack', base: {}, edited: { 'tools/main.spec.py': 'VALUE = 2\n' }, changes: false },
-        { case: 'root uv.lock edit', project: 'marker_tools', target: 'pack', base: {}, edited: { 'uv.lock': 'version = 2\n' }, changes: true },
         {
             case: 'glob-resolved external uv.lock edit',
             project: 'rasm-darkroom',

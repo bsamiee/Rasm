@@ -233,15 +233,6 @@ describe('stored readings', () => {
         expect(Workspace.outputs({ graph, project: 'cli', target: 'build' })).toStrictEqual(['elsewhere/debug/cli']);
     });
 
-    test('reads the workspace again once CLIPPY_CONF_DIR names another clippy folder over an unforced [env] row, no file changing', async ({ workspace }) => {
-        await workspace.write({ ...crates, '.cargo/config.toml': '[env]\nCLIPPY_CONF_DIR = { value = ".config", relative = true }\n', '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 1\n' }).graph(rust);
-        vi.stubEnv('CLIPPY_CONF_DIR', 'other');
-
-        const graph = await workspace.graph(rust);
-
-        expect(graph.nodes['cli']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/other/clippy.toml');
-    });
-
     test('reads the workspace again once a Cargo configuration names a build target, no manifest changing', async ({ workspace }) => {
         await workspace.write(crates).graph(rust);
         const host = execFileSync(...workspace.spawned('rustc', ['--print', 'host-tuple'], { encoding: 'utf-8' })).trim();

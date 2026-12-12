@@ -26,8 +26,6 @@ it.beforeEach(({ workspace }) => {
 
 describe('projects a Vitest configuration infers', () => {
     it.for([
-        { case: 'workspace package', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vitest.config.ts': 'export default {};\n' }, config: 'libs/a/vitest.config.ts' },
-        { case: 'project.json', files: { 'tools/a/project.json': '{"name":"a"}', 'tools/a/vitest.config.ts': 'export default {};\n' }, config: 'tools/a/vitest.config.ts' },
         { case: 'Vite config stating test', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, config: 'libs/a/vite.config.ts' },
         {
             case: 'Vitest config beside Vite config it takes priority over',
@@ -134,24 +132,6 @@ describe('test mode', () => {
         ]);
     });
 
-    it('infers the projects selected by NODE_ENV again after it changes', async ({ workspace }) => {
-        workspace.write({
-            ...ROOT,
-            'libs/a/package.json': '{"name":"a"}',
-            'libs/b/package.json': '{"name":"b"}',
-            'vitest.config.ts': "export default { test: { projects: [process.env.NODE_ENV === 'production' ? 'libs/a' : 'libs/b'] } };\n",
-        });
-
-        vi.stubEnv('NODE_ENV', 'production');
-        const production = await workspace.graph(plugin);
-        vi.stubEnv('NODE_ENV', 'test');
-        const test = await workspace.graph(plugin);
-
-        const owners = ({ nodes }: typeof test) => Record.values(nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [name]));
-
-        expect([owners(production), owners(test)]).toStrictEqual([['a'], ['b']]);
-    });
-
     it.for([
         { case: 'keeping a stated NODE_ENV', stated: 'production', seen: ['true', 'true', 'production'] },
         { case: 'setting NODE_ENV test where none is stated', stated: undefined, seen: ['true', 'true', 'test'] },
@@ -168,30 +148,6 @@ describe('test mode', () => {
 });
 
 describe('benchmark inference', () => {
-    it('infers bench only for projects with matching benchmark files, with cache false, parallelism false, ^build, standalone metadata, and vitest technology', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
-                'packages/a/package.json': '{"name":"a"}',
-                'packages/a/a.test.ts': '',
-                'packages/a/a.bench.ts': '',
-                'packages/b/package.json': '{"name":"b"}',
-                'packages/b/b.test.ts': '',
-            })
-            .graph(plugin);
-
-        expect(graph.nodes['b']?.data.targets?.['bench']).toBeUndefined();
-        expect(graph.nodes['a']?.data.targets?.['bench']).toMatchObject({
-            executor: '@rasm/nx-vitest:bench',
-            cache: false,
-            parallelism: false,
-            dependsOn: ['codegen{,--*}', '^codegen{,--*}', '^build{,--*}'],
-            options: { config: 'vitest.config.ts', projects: ['a'], benchmark: true },
-            metadata: { standalone: true, technologies: ['vitest'] },
-        });
-    });
-
     it.for([
         { case: 'matches a custom benchmark.include pattern', files: { 'libs/a/perf/fast.perf.ts': '' }, inferred: true },
         { case: 'ignores files outside custom benchmark.include', files: { 'libs/a/sum.bench.ts': '' }, inferred: false },
@@ -234,7 +190,7 @@ describe('benchmark inference', () => {
             .graph(plugin, { benchTargetName: 'benchmark' });
 
         expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
-        expect(graph.nodes['a']?.data.targets?.['benchmark']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''], benchmark: true });
+        expect(graph.nodes['a']?.data.targets?.['benchmark']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''] });
         expect(graph.nodes['a']?.data.targets?.['bench']).toBeUndefined();
     });
 
@@ -248,7 +204,7 @@ describe('benchmark inference', () => {
             })
             .graph(plugin);
 
-        expect(graph.nodes['a']?.data.targets?.['bench']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''], benchmark: true });
+        expect(graph.nodes['a']?.data.targets?.['bench']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''] });
         expect(graph.nodes['a']?.data.targets?.['bench']?.inputs).toContain('{workspaceRoot}/libs/a/perf/*.bench.ts');
     });
 

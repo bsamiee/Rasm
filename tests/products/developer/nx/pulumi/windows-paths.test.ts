@@ -24,17 +24,12 @@ const NESTED = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Windows path separators', () => {
-    it('hands Nx workspace-relative posix roots, inputs, and working folders', async ({ workspace }) => {
-        const graph = await workspace.write(NESTED).graph(pulumi);
-
-        expect(Workspace.unportable(graph)).toStrictEqual([]);
-    });
-
-    it('runs a program in a parent-relative folder from a package it hosts', async ({ workspace }) => {
+    it('hands Nx workspace-relative posix roots, inputs, and working folders, and runs a program in a parent-relative folder from a package it hosts', async ({ workspace }) => {
         const graph = await workspace.write(NESTED).graph(pulumi);
 
         const { success } = await workspace.run({ graph, project: 'web', target: 'deploy' });
 
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(success).toBe(true);
         expect(readFileSync(`${workspace.root}/stacks/cloud/infra/bin/ran.txt`, 'utf-8')).toBe('deploy');
     });

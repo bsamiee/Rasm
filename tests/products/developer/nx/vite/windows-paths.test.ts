@@ -32,11 +32,8 @@ it.beforeEach(({ workspace }) => {
 });
 
 describe('@rasm/nx-vite under Windows path separators', () => {
-    it.for([
-        { case: 'outDir config states', options: {} },
-        { case: 'outputPath', options: { outputPath: '.artifacts/vite/{projectName}' } },
-    ])('hands Nx and vite posix paths for a build into $case', async ({ options }, { workspace }) => {
-        const graph = await workspace.graph(plugin, options);
+    it('hands Nx and vite posix paths for a build into outputPath', async ({ workspace }) => {
+        const graph = await workspace.graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
         const planned = Schema.decodeSync(Planned)([graph.nodes['web']?.data.targets?.['build--vite']?.options, graph.nodes['web']?.data.targets?.['preview']?.options]);
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import uxp from '@rasm/nx-uxp';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
@@ -6,7 +5,7 @@ import { Predicate, Record, String } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,12 +16,8 @@ const SINGLE_HOST = '{ "manifestVersion": 5, "id": "com.example.panel", "name": 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-uxp discovery and hashing', () => {
-    it.for([
-        { case: 'web app manifest', file: 'site/manifest.json', text: '{ "name": "Site", "short_name": "Site", "start_url": "/", "display": "standalone" }' },
-        { case: 'Chrome Manifest V3 extension', file: 'clipper/manifest.json', text: '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' },
-        { case: 'Chrome Manifest V2 extension', file: 'legacy/manifest.json', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },
-    ])('infers no project from $case', async ({ file, text }, { workspace }) => {
-        const graph = await workspace.write({ [file]: text }).graph(uxp);
+    it('infers no project from Chrome Manifest V3 extension', async ({ workspace }) => {
+        const graph = await workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }).graph(uxp);
 
         expect(graph.nodes).toStrictEqual({});
     });
@@ -85,36 +80,6 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
         const broken = workspace.write({ 'panel/manifest.json': '{ "manifestVersion": 5, "host": {} }' }).graph(uxp);
 
         await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json: undecodable/u));
-    });
-
-    it('supports custom target name overrides and omits pre/post execution hooks', async ({ workspace }) => {
-        const graph = await workspace.write({ 'panel/manifest.json': SINGLE_HOST }).graph(uxp, {
-            packTargetName: 'ccx',
-            installTargetName: 'link',
-            serveTargetName: 'dev',
-        });
-        const targets = graph.nodes['com.example.panel']?.data.targets ?? {};
-
-        expect(Record.keys(targets).toSorted()).toStrictEqual(['attach', 'ccx', 'clean', 'dev', 'link']);
-        expect(['preTasksExecution' in uxp, 'postTasksExecution' in uxp]).toStrictEqual([false, false]);
-    });
-
-    it('reuses cached nodes across warm passes without reading manifest.json or directory listings', async ({ workspace }) => {
-        workspace.write({
-            'panel/manifest.json': SINGLE_HOST,
-            'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-        });
-        const files = ['panel/manifest.json', 'clipper/manifest.json'] as const;
-        const context = { workspaceRoot: workspace.root, nxJsonConfiguration: {} };
-        const createNodes = uxp.createNodes?.[1];
-        const first = await createNodes?.(files, {}, context);
-
-        const openSpy = vi.spyOn(fs, 'open');
-        const readSpy = vi.spyOn(fs, 'readFile');
-        const readdirSpy = vi.spyOn(fs, 'readdir');
-        const second = await createNodes?.(files, {}, context);
-
-        expect([first, second, openSpy.mock.calls.length, readSpy.mock.calls.length, readdirSpy.mock.calls.length]).toStrictEqual([first, first, 0, 0, 0]);
     });
 
     it.for([

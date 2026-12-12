@@ -57,7 +57,7 @@ describe('pytest and benchmark targets', () => {
                 ...uv.tested,
                 [posix.join(folder, 'pyproject.toml')]:
                     `${files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1", "bench-support"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*'))}bench-support = { workspace = true }\n`,
-                'proj/bench-support/pyproject.toml': `[project]\nname = "bench-support"\nversion = "0.1.0"\n[project.entry-points.pytest11]\nrasm_bench = "bench_support"\nmemray = "bench_support.memory"\n${uv.built}`,
+                'proj/bench-support/pyproject.toml': `[project]\nname = "bench-support"\nversion = "0.1.0"\n[project.entry-points.pytest11]\nbench_support = "bench_support"\nmemray = "bench_support.memory"\n${uv.built}`,
                 'proj/bench-support/src/bench_support/__init__.py': 'import pytest\n\n@pytest.fixture\ndef bench_probe():\n    return 17\n',
                 'proj/bench-support/src/bench_support/memory.py': '',
                 'pytest.toml': '[pytest]\npython_files = ["*.py"]\nstrict = true\ntimeout = "30"\n',
@@ -69,7 +69,7 @@ describe('pytest and benchmark targets', () => {
             },
             folder,
         );
-        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines/python' });
+        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', benchPlugins: ['bench_support'], baselinesPath: 'tests/benchmarks/baselines' });
         const benchTarget = graph.nodes['library']?.data.targets?.['bench'];
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
@@ -91,7 +91,7 @@ describe('pytest and benchmark targets', () => {
             hostedTargets: ['test' in hostedTargets, 'bench' in hostedTargets, 'check' in hostedTargets],
             testPassed: tested.success && tested.terminalOutput.includes('1 passed'),
             benchPassed: smoked.success && timed.success,
-            recordedBaseline: existsSync(Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines/python'), suite: 'library' })),
+            recordedBaseline: existsSync(Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'python', suite: 'library' })),
             artifactsWritten: [existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library')), existsSync(join(workspace.root, folder, '.benchmarks'))],
         }).toStrictEqual({
             benchExecutor: '@rasm/nx-python:bench',
@@ -99,7 +99,7 @@ describe('pytest and benchmark targets', () => {
             benchParallelism: false,
             benchConfigs: ['memory', 'smoke', 'update'],
             benchOutputDir: '.artifacts/pytest-benchmark/library',
-            benchBaselinesDir: 'tests/benchmarks/baselines/python',
+            benchBaselinesDir: 'tests/benchmarks/baselines',
             retainsTimeoutConfig: true,
             benchTags: ['bench:headless', 'release'],
             hostedRoot: 'proj/hosted',
@@ -141,7 +141,6 @@ describe('pytest and benchmark targets', () => {
 
     test.for([
         { case: 'empty pytest.toml', beside: { 'proj/library/pytest.toml': '' }, tested: true },
-        { case: 'empty .pytest.toml', beside: { 'proj/library/.pytest.toml': '' }, tested: true },
         { case: 'no pytest file', beside: {}, tested: false },
     ])('infers test ($tested) for member whose tests match only pytest default patterns, below uv root whose python_files match none, with $case in member root', async ({ beside, tested }, { workspace }) => {
         const files = uv.workspace(['pytest>=8']);

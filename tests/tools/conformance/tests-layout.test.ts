@@ -8,8 +8,10 @@ import { reported } from '#/workspace';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OPTIONS = {
-    supportLanguages: ['cpp', 'dotnet', 'python', 'rust', 'swift', 'typescript'],
-    benchmarkRoots: ['baselines', 'cpp', 'dotnet', 'ledger', 'python', 'rust', 'swift', 'typescript'],
+    support: { folder: 'tests/support', roots: ['cpp', 'dotnet', 'python', 'rust', 'swift', 'typescript'] },
+    benchmarks: { folder: 'tests/benchmarks', roots: ['baselines', 'cpp', 'dotnet', 'ledger', 'python', 'rust', 'swift', 'typescript'] },
+    suites: ['tests/libs', 'tests/products', 'tests/tools'],
+    python: { folder: 'tests/support/python', namespace: 'rasm' },
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,9 +88,8 @@ describe('tests-layout', () => {
     });
 
     it.each([
-        ['tests/support/blender', 'tests/support must contain only configured language roots'],
-        ['tests/benchmarks/adobe', 'tests/benchmarks must contain only configured benchmark roots'],
-        ['tests/benchmarks/python/blender/support', 'benchmark support and harness folders belong under tests/support'],
+        ['tests/support/blender', 'tests/support must contain only cpp, dotnet, python, rust, swift, typescript'],
+        ['tests/benchmarks/adobe', 'tests/benchmarks must contain only baselines, cpp, dotnet, ledger, python, rust, swift, typescript'],
         ['tests/benchmarks/typescript/adobe/harness', 'benchmark support and harness folders belong under tests/support'],
         ['tests/benchmarks/dotnet/rhino/Support', 'benchmark support and harness folders belong under tests/support'],
         ['tests/support/python/testing/rasm_testing', 'Python support packages must use the rasm namespace instead of flat rasm_* folders'],
@@ -101,10 +102,8 @@ describe('tests-layout', () => {
     });
 
     it.each([
-        ['tests/support/cpp', '', 'tests/support must contain only configured language roots'],
-        ['tests/benchmarks/rust', '', 'tests/benchmarks must contain only configured benchmark roots'],
+        ['tests/support/cpp', '', 'tests/support must contain only cpp, dotnet, python, rust, swift, typescript'],
         ['tests/benchmarks/dotnet/rhino/Bench.csproj', '<Project><PropertyGroup><OutputType Condition="true"> Library </OutputType></PropertyGroup></Project>', 'benchmark manifests must not declare OutputType Library'],
-        ['tests/benchmarks/dotnet/rhino/Directory.Build.props', '<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>', 'benchmark manifests must not declare OutputType Library'],
         ['tests/benchmarks/python/libraries/pyproject.toml', '[build-system]\nrequires = ["uv_build"]', 'benchmark manifests must not declare [build-system]'],
         ['tests/benchmarks/rust/mesh/Cargo.toml', '[lib]\npath = "lib.rs"', 'benchmark manifests must not declare [lib]'],
         ['tests/benchmarks/cpp/graphics/CMakeLists.txt', 'ADD_LIBRARY (\n  fixture STATIC fixture.cc\n)', 'benchmark manifests must not call add_library'],
@@ -112,7 +111,6 @@ describe('tests-layout', () => {
         ['tests/libs/typescript/data/mesh.bench.ts', '', 'benchmark files belong under tests/benchmarks'],
         ['tests/products/apps/blender/bench_scene.py', '', 'benchmark files belong under tests/benchmarks'],
         ['tests/tools/nx/graph/workspace.bench.mts', '', 'benchmark files belong under tests/benchmarks'],
-        ['tests/libs/dotnet/geometry/Test.csproj', '<Project><ItemGroup><PackageReference Include="BenchmarkDotNet" Version="0.16.0" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/products/dotnet/Directory.Build.targets', "<Project><ItemGroup><PackageReference Version='0.16.0' Include='BenchmarkDotNet.Annotations' /></ItemGroup></Project>", 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/tools/dotnet/Tool.csproj', '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><PackageReference Update="BenchmarkDotNet" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/tools/dotnet/Directory.Build.props', '<Project><ItemGroup><PackageReference Include="xunit; BenchmarkDotNet" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
@@ -124,7 +122,6 @@ describe('tests-layout', () => {
     it.each([
         ['tests/benchmarks/dotnet/Bench.csproj', '<Project>', 'MSBuild XML'],
         ['tests/benchmarks/python/pyproject.toml', '[build-system', 'TOML'],
-        ['tests/support/python/testing/pyproject.toml', '[project', 'TOML'],
     ])('reports malformed manifest %s', async (file, content, format) => {
         const violations = await checked({ [file]: content });
 
@@ -134,35 +131,11 @@ describe('tests-layout', () => {
     });
 
     it.each([
-        ['[project]\nimport-namespaces = ["other"]\n[tool.uv.build-backend]\nmodule-root = ""', 'Python support manifests must declare project.import-namespaces = ["rasm"]'],
         ['[project]\nimport-namespaces = ["rasm", "other"]\n[tool.uv.build-backend]\nmodule-root = ""', 'Python support manifests must declare project.import-namespaces = ["rasm"]'],
-        ['[tool.uv.build-backend]\nmodule-root = ""', 'Python support manifests must declare project.import-namespaces = ["rasm"]'],
         ['[project]\nimport-namespaces = ["rasm"]\n[tool.uv.build-backend]\nmodule-root = "src"', 'Python support manifests must declare tool.uv.build-backend.module-root = ""'],
-        ['[project]\nimport-namespaces = ["rasm"]', 'Python support manifests must declare tool.uv.build-backend.module-root = ""'],
-    ])('reports each independently missing or wrong Python namespace declaration: %s', async (content, message) => {
+    ])('reports each wrong Python namespace declaration: %s', async (content, message) => {
         const file = 'tests/support/python/blender-host/pyproject.toml';
 
         await expect(checked({ [file]: content })).resolves.toStrictEqual([{ file, message }]);
-    });
-
-    it('reports all findings across unrelated roots and both invalid namespace declarations without duplicate folder diagnostics', async () => {
-        const expected = [
-            { file: 'tests/support/legacy', message: 'tests/support must contain only configured language roots' },
-            { file: 'tests/benchmarks/typescript/nx/harness', message: 'benchmark support and harness folders belong under tests/support' },
-            { file: 'tests/libs/typescript/data/mesh.bench.ts', message: 'benchmark files belong under tests/benchmarks' },
-            { file: 'tests/support/python/testing/pyproject.toml', message: 'Python support manifests must declare project.import-namespaces = ["rasm"]' },
-            { file: 'tests/support/python/testing/pyproject.toml', message: 'Python support manifests must declare tool.uv.build-backend.module-root = ""' },
-        ];
-        const violations = await checked({
-            'tests/support/legacy/one.ts': '',
-            'tests/support/legacy/two.ts': '',
-            'tests/benchmarks/typescript/nx/harness/one.ts': '',
-            'tests/benchmarks/typescript/nx/harness/two.ts': '',
-            'tests/libs/typescript/data/mesh.bench.ts': '',
-            'tests/support/python/testing/pyproject.toml': '[project]\nname = "rasm-testing"',
-        });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
     });
 });

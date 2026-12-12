@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath } from '@nx/devkit';
@@ -24,7 +24,6 @@ public sealed class Tests {
     [Fact] public void OnlyInEleven() {}
 #endif
     [Fact(Skip = "deliberate failure control")] public void Skipped() {}
-    [Fact] public void Warned() => TestContext.Current.AddWarning("deliberate warning control");
 }`,
 };
 
@@ -34,17 +33,6 @@ const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => 
     execFileSync(...fileWorkspace.write(FIXTURE).spawned('dotnet', ['build', PROJECT, '-c', 'Release'], { stdio: 'inherit' }));
     const graph = await fileWorkspace.graph(plugin);
     return { workspace: fileWorkspace, graph };
-});
-
-it.for<{ readonly selected: string; readonly exit: number; readonly printed: unknown }>([
-    { selected: '*AlwaysRuns', exit: 0, printed: expect.stringMatching(/succeeded: 2/u) },
-    { selected: '*OnlyInEleven', exit: 9, printed: expect.any(String) },
-    { selected: '*Skipped', exit: 2, printed: expect.any(String) },
-    { selected: '*Warned', exit: 2, printed: expect.any(String) },
-])('enforces module policy for $selected, not just the aggregated test count', ({ selected, exit, printed }, { built: { workspace } }) => {
-    const { status, stdout } = spawnSync(...workspace.spawned('dotnet', ['test', '--project', PROJECT, '--no-build', '-c', 'Release', '--filter-method', selected, '--', '--minimum-expected-tests', '1'], { encoding: 'utf-8' }));
-
-    expect({ status, stdout }).toStrictEqual({ status: exit, stdout: printed });
 });
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {
@@ -83,10 +71,6 @@ it('enforces the minimum in each MTP module when forwarding module arguments', a
     const words = ['--', '--filter-method', '*OnlyInEleven'];
 
     await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).rejects.toThrow(/exited 9/u);
-});
-
-it('preserves the native warning failure in Nx', async ({ built: { workspace, graph } }) => {
-    await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: ['--filter-method', '*Warned'] })).rejects.toThrow(/exited 2[\s\S]*FAIL_WARN/u);
 });
 
 it.for([

@@ -1,12 +1,10 @@
-import { once } from 'node:events';
-import { createServer, type RequestListener } from 'node:http';
 import { assert, describe, expect, it } from '@effect/vitest';
 import type { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Record, Schema, Struct } from 'effect';
-import { onTestFinished } from 'vitest';
+import { Fixture } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -62,16 +60,6 @@ const MANIFESTS = {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const serve = (listener: RequestListener) => {
-    const server = createServer(listener).listen(0, '127.0.0.1');
-    onTestFinished(() => {
-        const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
-        server.closeAllConnections();
-        return closed;
-    });
-    return once(server, 'listening').then(() => Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address()));
-};
 
 const createVersionActions = (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>) =>
     Workspace.versionActions(SwiftVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions } } } } }, dependencies: {} }, project: 'my-lib' });
@@ -133,7 +121,7 @@ describe(SwiftVersionActions, () => {
     });
 
     it('reads the highest semver version from a Sparkle appcast RSS feed, supporting both elements and enclosure attributes', async () => {
-        const { port } = await serve((_, response) => {
+        const { port } = await Fixture.serve((_, response) => {
             response.setHeader('content-type', 'application/xml');
             response.end(`<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -153,7 +141,7 @@ describe(SwiftVersionActions, () => {
     });
 
     it('returns null from readCurrentVersionFromRegistry on HTTP 404 or when no feed is configured', async () => {
-        const { port } = await serve((_, response) => {
+        const { port } = await Fixture.serve((_, response) => {
             response.writeHead(404).end();
         });
         const tree = createTreeWithEmptyWorkspace();

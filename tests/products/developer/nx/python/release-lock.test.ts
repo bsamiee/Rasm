@@ -28,7 +28,7 @@ const LINKED = {
 
 describe('readDependencies', () => {
     test('reports members manifest of member names, as uv export lists them, and none project.json only declares', async ({ workspace }) => {
-        execFileSync(...workspace.write(LINKED).spawned('uv', ['lock', '--offline', '--quiet']));
+        uv.lock(workspace, LINKED);
         const graph = await workspace.graph(python);
         const tree = new FsTree(workspace.root, false);
         const actions = await Workspace.versionActions(PythonVersionActions, { tree, graph, project: 'application' });
@@ -85,7 +85,7 @@ describe(afterAllProjectsVersioned, () => {
         { case: 'skipLockFileUpdate', version: '1.1.0', options: { dryRun: false, rootVersionActionsOptions: { skipLockFileUpdate: true } }, changed: [] },
         { case: 'dryRun', version: '1.1.0', options: { dryRun: true }, changed: [] },
     ])('relocks every uv.lock without reading a project graph and reports changed locks, given $case', async ({ version, options, changed }, { workspace }) => {
-        execFileSync(...workspace.write(WORKSPACE).spawned('uv', ['lock', '--offline', '--quiet']));
+        uv.lock(workspace, WORKSPACE);
         const before = readFileSync(join(workspace.root, 'uv.lock'), 'utf-8');
         workspace.write({ 'packages/my-lib/pyproject.toml': WORKSPACE['packages/my-lib/pyproject.toml'].replace('1.0.0', version) });
 

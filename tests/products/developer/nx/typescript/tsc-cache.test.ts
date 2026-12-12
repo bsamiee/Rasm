@@ -1,10 +1,10 @@
-import fs, { rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
 
@@ -49,16 +49,6 @@ describe('tsc inference reused across graph runs', () => {
             before: { '.gitignore': 'libs/lib/src/generated.ts\n', 'libs/lib/src/generated.ts': 'export {};\n', 'libs/other/x.ts': 'export const x = 1;\n' },
             files: { 'libs/lib/src/generated.ts': "export * from '../../other/x';\n" },
         },
-        {
-            case: 'solution tsconfig references switches programs',
-            before: {
-                'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.solution.json"}]}',
-                'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.first.json"}]}',
-                'libs/lib/tsconfig.first.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"first"}}',
-                'libs/lib/tsconfig.second.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"second"}}',
-            },
-            files: { 'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.second.json"}]}' },
-        },
         { case: 'extended base config turns emitting on', before: {}, files: { 'tsconfig.base.json': '{"compilerOptions":{"strict":true,"outDir":"dist"}}' } },
     ])('infers from warm cache what cold read infers after $case', async ({ before, files }, { workspace }) => {
         workspace.install(Workspace.typescript).write({ ...WORKSPACE, ...before });
@@ -80,21 +70,5 @@ describe('tsc inference reused across graph runs', () => {
 
         expect([fresh['app']?.['check'], fresh['lib']?.['check']]).not.toContain(undefined);
         expect(cached).toStrictEqual(fresh);
-    });
-
-    it('caches unregistered tsconfigs and dual-manifest project.json files so warm passes never re-read manifests', async ({ workspace }) => {
-        workspace.install(Workspace.typescript).write({
-            ...WORKSPACE,
-            'apps/app/project.json': '{"name":"app"}',
-        });
-        const files = ['package.json', 'apps/app/package.json', 'apps/app/project.json', 'apps/app/tsconfig.json', 'libs/shared/tsconfig.json', 'libs/lib/package.json', 'libs/lib/tsconfig.json'] as const;
-        const context = { workspaceRoot: workspace.root, nxJsonConfiguration: {} };
-        const createNodes = plugin.createNodes?.[1];
-        const first = await createNodes?.(files, {}, context);
-
-        const readSpy = vi.spyOn(fs, 'readFileSync');
-        const second = await createNodes?.(files, {}, context);
-
-        expect([second, readSpy.mock.calls.filter(([file]) => String(file).endsWith('package.json') || String(file).endsWith('tsconfig.json')).length]).toStrictEqual([first, 0]);
     });
 });

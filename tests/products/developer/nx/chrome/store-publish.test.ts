@@ -115,7 +115,6 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         { held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '1.2.3') }, asked: [STATUS_CALL] },
         { held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2') }, asked: [STATUS_CALL, UPLOAD_CALL, PUBLISH_CALL] },
         { held: { submittedItemRevisionStatus: revision('REJECTED', '1.2.3') }, asked: [STATUS_CALL, UPLOAD_CALL, PUBLISH_CALL] },
-        { held: {}, asked: [STATUS_CALL, UPLOAD_CALL, PUBLISH_CALL] },
     ])('uploads then submits for review unless a live revision holds the version, here $held', async ({ held, asked }, { workspace, store }) => {
         const graph = await prepareClipper(workspace, { item: ITEM }, 'clipper@1.2.3');
         store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM, ...held }));

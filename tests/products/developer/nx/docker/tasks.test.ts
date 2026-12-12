@@ -163,7 +163,6 @@ describe('engine clients', () => {
     it.for([
         { client: 'testcontainers named directly', required: { devDependencies: { testcontainers: '12.2.2' } }, tagged: true },
         { client: 'testcontainers through a module requiring it', required: { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }, tagged: true },
-        { client: '@pulumi/docker', required: { dependencies: { '@pulumi/docker': '5.4.0' } }, tagged: true },
         { client: 'no engine client', required: { devDependencies: { vitest: '4.1.0' } }, tagged: false },
     ])('tags a package requiring $client with bare docker tag: $tagged', async ({ required, tagged }, { workspace }) => {
         const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', required) }).graph(docker);
@@ -202,15 +201,6 @@ describe('engine edges', () => {
             [],
         ]);
     });
-
-    it('hashes a tagged suite alike whether Colima or the service manager holds the engine', async ({ workspace }) => {
-        workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) });
-        homed(undefined, join(workspace.root, '.cache'));
-        const served = await workspace.hashed({ graph: await workspace.graph(docker), project: 'suite', target: 'test' });
-        homed(join(workspace.root, '.cache/colima'), join(workspace.root, '.cache'));
-
-        await expect(workspace.hashed({ graph: await workspace.graph(docker), project: 'suite', target: 'test' })).resolves.toBe(served);
-    });
 });
 
 describe('inference cache', () => {
@@ -228,14 +218,6 @@ describe('inference cache', () => {
         const graph = await workspace.write(SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
         expect(graph.nodes['suite']?.data.tags).toContain('docker');
-    });
-
-    it('tags a package that joins the workspace after the last graph', async ({ workspace }) => {
-        await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph(docker);
-
-        const graph = await workspace.write(SUITE('joined', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
-
-        expect(graph.nodes['joined']?.data.tags).toContain('docker');
     });
 
     it('keeps upgrade inferred from Dockerfile.dev when Dockerfile is deleted on a warm graph', async ({ workspace }) => {

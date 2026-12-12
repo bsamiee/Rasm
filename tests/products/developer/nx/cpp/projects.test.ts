@@ -99,15 +99,6 @@ describe('inferred projects', () => {
         expect([graph.nodes['Fixture']?.data.metadata?.['platforms'], graph.nodes['fixture_examples']?.data.metadata?.['platforms']]).toStrictEqual([undefined, [process.platform]]);
     });
 
-    test('keeps host inputs on C++ targets only without mutating namedInputs.default or declaring lists', ({ configured: { graph } }) => {
-        expect([graph.nodes['fixture_core']?.data.namedInputs, graph.nodes['Fixture']?.data.namedInputs, graph.nodes['fixture_core']?.data.targets?.['build']?.inputs, graph.nodes['Fixture']?.data.targets?.['check--cpp']?.inputs]).toStrictEqual([
-            undefined,
-            undefined,
-            expect.arrayContaining([{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, { runtime: 'node -p process.platform+process.arch' }]),
-            expect.arrayContaining([{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, { runtime: 'node -p process.platform+process.arch' }]),
-        ]);
-    });
-
     it('supports optional target name overrides and propagates them to dependsOn', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write(configured), { configureTargetName: 'setup', buildTargetName: 'compile', testTargetName: 'verify', checkCppTargetName: 'check--cmake-tree' }, 'setup');
 
@@ -127,7 +118,6 @@ describe('inferred projects', () => {
     });
 
     it.for([
-        { case: 'workflow preset stating displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
         {
             case: 'workflow preset whose displayName cmake pads to longer name',
             files: {

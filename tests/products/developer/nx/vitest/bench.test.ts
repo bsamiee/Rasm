@@ -14,7 +14,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
+const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*","benchmarks/*"]}' };
 const BENCHMARK_FILE = "import { it } from 'vitest';\n\nit('adds', ({ bench }) => bench('sum', () => 1 + 1).run({ iterations: 5, time: 1, warmupIterations: 0, warmupTime: 0 }));\n";
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,21 +40,21 @@ describe('benchmark runs', () => {
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
-    it('infers durable baseline and ledger paths from explicitly tagged benchmark suites', async ({ workspace }) => {
+    it('infers durable baseline and ledger paths from the benchmarks folder holding a suite', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
-                'libs/headless/package.json': '{"name":"headless","type":"module","nx":{"tags":["bench:headless"]}}',
-                'libs/headless/vitest.config.ts': 'export default {};',
-                'libs/headless/sum.bench.ts': BENCHMARK_FILE,
-                'libs/host/package.json': '{"name":"host","type":"module","nx":{"tags":["bench:host"],"metadata":{"host":"fixture"}}}',
-                'libs/host/vitest.config.ts': 'export default {};',
-                'libs/host/sum.bench.ts': BENCHMARK_FILE,
+                'benchmarks/headless/package.json': '{"name":"headless","type":"module","nx":{"tags":["bench:headless"]}}',
+                'benchmarks/headless/vitest.config.ts': 'export default {};',
+                'benchmarks/headless/sum.bench.ts': BENCHMARK_FILE,
+                'benchmarks/host/package.json': '{"name":"host","type":"module","nx":{"tags":["bench:host"],"metadata":{"host":"fixture"}}}',
+                'benchmarks/host/vitest.config.ts': 'export default {};',
+                'benchmarks/host/sum.bench.ts': BENCHMARK_FILE,
             })
             .graph(plugin);
 
-        expect(graph.nodes['headless']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'libs/baselines', ledgerPath: 'libs/ledger/decision.tsv' });
-        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'libs/baselines', ledgerPath: 'libs/ledger/decision.tsv', suiteArtifactsDir: '.artifacts/bench/fixture', ecosystem: 'fixture' });
+        expect(graph.nodes['headless']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
+        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv', suiteArtifactsDir: '.artifacts/bench/fixture', ecosystem: 'fixture' });
     });
 
     it('runs only the named project benchmark files without executing regular tests or sibling benchmarks', async ({ workspace }) => {
@@ -74,19 +74,6 @@ describe('benchmark runs', () => {
 
         expect(result).toMatchObject({ success: true });
         expect([existsSync(join(workspace.root, 'a-bench-ran')), existsSync(join(workspace.root, 'a-test-ran')), existsSync(join(workspace.root, 'b-bench-ran'))]).toStrictEqual([true, false, false]);
-    });
-
-    it('runs benchmark mode when invoked via @rasm/nx-vitest:bench even if benchmark option is omitted', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module","nx":{"targets":{"bench":{"executor":"@rasm/nx-vitest:bench","options":{"config":"libs/a/vitest.config.ts","projects":[""]}}}}}',
-                'libs/a/vitest.config.ts': 'export default {};\n',
-                'libs/a/sum.bench.ts': BENCHMARK_FILE,
-            })
-            .graph({});
-
-        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
     it('fails when a benchmark throws an error', async ({ workspace }) => {
@@ -115,7 +102,7 @@ describe('benchmark runs', () => {
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
-    it('gates baselines under ecosystem/platform-arch via @rasm/nx/benchmark, enforces git ratchet, supports smoke, and tags bench:host when metadata.host is set', async ({ workspace }) => {
+    it('records the first gated run under ecosystem/platform-arch, updates it, enforces git ratchet, supports smoke, and tags bench:host when metadata.host is set', async ({ workspace }) => {
         const meteredBench = [
             "import { env } from 'node:process';",
             "import { it } from 'vitest';",
@@ -141,9 +128,10 @@ describe('benchmark runs', () => {
 
         const smoke = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench', configuration: 'smoke' });
 
-        await expect(workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench' }, { rounds: 1 })).rejects.toSatisfy(refused(/missing/u));
-
-        const created = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench', configuration: 'update' }, { rounds: 1 });
+        const ungated = existsSync(baselineFile);
+        const created = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench' }, { rounds: 1 });
+        const baselineExists = existsSync(baselineFile);
+        const updated = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench', configuration: 'update' }, { noiseFloorNs: 1e9, minDeltaRatio: 100, tailRatio: 100, rounds: 1 });
         workspace.committed();
         const recorded = readFileSync(baselineFile, 'utf-8');
 
@@ -168,8 +156,10 @@ describe('benchmark runs', () => {
 
         expect({
             smoke: smoke.success,
+            ungated,
             created: created.success,
-            baselineExists: existsSync(baselineFile),
+            baselineExists,
+            updated: updated.success,
             outputExists: existsSync(join(workspace.root, '.artifacts/vitest/adobe-suite/bench/adobe-suite.json')),
             steady: steady.success,
             zeroAllocViolation: refused(/zero-tolerance/u)(zeroAllocViolation),
@@ -179,8 +169,10 @@ describe('benchmark runs', () => {
             ledgerRegression: ledger.includes('zero-tolerance'),
         }).toStrictEqual({
             smoke: true,
+            ungated: false,
             created: true,
             baselineExists: true,
+            updated: true,
             outputExists: true,
             steady: true,
             zeroAllocViolation: true,

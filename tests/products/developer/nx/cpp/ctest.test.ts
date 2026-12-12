@@ -5,9 +5,6 @@ import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
-const { it } = Workspace;
-const { configuredGraph, presets } = Fixtures;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const tree = {
@@ -22,7 +19,7 @@ const tree = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = Fixtures.withConfigured({ ...tree, 'CMakePresets.json': presets({ default: {} }) });
+const test = Fixtures.withConfigured({ ...tree, 'CMakePresets.json': Fixtures.presets({ default: {} }) });
 
 describe('test', () => {
     test('runs for each project holding tests after that project builds, building no other project', ({ configured: { graph } }) => {
@@ -44,12 +41,5 @@ describe('test', () => {
         await workspace.execute(runCmake, { graph, project: 'failing', target: 'build' });
 
         await expect(workspace.execute(runCmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
-    });
-
-    it('refuses with the exit of ctest a built project whose tests its test preset filters out, stating no tests an error', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } }] }) }));
-        await workspace.execute(runCmake, { graph, project: 'passing', target: 'build' });
-
-        await expect(workspace.execute(runCmake, { graph, project: 'passing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
     });
 });

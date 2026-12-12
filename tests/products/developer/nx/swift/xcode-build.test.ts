@@ -19,13 +19,12 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) =>
 );
 
 describe('live SwiftPM build and workspace scheme test execution', () => {
-    test('writes each declared output of build where swift build puts the product, emitting standalone swift build check on a pure Swift package', async ({ graph, fileWorkspace }) => {
+    test('writes each declared output of build where swift build puts the product, checking a pure Swift package by that build', async ({ graph, fileWorkspace }) => {
         const before = fileWorkspace.files('tmp', 'packages/signer/.build');
 
         const { success } = await fileWorkspace.execute(run, { graph, project: 'Signer', target: 'build' });
 
         const declared = Workspace.outputs({ graph, project: 'Signer', target: 'build' });
-        const checkOptions = await Workspace.targetOptions(run.options, { graph, project: 'Signer', target: 'check' });
 
         expect({
             success,
@@ -34,7 +33,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
             files: fileWorkspace.files('tmp', 'packages/signer/.build'),
             check: {
                 cache: graph.nodes['Signer']?.data.targets?.['check']?.cache,
-                runs: checkOptions.runs,
+                dependsOn: graph.nodes['Signer']?.data.targets?.['check']?.dependsOn,
             },
         }).toStrictEqual({
             success: true,
@@ -43,7 +42,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
             files: before,
             check: {
                 cache: true,
-                runs: [['swift', 'build', '--package-path', 'packages/signer', '--force-resolved-versions', '--disable-index-store']],
+                dependsOn: ['build'],
             },
         });
     });

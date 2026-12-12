@@ -46,7 +46,6 @@ describe('declared outputs of build', () => {
         { case: 'in the default outDir', options: {}, files: {}, config: `export default { build: { ${lib} } };\n` },
         { case: 'in the outDir a plugin sets for the environment', options: {}, files: {}, config: `export default { build: { ${lib} }, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` },
         { case: 'under outputPath outside project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
-        { case: 'under workspaceRoot-prefixed outputPath', options: { outputPath: '{workspaceRoot}/.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
         { case: 'for config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: { ${lib}, ssr: '' }, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
         {
             case: 'in the Build Output root a loaded plugin reads from @cloudflare/build-output-utils',

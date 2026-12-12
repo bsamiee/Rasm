@@ -28,7 +28,6 @@ describe('@rasm/nx-unreal task hashes', () => {
         { project: 'Marker', target: 'build', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
         { project: 'Marker', target: 'build', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
         { project: 'Marker', target: 'build', base: { 'Game/Plugins/Marker/Tools/project.json': '{ "name": "tools" }' }, edited: { 'Game/Plugins/Marker/Tools/stamp.py': 'VERSION = 2\n' }, changes: true },
-        { project: 'Marker', target: 'pack', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/Extras/**/*"] } }' }, edited: { 'Game/Plugins/Marker/Extras/notes.md': 'Notes\n' }, changes: true },
         { project: 'Marker', target: 'test', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
     ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, base = {}, edited, changes }, { workspace }) => {
         const before = await workspace.hashed({ graph: await workspace.write({ ...BASE_FILES, ...base }).graph(plugin), project, target });

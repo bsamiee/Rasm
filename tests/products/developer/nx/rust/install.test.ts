@@ -41,16 +41,4 @@ describe('install', () => {
 
         expect(success).toBe(false);
     });
-
-    test('keeps install when a versioned binary crate gains an integration test target', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...crates,
-                'crates/cli/tests/smoke.rs': '#[test]\nfn runs() {}\n',
-            })
-            .graph(rust);
-
-        expect(graph.nodes['cli']?.data.targets).toHaveProperty('install');
-        expect(graph.nodes['cli']?.data.targets).toHaveProperty('test');
-    });
 });

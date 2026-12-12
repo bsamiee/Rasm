@@ -51,7 +51,7 @@ const reporting = ({ folder, report }: { readonly folder: string; readonly repor
 
 const warnings = (logged: MockInstance<typeof console.warn>) => logged.mock.calls.map((call) => call.join(' ')).filter((line) => line.includes('MsbuildAnalyzer'));
 
-const predates = (files: readonly string[]) => refused(new RegExp(`MsbuildAnalyzer\\.dll predates ${files.map((file) => `\\S*/${RegExp.escape(file)}`).join(', ')}, dotnet publish \\S+/analyzer/MsbuildAnalyzer\\.csproj --output \\S+/analyzer/dist builds it$`, 'u'));
+const predates = (files: readonly string[]) => refused(new RegExp(`MsbuildAnalyzer\\.dll: stale \\(changed ${files.map((file) => `\\S*/${RegExp.escape(file)}`).join(', ')}, rebuild dotnet publish \\S+/analyzer/MsbuildAnalyzer\\.csproj --output \\S+/analyzer/dist\\)$`, 'u'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

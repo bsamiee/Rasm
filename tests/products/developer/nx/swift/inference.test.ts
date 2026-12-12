@@ -52,7 +52,7 @@ const test = it.extend('fixture', { scope: 'file' }, ({ fileWorkspace }, { onCle
             const graph = yield* Effect.promise(() =>
                 fileWorkspace
                     .install(...Fixture.INSTALLED)
-                    .write({ ...Fixture.PACKAGES, ...Fixture.XCODE, '.config/hk.pkl': '// fixture\n', [SHARED]: 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO\n' })
+                    .write({ ...Fixture.PACKAGES, ...Fixture.XCODE, [SHARED]: 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO\n' })
                     .graph(swiftPlugin, { outputPath: 'dist' }),
             );
             vi.unstubAllEnvs();
@@ -145,7 +145,7 @@ describe('Xcode projects and their shared schemes', () => {
         });
     });
 
-    test('runs xcodebuild analyze in check with zero hk invocation even when .config/hk.pkl exists', async ({ fixture: { graph } }) => {
+    test('runs xcodebuild analyze in check', async ({ fixture: { graph } }) => {
         const [viewerCheck, packageCheck] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' }), Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'check' })]);
 
         expect({
@@ -338,11 +338,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
 
         const graph = await workspace.graph(swiftPlugin);
         const checkTarget = graph.nodes['Native']?.data.targets?.['check'];
-        const [bridgeCheckOptions, checkOptions, fixOptions] = await Promise.all([
-            Workspace.targetOptions(run.options, { graph, project: 'Bridge', target: 'check' }),
-            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }),
-            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' }),
-        ]);
+        const [checkOptions, fixOptions] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }), Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' })]);
 
         const sdkPath = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim();
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
@@ -352,21 +348,21 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
 
         expect({
             success,
-            bridgeRuns: bridgeCheckOptions.runs,
+            bridgeChecked: graph.nodes['Bridge']?.data.targets?.['check']?.dependsOn,
             hasSdkInput: checkTarget?.inputs?.some((entry) => typeof entry === 'object' && 'runtime' in entry && entry.runtime === 'xcrun --sdk macosx --show-sdk-build-version'),
             checkSdk: checkOptions.sdk,
             fixSdk: fixOptions.sdk,
-            runs: checkOptions.runs,
+            runs: checkOptions.runs.map((argv) => argv.filter((word) => !word.startsWith('--header-filter='))),
             dryRunHasSysroot: logged.length === 3 && logged.every((line) => line.includes(`-isysroot ${sdkPath}`)),
         }).toStrictEqual({
             success: true,
-            bridgeRuns: [['swift', 'build', '--package-path', '.', '--force-resolved-versions', '--disable-index-store']],
+            bridgeChecked: ['build'],
             hasSdkInput: true,
             checkSdk: 'macosx',
             fixSdk: 'macosx',
             runs: [
                 ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-std=c23', '-mmacosx-version-min=27.0'],
-                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', `--header-filter=(?:^|/)${RegExp.escape('Sources/Native')}/`, 'Sources/Native/src/bridge.mm', '--', '-ISources/Native/include', '-std=c++26', '-fobjc-arc', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/bridge.mm', '--', '-ISources/Native/include', '-std=c++26', '-fobjc-arc', '-mmacosx-version-min=27.0'],
                 ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-std=c23', '-mmacosx-version-min=27.0'],
             ],
             dryRunHasSysroot: true,

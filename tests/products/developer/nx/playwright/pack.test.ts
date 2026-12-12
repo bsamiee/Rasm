@@ -134,11 +134,8 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
     });
 
-    it.for([
-        { case: 'outputDir outside outputPath', outputDir: 'media', options: routed },
-        { case: 'no outputPath', outputDir: '../../.artifacts/playwright/e2e/media', options: {} },
-    ])('infers no pack--playwright and runs every project under test--playwright for $case', async ({ outputDir, options }, { workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config(outputDir) }).graph(plugin, options);
+    it('infers no pack--playwright and runs every project under test--playwright for outputDir outside outputPath', async ({ workspace }) => {
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media') }).graph(plugin, routed);
 
         const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
 

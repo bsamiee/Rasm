@@ -27,17 +27,12 @@ const crates = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Windows path separators', () => {
-    test('states roots, inputs, outputs, working folders, and the lock as workspace-relative posix paths', async ({ workspace }) => {
+    test('states roots, inputs, outputs, working folders, and the lock as workspace-relative posix paths, and links each path dependency to the project at its folder', async ({ workspace }) => {
         const graph = await workspace.write(crates).graph(rust);
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml', lock: 'rust/Cargo.lock' });
-    });
-
-    test('links each path dependency to the project at its folder, the root crate and a parent-relative path included', async ({ workspace }) => {
-        const graph = await workspace.write(crates).graph(rust);
-
         expect(['root', 'cli', 'api_checker_core'].flatMap((project) => graph.dependencies[project] ?? [])).toStrictEqual([
             { source: 'root', target: 'core_kit', type: 'implicit' },
             { source: 'cli', target: 'core_kit', type: 'implicit' },

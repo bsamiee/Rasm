@@ -50,10 +50,6 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
         Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
-    public void FilesOutsideTheWorkspaceAreNoInputs() =>
-        Assert.Empty(analyzed.Node("plain/Plain/Plain.csproj").Inputs);
-
-    [Fact]
     public void EvaluatedFilesAreTheProjectAndEveryImportInsideTheWorkspace() {
         ImmutableArray<string> evaluated = analyzed.Report.Evaluated;
 

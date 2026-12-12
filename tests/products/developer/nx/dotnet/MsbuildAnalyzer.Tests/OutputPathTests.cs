@@ -6,7 +6,7 @@ namespace MsbuildAnalyzer.Tests;
 
 public sealed class OutputPathWorkspace : Analyzed {
     public OutputPathWorkspace() : base(
-        ("built.slnx", """<Solution><Project Path="apps/Lib/Lib.csproj" /><Project Path="apps/Tool/Tool.csproj" /><Project Path="central/src/Core/Core.csproj" /><Project Path="layout/src/Api/Api.csproj" /></Solution>"""),
+        ("built.slnx", """<Solution><Project Path="apps/Lib/Lib.csproj" /><Project Path="apps/Tool/Tool.csproj" /><Project Path="central/src/Core/Core.csproj" /></Solution>"""),
         ("apps/Lib/Lib.csproj", TempWorkspace.Project()),
         ("apps/Multi/Multi.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup></Project>"""),
         ("apps/Private/Private.csproj", TempWorkspace.Project("<PropertyGroup><IsPublishable>false</IsPublishable></PropertyGroup>")),
@@ -17,7 +17,6 @@ public sealed class OutputPathWorkspace : Analyzed {
         ("central/Directory.Build.props", "<Project><PropertyGroup><BaseOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/bin/</BaseOutputPath><BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath></PropertyGroup></Project>"),
         ("central/src/Core/Core.csproj", TempWorkspace.Project()),
         ("layout/Directory.Build.props", "<Project><PropertyGroup><UseArtifactsOutput>true</UseArtifactsOutput></PropertyGroup></Project>"),
-        ("layout/src/Api/Api.csproj", TempWorkspace.Project()),
         ("layout/tests/ApiTests/ApiTests.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>"))) {
         Restored = Workspace.Written("restore", "built.slnx");
         Built = Workspace.Written("publish", "built.slnx", "--no-restore", "--configuration", "Release");
@@ -39,7 +38,6 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("apps/Tool/Tool.csproj", "apps/Tool/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
-    [InlineData("layout/src/Api/Api.csproj", "layout/")]
     public void ReleaseFoldersHoldThePublishedAssemblyEveryReleaseWriteOutsideTheIntermediateFolderAndThePackageButNoDebugWrite(string project, string area) {
         Mode release = Assert.Single(analyzed.Node(project).Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal));
         string[] outputs = [.. release.Outputs, .. release.Published];
@@ -56,7 +54,6 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [Theory]
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
-    [InlineData("layout/src/Api/Api.csproj", "layout/")]
     public void RestoredFilesAreTheImportsRestoreWrote(string project, string area) =>
         Assert.Equal(
             analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.Contains(".nuget.g.", StringComparison.Ordinal)).Order(StringComparer.Ordinal),

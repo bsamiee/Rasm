@@ -6,7 +6,7 @@ import { reported } from '#/workspace';
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
-const checked = reported(rule, undefined);
+const checked = reported(rule, { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -133,7 +133,7 @@ describe('typescript', () => {
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must not declare package.json scripts, infer targets through Nx plugins instead' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must not carry a sibling project.json alongside package.json' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must omit legacy main field, expose entry points through exports' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must declare sideEffects in libs/typescript/ package manifest' },
+            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must declare sideEffects in a library package manifest' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'dependencies.effect must use catalog: or workspace: specifier instead of "^4.0.0"' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must be named @rasm/web-routing under libs/typescript/web/routing' },
             { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'description must not end with a period' },

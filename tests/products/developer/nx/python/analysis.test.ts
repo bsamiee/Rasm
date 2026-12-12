@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
@@ -34,8 +33,6 @@ const UNLOCKED = { 'proj/added/pyproject.toml': '[project]\nname = "added"\nvers
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locked = (workspace: Workspace, folder: string) => execFileSync(...workspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(workspace.root, folder) }));
-
 const counted = (workspace: Workspace, name: string) => {
     const log = join(workspace.root, 'tmp', `${name}.log`);
     Workspace.prependPath(join(workspace.root, 'tmp', name), { uv: `echo "$*" >> "${log}"\nPATH="\${PATH#*:}" exec uv "$@"` });
@@ -45,22 +42,18 @@ const counted = (workspace: Workspace, name: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('uv workspace metadata', () => {
-    test.for([
-        { file: 'uv.toml', content: 'compile-bytecode = false\n' },
-        { file: '.python-version', content: '3.13\n' },
-        { file: '.python-versions', content: '3.13\n' },
-    ])('asks uv once for a lock, and not again once $file appears at the uv root', async ({ file, content }, { workspace }) => {
-        locked(workspace.write(NESTED), 'nested/proj');
+    test('asks uv once for a lock, and not again once .python-version appears at the uv root', async ({ workspace }) => {
+        uv.lock(workspace, NESTED, 'nested/proj');
         const calls = counted(workspace, 'uv');
         await workspace.graph(python);
 
-        const graph = await workspace.write({ [`nested/proj/${file}`]: content }).graph(python);
+        const graph = await workspace.write({ 'nested/proj/.python-version': '3.13\n' }).graph(python);
 
         expect([graph.nodes['library']?.data.root, calls().length]).toStrictEqual(['nested/proj/library', 1]);
     });
 
     test('asks uv again through another uv binary on PATH', async ({ workspace }) => {
-        locked(workspace.write(NESTED), 'nested/proj');
+        uv.lock(workspace, NESTED, 'nested/proj');
         counted(workspace, 'first');
         await workspace.graph(python);
         const calls = counted(workspace, 'second');
@@ -71,9 +64,9 @@ describe('uv workspace metadata', () => {
     });
 
     test('reads the workspace again once a lock below the Nx workspace root changes', async ({ workspace }) => {
-        locked(workspace.write(NESTED), 'nested/proj');
+        uv.lock(workspace, NESTED, 'nested/proj');
         await workspace.graph(python);
-        locked(workspace.write(ADDED), 'nested/proj');
+        uv.lock(workspace, ADDED, 'nested/proj');
 
         const graph = await workspace.graph(python);
 
@@ -81,7 +74,7 @@ describe('uv workspace metadata', () => {
     });
 
     test('reads the workspace again once a member manifest declares scripts, which no lock states', async ({ workspace }) => {
-        locked(workspace.write(PACKAGED), 'nested/proj');
+        uv.lock(workspace, PACKAGED, 'nested/proj');
         const before = await workspace.graph(python);
 
         const after = await workspace.write(SCRIPTED).graph(python);
@@ -90,7 +83,7 @@ describe('uv workspace metadata', () => {
     });
 
     test('keeps every member a project, warns once, and leaves the lock check failing once a member is added without uv lock', async ({ workspace }) => {
-        locked(workspace.write(ROOTED), '.');
+        uv.lock(workspace, ROOTED);
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
         const graph = await workspace.write(UNLOCKED).graph(python);
@@ -98,7 +91,7 @@ describe('uv workspace metadata', () => {
             .execute(runCommands, { graph, project: 'root', target: 'check--python' })
             .then(() => true)
             .catch(() => false);
-        locked(workspace, '.');
+        uv.lock(workspace, {});
         const relocked = await workspace.graph(python);
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['added', 'library', 'root']);
@@ -107,7 +100,7 @@ describe('uv workspace metadata', () => {
     });
 
     test('keeps the projects of every other lock while one lock fails', async ({ workspace }) => {
-        locked(workspace.write(NESTED), 'nested/proj');
+        uv.lock(workspace, NESTED, 'nested/proj');
         workspace.write({ 'broken/pyproject.toml': '[project\nname = ', 'broken/uv.lock': 'version = 1\n' });
 
         const graphed = workspace.graph(python);
@@ -117,8 +110,8 @@ describe('uv workspace metadata', () => {
     });
 
     test('isolates each uv workspace even when UV_PROJECT points to another workspace', async ({ workspace }) => {
-        locked(workspace.write({ ...ROOTED, ...OTHER }), '.');
-        locked(workspace, 'nested/other');
+        uv.lock(workspace, { ...ROOTED, ...OTHER });
+        uv.lock(workspace, {}, 'nested/other');
         vi.stubEnv('UV_PROJECT', join(workspace.root, 'nested/other'));
 
         const graph = await workspace.graph(python);

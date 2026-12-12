@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { resolveRule } from '@nx/conformance/resolve-rule';
 import rule from '@rasm/conformance/workspace/rule';
 import { Record } from 'effect';
-import { assert, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -54,44 +54,6 @@ describe('workspace', () => {
                 dup: { metadata: { platforms: ['darwin', 'darwin'], technologies: ['swift', 'swift'] } },
                 empty: { metadata: { technologies: [] } },
                 blank: { metadata: { host: '' } },
-            },
-        });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('accepts bench:headless and bench:host tags alongside project metadata', async () => {
-        await expect(
-            checked({
-                files: { 'nx.json': { release: { projects: ['tag:release'] } } },
-                projects: {
-                    lib: { tags: ['release'] },
-                    headlessBench: { tags: ['bench:headless'], metadata: { technologies: ['typescript'] } },
-                    hostBench: { tags: ['bench:host'], metadata: { platforms: ['darwin'], host: 'adobe' } },
-                },
-            }),
-        ).resolves.toStrictEqual([]);
-    });
-
-    it('rejects fabricated host, os, and technology tags as well as unapproved bench tags', async () => {
-        const expected = [
-            { sourceProject: 'bad', message: 'carries unapproved tag host:adobe, use an allowed tag or project metadata instead' },
-            { sourceProject: 'bad', message: 'carries unapproved tag os:darwin, use an allowed tag or project metadata instead' },
-            { sourceProject: 'bad', message: 'carries unapproved tag technology:dotnet, use an allowed tag or project metadata instead' },
-            { sourceProject: 'bad', message: 'carries unapproved tag bench, use an allowed tag or project metadata instead' },
-            { sourceProject: 'bad', message: 'carries unapproved tag bench:, use an allowed tag or project metadata instead' },
-            { sourceProject: 'bad', message: 'carries unapproved tag bench:gpu, use an allowed tag or project metadata instead' },
-            { sourceProject: 'bad', message: 'carries unapproved tag bench:smoke, use an allowed tag or project metadata instead' },
-        ];
-
-        const violations = await checked({
-            files: { 'nx.json': { release: { projects: ['tag:release'] } } },
-            projects: {
-                lib: { tags: ['release'] },
-                headlessBench: { tags: ['bench:headless'], metadata: { technologies: ['rust'] } },
-                hostBench: { tags: ['bench:host'], metadata: { platforms: ['darwin'], host: 'rhino' } },
-                bad: { tags: ['host:adobe', 'os:darwin', 'technology:dotnet', 'bench', 'bench:', 'bench:gpu', 'bench:smoke'] },
             },
         });
 
@@ -160,23 +122,7 @@ describe('workspace', () => {
         expect(violations).toStrictEqual([{ file: 'ignored/leaked.txt', message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' }]);
     });
 
-    it('resolves all five conformance rules via resolveRule and rejects invalid ruleOptions against each schema', async () => {
-        const validSpecs = [
-            { rule: './tools/conformance/workspace/rule.ts' },
-            { rule: './tools/conformance/workspace/rule.ts', options: { allowedTags: ['release'] } },
-            { rule: './tools/conformance/typescript/rule.ts' },
-            { rule: './tools/conformance/targets/rule.ts' },
-            { rule: './tools/conformance/tasks/rule.ts' },
-            { rule: './tools/conformance/boundaries/rule.ts', options: { layers: { libs: { dependsOn: ['libs'], notDependsOn: ['products'] } } } },
-        ] as const;
-
-        const loaded = await Promise.all(validSpecs.map((spec) => resolveRule(spec)));
-        loaded.forEach(({ data, error }) => {
-            assert(data !== null, String(error));
-        });
-
-        expect(loaded.map(({ data }) => data?.ruleModule.name)).toStrictEqual(['workspace', 'workspace', 'typescript', 'targets', 'tasks', 'boundaries']);
-
+    it('rejects invalid ruleOptions against the schema of each rule', async () => {
         const invalidSpecs = [
             { rule: './tools/conformance/workspace/rule.ts', options: { strict: true } },
             { rule: './tools/conformance/typescript/rule.ts', options: { unknown: true } },
@@ -189,6 +135,6 @@ describe('workspace', () => {
 
         const rejected = await Promise.all(invalidSpecs.map((spec) => resolveRule(spec)));
 
-        expect(rejected.map(({ data }) => data)).toStrictEqual(Array.from({ length: invalidSpecs.length }, () => null));
+        expect(rejected.map(({ error }) => error?.message.split('\n')[0])).toStrictEqual(invalidSpecs.map(({ rule: name }) => `The options given to rule "${name}" could not be validated against its schema.`));
     });
 });

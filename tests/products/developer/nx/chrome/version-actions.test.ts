@@ -1,6 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { effect } from '@effect/vitest';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import ChromeVersionActions from '@rasm/nx-chrome/version-actions';
@@ -10,7 +9,7 @@ import { Effect, Formatter, Record, Schema, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { FsTree } from 'nx/src/generators/tree';
-import { assert, describe, expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
 
@@ -58,25 +57,6 @@ const test = Workspace.it.extend('versioned', ({}) => async (files: Record.Reado
 });
 
 describe('@rasm/nx-chrome version actions', () => {
-    const propTree = createTreeWithEmptyWorkspace();
-    propTree.write(FILE, manifestText('1.0.0'));
-    const initialized = Workspace.versionActions(ChromeVersionActions, { tree: propTree, graph: GRAPH, project: 'clipper' });
-
-    effect.prop(
-        'rewrites stable major.minor.patch versions preserving formatting and reading back the exact version',
-        { parts: Schema.Tuple([Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })), Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })), Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }))]) },
-        Effect.fnUntraced(function* ({ parts }) {
-            const version = parts.join('.');
-            const actions = yield* Effect.promise(() => initialized);
-            propTree.write(FILE, manifestText('1.0.0'));
-
-            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
-
-            assert.deepStrictEqual([propTree.read(FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [manifestText(version), { currentVersion: version, manifestPath: FILE }]);
-        }),
-        { arbitrary: { seed: 42_001 } },
-    );
-
     test('writes strictly increasing integer version and version_name across prereleases, removing version_name on final release', async ({ versioned }) => {
         const { actions, tree } = await versioned({ [FILE]: manifestText('0.1.0') });
         const steps = [
@@ -110,7 +90,7 @@ describe('@rasm/nx-chrome version actions', () => {
         const input = '{ "manifest_version": 3, "name": "Clipper", "version": "1.0.0", "version": "5.5.5" }';
         const { actions, tree } = await versioned({ [FILE]: input });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${FILE} writing 1.1.0: refused (5.5.5)`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
         expect(tree.read(FILE, 'utf-8')).toBe(input);
     });
 

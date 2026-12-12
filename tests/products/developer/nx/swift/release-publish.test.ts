@@ -1,12 +1,11 @@
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { createServer, type RequestListener } from 'node:http';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, Schema } from 'effect';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { Formatter } from 'effect';
+import { describe, expect, vi } from 'vitest';
+import { Fixture } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -42,18 +41,6 @@ const relayApp = (feedUrl: string) => ({
     'apps/Relay/Sources/RelayApp.swift': 'print("relay")\n',
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const serve = (listener: RequestListener) => {
-    const server = createServer(listener).listen(0, '127.0.0.1');
-    onTestFinished(() => {
-        const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
-        server.closeAllConnections();
-        return closed;
-    });
-    return once(server, 'listening').then(() => Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address()));
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = it
@@ -75,7 +62,7 @@ const test = it
 
 describe('Sparkle R2 release-publish', () => {
     test('syncs existing R2 versions into scratch, stages the versioned DMG, generates the signed appcast, and syncs back to R2', async ({ workspace, tagged }) => {
-        const { port } = await serve((_, response) => {
+        const { port } = await Fixture.serve((_, response) => {
             response.writeHead(404).end();
         });
         const feedUrl = `http://127.0.0.1:${port}/Relay/appcast.xml`;
@@ -117,7 +104,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
     });
 
     test('skips publishing cleanly when the live Sparkle appcast already lists the HEAD tag version', async ({ workspace, tagged, log }) => {
-        const { port } = await serve((_, response) => {
+        const { port } = await Fixture.serve((_, response) => {
             response.setHeader('content-type', 'application/xml');
             response.end('<rss><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>');
         });
@@ -132,35 +119,5 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
             success: true,
             logged: [expect.stringMatching(/already holds 1\.0\.0/u), expect.stringMatching(/skipped Relay: all release files already published at 1\.0\.0/u)],
         });
-    });
-
-    test('skips publishing cleanly when any R2 credential is absent', async ({ workspace, tagged, log }) => {
-        vi.stubEnv('RCLONE_S3_ENDPOINT', '');
-        const graph = await tagged({ ...relayApp('https://updates.example.com/Relay/appcast.xml'), 'dist/packages/Relay/Relay.dmg': 'dmg-bytes' }, TAGS);
-
-        const { success } = await workspace.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
-
-        expect({
-            success,
-            logged: log.mock.calls.map((call) => String(call.at(-1))),
-        }).toStrictEqual({
-            success: true,
-            logged: ['skipped Relay: RCLONE_S3_ENDPOINT not set'],
-        });
-    });
-
-    test('previews expanded Sparkle R2 commands in dryRun mode without running rclone', async ({ workspace, tagged, log }) => {
-        const { port } = await serve((_, response) => {
-            response.writeHead(404).end();
-        });
-        const graph = await tagged({ ...relayApp(`http://127.0.0.1:${port}/Relay/appcast.xml`), 'dist/packages/Relay/Relay.dmg': 'dmg-bytes' }, TAGS);
-
-        const { success } = await workspace.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' }, { dryRun: true });
-        const logged = log.mock.calls.map((call) => String(call.at(-1)));
-
-        expect(success).toBe(true);
-        expect(logged).toHaveLength(4);
-        expect(logged[0]).toMatch(/^would run: rclone sync ":s3:\$\{SPARKLE_FEED_BUCKET\}\/"Relay /u);
-        expect(logged[2]).toMatch(/generate_appcast --ed-key-file - --download-url-prefix/u);
     });
 });

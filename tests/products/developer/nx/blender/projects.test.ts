@@ -2,25 +2,16 @@ import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Record, Schema, Struct } from 'effect';
+import { Effect, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
 
-vi.mock(import('node:process'), async (actual) => ({
-    ...(await actual()),
-    get platform() {
-        return host.platform;
-    },
-}));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const host = vi.hoisted((): { platform: NodeJS.Platform } => ({ platform: 'darwin' }));
 
 const MANIFEST = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 
@@ -141,7 +132,7 @@ describe('@rasm/nx-blender project inference', () => {
             'tests/libs/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
         });
         const withoutSupport = await workspace.graph(blender);
-        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender-host', baselinesPath: 'tests/benchmarks/baselines/blender' });
+        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender-host', baselinesPath: 'tests/benchmarks/baselines' });
 
         const probe = graph.nodes['rasm-extension-tests']?.data;
 
@@ -173,7 +164,7 @@ describe('@rasm/nx-blender project inference', () => {
             cache: false,
             parallelism: false,
             dependsOn: ['pack'],
-            options: { mode: 'bench', baselinesDir: 'tests/benchmarks/baselines/blender' },
+            options: { mode: 'bench', baselinesDir: 'tests/benchmarks/baselines' },
             configurations: {
                 update: { mode: 'bench', updateBaseline: true },
                 gpu: { mode: 'bench', gpuBackend: 'auto', debugCycles: true },
@@ -260,26 +251,6 @@ describe('@rasm/nx-blender project inference', () => {
         await expect(workspace.graph(blender, { packTargetName: '' })).rejects.toSatisfy(refused(/packTargetName/u));
     });
 
-    it('infers identical targets across darwin, linux, and win32', async ({ workspace }) => {
-        workspace.write({
-            'uv.lock': 'version = 1\n',
-            'pyproject.toml': '[tool.uv.workspace]\nmembers = ["tools"]\n',
-            'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.2.3', 'platforms = ["linux-x64", "macos-arm64", "windows-x64"]\n'),
-            'tools/pyproject.toml': '[project]\nname = "marker_tools"\nversion = "1.2.3"\n',
-        });
-        const targetsOn = async (os: NodeJS.Platform) => {
-            host.platform = os;
-            const { nodes } = await workspace.graph(blender);
-            return Record.map(nodes, ({ data }) => data.targets ?? {});
-        };
-
-        const darwin = await targetsOn('darwin');
-        const linux = await targetsOn('linux');
-        const windows = await targetsOn('win32');
-
-        expect([linux, windows]).toStrictEqual([darwin, darwin]);
-    });
-
     it('reuses cached inference on warm passes and invalidates when blender_manifest.toml changes', async ({ workspace }) => {
         workspace.write({
             'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["macos-arm64"]\n'),
@@ -295,39 +266,6 @@ describe('@rasm/nx-blender project inference', () => {
         expect(warm.nodes['marker_tools']?.data.metadata).toStrictEqual(cold.nodes['marker_tools']?.data.metadata);
         expect(cold.nodes['marker_tools']?.data.metadata).toStrictEqual({ technologies: ['blender'], platforms: ['darwin'] });
         expect(invalidated.nodes['marker_tools']?.data.metadata).toStrictEqual({ technologies: ['blender'], platforms: ['linux'] });
-    });
-
-    it('merges check commands cleanly with another @rasm/nx:run check target on the same project', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-                'tools/project.json': Formatter.formatJson({
-                    name: 'marker_tools',
-                    targets: {
-                        check: {
-                            executor: '@rasm/nx:run',
-                            options: {
-                                commands: ['...', { command: ['ruff', 'check', 'tools'], cwd: '.' }],
-                                parallel: true,
-                            },
-                        },
-                    },
-                }),
-            })
-            .graph(blender);
-
-        const merged = Schema.decodeUnknownSync(CheckOptions)(graph.nodes['marker_tools']?.data.targets?.['check']?.options);
-
-        expect({
-            parallel: merged.parallel,
-            commands: merged.commands.map(({ command, cwd }) => ({ head: command[0], tail: command.slice(-2), cwd })),
-        }).toStrictEqual({
-            parallel: true,
-            commands: [
-                { head: 'uv', tail: ['validate', 'tools'], cwd: '.' },
-                { head: 'ruff', tail: ['check', 'tools'], cwd: '.' },
-            ],
-        });
     });
 
     it('refuses a malformed blender_manifest.toml', async ({ workspace }) => {

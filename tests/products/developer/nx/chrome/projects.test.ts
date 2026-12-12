@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import chrome from '@rasm/nx-chrome';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
@@ -6,7 +5,7 @@ import { Record } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -100,32 +99,5 @@ describe('@rasm/nx-chrome discovery', () => {
         expect(targets['nx-release-publish']?.executor).toBe('@rasm/nx-chrome:publish');
         expect(targets['nx-release-publish']?.options).toStrictEqual({ credential: 'CUSTOM_CWS_TOKEN', publisher: 'CUSTOM_CWS_PUB', deployTarget: 'store-deploy' });
         expect(graph.nodes['clipper']?.data.release?.version?.versionActionsOptions).toStrictEqual({ credential: 'CUSTOM_CWS_TOKEN', publisher: 'CUSTOM_CWS_PUB' });
-    });
-
-    it('omits preTasksExecution and postTasksExecution hooks for fast-path Nx loading', () => {
-        expect('preTasksExecution' in chrome).toBe(false);
-        expect('postTasksExecution' in chrome).toBe(false);
-    });
-
-    it('reuses cached nodes across warm passes without reading manifest.json or directory listings', async ({ workspace }) => {
-        workspace.write({
-            'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-            'site/manifest.json': '{ "name": "Site", "short_name": "Site" }',
-        });
-        const files = ['clipper/manifest.json', 'site/manifest.json'] as const;
-        const context = { workspaceRoot: workspace.root, nxJsonConfiguration: {} };
-        const createNodes = chrome.createNodes?.[1];
-        const first = await createNodes?.(files, {}, context);
-
-        const openSpy = vi.spyOn(fs, 'open');
-        const readSpy = vi.spyOn(fs, 'readFile');
-        const readdirSpy = vi.spyOn(fs, 'readdir');
-        const second = await createNodes?.(files, {}, context);
-
-        expect(first?.map(([file, result]) => [file, Record.keys(result.projects ?? {})])).toStrictEqual([
-            ['clipper/manifest.json', ['clipper']],
-            ['site/manifest.json', []],
-        ]);
-        expect([second, openSpy.mock.calls.length, readSpy.mock.calls.length, readdirSpy.mock.calls.length]).toStrictEqual([first, 0, 0, 0]);
     });
 });

@@ -60,11 +60,8 @@ describe('check', () => {
     test.for([
         { platform: 'darwin' as const, check: ['clippy', 'dylint', 'doc'], fix: ['clippy', 'dylint'], hasDylintInput: true },
         { platform: 'win32' as const, check: ['clippy', 'doc'], fix: ['clippy'], hasDylintInput: false },
-    ])('configures dylint commands and inputs appropriately on $platform', async ({ platform, check, fix, hasDylintInput }, { workspace, onTestFinished }) => {
+    ])('configures dylint commands and inputs appropriately on $platform', async ({ platform, check, fix, hasDylintInput }, { workspace }) => {
         vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
-        onTestFinished(() => {
-            vi.restoreAllMocks();
-        });
         const graph = await workspace
             .write({
                 ...crates,

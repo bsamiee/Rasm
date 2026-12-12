@@ -4,7 +4,7 @@ import { config } from '@rasm/testing/playwright/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(config(import.meta.dirname), {
+export default defineConfig(config, {
     use: { contextOptions: { permissions: ['clipboard-read'] } },
     projects: [
         { name: 'test', testMatch: '**/*.spec.ts' },

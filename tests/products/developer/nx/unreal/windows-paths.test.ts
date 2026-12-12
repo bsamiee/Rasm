@@ -33,20 +33,15 @@ const Built = Schema.Struct({ descriptor: Schema.String, hosts: Schema.Array(Sch
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-unreal under Windows path separators', () => {
-    it('states every root, input, and output as a workspace-relative POSIX path with zero machine paths', async ({ workspace }) => {
+    it('states every root, input, and output as a workspace-relative POSIX path with zero machine paths, builds a nested project after installing external enabled plugins, and links only enabled plugins', async ({ workspace }) => {
         const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
         const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Formatter.formatJson(data.targets).includes(workspace.root)));
+        const stated = Record.filterMap(graph.nodes, ({ data }) => Schema.decodeUnknownResult(Built)(data.targets?.['build']?.options));
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['Game'], targets: ['build'] });
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools']);
         expect(leaked).toStrictEqual([]);
-    });
-
-    it('builds a nested project after installing external enabled plugins and links only enabled plugins', async ({ workspace }) => {
-        const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
-        const stated = Record.filterMap(graph.nodes, ({ data }) => Schema.decodeUnknownResult(Built)(data.targets?.['build']?.options));
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['Game'], targets: ['build'] });
-
         expect([graph.dependencies['Game']?.map(({ target }) => target).toSorted(), stated, dependencies['Game:build']?.map(({ id }) => id)]).toStrictEqual([
             ['Marker', 'Tools'],
             {

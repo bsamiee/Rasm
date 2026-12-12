@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { createServer, type RequestListener } from 'node:http';
 import { machine } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Record } from 'effect';
+import { Array, Record, Schema } from 'effect';
+import { onTestFinished } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -94,6 +97,15 @@ const Fixture = {
     INSTALLED,
     invoked: (action: string) => [['xcodebuild', action, '-workspace', 'Fixture.xcworkspace', '-skipMacroValidation', '-skipPackagePluginValidation', '-onlyUsePackageVersionsFromResolvedFile', '-scheme', 'Fixture-Package', '-destination', `platform=macOS,arch=${machine()},variant=macos`]],
     modular: (workspace: Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.install(...INSTALLED).write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested }),
+    serve: (listener: RequestListener) => {
+        const server = createServer(listener).listen(0, '127.0.0.1');
+        onTestFinished(() => {
+            const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
+            server.closeAllConnections();
+            return closed;
+        });
+        return once(server, 'listening').then(() => Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address()));
+    },
     unregisterLaunchServices: (root: string) => {
         const bundles = readdirSync(root, { recursive: true, withFileTypes: true })
             .filter((entry) => entry.isFile() && entry.name === 'registered-launchservices.txt')

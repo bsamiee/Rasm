@@ -99,8 +99,8 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     project: 'benchmarks/Core/Core.csproj',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Core',
-                    baselinesDir: 'tests/benchmarks/baselines',
-                    ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
+                    baselinesDir: 'benchmarks/baselines',
+                    ledgerPath: 'benchmarks/ledger/decision.tsv',
                     ecosystem: 'dotnet',
                 },
                 configs: ['analysis', 'proxy', 'simd', 'smoke', 'update'],
@@ -112,8 +112,8 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     project: 'benchmarks/Metal/Metal.csproj',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Metal',
-                    baselinesDir: 'tests/benchmarks/baselines',
-                    ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
+                    baselinesDir: 'benchmarks/baselines',
+                    ledgerPath: 'benchmarks/ledger/decision.tsv',
                     ecosystem: 'dotnet',
                     benchHost: 'metal',
                 },
@@ -125,8 +125,8 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     project: 'benchmarks/Rhino/Rhino.csproj',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Rhino',
-                    baselinesDir: 'tests/benchmarks/baselines',
-                    ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
+                    baselinesDir: 'benchmarks/baselines',
+                    ledgerPath: 'benchmarks/ledger/decision.tsv',
                     ecosystem: 'rhino',
                     benchHost: 'rhino',
                 },
@@ -173,7 +173,7 @@ describe('BDN full JSON decoder', () => {
 });
 
 describe('@rasm/nx-dotnet:bench executor', () => {
-    test('records baseline under ecosystem/platform-arch, enforces latency, zero-alloc, exception, and git ratchet gates, and skips baseline gating in smoke and proxy profiles', async ({ workspace, report }) => {
+    test('records the first gated run as baseline under ecosystem/platform-arch, updates it, enforces latency, zero-alloc, exception, and git ratchet gates, and skips baseline gating in smoke and proxy profiles', async ({ workspace, report }) => {
         const graph = await workspace
             .write({
                 'benchmarks/Rhino/Rhino.csproj': '<Project />',
@@ -207,19 +207,18 @@ describe('@rasm/nx-dotnet:bench executor', () => {
             'report-alloc.json': bdnReport({ ns: 1000, alloc: 1, exceptions: 0 }),
         });
 
-        const ledgerPath = join(workspace.root, 'tests/benchmarks/ledger/decision.tsv');
+        const ledgerPath = join(workspace.root, 'benchmarks/ledger/decision.tsv');
         const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rhino', suite: 'Rhino', platform, arch });
 
         vi.stubEnv('FIXTURE_BDN_REPORT', baselineReport);
         const smoke = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'smoke' });
         const proxy = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'proxy' });
 
-        await expect(workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' })).rejects.toSatisfy(refused(/missing/u));
-
-        const git = workspace.committed();
-        const created = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'update' });
-        git('add', '.');
-        git('commit', '--quiet', '--message', 'baseline');
+        const ungated = existsSync(baselinePath);
+        const created = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' });
+        const baselineExists = existsSync(baselinePath);
+        const updated = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'update' });
+        workspace.committed();
         const recorded = readFileSync(baselinePath, 'utf-8');
         const steady = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' });
 
@@ -236,8 +235,10 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         expect({
             smoke: smoke.success,
             proxy: proxy.success,
+            ungated,
             created: created.success,
-            baselineExists: existsSync(baselinePath),
+            baselineExists,
+            updated: updated.success,
             steady: steady.success,
             slowCheck: refused(/floor-guard rejected benchmark run/u)(slowCheck),
             slowUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(slowUpdate),
@@ -248,8 +249,10 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         }).toStrictEqual({
             smoke: true,
             proxy: true,
+            ungated: false,
             created: true,
             baselineExists: true,
+            updated: true,
             steady: true,
             slowCheck: true,
             slowUpdate: true,

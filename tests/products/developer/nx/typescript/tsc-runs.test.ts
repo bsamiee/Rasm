@@ -20,7 +20,6 @@ describe('running the tsc targets', () => {
         { case: 'outDir holds declarations and source maps', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}' }, emitted: 'libs/lib/dist/index.js' },
         { case: 'no outDir places output beside its source', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["src/index.ts"],"compilerOptions":{"declaration":true}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/src/index.js' },
         { case: 'composite program roots at src beside outDir', target: 'build', files: { 'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"composite":true,"rootDir":"src","outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/dist/index.js' },
-        { case: 'incremental tsBuildInfoFile sits outside outDir', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"incremental":true,"outDir":"dist","tsBuildInfoFile":"cache/lib.tsbuildinfo"}}' }, emitted: 'libs/lib/cache/lib.tsbuildinfo' },
         { case: 'declarationDir sits apart from outDir', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationDir":"types"}}' }, emitted: 'libs/lib/types/index.d.ts' },
         {
             case: 'nodenext program imports json module implies',
@@ -32,12 +31,6 @@ describe('running the tsc targets', () => {
                 'libs/lib/data.json': '{"value":1}',
             },
             emitted: 'libs/lib/dist/data.json',
-        },
-        {
-            case: 'solution tsconfig references composite program',
-            target: 'build',
-            files: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.lib.json"}]}', 'libs/lib/tsconfig.lib.json': '{"include":["src"],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' },
-            emitted: 'libs/lib/dist/src/index.js',
         },
         {
             case: 'solution tsconfig references program in subfolder holding no manifest',

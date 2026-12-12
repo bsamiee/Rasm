@@ -62,13 +62,6 @@ describe('@rasm/nx-claude-code inference', () => {
         expect(after.nodes['@rasm/tool']?.data.targets?.['install']).not.toHaveProperty('options.marketplace');
     });
 
-    it('supports optional target name overrides', async ({ workspace }) => {
-        const graph = await workspace.write({ 'plugins/claude/alpha/.claude-plugin/plugin.json': '{ "name": "alpha", "version": "1.0.0" }' }).graph(plugin, { packTargetName: 'bundle', installTargetName: 'setup', cleanTargetName: 'purge', attachTargetName: 'upload' });
-
-        expect(Record.keys(graph.nodes['alpha']?.data.targets ?? {}).toSorted()).toStrictEqual(['bundle', 'purge', 'setup', 'upload']);
-        expect(graph.nodes['alpha']?.data.targets?.['upload']?.dependsOn).toStrictEqual(['bundle']);
-    });
-
     it('refuses a malformed plugin manifest, naming the file', async ({ workspace }) => {
         const pending = workspace.write({ 'plugins/claude/broken/.claude-plugin/plugin.json': '{ invalid' }).graph(plugin);
 

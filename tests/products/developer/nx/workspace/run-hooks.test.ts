@@ -28,11 +28,6 @@ const ended = (workspaceRoot: string, rows: readonly (readonly [task: string, st
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('run hooks', () => {
-    it('omits preTasksExecution completely', () => {
-        expect(plugin.preTasksExecution).toBeUndefined();
-        expect(plugin.postTasksExecution).toBeTypeOf('function');
-    });
-
     it.for([
         { on: 'true', printed: ['::error title=b%3Atest::b:test ended in failure with exit code 1', '::error title=c%3Aserve::c:serve ended in stopped with exit code 130'] },
         { on: 'false', printed: [] },

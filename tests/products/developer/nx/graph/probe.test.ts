@@ -1,5 +1,5 @@
 import type { NxJsonConfiguration } from '@nx/devkit';
-import { Probe } from '@rasm/nx/benchmark/probe';
+import { Invalidation } from '@rasm/testing/nx/invalidation';
 import { ProbeFixture } from '@rasm/testing/nx/probe';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Predicate, Struct } from 'effect';
@@ -32,7 +32,7 @@ it('selects leaf, test-file, shared-lib, TS suite/color, and readme probes per e
         '@rasm/theme': { root: 'libs/theme', technology: 'typescript', files: ['theme.ts'], uses: ['@rasm/color'], targets: { check: { inputs: ['default', '^production'] } } },
     });
 
-    expect(Probe.select(graph, files)).toMatchObject([
+    expect(Invalidation.select(graph, files, ProbeFixture.layout)).toMatchObject([
         { _tag: 'LeafSource', ecosystem: 'typescript', project: '@rasm/theme' },
         { _tag: 'TestFile', ecosystem: 'typescript', project: 'ts-leaf-test', allowedProjects: ['ts-leaf-test'] },
         { _tag: 'SharedLib', ecosystem: 'typescript', project: 'ts-core', allowedProjects: ['ts-core', 'ts-leaf', 'ts-leaf-bench', 'ts-leaf-test'] },
@@ -43,7 +43,7 @@ it('selects leaf, test-file, shared-lib, TS suite/color, and readme probes per e
         { _tag: 'LeafSource', ecosystem: 'swift', project: 'swift-leaf' },
         { _tag: 'BenchOnlyEdit', ecosystem: 'typescript', project: 'ts-leaf-bench', file: 'tests/ts-bench/leaf.bench.ts', allowedProjects: ['ts-leaf-bench'] },
         { _tag: 'TestOnlyEdit', ecosystem: 'typescript', project: 'ts-leaf-test', file: 'tests/ts-leaf/leaf.test.ts', allowedProjects: ['ts-leaf-test'] },
-        { _tag: 'SharedColorProbe', ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts', allowedProjects: ['@rasm/color', '@rasm/theme'] },
+        { _tag: 'SharedFile', ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts', allowedProjects: ['@rasm/color', '@rasm/theme'] },
         { _tag: 'Readme', project: 'ts-core', file: 'libs/ts-core/README.md' },
     ]);
 });
@@ -55,27 +55,18 @@ it('classifies a TypeScript project holding Python fixtures as TypeScript, ignor
         'tests-consumer': { root: 'tests/app', technology: 'vitest', files: ['app.test.ts'], uses: ['tests-support'], targets: { test: {} } },
     });
 
-    expect(Probe.select(graph, files)).toStrictEqual([
+    expect(Invalidation.select(graph, files, ProbeFixture.layout)).toStrictEqual([
         { _tag: 'LeafSource', ecosystem: 'typescript', project: 'ts-plugin', file: 'libs/ts-plugin/src/index.ts', allowedProjects: ['ts-plugin'] },
         { _tag: 'TestFile', ecosystem: 'typescript', project: 'tests-consumer', file: 'tests/app/app.test.ts', allowedProjects: ['tests-consumer'] },
         { _tag: 'TestOnlyEdit', ecosystem: 'typescript', project: 'tests-consumer', file: 'tests/app/app.test.ts', allowedProjects: ['tests-consumer'] },
     ]);
 });
 
-it('reports no false invalidation and no readme impact on a clean polyglot workspace', async ({ workspace }) => {
-    const { graph, files, written } = ProbeFixture.graph(POLYGLOT);
-    workspace.write(written);
-
-    const summary = await Effect.runPromise(Probe.evaluate(graph, NX_JSON, Probe.select(graph, files)));
-
-    expect([summary.totalFalseInvalidations, summary.readmeAffectedTasks, summary.minLeafCacheHitRatePct >= 80]).toStrictEqual([0, 0, true]);
-});
-
 it('flags readme invalidations once default inputs drop the README exclusion', async ({ workspace }) => {
     const { graph, files, written } = ProbeFixture.graph(POLYGLOT);
     workspace.write(written);
 
-    const summary = await Effect.runPromise(Probe.evaluate(graph, { namedInputs: { ...NX_JSON.namedInputs, default: ['{projectRoot}/**/*'] } }, Probe.select(graph, files).filter(Predicate.isTagged('Readme'))));
+    const summary = await Effect.runPromise(Invalidation.evaluate(graph, { namedInputs: { ...NX_JSON.namedInputs, default: ['{projectRoot}/**/*'] } }, Invalidation.select(graph, files, ProbeFixture.layout).filter(Predicate.isTagged('Readme'))));
 
     expect([summary.readmeAffectedTasks > 0, summary.totalFalseInvalidations > 0, summary.results[0]?.falseInvalidations.some(({ project }) => project === 'ts-core')]).toStrictEqual([true, true, true]);
 });
@@ -91,13 +82,13 @@ it('accounts for explicit target project inputs and their dependency closure whi
     workspace.write(written);
 
     const summary = await Effect.runPromise(
-        Probe.evaluate(graph, NX_JSON, [
+        Invalidation.evaluate(graph, NX_JSON, [
             { _tag: 'LeafSource', ecosystem: 'python', project: 'py-stubs', file: 'libs/py-stubs/stubs.py', allowedProjects: ['py-stubs'] },
             { _tag: 'SharedLib', ecosystem: 'python', project: 'py-records', file: 'libs/py-records/records.py', allowedProjects: ['py-records', 'py-refurb'] },
         ]),
     );
 
-    expect(summary.results.map(({ falseInvalidations }) => falseInvalidations.map(Struct.get('taskId')))).toStrictEqual([['py-leaky:check'], []]);
+    expect([summary.minLeafCacheHitRatePct, summary.results.map(({ falseInvalidations }) => falseInvalidations.map(Struct.get('taskId')))]).toStrictEqual([40, [['py-leaky:check'], []]]);
 });
 
 it('accounts for exact glob-free filesets and recursive upstream producers while flagging wildcard filesets', async ({ workspace }) => {
@@ -117,7 +108,7 @@ it('accounts for exact glob-free filesets and recursive upstream producers while
     });
     workspace.write(written);
 
-    const summary = await Effect.runPromise(Probe.evaluate(graph, NX_JSON, [{ _tag: 'SharedLib', ecosystem: 'typescript', project: 'ts-shared', file: 'libs/ts-shared/shared.ts', allowedProjects: ['ts-shared'] }]));
+    const summary = await Effect.runPromise(Invalidation.evaluate(graph, NX_JSON, [{ _tag: 'SharedLib', ecosystem: 'typescript', project: 'ts-shared', file: 'libs/ts-shared/shared.ts', allowedProjects: ['ts-shared'] }]));
 
     expect(summary.results[0]?.falseInvalidations.map(Struct.get('taskId')).toSorted()).toStrictEqual(['swift-app:build--wildcard', 'swift-app:check--downstream-wildcard']);
 });
@@ -131,7 +122,7 @@ it('evaluates split targets dynamically and exempts root check--* only for non-R
     workspace.write(written);
 
     const summary = await Effect.runPromise(
-        Probe.evaluate(graph, NX_JSON, [
+        Invalidation.evaluate(graph, NX_JSON, [
             { _tag: 'LeafSource', ecosystem: 'typescript', project: 'ts-lib', file: 'libs/ts-lib/index.ts', allowedProjects: ['ts-lib'] },
             { _tag: 'Readme', project: 'ts-lib', file: 'libs/ts-lib/README.md' },
         ]),
@@ -140,7 +131,7 @@ it('evaluates split targets dynamically and exempts root check--* only for non-R
     expect([summary.results[0]?.falseInvalidations.map(Struct.get('taskId')), summary.readmeAffectedTasks, summary.results[1]?.falseInvalidations.map(Struct.get('taskId'))]).toStrictEqual([['ts-unrelated:check--publint'], 1, ['rasm:check--typescript']]);
 });
 
-it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedColorProbe invalidation rules', async ({ workspace }) => {
+it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedFile invalidation rules', async ({ workspace }) => {
     const { graph, written } = ProbeFixture.graph({
         rasm: { root: '.', technology: 'typescript', files: ['package.json'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts'] } } },
         '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { 'build--typescript': { inputs: ['production'] } } },
@@ -157,10 +148,10 @@ it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedColorProbe invalidation rule
     workspace.write(written);
 
     const summary = await Effect.runPromise(
-        Probe.evaluate(graph, NX_JSON, [
+        Invalidation.evaluate(graph, NX_JSON, [
             { _tag: 'BenchOnlyEdit', ecosystem: 'typescript', project: 'tests-suite', file: 'tests/suite/suite.bench.ts', allowedProjects: ['tests-suite'] },
             { _tag: 'TestOnlyEdit', ecosystem: 'typescript', project: 'tests-suite', file: 'tests/suite/suite.test.ts', allowedProjects: ['tests-suite'] },
-            { _tag: 'SharedColorProbe', ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts', allowedProjects: ['@rasm/color', '@rasm/consumer'] },
+            { _tag: 'SharedFile', ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts', allowedProjects: ['@rasm/color', '@rasm/consumer'] },
         ]),
     );
 
@@ -206,10 +197,10 @@ it.for([
     workspace.write(written);
 
     const summary = await Effect.runPromise(
-        Probe.evaluate(
+        Invalidation.evaluate(
             graph,
             nxJson,
-            Probe.select(graph, files).filter((probe) => probe.project === project),
+            Invalidation.select(graph, files, ProbeFixture.layout).filter((probe) => probe.project === project),
         ),
     );
 

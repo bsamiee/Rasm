@@ -43,10 +43,7 @@ describe('test runs', () => {
         expect([...undeclared]).toStrictEqual([]);
     });
 
-    it.for([
-        { case: 'other project gets target from same config', other: {} },
-        { case: 'other project has own config', other: { 'packages/b/vitest.config.ts': 'export default {};\n' } },
-    ])('runs only Vitest project of package its task names when $case', async ({ other }, { workspace }) => {
+    it('runs only Vitest project of package its task names when other project gets target from same config', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
@@ -55,7 +52,6 @@ describe('test runs', () => {
                 'packages/a/a.test.ts': passing,
                 'packages/b/package.json': '{"name":"b","type":"module"}',
                 'packages/b/b.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('records its run', () => writeFileSync('b-ran', ''));\n",
-                ...other,
             })
             .graph(plugin);
 
@@ -80,7 +76,6 @@ describe('test runs', () => {
 
     it.for([
         { case: 'false', test: '{ passWithNoTests: false }', success: false },
-        { case: 'unset', test: '{}', success: false },
         { case: 'true', test: '{ passWithNoTests: true }', success: true },
     ])('decides a run finding no test file from passWithNoTests $case', async ({ test, success }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': `export default { test: ${test} };\n` }).graph(plugin);

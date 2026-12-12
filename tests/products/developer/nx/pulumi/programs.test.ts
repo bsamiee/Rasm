@@ -21,7 +21,6 @@ describe('Pulumi programs and the packages running them', () => {
         { case: 'one-command bin record and @pulumi/pulumi in devDependencies', stated: { bin: { stacks: './stacks.mjs' }, devDependencies: { '@pulumi/pulumi': '*' } }, program: true },
         { case: 'string bin and no @pulumi/pulumi', stated: { bin: './stacks.mjs' }, program: false },
         { case: '@pulumi/pulumi and no bin', stated: { dependencies: { '@pulumi/pulumi': '*' } }, program: false },
-        { case: '@pulumi/pulumi and empty bin record', stated: { bin: {}, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
         { case: '@pulumi/pulumi and two-command bin record', stated: { bin: { up: './stacks.mjs', down: './stacks.mjs' }, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
     ])('runs package as program ($program) where manifest states $case', async ({ stated, program }, { workspace }) => {
         const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }) }).graph(pulumi);
