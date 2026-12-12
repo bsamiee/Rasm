@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import Foundation
 internal import KeyLayout
+internal import Tagged
 internal import WindowLayout
 internal import WindowServer
 
@@ -93,7 +94,7 @@ public enum WindowControlReducer: Sendable {
         }
     }
 
-    private static func observeFocus(_ windowID: CGWindowID?, state: inout DesktopState) -> [DesktopEffect] {
+    private static func observeFocus(_ windowID: WindowSnapshot.ID?, state: inout DesktopState) -> [DesktopEffect] {
         guard state.focusedWindowID != windowID else { return [] }
         state.focusedWindowID = windowID
         return [state.focusedBorderOrHideEffect]
@@ -274,7 +275,7 @@ public enum WindowControlReducer: Sendable {
         return reconcileAndFocusStripColumn(in: spaceID, state: &state)
     }
 
-    private static func reconcileAndFocusStripColumn(in spaceID: UInt64, state: inout DesktopState) -> [DesktopEffect] {
+    private static func reconcileAndFocusStripColumn(in spaceID: Tagged<Space, UInt64>, state: inout DesktopState) -> [DesktopEffect] {
         let effects = TilingTransitions.reconcileSpace(spaceID, state: &state)
         guard let strip = state.stripWorkspaces[spaceID], strip.columns.indices.contains(strip.viewport.activeColumnIndex) else { return effects }
         let column = strip.columns[strip.viewport.activeColumnIndex]

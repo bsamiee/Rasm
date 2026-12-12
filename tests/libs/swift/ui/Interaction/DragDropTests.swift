@@ -4,6 +4,7 @@ internal import Interaction
 internal import OrderedCollections
 internal import SwiftUI
 internal import Testing
+internal import TestSupport
 internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -57,13 +58,10 @@ private struct TestRow: Identifiable, Equatable {
         #expect(isDuplicateNil)
     }
 
-    @Test func fileDropPolicySupportsTypedThrowsAndSingleSelectionCap() throws {
+    @Test(.temporaryDirectory) func fileDropPolicySupportsTypedThrowsAndSingleSelectionCap() throws {
         enum DropError: Error, Equatable { case rejected }
 
-        let directory = FileManager.default.temporaryDirectory.appending(path: "InteractionDrop-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { do { try FileManager.default.removeItem(at: directory) } catch { Issue.record(error) } }
-
+        let directory = try #require(TemporaryDirectory.current)
         let fileA = directory.appending(path: "a.txt")
         let fileB = directory.appending(path: "b.txt")
         try Data("a".utf8).write(to: fileA)

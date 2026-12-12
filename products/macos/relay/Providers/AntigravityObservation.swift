@@ -1,5 +1,6 @@
 internal import CryptoKit
 internal import Encoding
+internal import Errors
 internal import Files
 internal import Foundation
 internal import System
@@ -26,15 +27,15 @@ nonisolated struct AntigravityObservation: Sendable {
 
     // --- [TRACKING]
 
-    @concurrent func track(_ identity: AccountIdentity) async throws(AccountError) {
-        try withTrackingLock { () throws(AccountError) in
+    @concurrent func track(_ identity: AccountIdentity) async throws(DomainError<AccountReason>) {
+        try withTrackingLock { () throws(DomainError<AccountReason>) in
             try registration(for: identity).createDirectory(permissions: .ownerReadWriteExecute)
             try statusLine.install(helper: helper, directory: directory)
         }
     }
 
-    @concurrent func forget(_ identity: AccountIdentity) async throws(AccountError) {
-        try withTrackingLock { () throws(AccountError) in
+    @concurrent func forget(_ identity: AccountIdentity) async throws(DomainError<AccountReason>) {
+        try withTrackingLock { () throws(DomainError<AccountReason>) in
             let folder = registration(for: identity)
             if try registrations().allSatisfy({ entry in entry.lastPathComponent == folder.lastPathComponent }) { try statusLine.restore() }
             try folder.remove()
@@ -49,36 +50,36 @@ nonisolated struct AntigravityObservation: Sendable {
         return directory.appending(path: key, directoryHint: .isDirectory)
     }
 
-    private func registrations() throws(AccountError) -> [URL] {
-        do {
+    private func registrations() throws(DomainError<AccountReason>) -> [URL] {
+        try DomainError<AccountReason>.catching(subject: directory.lastPathComponent) {
             let entries = try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) }
             return entries?.filter { entry in
                 let name = entry.lastPathComponent.utf8
                 return name.count == SHA256.byteCount * 2
                     && name.allSatisfy { byte in (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte) }
             } ?? []
-        } catch { throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
+        }
     }
 
-    private func withTrackingLock(_ operation: () throws(AccountError) -> Void) throws(AccountError) {
+    private func withTrackingLock(_ operation: () throws(DomainError<AccountReason>) -> Void) throws(DomainError<AccountReason>) {
         try directory.createDirectory(permissions: .ownerReadWriteExecute)
         let path = directory.appending(path: ".tracking.lock").filePath
-        do { try FileDescriptor.open(path, .writeOnly, options: [.create, .exclusiveLock, .closeOnExec, .noFollow], permissions: .ownerReadWrite).closeAfter(operation) } catch let failure
-            as AccountError
-        { throw failure } catch { throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
+        try DomainError<AccountReason>.catching(subject: directory.lastPathComponent) {
+            try FileDescriptor.open(path, .writeOnly, options: [.create, .exclusiveLock, .closeOnExec, .noFollow], permissions: .ownerReadWrite).closeAfter(operation)
+        }
     }
 
     // --- [READINGS]
 
-    func snapshotFiles() throws(AccountError) -> [URL] { try registrations().map { account in account.appending(path: "status.json") } }
+    func snapshotFiles() throws(DomainError<AccountReason>) -> [URL] { try registrations().map { account in account.appending(path: "status.json") } }
 
-    func reading(for identity: AccountIdentity) throws(AccountError) -> AntigravityReading? { try reading(at: registration(for: identity).appending(path: "status.json")) }
+    func reading(for identity: AccountIdentity) throws(DomainError<AccountReason>) -> AntigravityReading? { try reading(at: registration(for: identity).appending(path: "status.json")) }
 
-    func reading(at url: URL) throws(AccountError) -> AntigravityReading? {
+    func reading(at url: URL) throws(DomainError<AccountReason>) -> AntigravityReading? {
         let folder = url.deletingLastPathComponent()
         guard url.lastPathComponent == "status.json", folder.deletingLastPathComponent().resolvingSymlinksInPath().path() == directory.resolvingSymlinksInPath().path() else { return nil }
         guard let data = try url.contents() else { return nil }
-        let capture = try JSONDecoder().decode(CaptureTime.self, from: data, subject: url.lastPathComponent)
+        let capture = try DomainError<AccountReason>.catching(subject: url.lastPathComponent) { try JSONDecoder().decode(CaptureTime.self, from: data) }
         guard let reading = try AntigravityReading.decode(data, observedAt: capture.capturedAt), registration(for: reading.identity).lastPathComponent == folder.lastPathComponent else { return nil }
         return reading
     }
@@ -95,18 +96,14 @@ private nonisolated struct StatusLineSettings {
         func owns(_ value: String?) -> Bool { value == command || value != nil && value == previousCommand }
     }
 
-    private static let jsonEncoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return encoder
-    }()
+    private static let encoder = JSONLines.encoder(keyOrder: .sorted, layout: .pretty)
 
     let file: URL
     let receipt: URL
 
     // --- [INSTALLATION]
 
-    func install(helper: URL, directory: URL) throws(AccountError) {
+    func install(helper: URL, directory: URL) throws(DomainError<AccountReason>) {
         let before = try file.contents()
         let settings = try fields(in: before)
         let originalLine = settings["statusLine"]
@@ -133,7 +130,7 @@ private nonisolated struct StatusLineSettings {
         guard FileManager.default.isExecutableFile(atPath: helper.path(percentEncoded: false)) else { throw refused(.antigravityHelperMissing) }
         let prior = try savedReceipt().flatMap { saved in saved.owns(current) ? saved : nil }
         let original: JSONValue? =
-            if let prior { try prior.original.map { bytes throws(AccountError) in try decode(bytes) } } else if let object {
+            if let prior { try prior.original.map { bytes throws(DomainError<AccountReason>) in try decode(bytes) } } else if let object {
                 .object(object.filter { name, _ in name == "command" || name == "stack_with_default" })
             } else { originalLine }
         let oldCommand: String? = if case .object(let saved) = original, case .string(let value) = saved["command"], !value.isEmpty { value } else { nil }
@@ -148,18 +145,18 @@ private nonisolated struct StatusLineSettings {
         let updates: [String: JSONValue] = oldCommand == nil && prior == nil ? ["stack_with_default": .bool(true), "command": .string(command)] : ["command": .string(command)]
         let updated = line.merging(updates) { _, new in new }
         let next = try encode(.object(settings.merging(["statusLine": .object(updated)]) { _, new in new }))
-        let originalData = try original.map { value throws(AccountError) in try encode(value) }
-        let saved = try JSONEncoder().encode(Receipt(command: command, previousCommand: prior == nil ? nil : current, original: originalData), subject: receipt.lastPathComponent)
-        try saved.writeAtomically(to: receipt, permissions: .ownerReadWrite)
+        let originalData = try original.map { value throws(DomainError<AccountReason>) in try encode(value) }
+        let saved = Receipt(command: command, previousCommand: prior == nil ? nil : current, original: originalData)
+        try DomainError<AccountReason>.catching(subject: receipt.lastPathComponent) { try JSONEncoder().encode(saved) }.writeAtomically(to: receipt, permissions: .ownerReadWrite)
         try replace(before, with: next)
     }
 
-    func restore() throws(AccountError) {
+    func restore() throws(DomainError<AccountReason>) {
         guard let old = try savedReceipt() else { return }
         let before = try file.contents()
         let settings = try fields(in: before)
         if case .object(let line) = settings["statusLine"], case .string(let command) = line["command"], old.owns(command) {
-            let original = try old.original.map { bytes throws(AccountError) in try decode(bytes) }
+            let original = try old.original.map { bytes throws(DomainError<AccountReason>) in try decode(bytes) }
             let options: [String: JSONValue] = if case .object(let saved) = original { saved } else { [:] }
             let hadCommand = if case .string(let value) = options["command"] { !value.isEmpty } else { false }
             let restoredKeys = Set(["command"] + (!hadCommand && line["stack_with_default"] == .bool(true) ? ["stack_with_default"] : []))
@@ -171,13 +168,15 @@ private nonisolated struct StatusLineSettings {
         try receipt.remove()
     }
 
-    private func savedReceipt() throws(AccountError) -> Receipt? {
-        try receipt.contents().map { data throws(AccountError) in try JSONDecoder().decode(Receipt.self, from: data, subject: receipt.lastPathComponent) }
+    private func savedReceipt() throws(DomainError<AccountReason>) -> Receipt? {
+        try receipt.contents().map { data throws(DomainError<AccountReason>) in
+            try DomainError<AccountReason>.catching(subject: receipt.lastPathComponent) { try JSONDecoder().decode(Receipt.self, from: data) }
+        }
     }
 
     // --- [TRANSFER]
 
-    private func replace(_ expected: Data?, with replacement: Data) throws(AccountError) {
+    private func replace(_ expected: Data?, with replacement: Data) throws(DomainError<AccountReason>) {
         try file.deletingLastPathComponent().createDirectory(permissions: .ownerReadWriteExecute)
         guard try file.contents() == expected else { throw refused(.antigravitySettingsChanged(nil)) }
         let target = file.filePath
@@ -190,7 +189,7 @@ private nonisolated struct StatusLineSettings {
 
         do throws(Errno) { try staged.rename(to: target, options: expected == nil ? .exclusive : .swap) } catch {
             if error == .fileExists || error == .noSuchFileOrDirectory { throw refused(.antigravitySettingsChanged(nil)) }
-            throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
+            throw .init(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
         }
         guard expected != nil else { return }
         preserve = true
@@ -208,24 +207,26 @@ private nonisolated struct StatusLineSettings {
         throw refused(.antigravitySettingsChanged(temporary))
     }
 
-    private func permissions(of path: FilePath, present: Bool) throws(AccountError) -> FilePermissions {
+    private func permissions(of path: FilePath, present: Bool) throws(DomainError<AccountReason>) -> FilePermissions {
         guard present else { return .ownerReadWrite }
-        do { return try path.stat().permissions } catch { throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
+        return try DomainError<AccountReason>.catching(subject: file.lastPathComponent) { try path.stat().permissions }
     }
 
     // --- [SETTINGS_FIELDS]
 
-    private func fields(in data: Data?) throws(AccountError) -> [String: JSONValue] {
+    private func fields(in data: Data?) throws(DomainError<AccountReason>) -> [String: JSONValue] {
         guard let data else { return [:] }
         guard case .object(let object) = try decode(data) else { throw refused(.antigravityInvalidDocument) }
         return object
     }
 
-    private func decode(_ data: Data) throws(AccountError) -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: data, subject: file.lastPathComponent) }
+    private func decode(_ data: Data) throws(DomainError<AccountReason>) -> JSONValue {
+        try DomainError<AccountReason>.catching(subject: file.lastPathComponent) { try JSONDecoder().decode(JSONValue.self, from: data) }
+    }
 
-    private func encode(_ value: JSONValue) throws(AccountError) -> Data { try Self.jsonEncoder.encode(value, subject: file.lastPathComponent) }
+    private func encode(_ value: JSONValue) throws(DomainError<AccountReason>) -> Data { try DomainError<AccountReason>.catching(subject: file.lastPathComponent) { try Self.encoder.encode(value) } }
 
-    private func refused(_ reason: AccountError.Reason) -> AccountError { AccountError(subject: file.lastPathComponent, reason: reason) }
+    private func refused(_ reason: AccountReason) -> DomainError<AccountReason> { DomainError<AccountReason>(subject: file.lastPathComponent, reason: reason) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -5,6 +5,7 @@ internal import Errors
 internal import Foundation
 internal import Processes
 internal import Testing
+internal import TestSupport
 
 @testable internal import Diagnostics
 
@@ -19,36 +20,23 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) final class CrashReportTests {
-    let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
+@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct CrashReportTests {
+    let folder: URL
 
-    init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-
-    deinit { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+    init() throws { folder = try #require(TemporaryDirectory.current) }
 
     @Test(arguments: spellings) func readsTheCaptureAndLaunchInstantsInEachSpellingCrashReportersWrite(captured: String, launched: String, capture: Date, launch: Date) throws {
         let file = folder.appending(component: "Probe-2026-11-30.ips")
-        let body = #"{"pid":9817,"captureTime":"\#(captured)","procLaunch":"\#(launched)","procPath":"/Applications/Probe.app/Contents/MacOS/Probe"}"#
-        let written: String = #"{"bug_type":"309"}"# + "\n" + body
-        try Data(written.utf8).write(to: file)
+        try CrashReportFixture(pid: 9817, executable: "/Applications/Probe.app/Contents/MacOS/Probe", captured: captured, launched: launched).write(to: file)
         let report: CrashReport = try #require(try CrashReport(file))
         expectNoDifference(report.date, capture)
         expectNoDifference(report.launched, launch)
     }
 
     @Test func filtersReportsByTimeAndReportsCorruptFilesAsDiagnosticError() throws {
-        let valid = folder.appending(component: "Valid.ips")
-        let validBody = #"{"pid":101,"captureTime":"2026-11-30 16:55:31.5000 -0600","procPath":"/Applications/Probe.app/Contents/MacOS/Probe"}"#
-        let validText = #"{"bug_type":"309"}"# + "\n" + validBody
-        try Data(validText.utf8).write(to: valid)
-
-        let corrupt = folder.appending(component: "Corrupt.ips")
-        try Data("{\"bug_type\":\"309\"}\n{bad-json".utf8).write(to: corrupt)
-
-        let simulated = folder.appending(component: "Simulated.ips")
-        let simulatedBody = #"{"pid":102,"captureTime":"2026-11-30 16:55:31.5000 -0600","isSimulated":1}"#
-        let simulatedText = #"{"bug_type":"309"}"# + "\n" + simulatedBody
-        try Data(simulatedText.utf8).write(to: simulated)
+        try CrashReportFixture(pid: 101, executable: "/Applications/Probe.app/Contents/MacOS/Probe").write(to: folder.appending(component: "Valid.ips"))
+        try CrashReportFixture.write(body: Data("{bad-json".utf8), to: folder.appending(component: "Corrupt.ips"))
+        try CrashReportFixture(pid: 102, isSimulated: true).write(to: folder.appending(component: "Simulated.ips"))
 
         let found = CrashReport.reports(since: Date(timeIntervalSince1970: 1_796_079_000), in: [folder]) { _ in true }
         expectNoDifference(found.reports.map(\.pid), [101])

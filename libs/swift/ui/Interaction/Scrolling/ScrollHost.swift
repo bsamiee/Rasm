@@ -2,9 +2,11 @@ public import AppKit
 internal import Appearance
 internal import Color
 internal import CoreGraphics
+internal import Errors
 public import Foundation
 public import SwiftUI
 private import Synchronization
+internal import Tagged
 internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,7 +27,7 @@ public enum ScrollHostLayout: Sendable {
         guard elasticity == .clamped else { return proposed }
         let maxX = max(0, documentSize.width - proposed.width)
         let maxY = max(0, documentSize.height - proposed.height)
-        return CGRect(x: min(max(proposed.origin.x, 0), maxX), y: min(max(proposed.origin.y, 0), maxY), width: proposed.width, height: proposed.height)
+        return CGRect(x: proposed.origin.x.clamped(to: 0...maxX), y: proposed.origin.y.clamped(to: 0...maxY), width: proposed.width, height: proposed.height)
     }
 
     public static func fittedHeight(contentHeight: CGFloat, maximumHeight: CGFloat?, verticalInsets: CGFloat = 0) -> CGFloat {
@@ -351,7 +353,7 @@ public final class ScrollToken: Sendable {
     public let overlayHorizontalScroller = OverlayScroller()
 
     private weak var observedWindow: NSWindow?
-    private var windowObserverToken: WindowObservationToken?
+    private var windowObserverToken: Tagged<WindowObserver, UUID>?
     private var observedScrollToken: (token: ScrollToken, id: UUID)?
     private var liveResizeAnchor: CGPoint?
     private var lastObservedTokenGeneration: UInt64 = 0

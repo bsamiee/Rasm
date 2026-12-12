@@ -78,7 +78,7 @@ private struct ImagePaletteExtractor: Sendable {
     func palette(in image: CIImage, requestedCount: Int) throws(DomainError<ImagingReason>) -> ImagePalette? {
         let extent = image.extent
         guard !extent.isNull, !extent.isEmpty else { return nil }
-        guard !extent.isInfinite, extent.width.isFinite, extent.height.isFinite else { throw DomainError<ImagingReason>(subject: "ImagePalette", reason: .invalidInput("non-finite image extent")) }
+        guard !extent.isInfinite, extent.size.isFinite else { throw .init(subject: "ImagePalette", reason: .invalidInput("non-finite image extent")) }
         let boundedDimension = CGFloat(Self.maximumDimension)
         let prepared: CIImage =
             if extent.width > boundedDimension || extent.height > boundedDimension {
@@ -122,10 +122,9 @@ private struct ImagePaletteExtractor: Sendable {
             destination.alphaMode = .unpremultiplied
             destination.colorSpace = targetSpace
             destination.isFlipped = true
-            do {
-                let task = try context.startTask(toRender: image, from: extent, to: destination, at: .zero)
-                _ = try task.waitUntilCompleted()
-            } catch { throw DomainError<ImagingReason>(subject: "ImagePalette", reason: .renderFailed(error as NSError)) }
+            _ = try DomainError<ImagingReason>.catching(subject: "ImagePalette", as: { (error: any Error) in .renderFailed(error as NSError) }) {
+                try context.startTask(toRender: image, from: extent, to: destination, at: .zero).waitUntilCompleted()
+            }
         }
         try checkImagingCancellation(subject: "ImagePalette")
         return pixels

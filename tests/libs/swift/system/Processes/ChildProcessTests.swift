@@ -22,7 +22,7 @@ internal import Testing
         let (started, markStarted) = AsyncStream<Void>.makeStream()
         let task = Task { () async -> ProcessReason? in
             do throws(DomainError<ProcessReason>) {
-                try await Configuration.execute(subject: "sleep 60", clock: TestClock()) {
+                try await Configuration.execute(subject: "sleep 60") {
                     markStarted.yield()
                     markStarted.finish()
                     try await NeverCompleting.wait()

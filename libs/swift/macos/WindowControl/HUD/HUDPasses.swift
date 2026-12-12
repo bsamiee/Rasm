@@ -1,6 +1,7 @@
 internal import AppKit
 public import CoreGraphics
 public import Effects
+public import Errors
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
@@ -608,7 +609,9 @@ private struct HUDOverlayBindingLayout: ShaderBindingLayout {
 
     static let tableSizes = ArgumentTableSizes(buffers: 2, textures: 1)
 
-    static func bind(_ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena, residency: inout RecordingResidency) throws(MetalPipelineError) {
+    static func bind(
+        _ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena, residency: inout RecordingResidency
+    ) throws(DomainError<MetalPipelineReason>) {
         table.setAddress(parameters.uniformAddress, at: 0)
         if let address = parameters.instanceAddress { table.setAddress(address, at: 1) }
         if let texture = parameters.texture { table.setTexture(texture, at: 0, residency: &residency) }
@@ -623,11 +626,11 @@ private struct HUDOverlayBindingLayout: ShaderBindingLayout {
     private var libraries: [ObjectIdentifier: PipelineLibrary] = [:]
     private var pipelines: [HUDRenderPipelineKey: any MTLRenderPipelineState] = [:]
     private var inFlight: [HUDRenderPipelineKey: Task<Void, Never>] = [:]
-    public private(set) var lastCompilationError: MetalPipelineError?
+    public private(set) var lastCompilationError: DomainError<MetalPipelineReason>?
 
     public init() {}
 
-    public func library(for device: any MTLDevice) throws(MetalPipelineError) -> PipelineLibrary {
+    public func library(for device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> PipelineLibrary {
         let identifier = ObjectIdentifier(device)
         if let existing = libraries[identifier] { return existing }
         let created = try PipelineLibrary(device: device)
@@ -642,15 +645,16 @@ private struct HUDOverlayBindingLayout: ShaderBindingLayout {
         if inFlight[key] == nil {
             inFlight[key] = Task<Void, Never> { [weak self] in
                 guard let self else { return }
-                do throws(MetalPipelineError) { _ = try await prewarm(pass, pixelFormat: pixelFormat, device: device, reflection: reflection) } catch { lastCompilationError = error }
+                do throws(DomainError<MetalPipelineReason>) { _ = try await prewarm(pass, pixelFormat: pixelFormat, device: device, reflection: reflection) } catch { lastCompilationError = error }
                 inFlight.removeValue(forKey: key)
             }
         }
         return nil
     }
 
-    public func prewarm(_ pass: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []) async throws(MetalPipelineError) -> any MTLRenderPipelineState
-    {
+    public func prewarm(
+        _ pass: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
         let key = HUDRenderPipelineKey(deviceID: ObjectIdentifier(device), pass: pass, pixelFormatRawValue: pixelFormat.rawValue, reflectionRawValue: reflection.rawValue)
         if let cached = pipelines[key] { return cached }
         let pipelineLibrary = try library(for: device)
@@ -691,7 +695,7 @@ public enum HUDPasses: Sendable {
 
     public static func encodeRadialMenu(
         _ input: RadialMenuPassInput, pipeline: any MTLRenderPipelineState, target: any MTLTexture, into graph: inout PassGraph, loadAction: MTLLoadAction = .clear
-    ) throws(MetalPipelineError) {
+    ) throws(DomainError<MetalPipelineReason>) {
         try encodeOverlayPass(
             uniforms: input.abi, instances: [UInt32](), texture: nil, vertexCount: input.vertexCount, instanceCount: 1, pipeline: pipeline, target: target, loadAction: loadAction,
             label: HUDShaderPass.radialMenu.label, into: &graph)
@@ -699,7 +703,7 @@ public enum HUDPasses: Sendable {
 
     public static func encodeZoneOverlay(
         _ input: ZonePassInput, spannedField: Bool, pipeline: any MTLRenderPipelineState, target: any MTLTexture, into graph: inout PassGraph, loadAction: MTLLoadAction = .clear
-    ) throws(MetalPipelineError) {
+    ) throws(DomainError<MetalPipelineReason>) {
         guard !input.instances.isEmpty else { return }
         let pass: HUDShaderPass = spannedField ? .zoneField(appearance: input.appearance) : .zoneQuad(appearance: input.appearance)
         try encodeOverlayPass(
@@ -709,7 +713,7 @@ public enum HUDPasses: Sendable {
 
     public static func encodeTilingGuides(
         viewport: HUDOverlayViewport, guides: [TilingGuideInstanceInput], pipeline: any MTLRenderPipelineState, target: any MTLTexture, into graph: inout PassGraph, loadAction: MTLLoadAction = .clear
-    ) throws(MetalPipelineError) {
+    ) throws(DomainError<MetalPipelineReason>) {
         guard !guides.isEmpty else { return }
         let uniforms = rasm_zone_pass_uniforms(
             viewport: viewport.abi, glow_color: .zero, shadow_color: .zero, morph_k: 0, shadow_feather: 0, hdr_boost: 0, glass_rim_intensity: 0, zone_offset: 0, zone_count: 0, appearance: .system,
@@ -721,7 +725,7 @@ public enum HUDPasses: Sendable {
 
     public static func encodeFocusBorders(
         _ input: FocusBorderPassInput, pipeline: any MTLRenderPipelineState, target: any MTLTexture, into graph: inout PassGraph, loadAction: MTLLoadAction = .clear
-    ) throws(MetalPipelineError) {
+    ) throws(DomainError<MetalPipelineReason>) {
         guard !input.instances.isEmpty else { return }
         try encodeOverlayPass(
             uniforms: input.abi, instances: input.instances.map(\.abi), texture: nil, vertexCount: 10, instanceCount: input.instances.count, pipeline: pipeline, target: target, loadAction: loadAction,
@@ -730,7 +734,7 @@ public enum HUDPasses: Sendable {
 
     public static func encodeWindowProxies(
         _ input: WindowProxyPassInput, texture: (any MTLTexture)?, pipeline: any MTLRenderPipelineState, target: any MTLTexture, into graph: inout PassGraph, loadAction: MTLLoadAction = .clear
-    ) throws(MetalPipelineError) {
+    ) throws(DomainError<MetalPipelineReason>) {
         guard !input.instances.isEmpty else { return }
         try encodeOverlayPass(
             uniforms: input.abi, instances: input.instances.map(\.abi), texture: texture, vertexCount: 4, instanceCount: input.instances.count, pipeline: pipeline, target: target,
@@ -740,7 +744,7 @@ public enum HUDPasses: Sendable {
     private static func encodeOverlayPass<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(
         uniforms: Uniforms, instances: [Instance], texture: (any MTLTexture)?, vertexCount: Int, instanceCount: Int, pipeline: any MTLRenderPipelineState, target: any MTLTexture,
         loadAction: MTLLoadAction, label: String, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(DomainError<MetalPipelineReason>) {
         let uniformSlice = try graph.scratch.allocate(uniforms)
         let instanceAddress: MTLGPUAddress? = if instances.isEmpty { nil } else { try graph.scratch.allocate(instances.span).gpuAddress }
         let table = try graph.bindLayout(
@@ -794,11 +798,11 @@ private extension BezelRadii { var overlayRadii: SIMD4<Float> { SIMD4(Float(topL
 public struct HUDMetalCanvas: View {
     private let configuration: MetalSurfaceConfiguration
     private let renderActivity: RenderActivity?
-    private let encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+    private let encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
 
     public init(
         configuration: MetalSurfaceConfiguration = HUDPasses.makeSurfaceConfiguration(), renderActivity: RenderActivity? = nil,
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
     ) {
         self.configuration = configuration
         self.renderActivity = renderActivity

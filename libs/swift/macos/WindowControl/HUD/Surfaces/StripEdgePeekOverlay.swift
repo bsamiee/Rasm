@@ -2,6 +2,7 @@ public import AppKit
 internal import Appearance
 public import CoreGraphics
 internal import Effects
+internal import Errors
 internal import MetalPipeline
 internal import Motion
 internal import Interaction
@@ -206,7 +207,7 @@ public struct StripEdgePeekOverlayView<WindowID: Hashable & Sendable>: View {
         let renderActivity: RenderActivity = activeIndicators.isEmpty ? .paused : .active
 
         ZStack(alignment: .topLeading) {
-            HUDMetalCanvas(renderActivity: renderActivity) { graph, drawable, drawableSize, _, _, _ throws(MetalPipelineError) in
+            HUDMetalCanvas(renderActivity: renderActivity) { graph, drawable, drawableSize, _, _, _ throws(DomainError<MetalPipelineReason>) in
                 let target = drawable.texture
                 guard !activeIndicators.isEmpty, let pipeline = HUDPipelineRegistry.shared.cachedPipeline(for: .windowProxy(mode: .edgePeek), pixelFormat: target.pixelFormat, device: target.device)
                 else { return }

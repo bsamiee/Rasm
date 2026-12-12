@@ -1,3 +1,4 @@
+public import Errors
 public import Foundation
 @unsafe @preconcurrency public import Metal
 
@@ -191,20 +192,21 @@ public actor PipelineLibrary {
     private var renderCache: [RenderPipelineKey: any MTLRenderPipelineState] = [:]
     private var specializedRenderCache: [SpecializationKey: (base: any MTLRenderPipelineState, pipeline: any MTLRenderPipelineState)] = [:]
     private var mlCache: [MachineLearningPipelineKey: any MTL4MachineLearningPipelineState] = [:]
-    private var inFlightCompute: [ComputePipelineKey: Task<Result<any MTLComputePipelineState, MetalPipelineError>, Never>] = [:]
-    private var inFlightRender: [RenderPipelineKey: Task<Result<any MTLRenderPipelineState, MetalPipelineError>, Never>] = [:]
-    private var inFlightSpecializedRender: [SpecializationKey: Task<Result<any MTLRenderPipelineState, MetalPipelineError>, Never>] = [:]
-    private var inFlightML: [MachineLearningPipelineKey: Task<Result<any MTL4MachineLearningPipelineState, MetalPipelineError>, Never>] = [:]
+    private var inFlightCompute: [ComputePipelineKey: Task<Result<any MTLComputePipelineState, DomainError<MetalPipelineReason>>, Never>] = [:]
+    private var inFlightRender: [RenderPipelineKey: Task<Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>, Never>] = [:]
+    private var inFlightSpecializedRender: [SpecializationKey: Task<Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>, Never>] = [:]
+    private var inFlightML: [MachineLearningPipelineKey: Task<Result<any MTL4MachineLearningPipelineState, DomainError<MetalPipelineReason>>, Never>] = [:]
 
-    public static func loadEffectsLibrary(device: any MTLDevice) throws(MetalPipelineError) -> any MTLLibrary {
+    public static func loadEffectsLibrary(device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTLLibrary {
         guard let url = Bundle.module.url(forResource: effectsLibraryName, withExtension: "metallib") else {
-            throw MetalPipelineError(subject: "\(effectsLibraryName).metallib", reason: .libraryNotFound("Missing bundled \(effectsLibraryName).metallib resource"))
+            throw .init(subject: "\(effectsLibraryName).metallib", reason: .libraryNotFound("Missing bundled \(effectsLibraryName).metallib resource"))
         }
-        return try mapMetalError(subject: "\(effectsLibraryName).metallib", { error in .pipelineCompilationFailed(effectsLibraryName, error as NSError) }) { try device.makeLibrary(URL: url) }
+        return try DomainError<MetalPipelineReason>.catching(subject: "\(effectsLibraryName).metallib", as: { (error: any Error) in .pipelineCompilationFailed(effectsLibraryName, error as NSError) })
+        { try device.makeLibrary(URL: url) }
     }
 
-    public init(device: any MTLDevice, library: (any MTLLibrary)? = nil, captureBinariesForArchive: Bool = false, lookupArchives: [any MTL4Archive] = []) throws(MetalPipelineError) {
-        guard device.supportsFamily(.metal4) else { throw MetalPipelineError(subject: "PipelineLibrary", reason: .metal4Unsupported) }
+    public init(device: any MTLDevice, library: (any MTLLibrary)? = nil, captureBinariesForArchive: Bool = false, lookupArchives: [any MTL4Archive] = []) throws(DomainError<MetalPipelineReason>) {
+        guard device.supportsFamily(.metal4) else { throw .init(subject: "PipelineLibrary", reason: .metal4Unsupported) }
         let resolvedLibrary: any MTLLibrary =
             switch library {
             case .some(let provided): provided
@@ -212,12 +214,14 @@ public actor PipelineLibrary {
             }
         let compilerDescriptor = MTL4CompilerDescriptor()
         compilerDescriptor.label = "MetalPipeline.Compiler"
-        let compiler = try mapMetalError(subject: "MTL4Compiler", { error in .resourceCreationFailed(error.localizedDescription) }) { try device.makeCompiler(descriptor: compilerDescriptor) }
+        let compiler = try DomainError<MetalPipelineReason>.catching(subject: "MTL4Compiler", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
+            try device.makeCompiler(descriptor: compilerDescriptor)
+        }
         let archivePair: (compiler: any MTL4Compiler, serializer: any MTL4PipelineDataSetSerializer)? =
             switch captureBinariesForArchive {
             case false: nil
             case true:
-                try mapMetalError(subject: "MTL4Compiler.Archive", { error in .resourceCreationFailed(error.localizedDescription) }) {
+                try DomainError<MetalPipelineReason>.catching(subject: "MTL4Compiler.Archive", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
                     let serializerDescriptor = MTL4PipelineDataSetSerializerDescriptor()
                     serializerDescriptor.configuration = .captureBinaries
                     let createdSerializer = device.makePipelineDataSetSerializer(descriptor: serializerDescriptor)
@@ -241,24 +245,27 @@ public actor PipelineLibrary {
 
     // --- [ARCHIVES]
 
-    public func loadArchive(at url: URL) throws(MetalPipelineError) {
-        let archive = try mapMetalError(subject: url.lastPathComponent, { error in .archiveSerializationFailed(url.lastPathComponent, error as NSError) }) { try device.makeArchive(url: url) }
+    public func loadArchive(at url: URL) throws(DomainError<MetalPipelineReason>) {
+        let archive = try DomainError<MetalPipelineReason>.catching(subject: url.lastPathComponent, as: { (error: any Error) in .archiveSerializationFailed(url.lastPathComponent, error as NSError) })
+        { try device.makeArchive(url: url) }
         lookupArchives.append(archive)
     }
 
-    public func serializeArchive(to url: URL) throws(MetalPipelineError) {
-        guard let serializer else { throw MetalPipelineError(subject: url.lastPathComponent, reason: .resourceCreationFailed("MTL4PipelineDataSetSerializer not enabled")) }
-        try mapMetalError(subject: url.lastPathComponent, { error in .archiveSerializationFailed(url.lastPathComponent, error as NSError) }) { try serializer.serializeAsArchiveAndFlush(url: url) }
+    public func serializeArchive(to url: URL) throws(DomainError<MetalPipelineReason>) {
+        guard let serializer else { throw .init(subject: url.lastPathComponent, reason: .resourceCreationFailed("MTL4PipelineDataSetSerializer not enabled")) }
+        try DomainError<MetalPipelineReason>.catching(subject: url.lastPathComponent, as: { (error: any Error) in .archiveSerializationFailed(url.lastPathComponent, error as NSError) }) {
+            try serializer.serializeAsArchiveAndFlush(url: url)
+        }
     }
 
     // --- [PIPELINES]
 
     public func computePipeline(
         functionName: String, constantValues: FunctionConstants? = nil, binaryLinkedFunctions: [String] = [], supportIndirectCommandBuffers: Bool = false, reflection: MTL4ShaderReflection = []
-    ) async throws(MetalPipelineError) -> any MTLComputePipelineState {
-        guard functionNames.contains(functionName) else { throw MetalPipelineError(subject: functionName, reason: .functionNotFound(functionName)) }
-        if let missing = binaryLinkedFunctions.first(where: { name in !functionNames.contains(name) }) { throw MetalPipelineError(subject: missing, reason: .functionNotFound(missing)) }
-        if let index = constantValues?.values.keys.first(where: { $0 < 0 }) { throw MetalPipelineError(subject: functionName, reason: .invalidPassUsage("Invalid function constant index \(index)")) }
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
+        guard functionNames.contains(functionName) else { throw .init(subject: functionName, reason: .functionNotFound(functionName)) }
+        if let missing = binaryLinkedFunctions.first(where: { name in !functionNames.contains(name) }) { throw .init(subject: missing, reason: .functionNotFound(missing)) }
+        if let index = constantValues?.values.keys.first(where: { $0 < 0 }) { throw .init(subject: functionName, reason: .invalidPassUsage("Invalid function constant index \(index)")) }
         let normalizedConstants = constantValues.flatMap { values in values.isEmpty ? nil : values }
         let key = ComputePipelineKey(
             functionName: functionName, binaryLinkedFunctions: binaryLinkedFunctions, supportIndirectCommandBuffers: supportIndirectCommandBuffers, reflectionRawValue: reflection.rawValue,
@@ -271,12 +278,12 @@ public actor PipelineLibrary {
         let deviceSnapshot = device
         let specializedSnapshot = functionsWithConstants
 
-        let task: Task<Result<any MTLComputePipelineState, MetalPipelineError>, Never> =
+        let task: Task<Result<any MTLComputePipelineState, DomainError<MetalPipelineReason>>, Never> =
             switch inFlightCompute[key] {
             case .some(let existing): existing
             case .none:
                 {
-                    let created = Self.launch { () throws(MetalPipelineError) in
+                    let created = Self.launch { () throws(DomainError<MetalPipelineReason>) in
                         try Self.compileComputePipeline(
                             device: deviceSnapshot, library: librarySnapshot, functionsWithConstants: specializedSnapshot, compiler: activeCompiler, archives: archivesSnapshot,
                             functionName: functionName, constantValues: normalizedConstants, binaryLinkedFunctions: binaryLinkedFunctions, supportIndirectCommandBuffers: supportIndirectCommandBuffers,
@@ -297,19 +304,17 @@ public actor PipelineLibrary {
         vertexFunction: String, fragmentFunction: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode] = [], rasterSampleCount: Int = 1, writeMasks: [MTLColorWriteMask] = [],
         functionConstants: FunctionConstants? = nil, unspecialized: Bool = false, supportIndirectCommandBuffers: Bool = false,
         colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState = .identity, reflection: MTL4ShaderReflection = []
-    ) async throws(MetalPipelineError) -> any MTLRenderPipelineState {
-        guard functionNames.contains(vertexFunction) else { throw MetalPipelineError(subject: vertexFunction, reason: .functionNotFound(vertexFunction)) }
-        guard functionNames.contains(fragmentFunction) else { throw MetalPipelineError(subject: fragmentFunction, reason: .functionNotFound(fragmentFunction)) }
-        guard colorPixelFormats.count <= 8 else { throw MetalPipelineError(subject: vertexFunction, reason: .invalidPassUsage("Render pipelines support at most eight color attachments")) }
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
+        guard functionNames.contains(vertexFunction) else { throw .init(subject: vertexFunction, reason: .functionNotFound(vertexFunction)) }
+        guard functionNames.contains(fragmentFunction) else { throw .init(subject: fragmentFunction, reason: .functionNotFound(fragmentFunction)) }
+        guard colorPixelFormats.count <= 8 else { throw .init(subject: vertexFunction, reason: .invalidPassUsage("Render pipelines support at most eight color attachments")) }
         guard rasterSampleCount > 0, device.supportsTextureSampleCount(rasterSampleCount) else {
-            throw MetalPipelineError(subject: vertexFunction, reason: .invalidPassUsage("Unsupported raster sample count \(rasterSampleCount)"))
+            throw .init(subject: vertexFunction, reason: .invalidPassUsage("Unsupported raster sample count \(rasterSampleCount)"))
         }
         let resolvedFormats = unspecialized ? colorPixelFormats.map { _ in MTLPixelFormat.invalid } : colorPixelFormats
         let resolvedBlendModes: [PipelineBlendMode] = colorPixelFormats.indices.map { index in unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled) }
         let resolvedWriteMasks = colorPixelFormats.indices.map { index in index < writeMasks.count ? writeMasks[index] : .all }
-        if let index = functionConstants?.values.keys.first(where: { $0 < 0 }) {
-            throw MetalPipelineError(subject: vertexFunction, reason: .invalidPassUsage("Invalid function constant index \(index)"))
-        }
+        if let index = functionConstants?.values.keys.first(where: { $0 < 0 }) { throw .init(subject: vertexFunction, reason: .invalidPassUsage("Invalid function constant index \(index)")) }
         let normalizedConstants = functionConstants.flatMap { values in values.isEmpty ? nil : values }
         let key = RenderPipelineKey(
             vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, colorPixelFormats: resolvedFormats.map(\.rawValue), blendModes: resolvedBlendModes,
@@ -321,12 +326,12 @@ public actor PipelineLibrary {
         let archivesSnapshot = lookupArchives
         let librarySnapshot = library
         let specializedSnapshot = functionsWithConstants
-        let task: Task<Result<any MTLRenderPipelineState, MetalPipelineError>, Never> =
+        let task: Task<Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>, Never> =
             switch inFlightRender[key] {
             case .some(let existing): existing
             case .none:
                 {
-                    let created = Self.launch { () throws(MetalPipelineError) in
+                    let created = Self.launch { () throws(DomainError<MetalPipelineReason>) in
                         try Self.compileRenderPipeline(
                             library: librarySnapshot, functionsWithConstants: specializedSnapshot, compiler: activeCompiler, archives: archivesSnapshot, vertexFunction: vertexFunction,
                             fragmentFunction: fragmentFunction, colorPixelFormats: resolvedFormats, blendModes: resolvedBlendModes, rasterSampleCount: rasterSampleCount,
@@ -344,12 +349,14 @@ public actor PipelineLibrary {
         return pipeline
     }
 
-    public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(MetalPipelineError) -> any MTLRenderPipelineState {
+    public func specializeRenderPipeline(
+        _ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
         let key = SpecializationKey(basePipeline: basePipeline, descriptor: descriptor)
         if let cached = specializedRenderCache[key] { return cached.pipeline }
         let label = descriptor.label ?? "SpecializedRenderPipeline"
         let activeCompiler = archivingCompiler ?? compiler
-        let task: Task<Result<any MTLRenderPipelineState, MetalPipelineError>, Never> =
+        let task: Task<Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>, Never> =
             switch inFlightSpecializedRender[key] {
             case .some(let existing): existing
             case .none:
@@ -368,8 +375,8 @@ public actor PipelineLibrary {
 
     public func stitchedComputePipeline(
         graph: sending MTLFunctionStitchingGraph, functions: [String], label: String? = nil, supportIndirectCommandBuffers: Bool = false, reflection: MTL4ShaderReflection = []
-    ) async throws(MetalPipelineError) -> any MTLComputePipelineState {
-        if let missing = functions.first(where: { name in !functionNames.contains(name) }) { throw MetalPipelineError(subject: missing, reason: .functionNotFound(missing)) }
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
+        if let missing = functions.first(where: { name in !functionNames.contains(name) }) { throw .init(subject: missing, reason: .functionNotFound(missing)) }
         let resolvedLabel = label ?? graph.functionName
         let stitched = MTL4StitchedFunctionDescriptor()
         stitched.functionGraph = graph
@@ -390,19 +397,19 @@ public actor PipelineLibrary {
 
     public func machineLearningPipeline(
         functionName: String = "main", inputDimensions: [Int: [Int]] = [:], reflection: MTL4ShaderReflection = [.bindingInfo]
-    ) async throws(MetalPipelineError) -> any MTL4MachineLearningPipelineState {
-        guard functionNames.contains(functionName) else { throw MetalPipelineError(subject: functionName, reason: .functionNotFound(functionName)) }
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTL4MachineLearningPipelineState {
+        guard functionNames.contains(functionName) else { throw .init(subject: functionName, reason: .functionNotFound(functionName)) }
         let key = MachineLearningPipelineKey(functionName: functionName, inputDimensions: inputDimensions, reflectionRawValue: reflection.rawValue)
         if let cached = mlCache[key] { return cached }
         let activeCompiler = archivingCompiler ?? compiler
         let librarySnapshot = library
         let specializedSnapshot = functionsWithConstants
-        let task: Task<Result<any MTL4MachineLearningPipelineState, MetalPipelineError>, Never> =
+        let task: Task<Result<any MTL4MachineLearningPipelineState, DomainError<MetalPipelineReason>>, Never> =
             switch inFlightML[key] {
             case .some(let existing): existing
             case .none:
                 {
-                    let created = Self.launch { () throws(MetalPipelineError) in
+                    let created = Self.launch { () throws(DomainError<MetalPipelineReason>) in
                         try Self.compileMachineLearningPipeline(
                             library: librarySnapshot, functionsWithConstants: specializedSnapshot, compiler: activeCompiler, functionName: functionName, inputDimensions: inputDimensions,
                             reflection: reflection)
@@ -418,28 +425,28 @@ public actor PipelineLibrary {
         return pipeline
     }
 
-    public func reflectComputeBindings(functionName: String) async throws(MetalPipelineError) -> [any MTLBinding] {
+    public func reflectComputeBindings(functionName: String) async throws(DomainError<MetalPipelineReason>) -> [any MTLBinding] {
         let pipeline = try await computePipeline(functionName: functionName, reflection: [.bindingInfo, .bufferTypeInfo])
         return pipeline.reflection?.bindings ?? []
     }
 
-    public func makeTimestampPrimer() async throws(MetalPipelineError) -> TimestampPrimer {
+    public func makeTimestampPrimer() async throws(DomainError<MetalPipelineReason>) -> TimestampPrimer {
         let pipeline = try await computePipeline(functionName: TimestampPrimer.functionName)
         return TimestampPrimer(pipeline: pipeline)
     }
 
     // --- [COMPILATION]
 
-    private nonisolated static func launch<Value: Sendable>(_ compile: @escaping @Sendable () throws(MetalPipelineError) -> Value) -> Task<Result<Value, MetalPipelineError>, Never> {
-        Task { do throws(MetalPipelineError) { return .success(try compile()) } catch { return .failure(error) } }
-    }
+    private nonisolated static func launch<Value: Sendable>(
+        _ compile: @escaping @Sendable () throws(DomainError<MetalPipelineReason>) -> Value
+    ) -> Task<Result<Value, DomainError<MetalPipelineReason>>, Never> { Task { do throws(DomainError<MetalPipelineReason>) { return .success(try compile()) } catch { return .failure(error) } } }
 
     private nonisolated static func compileStitchedComputePipeline(
         compiler: any MTL4Compiler, descriptor: sending MTL4ComputePipelineDescriptor, taskOptions: sending MTL4CompilerTaskOptions?, label: String
-    ) async throws(MetalPipelineError) -> any MTLComputePipelineState {
-        let task = Task<Result<any MTLComputePipelineState, MetalPipelineError>, Never> {
+    ) async throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
+        let task = Task<Result<any MTLComputePipelineState, DomainError<MetalPipelineReason>>, Never> {
             do { return .success(try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: taskOptions)) } catch {
-                return .failure(MetalPipelineError(subject: label, reason: .pipelineCompilationFailed(label, error as NSError)))
+                return .failure(DomainError<MetalPipelineReason>(subject: label, reason: .pipelineCompilationFailed(label, error as NSError)))
             }
         }
         return try await task.value.get()
@@ -447,10 +454,10 @@ public actor PipelineLibrary {
 
     private nonisolated static func startSpecializedRenderTask(
         compiler: any MTL4Compiler, basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor, label: String
-    ) -> Task<Result<any MTLRenderPipelineState, MetalPipelineError>, Never> {
+    ) -> Task<Result<any MTLRenderPipelineState, DomainError<MetalPipelineReason>>, Never> {
         Task {
             do { return .success(try compiler.makeRenderPipelineStateBySpecialization(descriptor: descriptor, pipeline: basePipeline)) } catch {
-                return .failure(MetalPipelineError(subject: label, reason: .pipelineCompilationFailed(label, error as NSError)))
+                return .failure(DomainError<MetalPipelineReason>(subject: label, reason: .pipelineCompilationFailed(label, error as NSError)))
             }
         }
     }
@@ -458,7 +465,7 @@ public actor PipelineLibrary {
     private nonisolated static func compileComputePipeline(
         device: any MTLDevice, library: any MTLLibrary, functionsWithConstants: Set<String>, compiler: any MTL4Compiler, archives: [any MTL4Archive], functionName: String,
         constantValues: FunctionConstants?, binaryLinkedFunctions: [String], supportIndirectCommandBuffers: Bool, reflection: MTL4ShaderReflection
-    ) throws(MetalPipelineError) -> any MTLComputePipelineState {
+    ) throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
         let pipelineDescriptor = MTL4ComputePipelineDescriptor()
         pipelineDescriptor.label = functionName
         pipelineDescriptor.computeFunctionDescriptor = makeFunctionDescriptor(
@@ -485,19 +492,19 @@ public actor PipelineLibrary {
         }
 
         let taskOptions = makeTaskOptions(archives: archives)
-        do {
-            return switch dynamicLinking {
+        return try DomainError<MetalPipelineReason>.catching(subject: functionName, as: { (error: any Error) in .pipelineCompilationFailed(functionName, error as NSError) }) {
+            switch dynamicLinking {
             case .some(let linking): try compiler.makeComputePipelineState(descriptor: pipelineDescriptor, dynamicLinkingDescriptor: linking, compilerTaskOptions: taskOptions)
             case .none: try compiler.makeComputePipelineState(descriptor: pipelineDescriptor, compilerTaskOptions: taskOptions)
             }
-        } catch { throw MetalPipelineError(subject: functionName, reason: .pipelineCompilationFailed(functionName, error as NSError)) }
+        }
     }
 
     private nonisolated static func compileRenderPipeline(
         library: any MTLLibrary, functionsWithConstants: Set<String>, compiler: any MTL4Compiler, archives: [any MTL4Archive], vertexFunction: String, fragmentFunction: String,
         colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode], rasterSampleCount: Int, writeMasks: [MTLColorWriteMask], functionConstants: FunctionConstants?,
         supportIndirectCommandBuffers: Bool, colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState, reflection: MTL4ShaderReflection
-    ) throws(MetalPipelineError) -> any MTLRenderPipelineState {
+    ) throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
         let descriptor = MTL4RenderPipelineDescriptor()
         descriptor.label = "\(vertexFunction)+\(fragmentFunction)"
         descriptor.vertexFunctionDescriptor = makeFunctionDescriptor(
@@ -512,23 +519,21 @@ public actor PipelineLibrary {
         descriptor.options = options
 
         for (index, pixelFormat) in colorPixelFormats.enumerated() {
-            guard let attachment = descriptor.colorAttachments[index] else {
-                throw MetalPipelineError(subject: vertexFunction, reason: .invalidPassUsage("Color attachment index \(index) out of range"))
-            }
+            guard let attachment = descriptor.colorAttachments[index] else { throw .init(subject: vertexFunction, reason: .invalidPassUsage("Color attachment index \(index) out of range")) }
             attachment.pixelFormat = pixelFormat
             blendModes[index].apply(to: attachment)
             attachment.writeMask = writeMasks[index]
         }
 
         let taskOptions = makeTaskOptions(archives: archives)
-        do { return try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: taskOptions) } catch {
-            throw MetalPipelineError(subject: descriptor.label ?? vertexFunction, reason: .pipelineCompilationFailed(vertexFunction, error as NSError))
+        return try DomainError<MetalPipelineReason>.catching(subject: descriptor.label ?? vertexFunction, as: { (error: any Error) in .pipelineCompilationFailed(vertexFunction, error as NSError) }) {
+            try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: taskOptions)
         }
     }
 
     private nonisolated static func compileMachineLearningPipeline(
         library: any MTLLibrary, functionsWithConstants: Set<String>, compiler: any MTL4Compiler, functionName: String, inputDimensions: [Int: [Int]], reflection: MTL4ShaderReflection
-    ) throws(MetalPipelineError) -> any MTL4MachineLearningPipelineState {
+    ) throws(DomainError<MetalPipelineReason>) -> any MTL4MachineLearningPipelineState {
         let descriptor = MTL4MachineLearningPipelineDescriptor()
         descriptor.label = functionName
         descriptor.machineLearningFunctionDescriptor = makeFunctionDescriptor(
@@ -538,12 +543,12 @@ public actor PipelineLibrary {
         descriptor.options = options
         for (bufferIndex, dimensions) in inputDimensions {
             guard bufferIndex >= 0, dimensions.allSatisfy({ $0 > 0 }), let extents = MTLTensorExtents(dimensions) else {
-                throw MetalPipelineError(subject: functionName, reason: .invalidPassUsage("Invalid tensor extents at buffer index \(bufferIndex)"))
+                throw .init(subject: functionName, reason: .invalidPassUsage("Invalid tensor extents at buffer index \(bufferIndex)"))
             }
             descriptor.setInputDimensions(extents, bufferIndex: bufferIndex)
         }
-        do { return try compiler.makeMachineLearningPipelineState(descriptor: descriptor) } catch {
-            throw MetalPipelineError(subject: functionName, reason: .pipelineCompilationFailed(functionName, error as NSError))
+        return try DomainError<MetalPipelineReason>.catching(subject: functionName, as: { (error: any Error) in .pipelineCompilationFailed(functionName, error as NSError) }) {
+            try compiler.makeMachineLearningPipelineState(descriptor: descriptor)
         }
     }
 
@@ -561,7 +566,7 @@ public actor PipelineLibrary {
 
     private static func makeDynamicLinkingDescriptor(
         functionNames: [String], library: any MTLLibrary, functionsWithConstants: Set<String>, compiler: any MTL4Compiler, lookupArchives: [any MTL4Archive]
-    ) throws(MetalPipelineError) -> MTL4PipelineStageDynamicLinkingDescriptor {
+    ) throws(DomainError<MetalPipelineReason>) -> MTL4PipelineStageDynamicLinkingDescriptor {
         let taskOptions = makeTaskOptions(archives: lookupArchives)
         var binaryFunctions: [any MTL4BinaryFunction] = []
         binaryFunctions.reserveCapacity(functionNames.count)
@@ -570,9 +575,10 @@ public actor PipelineLibrary {
             binaryDescriptor.name = functionName
             binaryDescriptor.functionDescriptor = makeFunctionDescriptor(
                 library: library, name: functionName, constantValues: nil, requiresSpecialization: functionsWithConstants.contains(functionName))
-            do { binaryFunctions.append(try compiler.makeBinaryFunction(descriptor: binaryDescriptor, compilerTaskOptions: taskOptions)) } catch {
-                throw MetalPipelineError(subject: functionName, reason: .pipelineCompilationFailed(functionName, error as NSError))
-            }
+            binaryFunctions.append(
+                try DomainError<MetalPipelineReason>.catching(subject: functionName, as: { (error: any Error) in .pipelineCompilationFailed(functionName, error as NSError) }) {
+                    try compiler.makeBinaryFunction(descriptor: binaryDescriptor, compilerTaskOptions: taskOptions)
+                })
         }
         let linking = MTL4PipelineStageDynamicLinkingDescriptor()
         linking.binaryLinkedFunctions = binaryFunctions

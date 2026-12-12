@@ -201,7 +201,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             return !Task.isCancelled
         } catch {
             let failure = DomainError<RPCReason>(subject: method, cause: error, classifiedBy: RPCReason.encodingFailed)
-            do { await output.send(try encodeExit(id, AggregateError<Reason>(first: .die(failure)))) } catch {
+            do { await output.send(try encodeExit(id, AggregateError<Reason>(first: .die(defect: EncodedError(error: failure))))) } catch {
                 onDrop(DomainError<RPCReason>(subject: method, cause: AggregateError<any Error>(first: failure, remaining: [error]), classifiedBy: RPCReason.encodingFailed))
             }
             return false

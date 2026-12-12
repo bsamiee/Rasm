@@ -1,17 +1,29 @@
 public import Foundation
-internal import IssueReporting
+public import Testing
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public enum TemporaryDirectory: Sendable { @TaskLocal public static var current: URL? }
+public struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
+    @TaskLocal public static var current: URL?
 
-public enum TestHost: Sendable { public static var hasBundleIdentifier: Bool { Bundle.main.bundleIdentifier != nil } }
+    private let root: URL
+
+    public var isRecursive: Bool { true }
+
+    fileprivate init(root: URL) { self.root = root }
+
+    public func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+        let folder = root.appending(component: UUID().uuidString, directoryHint: .isDirectory).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+        try await Self.$current.withValue(folder) { try await body() }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public func withTemporaryDirectory<T, E: Error>(_ body: (URL) async throws(E) -> T) async throws -> T {
-    let url: URL = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString, directoryHint: .isDirectory).resolvingSymlinksInPath()
-    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    defer { do { try FileManager.default.removeItem(at: url) } catch { reportIssue(error) } }
-    return try await TemporaryDirectory.$current.withValue(url) { try await body(url) }
+extension Trait where Self == TemporaryDirectory {
+    public static var temporaryDirectory: Self { Self(root: FileManager.default.temporaryDirectory) }
+
+    public static var socketDirectory: Self { Self(root: URL(filePath: "/tmp", directoryHint: .isDirectory)) }
 }

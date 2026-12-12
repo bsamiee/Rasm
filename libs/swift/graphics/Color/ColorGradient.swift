@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import Errors
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,7 +28,7 @@ public struct MeshStop: Codable, Hashable, Sendable {
     public let color: PerceptualColor
 
     public init(position: SIMD2<Double>, color: PerceptualColor) {
-        self.position = SIMD2(position.x.isFinite ? min(max(position.x, 0.0), 1.0) : 0.0, position.y.isFinite ? min(max(position.y, 0.0), 1.0) : 0.0)
+        self.position = SIMD2(position.x.isFinite ? position.x.clamped(to: 0...1) : 0.0, position.y.isFinite ? position.y.clamped(to: 0...1) : 0.0)
         self.color = color
     }
 
@@ -91,7 +92,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
         public func withLocation(_ location: Double) -> Self { Self(color: color, location: location, id: id) }
 
-        public static func normalizedLocation(_ location: Double) -> Double { location.isFinite ? min(max(location, 0.0), 1.0) : 0.0 }
+        public static func normalizedLocation(_ location: Double) -> Double { location.isFinite ? location.clamped(to: 0...1) : 0.0 }
     }
 
     // --- [VALUES]

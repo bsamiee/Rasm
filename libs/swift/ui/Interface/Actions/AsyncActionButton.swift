@@ -1,4 +1,5 @@
 public import Appearance
+public import ConcurrencyExtras
 public import Foundation
 public import Interaction
 internal import Motion
@@ -54,18 +55,6 @@ public struct ActionTriggerID: Hashable, Sendable {
         self.id = AnyHashableSendable(id)
         self.namespace = namespace
     }
-}
-
-public struct AnyHashableSendable: Hashable, Sendable {
-    private let base: any Hashable & Sendable
-
-    public init<Value: Hashable & Sendable>(_ value: Value) { base = value }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { AnyHashable(lhs.base) == AnyHashable(rhs.base) }
-
-    public func hash(into hasher: inout Hasher) { AnyHashable(base).hash(into: &hasher) }
-
-    public func unwrap<Value>(as _: Value.Type = Value.self) -> Value? { base as? Value }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

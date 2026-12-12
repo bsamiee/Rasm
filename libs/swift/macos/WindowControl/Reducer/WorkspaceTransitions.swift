@@ -4,6 +4,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 public import System
+internal import Tagged
 public import WindowLayout
 internal import WindowServer
 
@@ -30,26 +31,24 @@ public struct LayoutPersistence: Sendable {
     public static func file(directory: FilePath) -> Self {
         Self(
             loadAll: { () throws(DomainError<ControlReason>) in
-                let entries: [URL]
-                do {
-                    entries = try directory.url.ifPresent { try FileManager.default.contentsOfDirectory(at: directory.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) } ?? []
-                } catch { throw DomainError<ControlReason>(subject: directory.string, reason: .statePersistenceFailed(path: directory, cause: error as NSError)) }
+                let entries: [URL] = try DomainError<ControlReason>.catching(subject: directory.string, as: { (error: any Error) in .statePersistenceFailed(path: directory, cause: error as NSError) })
+                { try directory.url.ifPresent { try FileManager.default.contentsOfDirectory(at: directory.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) } ?? [] }
                 return try entries.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.map { file throws(DomainError<ControlReason>) in
-                    do { return try JSONLines.decode(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: file)) } catch {
-                        throw DomainError<ControlReason>(subject: file.lastPathComponent, reason: .statePersistenceFailed(path: file.filePath, cause: error as NSError))
+                    try DomainError<ControlReason>.catching(subject: file.lastPathComponent, as: { (error: any Error) in .statePersistenceFailed(path: file.filePath, cause: error as NSError) }) {
+                        try JSONLines.decode(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: file))
                     }
                 }
             },
             save: { layout throws(DomainError<ControlReason>) in
                 let path = directory.appending("\(layout.id.uuidString).json")
-                do { try path.url.writeAtomically(JSONLines.encode(layout, using: JSONLines.encoder(keyOrder: .sorted))) } catch {
-                    throw DomainError<ControlReason>(subject: layout.name, reason: .statePersistenceFailed(path: path, cause: error as NSError))
+                try DomainError<ControlReason>.catching(subject: layout.name, as: { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }) {
+                    try path.url.writeAtomically(JSONLines.encode(layout, using: JSONLines.encoder(keyOrder: .sorted)))
                 }
             },
             delete: { id throws(DomainError<ControlReason>) in
                 let path = directory.appending("\(id.uuidString).json")
-                do { _ = try path.url.ifPresent { try FileManager.default.removeItem(at: path.url) } } catch {
-                    throw DomainError<ControlReason>(subject: id.uuidString, reason: .statePersistenceFailed(path: path, cause: error as NSError))
+                _ = try DomainError<ControlReason>.catching(subject: id.uuidString, as: { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }) {
+                    try path.url.ifPresent { try FileManager.default.removeItem(at: path.url) }
                 }
             })
     }
@@ -125,7 +124,7 @@ public enum WorkspaceTransitions: Sendable {
             next.displayID = destination.id
             next.spaceID = targetSpace ?? next.spaceID
         }
-        let request = FrameWriteRequest(windowID: matchedWindow.id, pid: matchedWindow.pid, targetFrame: resolvedFrame, lane: .ordinary)
+        let request = FrameWriteRequest(windowID: matchedWindow.id.rawValue, pid: matchedWindow.pid, targetFrame: resolvedFrame, lane: .ordinary)
         return (request, nil)
     }
 

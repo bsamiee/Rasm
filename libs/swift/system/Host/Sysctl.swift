@@ -1,5 +1,6 @@
 internal import Darwin
 internal import Errors
+internal import Processes
 internal import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,25 +25,23 @@ enum Sysctl {
     }
 
     private static func readValue<Value: BitwiseCopyable>(subject: String, as _: Value.Type, _ query: (UnsafeMutableRawPointer?, inout Int) -> Int32) throws(DomainError<HostReason>) -> Value {
-        try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment) { buffer throws(DomainError<HostReason>) -> Value in
-            unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0)
-            var size: Int = MemoryLayout<Value>.size
+        try unsafe readKernel { buffer throws(DomainError<HostReason>) in
+            var size: Int = buffer.count
             let status: Int32 = unsafe query(buffer.baseAddress, &size)
             guard status == 0 else { throw DomainError<HostReason>(subject: subject, reason: .system(Errno(rawValue: errno))) }
-            guard size == MemoryLayout<Value>.size else { throw DomainError<HostReason>(subject: subject, reason: .size(expected: MemoryLayout<Value>.size, read: size)) }
-            return unsafe buffer.load(as: Value.self)
+            guard size == buffer.count else { throw DomainError<HostReason>(subject: subject, reason: .size(expected: buffer.count, read: size)) }
         }
     }
 
     private static func readString(subject: String, _ query: (UnsafeMutableRawPointer?, inout Int) -> Int32) throws(DomainError<HostReason>) -> String {
-        while true {
-            var size: Int = 0
-            guard query(nil, &size) == 0 else { throw DomainError<HostReason>(subject: subject, reason: .system(Errno(rawValue: errno))) }
-            var text: [UInt8] = Array(repeating: 0, count: size)
-            let status: Int32 = text.withUnsafeMutableBytes { buffer in unsafe query(buffer.baseAddress, &size) }
-            if status == 0 { return String(decoding: text.prefix(size).prefix { unit in unit != 0 }, as: UTF8.self) }
-            let failure = Errno(rawValue: errno)
-            guard failure == .noMemory else { throw DomainError<HostReason>(subject: subject, reason: .system(failure)) }
+        var size: Int = 0
+        guard query(nil, &size) == 0 else { throw DomainError<HostReason>(subject: subject, reason: .system(Errno(rawValue: errno))) }
+        var text: [UInt8] = Array(repeating: 0, count: size)
+        let status: Int32 = text.withUnsafeMutableBytes { buffer in unsafe query(buffer.baseAddress, &size) }
+        return switch (status, Errno(rawValue: errno)) {
+        case (0, _): String(decoding: text.prefix(size).prefix { unit in unit != 0 }, as: UTF8.self)
+        case (_, .noMemory): try unsafe readString(subject: subject, query)
+        case (_, let failure): throw DomainError<HostReason>(subject: subject, reason: .system(failure))
         }
     }
 }

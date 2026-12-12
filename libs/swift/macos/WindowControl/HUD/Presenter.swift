@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import Foundation
 internal import Observation
 internal import SwiftUI
+internal import Tagged
 internal import Windowing
 internal import WindowLayout
 internal import WindowServer
@@ -56,10 +57,10 @@ private struct ZoneEditorPanelContent: View {
     private lazy var radialController = RadialMenuOverlayController(onLeftClick: { [feedback] in feedback(.radialCycleAdvance) })
     private lazy var zonePreviewController = ZonePreviewOverlayController()
     private var focusBorderController: FocusBorderOverlayController?
-    private lazy var stripPeekController = StripEdgePeekController<CGWindowID>()
-    private var stripPeekPanel: SurfacePanel<StripEdgePeekOverlayView<CGWindowID>>?
-    private lazy var switcherController = SwitcherPanelController<CGWindowID>()
-    private var switcherPanel: SurfacePanel<SwitcherPanelView<CGWindowID>>?
+    private lazy var stripPeekController = StripEdgePeekController<WindowSnapshot.ID>()
+    private var stripPeekPanel: SurfacePanel<StripEdgePeekOverlayView<WindowSnapshot.ID>>?
+    private lazy var switcherController = SwitcherPanelController<WindowSnapshot.ID>()
+    private var switcherPanel: SurfacePanel<SwitcherPanelView<WindowSnapshot.ID>>?
     private var zoneEditorBox: ZoneEditorBox?
     private var zoneEditorPanel: SurfacePanel<ZoneEditorPanelContent>?
     private var flashPanel: SurfacePanel<FlashToastContent>?
@@ -98,7 +99,7 @@ private struct ZoneEditorPanelContent: View {
 
     func hideFocusBorder() { focusBorderController?.hide() }
 
-    func presentStripEdgePeeks(workspace: StripWorkspace<CGWindowID>, displayBounds: CGRect, otherDisplayBounds: [CGRect], gap: Double) {
+    func presentStripEdgePeeks(workspace: StripWorkspace<WindowSnapshot.ID>, displayBounds: CGRect, otherDisplayBounds: [CGRect], gap: Double) {
         stripPeekController.workspace = workspace
         stripPeekController.displayFrame = displayBounds
         stripPeekController.otherDisplayFrames = otherDisplayBounds
@@ -115,7 +116,7 @@ private struct ZoneEditorPanelContent: View {
 
     func hideStripEdgePeeks() { stripPeekPanel?.dismiss(animated: false) }
 
-    func presentSwitcher(_ state: SwitcherState<CGWindowID>, capture: CaptureService) {
+    func presentSwitcher(_ state: SwitcherState<WindowSnapshot.ID>, capture: CaptureService) {
         if let existingIndex = switcherController.profiles.firstIndex(where: { profile in profile.slot == state.profile.slot }) {
             switcherController.profiles[existingIndex] = state.profile
         } else {
@@ -143,8 +144,8 @@ private struct ZoneEditorPanelContent: View {
         let pending = visible.subtracting(switcherController.thumbnails.keys)
         captureTask?.cancel()
         captureTask = Task { @MainActor [weak self] in
-            await withTaskGroup(of: (CGWindowID, CapturedWindowFrame?).self) { group in
-                for id in pending { group.addTask { (id, try? await capture.captureWindow(id)) } }
+            await withTaskGroup(of: (WindowSnapshot.ID, CapturedWindowFrame?).self) { group in
+                for id in pending { group.addTask { (id, try? await capture.captureWindow(id.rawValue)) } }
                 for await (id, frame) in group {
                     guard !Task.isCancelled else { break }
                     self?.switcherController.thumbnails[id] = frame
@@ -167,18 +168,18 @@ private struct ZoneEditorPanelContent: View {
         zoneEditorBox = box
         let panel = zoneEditorPanel ?? SurfacePanel(archetype: .launcher) { ZoneEditorPanelContent(box: box, feedback: feedback) }
         zoneEditorPanel = panel
-        panel.show(at: .center(displayID: editState.displayID))
+        panel.show(at: .center(displayID: editState.displayID.rawValue))
     }
 
     func hideZoneEditor() { zoneEditorPanel?.dismiss(animated: false) }
 
-    func presentFlashToast(title: String, subtitle: String?, displayID: UInt32?, duration: Duration) {
+    func presentFlashToast(title: String, subtitle: String?, displayID: DisplayFrame.ID?, duration: Duration) {
         flashDismissTask?.cancel()
         let content = FlashToastContent(title: title, subtitle: subtitle)
         let panel = flashPanel ?? SurfacePanel(archetype: .hud) { content }
         flashPanel = panel
         panel.updateContent(content)
-        panel.show(at: .screenEdge(edge: .top, displayID: displayID))
+        panel.show(at: .screenEdge(edge: .top, displayID: displayID?.rawValue))
         guard duration > .zero else { return }
         let activeClock = clock
         flashDismissTask = Task { @MainActor [weak self] in

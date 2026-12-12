@@ -11,6 +11,7 @@ internal import Foundation
 internal import Host
 internal import Processes
 internal import System
+internal import Tagged
 internal import TestSupport
 internal import Testing
 internal import UniformTypeIdentifiers
@@ -23,24 +24,6 @@ internal import WindowServer
 @testable internal import RPC
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-private struct ChainedFailure: CustomNSError, LocalizedError {
-    static let errorDomain = "ProtocolTests.Chained"
-    let label: String
-    let underlying: (any Error)?
-
-    var errorCode: Int { 1 }
-    var errorDescription: String? { label }
-    var errorUserInfo: [String: Any] { underlying.map { cause in [NSUnderlyingErrorKey: cause] } ?? [:] }
-}
-
-private struct MultipleUnderlyingFailure: CustomNSError {
-    static let errorDomain = "ProtocolTests.MultipleUnderlying"
-    let errorCode = 1
-    let errors: [any Error]
-
-    var errorUserInfo: [String: Any] { [NSMultipleUnderlyingErrorsKey: errors] }
-}
 
 private struct NonFiniteSample: Encodable {
     let nanDouble: Double
@@ -83,7 +66,7 @@ private enum WireFixture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func written(_ value: some Encodable) throws -> String? {
-    let encoder = JSONLines.encoder(sortedKeys: true)
+    let encoder = JSONLines.encoder(keyOrder: .sorted)
     return String(data: try encoder.encode(value), encoding: .utf8)
 }
 
@@ -255,7 +238,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
             return
         }
         let still = try read(Capture.Mode.self, #"{"_tag":"still","annotations":[]}"#)
-        guard case .still(let annotations, text: false) = still else {
+        guard case .still(let annotations, text: nil) = still else {
             Issue.record("Unexpected capture mode \(still)")
             return
         }
@@ -266,7 +249,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
             return
         }
         expectNoDifference(limit.rawValue, 4)
-        expectNoDifference(duration, .milliseconds(1500))
+        expectNoDifference(duration.duration, .milliseconds(1500))
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"action":"AXRaise"}"#) }
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
     }
@@ -274,7 +257,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     @Test func formatsUndeliveredRouteFailuresWithoutInvalidUnderlyingErrors() throws {
         let error = DomainError<AutomationReason>(subject: "click", reason: .undelivered(routes: [.window: .covered(by: "Dock"), .system: .frontElsewhere("Finder")]))
         expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AnyHashable], nil)
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: error)))
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(keyOrder: .sorted).encode(EncodedError(error: error)))
         expectNoDifference(
             encoded,
             .object([
@@ -303,12 +286,11 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     }
 
     @Test func emitsMultiElementChunkArrayThroughRPCServer() async throws {
-        let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
-        let (written, writer) = AsyncStream<JSONValue>.makeStream()
+        let transport = LineTransport(of: JSONValue.self)
         let serving: Task<Void, any Error> = Task {
-            defer { writer.finish() }
+            defer { transport.finishWriting() }
             try await RPCServer.serve(
-                reading: lines, writing: { line in writer.yield(try JSONDecoder().decode(JSONValue.self, from: line)) }, onDrop: { failure in Issue.record(failure) },
+                reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { failure in Issue.record(failure) },
                 { (_: AutomationRequest) async throws -> RPCServer.Response in
                     let synthetic = LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false)
                     let chunkItems: [any Encodable & Sendable] = [synthetic, synthetic]
@@ -316,10 +298,10 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
                 })
         }
         let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "method": .string("subscribe")])
-        input.yield(try JSONLines.encode(call, using: JSONEncoder()))
-        var output = written.makeAsyncIterator()
+        transport.input.yield(try JSONLines.encode(call, using: JSONEncoder()))
+        var output = transport.messages.makeAsyncIterator()
         let chunkFrame = try #require(await output.next(isolation: nil))
-        input.finish()
+        transport.input.finish()
         guard case .object(let fields) = chunkFrame else {
             Issue.record("Expected JSON object frame")
             return
@@ -335,35 +317,33 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         try await serving.value
     }
 
-    @Test func encodesAllInstanceEventChangesIncludingPriorities() async throws {
+    @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
         let window = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: 0, onScreen: true)
-        try await withTemporaryDirectory { directory in
-            let reportURL = directory.appending(component: "protocol.ips")
-            let body = #"{"pid":\#(process.pid),"captureTime":"2026-11-30 16:55:31.5000 -0600","procPath":"/Applications/Worker.app/Contents/MacOS/Worker"}"#
-            try Data((#"{"bug_type":"309"}"# + "\n" + body).utf8).write(to: reportURL)
-            let report = try #require(try CrashReport(reportURL))
-            let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil)
-            let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
-            let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
-            expectNoDifference(pushedCount, 16)
-            let encoder = JSONLines.encoder(sortedKeys: true)
-            let decoder = JSONDecoder()
-            let encoded: [JSONValue] = try changes.map { change in try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change))) }
-            let encodedCount: Int = encoded.count
-            expectNoDifference(encodedCount, 21)
-            let announcedPriorities: [JSONValue] = encoded.compactMap { entry in
-                guard case .object(let fields) = entry, case .object(let change)? = fields["change"], case .string("announced")? = change["_tag"] else { return nil }
-                return change["priority"]
-            }
-            expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
+        let directory = try #require(TemporaryDirectory.current)
+        let reportURL = directory.appending(component: "protocol.ips")
+        try CrashReportFixture(pid: process.pid, executable: "/Applications/Worker.app/Contents/MacOS/Worker").write(to: reportURL)
+        let report = try #require(try CrashReport(reportURL))
+        let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil)
+        let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
+        let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
+        expectNoDifference(pushedCount, 16)
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let decoder = JSONDecoder()
+        let encoded: [JSONValue] = try changes.map { change in try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change))) }
+        let encodedCount: Int = encoded.count
+        expectNoDifference(encodedCount, 21)
+        let announcedPriorities: [JSONValue] = encoded.compactMap { entry in
+            guard case .object(let fields) = entry, case .object(let change)? = fields["change"], case .string("announced")? = change["_tag"] else { return nil }
+            return change["priority"]
         }
+        expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
     }
 
     @Test func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {
-        let encoder = JSONLines.encoder(sortedKeys: true)
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
         let decoder = JSONDecoder()
         let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
         let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
@@ -423,10 +403,10 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     }
 
     @Test func capsCauseChainAtDepthTwoTruncatesAtSixtyFourAndPreservesScalars() throws {
-        let encoder = JSONLines.encoder(sortedKeys: true)
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
         let decoder = JSONDecoder()
 
-        let deep = ChainedFailure(label: "d0", underlying: ChainedFailure(label: "d1", underlying: ChainedFailure(label: "d2", underlying: ChainedFailure(label: "d3", underlying: nil))))
+        let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
         let decodedChain = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: deep)))
         guard case .object(let d0) = decodedChain, case .object(let d1)? = d0["cause"], case .object(let d2)? = d1["cause"] else {
             Issue.record("Expected depth-2 cause chain")
@@ -435,7 +415,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let hasDepthThreeCause: Bool = d2["cause"] != nil
         expectNoDifference(hasDepthThreeCause, false)
 
-        let multiple = MultipleUnderlyingFailure(errors: [DomainError<AutomationReason>(subject: "first", reason: .absent), DomainError<AutomationReason>(subject: "second", reason: .refused)])
+        let multiple = MultiCauseError(causes: [DomainError<AutomationReason>(subject: "first", reason: .absent), DomainError<AutomationReason>(subject: "second", reason: .refused)])
         let encodedMultiple = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: multiple)))
         guard case .object(let multFields) = encodedMultiple, case .object(let firstChild)? = multFields["cause"] else {
             Issue.record("Expected first underlying child")
@@ -444,7 +424,8 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         expectNoDifference(firstChild["subject"], .string("first"))
 
         let aggregate = AggregateError(
-            first: RPC.Reason.fail(DomainError<AutomationReason>(subject: "first", reason: .absent)), remaining: [RPC.Reason.fail(DomainError<AutomationReason>(subject: "second", reason: .refused))])
+            first: RPC.Reason.fail(error: EncodedError(error: DomainError<AutomationReason>(subject: "first", reason: .absent))),
+            remaining: [RPC.Reason.fail(error: EncodedError(error: DomainError<AutomationReason>(subject: "second", reason: .refused)))])
         let causeJSON = try decoder.decode(JSONValue.self, from: encoder.encode(Cause(error: aggregate)))
         guard case .object(let causeFields) = causeJSON, case .array(let reasons)? = causeFields["data"] else {
             Issue.record("Expected Cause envelope")

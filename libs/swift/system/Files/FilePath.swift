@@ -57,13 +57,13 @@ private final class Copying: Sendable {
             let root = try statSource()
             if root.type == .directory { return options.contains(.recursive) ? try treeTotals() : Totals() }
             let size = measuresData && root.type == .regular ? root.size : 0
-            guard let bytes = UInt64(exactly: size) else { throw DomainError<FileReason>(file: source.url, Errno.overflow) }
+            guard let bytes = UInt64(exactly: size) else { throw .init(file: source.url, Errno.overflow) }
             return Totals(bytes: bytes, files: 1)
         }
     }
 
     private func statSource() throws(DomainError<FileReason>) -> Stat {
-        do throws(Errno) { return try source.stat(followTargetSymlink: followsSourceLinks) } catch { throw DomainError<FileReason>(file: source.url, error) }
+        try DomainError<FileReason>.catching(subject: source.url.path(percentEncoded: false)) { try source.stat(followTargetSymlink: followsSourceLinks) }
     }
 
     private func treeTotals() throws(DomainError<FileReason>) -> Totals {
@@ -72,10 +72,10 @@ private final class Copying: Sendable {
             let opened = unsafe fts_open([UnsafeMutablePointer(mutating: path), nil], flags, nil)
             return unsafe (opened, Errno(rawValue: errno))
         }
-        guard let tree = unsafe opened else { throw DomainError<FileReason>(file: source.url, openError) }
+        guard let tree = unsafe opened else { throw .init(file: source.url, openError) }
         return try AggregateError.withCleanup(
             { () throws(DomainError<FileReason>) -> Totals in try unsafe readTotals(tree) },
-            cleanup: { () throws(DomainError<FileReason>) in guard unsafe fts_close(tree) == 0 else { throw DomainError<FileReason>(file: source.url, Errno(rawValue: errno)) } },
+            cleanup: { () throws(DomainError<FileReason>) in guard unsafe fts_close(tree) == 0 else { throw .init(file: source.url, Errno(rawValue: errno)) } },
             combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
     }
 
@@ -96,7 +96,7 @@ private final class Copying: Sendable {
         var totals = Totals()
         for entry in entries {
             guard let item = try entry.get() else { continue }
-            do throws(Errno) { try totals.addFile(size: item.size) } catch { throw DomainError<FileReason>(file: item.file, error) }
+            try DomainError<FileReason>.catching(subject: item.file.path(percentEncoded: false)) { try totals.addFile(size: item.size) }
         }
         return totals
     }
@@ -144,7 +144,7 @@ private final class Copying: Sendable {
 
     // --- [TRANSFER]
 
-    private func checkCancellation() throws(DomainError<FileReason>) { guard !cancelled.load(ordering: .relaxed) else { throw DomainError<FileReason>(file: source.url, reason: .cancelled) } }
+    private func checkCancellation() throws(DomainError<FileReason>) { guard !cancelled.load(ordering: .relaxed) else { throw .init(file: source.url, reason: .cancelled) } }
 
     func copy() throws(DomainError<FileReason>) {
         try checkCancellation()
@@ -156,7 +156,7 @@ private final class Copying: Sendable {
             return measured
         }
         try checkCancellation()
-        guard let state = unsafe copyfile_state_alloc() else { throw DomainError<FileReason>(file: source.url, Errno(rawValue: errno)) }
+        guard let state = unsafe copyfile_state_alloc() else { throw .init(file: source.url, Errno(rawValue: errno)) }
         try AggregateError.withCleanup(
             { () throws(DomainError<FileReason>) in
                 let copyError = unsafe executeCopy(state: state)
@@ -169,7 +169,7 @@ private final class Copying: Sendable {
                     case (let error?, false, nil): DomainError<FileReason>(file: source.url, reason: .copyFailed(to: destination, cause: error as NSError))
                     }
                 if let failed { throw failed }
-            }, cleanup: { () throws(DomainError<FileReason>) in guard unsafe copyfile_state_free(state) == 0 else { throw DomainError<FileReason>(file: destination.url, Errno(rawValue: errno)) } },
+            }, cleanup: { () throws(DomainError<FileReason>) in guard unsafe copyfile_state_free(state) == 0 else { throw .init(file: destination.url, Errno(rawValue: errno)) } },
             combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
         guard let progress, let expected else { return }
         progress.completedFileCount = expected.files

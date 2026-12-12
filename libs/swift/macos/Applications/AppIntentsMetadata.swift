@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Errors
 internal import Files
 internal import Foundation
@@ -62,9 +63,7 @@ extension Installation.AppIntent {
                     let length: Substring = include.prefix(while: \.isNumber)
                     return Int(length).map { count in include.dropFirst(length.count).prefix(count) }
                 }
-                let included: [Bundle] = modules.compactMap { module in
-                    frameworks.lazy.compactMap { folder in Bundle(url: folder.appending(component: module).appendingPathExtension(for: .framework)) }.first
-                }
+                let included: [Bundle] = modules.compactMap { module in frameworks.firstNonNil { folder in Bundle(url: folder.appending(component: module).appendingPathExtension(for: .framework)) } }
                 state.pending.append(contentsOf: included)
                 let sortedActions = actions?.actions.values.sorted(using: KeyPathComparator(\.identifier)) ?? []
                 let intents: [Self] = sortedActions.map { action in
@@ -80,19 +79,19 @@ extension Installation.AppIntent {
     }
 
     private static func applicationExtensions(in folders: [URL], subject: String) throws(DomainError<ApplicationReason>) -> [URL] {
-        do {
+        try DomainError<ApplicationReason>.catching(subject: subject) {
             let entries: [URL] = try folders.flatMap { folder throws -> [URL] in
                 try folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? []
             }
             return try entries.filter { entry throws -> Bool in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true }
-        } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
+        }
     }
 
     private static func readMetadata(at metadata: URL) throws(DomainError<ApplicationReason>) -> (ActionsData?, PackageData?) {
-        do {
+        try DomainError<ApplicationReason>.catching(subject: metadata.path(percentEncoded: false)) {
             let actions = try metadata.ifPresent { try Data(contentsOf: metadata.appending(component: "extract.actionsdata")) }.map { data in try JSONDecoder().decode(ActionsData.self, from: data) }
             let package = try metadata.ifPresent { try Data(contentsOf: metadata.appending(component: "extract.packagedata")) }.map { data in try JSONDecoder().decode(PackageData.self, from: data) }
             return (actions, package)
-        } catch { throw DomainError<ApplicationReason>(subject: metadata.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+        }
     }
 }

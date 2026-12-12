@@ -1,5 +1,6 @@
 import CoreGraphics
 @testable import Effects
+import Errors
 import Foundation
 @unsafe @preconcurrency import Metal
 import MetalPipeline
@@ -41,8 +42,8 @@ import Testing
             table.setAddress(uniformsBuffer.gpuAddress, index: 0)
         }
 
-        let inputPixels = MetalOracleHarness.readRGBA8Texels(from: source)
-        let outputPixels = MetalOracleHarness.readRGBA8Texels(from: destination)
+        let inputPixels = MetalOracleHarness.readTexels(from: source)
+        let outputPixels = MetalOracleHarness.readTexels(from: destination)
 
         let cornerOffset = (2 * width + 2) * 4
         let cornerMatches = outputPixels[cornerOffset..<(cornerOffset + 4)].elementsEqual(inputPixels[cornerOffset..<(cornerOffset + 4)])
@@ -63,7 +64,9 @@ import Testing
         #expect(frostZeroed)
 
         let slot = try await ring.acquireSlot()
-        let id = try ring.submit(slot) { graph throws(MetalPipelineError) in try effect.encode(source: source, destination: destination, context: glassContext, budget: .full, into: &graph) }
+        let id = try ring.submit(slot) { graph throws(DomainError<MetalPipelineReason>) in
+            try effect.encode(source: source, destination: destination, context: glassContext, budget: .full, into: &graph)
+        }
         let metrics = try await ring.awaitCompletion(id)
         let noError = metrics.error == nil
         #expect(noError)
@@ -92,8 +95,8 @@ import Testing
             table.setAddress(uniformsBuffer.gpuAddress, index: 0)
         }
 
-        let inputPixels = MetalOracleHarness.readRGBA8Texels(from: source)
-        let outputPixels = MetalOracleHarness.readRGBA8Texels(from: destination)
+        let inputPixels = MetalOracleHarness.readTexels(from: source)
+        let outputPixels = MetalOracleHarness.readTexels(from: destination)
 
         let outsideOffset = (2 * width + 2) * 4
         let outsideMatches = outputPixels[outsideOffset..<(outsideOffset + 4)].elementsEqual(inputPixels[outsideOffset..<(outsideOffset + 4)])
@@ -109,7 +112,7 @@ import Testing
         #expect(hasLensDelta)
 
         let slot = try await ring.acquireSlot()
-        let id = try ring.submit(slot) { graph throws(MetalPipelineError) in try lens.encode(source: source, destination: destination, context: .idle, budget: .full, into: &graph) }
+        let id = try ring.submit(slot) { graph throws(DomainError<MetalPipelineReason>) in try lens.encode(source: source, destination: destination, context: .idle, budget: .full, into: &graph) }
         let metrics = try await ring.awaitCompletion(id)
         let noError = metrics.error == nil
         #expect(noError)
@@ -122,17 +125,6 @@ import Testing
     }
 
     private func makeCheckerboardTexture(harness: MetalOracleHarness, width: Int, height: Int) throws -> any MTLTexture {
-        let texture = try harness.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm)
-        let bytesPerRow = width * 4
-        let pixels: [UInt8] = (0..<(width * height)).flatMap { index -> [UInt8] in
-            let x = index % width
-            let y = index / width
-            let tile = ((x / 4) + (y / 4)) & 1
-            return tile == 0 ? [110, 30, 20, 128] : [40, 140, 220, 255]
-        }
-        pixels.withUnsafeBytes { raw in
-            if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow) }
-        }
-        return texture
+        try harness.makeTexture(width: width, height: height) { x, y in ((x / 4) + (y / 4)).isMultiple(of: 2) ? SIMD4<UInt8>(110, 30, 20, 128) : SIMD4(40, 140, 220, 255) }
     }
 }

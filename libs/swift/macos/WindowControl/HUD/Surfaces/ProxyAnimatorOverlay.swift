@@ -207,7 +207,7 @@ public struct ProxyAnimatorConfiguration: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ProxyTransformGeometry: Sendable {
-    public static func clampedProgress(_ raw: Float) -> Float { raw.isFinite ? min(max(raw, 0), 1) : 1 }
+    public static func clampedProgress(_ raw: Float) -> Float { raw.isFinite ? raw.clamped(to: 0...1) : 1 }
 
     public static func normalizedShaderProgress(_ rawProgress: Float, direction: ProxyTransitionDirection) -> Float {
         let clamped = clampedProgress(rawProgress)
@@ -293,7 +293,7 @@ public struct ProxyAnimatorOverlayView: View {
         let displayBoundsSize = activeCanvasBounds?.size ?? ProxyTransformGeometry.boundingRect(for: activeItems)?.size ?? CGSize(width: 1, height: 1)
         let renderActivity: RenderActivity = rendersMetalProxy ? .active : .paused
 
-        HUDMetalCanvas(renderActivity: renderActivity) { graph, drawable, drawableSize, _, _, _ throws(MetalPipelineError) in
+        HUDMetalCanvas(renderActivity: renderActivity) { graph, drawable, drawableSize, _, _, _ throws(DomainError<MetalPipelineReason>) in
             guard rendersMetalProxy else { return }
             let target = drawable.texture
             let pixelFormat = target.pixelFormat

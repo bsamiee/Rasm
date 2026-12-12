@@ -157,8 +157,8 @@ public enum RelayApp {
     }
 
     private func resizePanel(to size: CGSize) {
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, let session = statusSession, session.isPresented, let panel = session.panel,
-            let current = panel.panelWindow?.frame, abs(current.width - size.width) > 0.5 || abs(current.height - size.height) > 0.5
+        guard size.isPositiveFinite, let session = statusSession, session.isPresented, let panel = session.panel, let current = panel.panelWindow?.frame,
+            abs(current.width - size.width) > 0.5 || abs(current.height - size.height) > 0.5
         else { return }
         if let (_, _, bounds) = PanelPlacementResolver.visibleStatusButton(session.statusItem?.button) {
             panel.updateFrame(at: .anchored(rect: bounds, edge: .bottom, flipIfOverflow: false), size: size)

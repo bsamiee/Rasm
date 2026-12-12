@@ -1,3 +1,4 @@
+public import Errors
 public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -85,15 +86,13 @@ public final class CounterHeapPool: Sendable {
 
     public var liveCount: Int { state.withLock { held in held.liveHeapCount } }
 
-    public func acquire() throws(MetalPipelineError) -> any MTL4CounterHeap {
-        let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(MetalPipelineError) in
+    public func acquire() throws(DomainError<MetalPipelineReason>) -> any MTL4CounterHeap {
+        let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(DomainError<MetalPipelineReason>) in
             if let existing = held.available.popLast() {
                 held.checkedOut.insert(ObjectIdentifier(existing))
                 return existing
             }
-            guard held.liveHeapCount < Self.maxLiveHeaps else {
-                throw MetalPipelineError(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap pool limit (\(Self.maxLiveHeaps)) reached"))
-            }
+            guard held.liveHeapCount < Self.maxLiveHeaps else { throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap pool limit (\(Self.maxLiveHeaps)) reached")) }
             held.liveHeapCount += 1
             return nil
         }
@@ -101,9 +100,9 @@ public final class CounterHeapPool: Sendable {
         let descriptor = MTL4CounterHeapDescriptor()
         descriptor.type = .timestamp
         descriptor.count = slotsPerHeap
-        let heap = try mapMetalError(
+        let heap = try DomainError<MetalPipelineReason>.catching(
             subject: "CounterHeapPool",
-            { error in
+            as: { (error: any Error) in
                 state.withLock { held in held.liveHeapCount -= 1 }
                 return .resourceCreationFailed("MTL4CounterHeap: \(error.localizedDescription)")
             }

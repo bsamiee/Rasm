@@ -3,7 +3,7 @@ internal import Search
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct SearchError: HoistableError, Equatable, LocalizedError {
+public struct SearchError: Encodable, Equatable, LocalizedError {
     public enum Reason: String, Encodable, Equatable, Sendable {
         private enum CodingKeys: String, CodingKey { case tag = "_tag" }
 

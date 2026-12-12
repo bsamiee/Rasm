@@ -2,6 +2,7 @@ public import Errors
 internal import CasePaths
 public import CoreGraphics
 internal import Desktop
+internal import Encoding
 internal import Files
 public import Foundation
 internal import PrivateSPI.SkyLightSpaces
@@ -115,21 +116,18 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     // --- [INITIALIZATION]
 
-    public init(connection: ServerConnection, policy: ParkPolicy = .default, stateDirectory: FilePath? = nil) {
-        self.connection = connection
-        self.client = nil
-        self.catalog = WindowCatalog(connection: connection)
-        self.policy = policy
-        self.journal = stateDirectory.map { directory in AtomicJournal(path: directory.appending("spaces-journal.json")) }
-        self.now = Date.init
+    public convenience init(connection: ServerConnection, policy: ParkPolicy = .default, stateDirectory: FilePath? = nil) {
+        self.init(connection: connection, client: nil, policy: policy, stateDirectory: stateDirectory)
     }
 
-    package init(connection: ServerConnection, client: UnmanagedSpaceClient, policy: ParkPolicy = .default, stateDirectory: FilePath? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+    package init(connection: ServerConnection, client: UnmanagedSpaceClient?, policy: ParkPolicy = .default, stateDirectory: FilePath? = nil, now: @escaping @Sendable () -> Date = Date.init) {
         self.connection = connection
         self.client = client
         self.catalog = WindowCatalog(connection: connection)
         self.policy = policy
-        self.journal = stateDirectory.map { directory in AtomicJournal(path: directory.appending("spaces-journal.json")) }
+        self.journal = stateDirectory.map { directory in
+            AtomicJournal(path: directory.appending("spaces-journal.json"), encoder: JSONLines.encoder(keyOrder: .sorted, dates: .iso8601), decoder: JSONLines.decoder(dates: .iso8601))
+        }
         self.now = now
     }
 
@@ -185,11 +183,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
     public func recoverPendingJournal(targetSpaceID: UInt64? = nil) throws(DomainError<WindowServerReason>) -> [ParkedWindowEntry] {
         try state.withLock { current throws(DomainError<WindowServerReason>) in
             guard let journal else { return [] }
-            let loaded: [ParkedWindowEntry] =
-                switch Result(catching: { () throws(DomainError<FileReason>) in try journal.load() }) {
-                case .success(let entries): entries
-                case .failure(let error): throw DomainError<WindowServerReason>(subject: journal.path.string, reason: .foundation(error as NSError))
-                }
+            let loaded: [ParkedWindowEntry] = try DomainError<WindowServerReason>.catching(subject: journal.path.string) { try journal.load() }
 
             current.entries.merge(loaded.map { entry in (entry.windowID, entry) }) { existing, _ in existing }
             let restored = try restoreEntries(in: &current, targetSpaceID: targetSpaceID)
@@ -202,9 +196,9 @@ public final class UnmanagedSpaceRegistry: Sendable {
         try state.withLock { current throws(DomainError<WindowServerReason>) in
             let restored = try restoreEntries(in: &current)
             try destroyOrphanedSpaces(restored: restored.entries, state: current)
-            guard restored.failures.isEmpty else { throw DomainError<WindowServerReason>(subject: "restore parked windows during shutdown", reason: .attempts(restored.failures)) }
+            guard restored.failures.isEmpty else { throw .init(subject: "restore parked windows during shutdown", reason: .attempts(restored.failures)) }
             if let client, let spaceID = current.parkSpace?.id {
-                guard client.destroySpace(connection.sharedConnectionID, spaceID) else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSSpaceDestroy(\(spaceID))") }
+                guard client.destroySpace(connection.sharedConnectionID, spaceID) else { throw .init(CGError.cannotComplete, subject: "SLSSpaceDestroy(\(spaceID))") }
             }
             current.parkSpace = nil
         }
@@ -239,19 +233,17 @@ public final class UnmanagedSpaceRegistry: Sendable {
         case (let parkSpaceID?, _):
             let windowIDs = [entry.windowID]
             let destination = targetSpaceID ?? entry.restoreSpaceID
-            guard destination != parkSpaceID else { throw DomainError<WindowServerReason>(subject: "restore window \(entry.windowID) to its parking space", reason: .refused) }
+            guard destination != parkSpaceID else { throw .init(subject: "restore window \(entry.windowID) to its parking space", reason: .refused) }
             let restored =
                 if let restoreSpaceID = destination { transferWindows(windowIDs, to: restoreSpaceID) } else {
                     client?.removeWindows(connection.sharedConnectionID, windowIDs, [parkSpaceID]) ?? rasm_sls_space_windows_remove(connection.sharedConnectionID, windowIDs.span, [parkSpaceID].span)
                 }
-            guard restored else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "restore window \(entry.windowID)") }
+            guard restored else { throw .init(CGError.cannotComplete, subject: "restore window \(entry.windowID)") }
         case (nil, .some):
             if let client {
-                guard client.restoreFrame(entry.windowID, entry.originalFrame) else {
-                    throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "restore frame for window \(entry.windowID)")
-                }
+                guard client.restoreFrame(entry.windowID, entry.originalFrame) else { throw .init(CGError.cannotComplete, subject: "restore frame for window \(entry.windowID)") }
             } else {
-                guard let window = catalog.window(id: entry.windowID) else { throw DomainError<WindowServerReason>(subject: "restore frame for window \(entry.windowID)", reason: .absent) }
+                guard let window = catalog.window(id: entry.windowID) else { throw .init(subject: "restore frame for window \(entry.windowID)", reason: .absent) }
                 let framePolicy = FrameWritePolicy.default
                 _ = try FrameWriter.writeAttributesAndVerify(
                     entry.originalFrame, to: entry.windowID, pid: window.ownerPID, accessor: .live(connectionID: connection.sharedConnectionID), mode: framePolicy.mode, verifyReadBack: true,
@@ -274,7 +266,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
     private func parkUnmanaged(
         windowID: CGWindowID, frame: CGRect, restoreSpaceID: UInt64?, level: Int32, state current: inout RegistryState
     ) throws(DomainError<WindowServerReason>) -> ParkedWindowEntry {
-        guard let restoreSpaceID, restoreSpaceID != 0 else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "resolve restore space for window \(windowID)") }
+        guard let restoreSpaceID, restoreSpaceID != 0 else { throw .init(CGError.cannotComplete, subject: "resolve restore space for window \(windowID)") }
         let spaceID = try ensureParkSpace(level: level, state: &current)
         let entry = ParkedWindowEntry(windowID: windowID, parkSpaceID: spaceID, restoreSpaceID: restoreSpaceID, originalFrame: frame, parkedFrame: nil, parkedAt: now())
         try record(entry, in: &current)
@@ -282,7 +274,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
             let remaining = current.entries.filter { key, _ in key != windowID }
             try persist(remaining)
             current.entries = remaining
-            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "unmanaged space park window \(windowID)")
+            throw .init(CGError.cannotComplete, subject: "unmanaged space park window \(windowID)")
         }
         return entry
     }
@@ -293,16 +285,16 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     private func ensureParkSpace(level: Int32, state current: inout RegistryState) throws(DomainError<WindowServerReason>) -> UInt64 {
         if let id = current.parkSpace?.id { return id }
-        guard client?.isSpacesAvailable() ?? rasm_sls_spaces_available_check() else { throw DomainError<WindowServerReason>(CGError.notImplemented, subject: "SLSSpaceCreate") }
+        guard client?.isSpacesAvailable() ?? rasm_sls_spaces_available_check() else { throw .init(CGError.notImplemented, subject: "SLSSpaceCreate") }
         if let client {
-            guard let id = client.createUnmanagedSpace(connection.sharedConnectionID, level), id != 0 else { throw DomainError<WindowServerReason>(CGError.notImplemented, subject: "SLSSpaceCreate") }
+            guard let id = client.createUnmanagedSpace(connection.sharedConnectionID, level), id != 0 else { throw .init(CGError.notImplemented, subject: "SLSSpaceCreate") }
             current.parkSpace = .injected(id)
             return id
         }
 
         var rawSpace = SLSUnmanagedSpace()
         let status = unsafe CGError(rawValue: rasm_sls_unmanaged_space_create(connection.sharedConnectionID, 1, level, &rawSpace)) ?? .failure
-        guard status == .success, rawSpace.space_id != 0 else { throw DomainError<WindowServerReason>(status, subject: "SLSSpaceCreate") }
+        guard status == .success, rawSpace.space_id != 0 else { throw .init(status, subject: "SLSSpaceCreate") }
         let id = rawSpace.space_id
         current.parkSpace = .live(consume rawSpace)
         return id
@@ -310,7 +302,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     private func destroySpace(_ spaceID: UInt64) throws(DomainError<WindowServerReason>) {
         let destroyed = client?.destroySpace(connection.sharedConnectionID, spaceID) ?? (rasm_sls_space_destroy(connection.sharedConnectionID, spaceID) == CGError.success.rawValue)
-        guard destroyed else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSSpaceDestroy(\(spaceID))") }
+        guard destroyed else { throw .init(CGError.cannotComplete, subject: "SLSSpaceDestroy(\(spaceID))") }
     }
 
     private func destroyOrphanedSpaces(restored: [ParkedWindowEntry], state current: borrowing RegistryState) throws(DomainError<WindowServerReason>) {
@@ -327,10 +319,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
     // --- [GEOMETRY]
 
     private func offscreenEntry(windowID: CGWindowID, frame: CGRect, displayBounds: CGRect, restoreSpaceID: UInt64?) throws(DomainError<WindowServerReason>) -> ParkedWindowEntry {
-        let displays: [CGRect]
-        do { displays = try client?.displayBounds() ?? Display.active().map(\.bounds) } catch {
-            throw DomainError<WindowServerReason>(subject: "display bounds for window \(windowID)", reason: .foundation(error as NSError))
-        }
+        let displays: [CGRect] = try DomainError<WindowServerReason>.catching(subject: "display bounds for window \(windowID)") { try client?.displayBounds() ?? Display.active().map(\.bounds) }
 
         let otherDisplays = displays.filter { $0 != displayBounds }
         let cornerFrame = CGRect(origin: CGPoint(x: displayBounds.maxX - policy.offscreenPeekSize, y: displayBounds.maxY - policy.offscreenPeekSize), size: frame.size)
@@ -358,8 +347,6 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     private func persist(_ entries: [CGWindowID: ParkedWindowEntry]) throws(DomainError<WindowServerReason>) {
         guard let journal else { return }
-        do throws(DomainError<FileReason>) { try journal.save(Self.sortedEntries(entries)) } catch {
-            throw DomainError<WindowServerReason>(subject: journal.path.string, reason: .foundation(error as NSError))
-        }
+        try DomainError<WindowServerReason>.catching(subject: journal.path.string) { try journal.save(Self.sortedEntries(entries)) }
     }
 }

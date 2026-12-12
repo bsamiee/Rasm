@@ -6,12 +6,17 @@ import Foundation
 internal import Interaction
 import MetalPipeline
 import Motion
+internal import Tagged
 import Testing
 internal import WindowControl
 import WindowLayout
 import WindowServer
 import Windowing
 import simd
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ZoneEditorMode { fileprivate var grid: GridZoneModel? { if case .grid(let grid) = self { grid } else { nil } } }
 
 // --- [SUITES] --------------------------------------------------------------------------
 
@@ -96,8 +101,8 @@ import simd
 
         let previewController = ZonePreviewOverlayController(presenter: .headless)
         let snapPresenter = previewController.makeSnapPresenter(cursorLocation: { CGPoint(x: 120, y: 240) })
-        let snapDisplay = EdgeSnapState<CGDirectDisplayID>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
-        let snapState = try #require(EdgeSnapState<CGDirectDisplayID>.resolve(cursor: CGPoint(x: 1, y: 400), on: snapDisplay))
+        let snapDisplay = EdgeSnapState<DisplayFrame.ID>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let snapState = try #require(EdgeSnapState<DisplayFrame.ID>.resolve(cursor: CGPoint(x: 1, y: 400), on: snapDisplay))
         let handle = snapPresenter(target, snapState)
         #expect(handle != nil)
         #expect(previewController.isVisible)
@@ -243,7 +248,7 @@ import simd
         expectNoDifference(switcherPanel.profile.archetype, .launcher)
     }
 
-    @Test @MainActor func stripEdgePeekFindsOffscreenColumnsAndCentersOnClick() {
+    @Test @MainActor func stripEdgePeekFindsOffscreenColumnsAndCentersOnClick() throws {
         let columns = [
             StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
         ]
@@ -255,13 +260,12 @@ import simd
         #expect(indicators.contains { indicator in indicator.columnIndex == 2 && indicator.side == .trailing })
         for indicator in indicators { expectNoDifference(indicator.peekRect.width, 1) }
 
-        if let trailing = indicators.first(where: { indicator in indicator.columnIndex == 2 }) {
-            let centered = controller.clickToCenter(trailing)
-            expectNoDifference(centered.viewport.activeColumnIndex, 2)
-            let viewOffset = centered.viewport.viewOffset
-            let hasScrolled = viewOffset > 0
-            #expect(hasScrolled)
-        }
+        let trailing = try #require(indicators.first { indicator in indicator.columnIndex == 2 })
+        let centered = controller.clickToCenter(trailing)
+        expectNoDifference(centered.viewport.activeColumnIndex, 2)
+        let viewOffset = centered.viewport.viewOffset
+        let hasScrolled = viewOffset > 0
+        #expect(hasScrolled)
     }
 
     @Test @MainActor func integrationAdaptersGateAndCleanUpSafelyWithoutLiveProbes() {
@@ -315,35 +319,28 @@ import simd
         #expect(!StripEdgePeekGeometry.containsHit(at: CGPoint(x: 500, y: 400), indicators: indicators, displayFrame: display))
     }
 
-    @Test func zoneGridOperationsSplitMergeDividerAndCaptureSelectionStayConsistent() {
+    @Test func zoneGridOperationsSplitMergeDividerAndCaptureSelectionStayConsistent() throws {
         let initialGrid = GridZoneModel(rows: 1, columns: 2, rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
         let editor = ZoneEditorModel(name: "Split Test", mode: .grid(initialGrid))
 
         let splitRight = editor.splittingGridZone(1, fraction: 0.5, axis: .vertical)
-        if case .grid(let gridAfterVertical) = splitRight.mode {
-            expectNoDifference(gridAfterVertical.columns, 3)
-            expectNoDifference(gridAfterVertical.cellChildMap, [[0, 1, 2]])
-        } else {
-            Issue.record("Expected grid mode")
-        }
+        let gridAfterVertical = try #require(splitRight.mode.grid)
+        expectNoDifference(gridAfterVertical.columns, 3)
+        expectNoDifference(gridAfterVertical.cellChildMap, [[0, 1, 2]])
 
         let splitHorizontal = splitRight.splittingGridZone(1, fraction: 0.5, axis: .horizontal)
-        if case .grid(let gridAfterHorizontal) = splitHorizontal.mode {
-            expectNoDifference(gridAfterHorizontal.rows, 2)
-            expectNoDifference(gridAfterHorizontal.cellChildMap.flatMap(\.self).max(), 3)
-        } else {
-            Issue.record("Expected grid mode")
-        }
+        let gridAfterHorizontal = try #require(splitHorizontal.mode.grid)
+        expectNoDifference(gridAfterHorizontal.rows, 2)
+        expectNoDifference(gridAfterHorizontal.cellChildMap.flatMap(\.self).max(), 3)
 
         let movedDivider = splitRight.movingGridDivider(axis: .vertical, index: 0, normalizedPosition: 0.25)
-        if case .grid(let movedGrid) = movedDivider.mode {
-            let delta = abs(movedGrid.columnsPercents[0] - 0.25)
-            let tolerance = 0.001
-            #expect(delta < tolerance)
-        }
+        let movedGrid = try #require(movedDivider.mode.grid)
+        let delta = abs(movedGrid.columnsPercents[0] - 0.25)
+        let tolerance = 0.001
+        #expect(delta < tolerance)
 
         let merged = splitRight.mergingGridZones([1, 2])
-        if case .grid(let mergedGrid) = merged.mode { expectNoDifference(mergedGrid.cellChildMap, [[0, 1, 1]]) }
+        expectNoDifference(try #require(merged.mode.grid).cellChildMap, [[0, 1, 1]])
 
         let displayRect = CGRect(x: 0, y: 0, width: 1200, height: 800)
         let candidate = DesktopCaptureCandidate(

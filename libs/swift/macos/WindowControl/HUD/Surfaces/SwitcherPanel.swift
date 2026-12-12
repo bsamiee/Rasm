@@ -3,6 +3,7 @@ internal import Appearance
 internal import Color
 internal import Interaction
 public import SwiftUI
+public import Tagged
 public import WindowLayout
 public import WindowServer
 public import Windowing
@@ -50,8 +51,8 @@ public struct SwitcherVisualEntry<WindowID: Hashable & Sendable>: Identifiable, 
     public var candidates: [SwitcherCandidate<WindowID>]
     public var thumbnails: [WindowID: CapturedWindowFrame]
     public var activeAppBundleID: String?
-    public var activeSpaceID: UInt64?
-    public var activeDisplayID: UInt32?
+    public var activeSpaceID: Tagged<Space, UInt64>?
+    public var activeDisplayID: DisplayFrame.ID?
     public var hoveredID: WindowID?
     public private(set) var selectedID: WindowID?
 
@@ -69,7 +70,7 @@ public struct SwitcherVisualEntry<WindowID: Hashable & Sendable>: Identifiable, 
 
     public init(
         profiles: [SwitcherProfile] = [SwitcherProfile(slot: 1, title: "All Windows")], activeSlot: Int = 1, candidates: [SwitcherCandidate<WindowID>] = [],
-        thumbnails: [WindowID: CapturedWindowFrame] = [:], query: String = "", activeAppBundleID: String? = nil, activeSpaceID: UInt64? = nil, activeDisplayID: UInt32? = nil,
+        thumbnails: [WindowID: CapturedWindowFrame] = [:], query: String = "", activeAppBundleID: String? = nil, activeSpaceID: Tagged<Space, UInt64>? = nil, activeDisplayID: DisplayFrame.ID? = nil,
         selectedID: WindowID? = nil
     ) {
         self.profiles = profiles.isEmpty ? [SwitcherProfile(slot: 1, title: "All Windows")] : profiles
@@ -84,7 +85,8 @@ public struct SwitcherVisualEntry<WindowID: Hashable & Sendable>: Identifiable, 
     }
 
     public func update(
-        candidates: [SwitcherCandidate<WindowID>], thumbnails: [WindowID: CapturedWindowFrame]? = nil, activeAppBundleID: String? = nil, activeSpaceID: UInt64? = nil, activeDisplayID: UInt32? = nil
+        candidates: [SwitcherCandidate<WindowID>], thumbnails: [WindowID: CapturedWindowFrame]? = nil, activeAppBundleID: String? = nil, activeSpaceID: Tagged<Space, UInt64>? = nil,
+        activeDisplayID: DisplayFrame.ID? = nil
     ) {
         self.candidates = candidates
         if let thumbnails { self.thumbnails = thumbnails }
@@ -176,8 +178,9 @@ private struct SwitcherThumbnailStripCard<WindowID: Hashable & Sendable>: View {
                 thumbnailFrame(strokeStyle: strokeStyle)
 
                 if entry.candidate.spaceID > 0 {
-                    Text("S\(entry.candidate.spaceID)").font(.caption2.weight(.semibold).monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(.ultraThinMaterial, in: Capsule())
-                        .padding(6)
+                    Text("S\(entry.candidate.spaceID.rawValue)").font(.caption2.weight(.semibold).monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(
+                        .ultraThinMaterial, in: Capsule()
+                    ).padding(6)
                 }
             }
 

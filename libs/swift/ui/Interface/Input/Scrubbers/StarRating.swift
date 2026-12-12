@@ -1,4 +1,5 @@
 internal import Appearance
+internal import Errors
 public import Foundation
 internal import Interaction
 internal import Motion
@@ -21,13 +22,13 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
 
     public func clamped(_ value: Double) -> Double {
         guard value.isFinite else { return allowsClear ? 0 : step }
-        let bounded = min(max(value, 0), Double(maximum))
+        let bounded = value.clamped(to: 0...Double(maximum))
         let quantized = (bounded / step).rounded() * step
         return allowsClear ? quantized : max(step, quantized)
     }
 
     public func value(atNormalizedX x: Double, layoutDirection: LayoutDirection) -> Double {
-        let clampedX = min(max(x, 0), 1)
+        let clampedX = x.clamped(to: 0...1)
         let directed = layoutDirection == .rightToLeft ? 1 - clampedX : clampedX
         if allowsClear, directed <= 0.04 { return 0 }
         let continuous = directed * Double(maximum)

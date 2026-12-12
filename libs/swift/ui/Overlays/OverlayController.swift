@@ -2,12 +2,13 @@ internal import Accessibility
 public import AppKit
 public import CasePaths
 internal import Concurrency
+internal import ConcurrencyExtras
 public import Foundation
+internal import IdentifiedCollections
 public import Motion
 internal import Observation
 internal import OrderedCollections
 public import SwiftUI
-private import Synchronization
 public import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -171,28 +172,6 @@ public struct SurfaceLease: ~Copyable, Sendable {
     }
 }
 
-private final class OverlayEventBroadcast: Sendable {
-    private let continuations = Mutex<[UUID: AsyncStream<OverlayControllerEvent>.Continuation]>([:])
-
-    func stream() -> AsyncStream<OverlayControllerEvent> {
-        AsyncStream { continuation in
-            let id = UUID()
-            continuations.withLock { held in held[id] = continuation }
-            continuation.onTermination = { @Sendable _ in self.continuations.withLock { held in _ = held.removeValue(forKey: id) } }
-        }
-    }
-
-    func yield(_ event: OverlayControllerEvent) {
-        let active = continuations.withLock { held in Array(held.values) }
-        for continuation in active { continuation.yield(event) }
-    }
-
-    func finishAll() {
-        let active = continuations.withLock { held in exchange(&held, with: [:]) }
-        for continuation in active.values { continuation.finish() }
-    }
-}
-
 @MainActor @Observable public final class OverlayController {
     // --- [TYPES]
 
@@ -218,7 +197,7 @@ private final class OverlayEventBroadcast: Sendable {
     @ObservationIgnored private var sleepGateTask: Task<Void, Never>?
     @ObservationIgnored private var vetoTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingEvents: ArraySlice<OverlayEvent>?
-    @ObservationIgnored private let broadcast = OverlayEventBroadcast()
+    @ObservationIgnored private let broadcast = Broadcast<OverlayControllerEvent>()
 
     public init(
         defaultQueue: OverlayQueue? = nil, refillDelay: Duration = .zero, clock: OverlayClock = .continuous, windowSpaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
@@ -241,7 +220,6 @@ private final class OverlayEventBroadcast: Sendable {
             panel.dismiss(reason: .programmatic, animated: false)
         }
         panels.removeAll()
-        broadcast.finishAll()
     }
 
     // --- [OBSERVATION]
@@ -327,7 +305,7 @@ private final class OverlayEventBroadcast: Sendable {
 
     public func snapshot() -> OverlaySnapshot { reducerState.snapshot() }
 
-    public func events() -> AsyncStream<OverlayControllerEvent> { reducerState.isInvalidated ? AsyncStream { continuation in continuation.finish() } : broadcast.stream() }
+    public func events() -> AsyncStream<OverlayControllerEvent> { reducerState.isInvalidated ? .finished : broadcast.stream() }
 
     public func setSuspended(_ suspended: Bool) { dispatch(.setSuspended(suspended, now: clock.now)) }
 
@@ -488,7 +466,7 @@ private final class OverlayEventBroadcast: Sendable {
             let wasInvalidated = reducerState.isInvalidated
             let releasedLease: OverlayLeaseRecord? =
                 switch next {
-                case .releaseLease(let id, _): reducerState.leases[id]
+                case .releaseLease(let id, _): reducerState.leases[id: id]
                 default: nil
                 }
             let effects = OverlayReducer.reduce(&reducerState, event: next)
@@ -496,11 +474,11 @@ private final class OverlayEventBroadcast: Sendable {
             switch next {
             case .attach(let id, _, _, _) where reducerState.mountID == id && previousMount != id: broadcast.yield(.attached(mountID: id))
             case .detach(let id, _) where previousMount == id: broadcast.yield(.detached(mountID: id))
-            case .acquireLease(let id, let lane, let priority, _) where reducerState.leases[id] != nil: broadcast.yield(.leaseAcquired(id: id, lane: lane, priority: priority))
+            case .acquireLease(let id, let lane, let priority, _) where reducerState.leases[id: id] != nil: broadcast.yield(.leaseAcquired(id: id, lane: lane, priority: priority))
             case .releaseLease: if let releasedLease { broadcast.yield(.leaseReleased(id: releasedLease.id, lane: releasedLease.lane)) }
             case .invalidate where !wasInvalidated:
                 broadcast.yield(.invalidated)
-                broadcast.finishAll()
+                broadcast.finish()
             default: break
             }
         }

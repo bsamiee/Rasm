@@ -1,6 +1,7 @@
 import Appearance
 import CoreGraphics
 @testable import Effects
+import Errors
 import Foundation
 @unsafe @preconcurrency import Metal
 import MetalPipeline
@@ -183,8 +184,8 @@ import Testing
         let defaultLimitOK = defaultSensor.maxAnalysisDimension == SurfaceLumaSensor.defaultMaxAnalysisDimension
         #expect(defaultLimitOK)
 
-        let whiteTexture = try makeSolidTexture(harness: harness, width: 32, height: 32, rgba: (255, 255, 255, 255))
-        let redTexture = try makeSolidTexture(harness: harness, width: 32, height: 32, rgba: (255, 0, 0, 255))
+        let whiteTexture = try harness.makeTexture(width: 32, height: 32) { _, _ in SIMD4<UInt8>(255, 255, 255, 255) }
+        let redTexture = try harness.makeTexture(width: 32, height: 32) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
         async let whiteMeasurement = sensor.measureLuminance(of: whiteTexture)
         async let redMeasurement = sensor.measureLuminance(of: redTexture)
         let (whiteResult, redResult) = try await (whiteMeasurement, redMeasurement)
@@ -195,12 +196,12 @@ import Testing
         #expect(whiteOK, "White luminance: \(whiteLuma)")
         #expect(redOK, "Red luminance: \(redLuma)")
 
-        let darkTexture = try makeSolidTexture(harness: harness, width: 32, height: 32, rgba: (26, 26, 26, 255))
+        let darkTexture = try harness.makeTexture(width: 32, height: 32) { _, _ in SIMD4<UInt8>(26, 26, 26, 255) }
         let darkLuma = try #require(try await sensor.measureLuminance(of: darkTexture))
         let darkOK = darkLuma < 0.15
         #expect(darkOK)
 
-        let greenImage = try makeSolidCGImage(width: 256, height: 128, rgba: (0, 255, 0, 255))
+        let greenImage = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 256, height: 128, gamut: .sRGB), red: 0, green: 1, blue: 0)
         let greenLuma = try #require(try await sensor.measureLuminance(of: greenImage))
         let greenOK = abs(greenLuma - 0.7152) < 0.02
         #expect(greenOK, "Green CGImage luminance: \(greenLuma)")
@@ -209,15 +210,14 @@ import Testing
     @Test("Metal 4 luma reduction preserves alpha-weighted EDR across partial groups and 6K frames") func weightedEDRLuma() async throws {
         let harness = try MetalOracleHarness()
         let sensor = try SurfaceLumaSensor(device: harness.device)
-        let mixed = try harness.makeTexture(width: 3, height: 1, pixelFormat: .rgba16Float)
         let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
-        pixels.withUnsafeBytes { bytes in if let data = bytes.baseAddress { unsafe mixed.replace(region: MTLRegionMake2D(0, 0, 3, 1), mipmapLevel: 0, withBytes: data, bytesPerRow: bytes.count) } }
+        let mixed = try harness.makeTexture(width: 3, height: 1, pixelFormat: .rgba16Float) { x, _ in pixels[x] }
         let weighted = try #require(try await sensor.measureLuminance(of: mixed))
         let expectedWeighted = (0.2126 + 0.7152 * 0.5) / 1.5
         let weightedMatches = abs(weighted - expectedWeighted) < 1e-4
         #expect(weightedMatches)
 
-        let transparent = try makeSolidTexture(harness: harness, width: 1, height: 1, rgba: (0, 0, 0, 0))
+        let transparent = try harness.makeTexture(width: 1, height: 1) { _, _ in SIMD4<UInt8>(0, 0, 0, 0) }
         #expect(try await sensor.measureLuminance(of: transparent) == nil)
 
         let width = 6016
@@ -226,14 +226,7 @@ import Testing
         let rowsPerUpload = 64
         let bright = SIMD4<Float16>(4, 4, 4, 1)
         let rows = Array(repeating: bright, count: width * rowsPerUpload)
-        rows.withUnsafeBytes { bytes in
-            if let data = bytes.baseAddress {
-                for y in stride(from: 0, to: height, by: rowsPerUpload) {
-                    unsafe frame.replace(
-                        region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y)), mipmapLevel: 0, withBytes: data, bytesPerRow: width * MemoryLayout<SIMD4<Float16>>.stride)
-                }
-            }
-        }
+        for y in stride(from: 0, to: height, by: rowsPerUpload) { MetalOracleHarness.upload(rows, to: frame, region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y))) }
         let edr = try #require(try await sensor.measureLuminance(of: frame))
         let edrMatches = abs(edr - 4) < 1e-4
         #expect(edrMatches)
@@ -243,11 +236,11 @@ import Testing
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "EffectsOracleTests.FrameRing")
         let session = ComputeEffectSession(device: harness.device)
-        let src = try makeSolidTexture(harness: harness, width: 64, height: 64, rgba: (180, 120, 60, 255), pixelFormat: .rgba16Float)
+        let src = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float) { _, _ in SIMD4<Float16>(SIMD4<Float>(180, 120, 60, 255) / 255) }
         let dst = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float)
 
         let slot = try await ring.acquireSlot()
-        let submissionID = try ring.submit(slot, label: "EffectsOracleTests.ComputeSuite") { graph throws(MetalPipelineError) in
+        let submissionID = try ring.submit(slot, label: "EffectsOracleTests.ComputeSuite") { graph throws(DomainError<MetalPipelineReason>) in
             try BlurEffect.dualKawase(radius: 8, passes: 2).encode(source: src, destination: dst, session: session, budget: .full, into: &graph)
             try BlurEffect.gaussian(radius: 4).encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
             try LightingEffect.layerStylesSDF().encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
@@ -268,38 +261,5 @@ import Testing
         let dithersPreserved = themeIndex.map { index in descriptors[index].shader.dithersColor } ?? false
         #expect(countMatches)
         #expect(dithersPreserved)
-    }
-
-    private func makeSolidCGImage(width: Int, height: Int, rgba: (UInt8, UInt8, UInt8, UInt8)) throws -> CGImage {
-        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try #require(
-            unsafe CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-            ))
-        context.setFillColor(CGColor(srgbRed: CGFloat(rgba.0) / 255, green: CGFloat(rgba.1) / 255, blue: CGFloat(rgba.2) / 255, alpha: CGFloat(rgba.3) / 255))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return try #require(context.makeImage())
-    }
-
-    private func makeSolidTexture(harness: MetalOracleHarness, width: Int, height: Int, rgba: (UInt8, UInt8, UInt8, UInt8), pixelFormat: MTLPixelFormat = .rgba8Unorm) throws -> any MTLTexture {
-        let texture = try harness.makeTexture(width: width, height: height, pixelFormat: pixelFormat)
-        let texelCount = width * height
-        switch pixelFormat {
-        case .rgba8Unorm:
-            let bytesPerRow = width * 4
-            let bytes: [UInt8] = (0..<texelCount).flatMap { _ in [rgba.0, rgba.1, rgba.2, rgba.3] }
-            bytes.withUnsafeBytes { raw in
-                if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow) }
-            }
-        case .rgba16Float:
-            let bytesPerRow = width * 8
-            let pixel: [Float16] = [Float16(Float(rgba.0) / 255.0), Float16(Float(rgba.1) / 255.0), Float16(Float(rgba.2) / 255.0), Float16(Float(rgba.3) / 255.0)]
-            let channels: [Float16] = (0..<texelCount).flatMap { _ in pixel }
-            channels.withUnsafeBytes { raw in
-                if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow) }
-            }
-        default: break
-        }
-        return texture
     }
 }

@@ -20,12 +20,10 @@ extension SocketPeer {
     }
 
     private static func option<Value: BitwiseCopyable>(_ name: Int32, of socket: FileDescriptor, as _: Value.Type = Value.self) throws(Errno) -> Value {
-        try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment) { buffer throws(Errno) in
-            _ = unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0)
+        try unsafe readKernel { buffer throws(Errno) in
             var size = socklen_t(buffer.count)
             guard unsafe getsockopt(socket.rawValue, SOL_LOCAL, name, buffer.baseAddress, &size) == 0 else { throw Errno(rawValue: errno) }
             guard size == socklen_t(buffer.count) else { throw .ioError }
-            return unsafe buffer.load(as: Value.self)
         }
     }
 }

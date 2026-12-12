@@ -146,18 +146,8 @@ extension ApplicationSession {
 
     package nonisolated func quit(_ mode: QuitMode, dictionaries: ScriptingDictionaries) async throws(DomainError<AutomationReason>) -> (state: InstanceState, released: DomainError<AutomationReason>?)
     {
-        let installation: Installation? =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in
-                try [.saving, .discarding].contains(mode) ? instance.bundleURL.map { url throws(DomainError<ApplicationReason>) in try Installation(at: url) } : nil
-            }) {
-            case .success(let found): found
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
-        let scriptable: Bool =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try installation?.scriptable ?? false }) {
-            case .success(let flag): flag
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let installation: Installation? = try DomainError<AutomationReason>.catching { try [.saving, .discarding].contains(mode) ? instance.bundleURL.map { url in try Installation(at: url) } : nil }
+        let scriptable: Bool = try DomainError<AutomationReason>.catching { try installation?.scriptable ?? false }
         let dictionary: ScriptingDictionary? = if let installation, scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
         let pid = instance.process.pid
         let hold = try await foregroundGrant.holding(

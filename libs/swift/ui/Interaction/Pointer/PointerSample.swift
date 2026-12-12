@@ -1,5 +1,6 @@
 public import AppKit
 public import CoreGraphics
+internal import Errors
 public import Foundation
 public import Motion
 public import SwiftUI
@@ -83,7 +84,7 @@ public struct PointerVelocityFilter: Equatable, Sendable {
 
     public init(maximumSampleGap: TimeInterval = 0.2, smoothing: Double = 0.35) {
         self.maximumSampleGap = maximumSampleGap.isFinite && maximumSampleGap > 0 ? maximumSampleGap : 0.2
-        self.smoothing = smoothing.isFinite ? min(max(smoothing, 0), 1) : 0.35
+        self.smoothing = smoothing.isFinite ? smoothing.clamped(to: 0...1) : 0.35
     }
 
     // --- [TRANSITIONS]
@@ -152,8 +153,6 @@ public struct PointerSample: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGPoint {
-    var isFinite: Bool { x.isFinite && y.isFinite }
-
     var finiteOrZero: Self { Self(x: x.isFinite ? x : 0, y: y.isFinite ? y : 0) }
 
     func normalized(in size: CGSize) -> Self {
@@ -162,13 +161,7 @@ extension CGPoint {
     }
 }
 
-extension CGSize {
-    var isPositiveFinite: Bool { width.isFinite && height.isFinite && width > 0 && height > 0 }
-
-    var finiteOrZero: Self { width.isFinite && height.isFinite ? self : .zero }
-}
-
-extension CGVector { var finiteOrZero: Self { Self(dx: dx.isFinite ? dx : 0, dy: dy.isFinite ? dy : 0) } }
+extension CGSize { var finiteOrZero: Self { isFinite ? self : .zero } }
 
 extension EventModifiers {
     private static let appKitMapping: [(flag: NSEvent.ModifierFlags, modifier: EventModifiers)] = [

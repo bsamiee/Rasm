@@ -2,54 +2,31 @@ internal import Encoding
 internal import Errors
 internal import Foundation
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private enum CodingKeys: String, CodingKey {
-    case tag = "_tag"
-    case error, defect, fiberId, code, message, data
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-enum Reason: Encodable, Sendable {
-    case fail(any Error)
-    case die(any Error)
-    case interrupt
+@TaggedEncodable(cases: .capitalized) enum Reason: Sendable {
+    case fail(error: EncodedError)
+    case die(defect: EncodedError)
+    case interrupt(fiberId: JSONValue = .null)
 
     var cause: any Error {
         switch self {
-        case .fail(let error), .die(let error): error
+        case .fail(let encoded), .die(let encoded): encoded.error
         case .interrupt: CancellationError()
         }
     }
-
-    func encode(to encoder: any Encoder) throws {
-        let (tag, key, error): (String, CodingKeys, (any Error)?) =
-            switch self {
-            case .fail(let error): ("Fail", .error, error)
-            case .die(let error): ("Die", .defect, error)
-            case .interrupt: ("Interrupt", .fiberId, nil)
-            }
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(tag, forKey: .tag)
-        try fields.encode(error.map { cause in EncodedError(error: cause) }, forKey: key)
-    }
 }
 
-struct Cause: Encodable, Sendable {
-    let error: any Error
+@TaggedEncodable(cases: .capitalized) enum Cause: Sendable {
+    case cause(code: Int = 0, message: String, data: [Reason])
 
-    func encode(to encoder: any Encoder) throws {
+    init(error: any Error) {
         let reasons: [Reason] =
             switch error {
             case let aggregate as AggregateError<Reason>: aggregate.errors
-            case is CancellationError: [.interrupt]
-            default: [.fail(error)]
+            case is CancellationError: [.interrupt()]
+            default: [.fail(error: EncodedError(error: error))]
             }
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode("Cause", forKey: .tag)
-        try fields.encode(0, forKey: .code)
-        try fields.encode((reasons.first?.cause ?? error).localizedDescription, forKey: .message)
-        try fields.encode(reasons, forKey: .data)
+        self = .cause(message: (reasons.first?.cause ?? error).localizedDescription, data: reasons)
     }
 }

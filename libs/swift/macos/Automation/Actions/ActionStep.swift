@@ -159,14 +159,6 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         struct Attempt: Encodable, Equatable, Sendable {
             let route: InputRoute.Kind
             let failure: DomainError<AutomationReason>
-
-            private enum CodingKeys: CodingKey { case route, failure }
-
-            func encode(to encoder: any Encoder) throws {
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(route, forKey: .route)
-                try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
-            }
         }
 
         struct PopUp: Encodable, Equatable, Sendable {
@@ -200,7 +192,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             let change: Change
         }
 
-        private enum CodingKeys: String, CodingKey { case proof, route, tried, activation, popUps, scrolled, resolved, evidence, openedContainer, restored }
+        private enum CodingKeys: CodingKey { case proof, route, tried, activation, popUps, scrolled, resolved, evidence, openedContainer, restored }
 
         let proof: Proof
         var frame: CGRect?
@@ -213,21 +205,6 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var evidence: Evidence?
         var openedContainer: Int?
         var restored: DomainError<AutomationReason>?
-
-        func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(proof, forKey: .proof)
-            try fields.encodeIfPresent(route, forKey: .route)
-            try fields.encode(tried, forKey: .tried)
-            try fields.encodeIfPresent(activation, forKey: .activation)
-            try fields.encode(popUps, forKey: .popUps)
-            try fields.encodeIfPresent(scrolled, forKey: .scrolled)
-            try fields.encodeIfPresent(resolved, forKey: .resolved)
-            try fields.encodeIfPresent(evidence, forKey: .evidence)
-            try fields.encodeIfPresent(openedContainer, forKey: .openedContainer)
-            let encodedRestored: EncodedError? = restored.map { error in EncodedError(error: error, search: .nest) }
-            try fields.encodeIfPresent(encodedRestored, forKey: .restored)
-        }
 
         consuming func with(_ edit: (inout Self) -> Void) -> Self {
             edit(&self)

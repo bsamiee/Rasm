@@ -1,3 +1,4 @@
+public import Errors
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -65,7 +66,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
 
     public var activeTables: [any MTL4ArgumentTable] { inUse.map(\.table) }
 
-    public mutating func acquire(sizes: ArgumentTableSizes) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+    public mutating func acquire(sizes: ArgumentTableSizes) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
         let recycled: (any MTL4ArgumentTable)? = available[sizes]?.popLast()
         if let recycled { Self.clear(recycled, sizes: sizes) }
         let table: any MTL4ArgumentTable =
@@ -82,13 +83,13 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         inUse.removeAll(keepingCapacity: true)
     }
 
-    private func makeTable(sizes: ArgumentTableSizes) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+    private func makeTable(sizes: ArgumentTableSizes) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
         let descriptor = MTL4ArgumentTableDescriptor()
         descriptor.maxBufferBindCount = sizes.buffers
         descriptor.maxTextureBindCount = sizes.textures
         descriptor.maxSamplerStateBindCount = sizes.samplers
         descriptor.initializeBindings = true
-        return try mapMetalError(subject: "ArgumentTablePool", { error in .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)") }) {
+        return try DomainError<MetalPipelineReason>.catching(subject: "ArgumentTablePool", as: { (error: any Error) in .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)") }) {
             try device.makeArgumentTable(descriptor: descriptor)
         }
     }

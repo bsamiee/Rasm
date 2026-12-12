@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Carbon.OpenScripting
 internal import CasePathsCore
 public import CoreServices.AE
@@ -18,7 +19,7 @@ public enum AppleEventValue: Sendable {
         case test
         case whose
 
-        private static let forms: [DescType: Self] = Dictionary(uniqueKeysWithValues: allCases.map { form in (form.code, form) })
+        private static let forms: [DescType: Self] = allCases.keyed(by: \.code)
 
         init?(code: DescType) {
             guard let form = Self.forms[code] else { return nil }
@@ -48,7 +49,7 @@ public enum AppleEventValue: Sendable {
         case next
         case previous
 
-        private static let ordinals: [FourCharCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { ordinal in (ordinal.code, ordinal) })
+        private static let ordinals: [FourCharCode: Self] = allCases.keyed(by: \.code)
 
         init?(_ descriptor: NSAppleEventDescriptor) {
             guard let ordinal = Self.ordinals[descriptor.enumCodeValue], ordinal.type == descriptor.descriptorType else { return nil }

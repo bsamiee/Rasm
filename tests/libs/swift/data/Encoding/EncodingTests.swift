@@ -5,6 +5,7 @@ internal import Errors
 internal import Foundation
 internal import PropertyBased
 internal import Testing
+internal import TestSupport
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -108,11 +109,6 @@ private enum Role: String, Sendable { case button = "AXButton" }
     case `default`
 }
 
-@TaggedEncodable @TaggedDecodable fileprivate enum AliasEvent: Equatable {
-    fileprivate typealias MaybeInt = Int?
-    case item(required: Int, optional: MaybeInt)
-}
-
 @TaggedEncodable @TaggedDecodable private enum ConditionalEvent: Equatable {
     case common(id: Int)
     #if os(macOS)
@@ -169,22 +165,22 @@ private struct AllowedNestedChildTagPayload: Codable, Equatable { let child: Eve
 
 private struct NestedKeyedTagPayload: Encodable {
     func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: TaggedCodingKey.self)
-        var nested = container.nestedContainer(keyedBy: TaggedCodingKey.self, forKey: .tag)
-        try nested.encode("spoof", forKey: TaggedCodingKey("child"))
+        var container = encoder.container(keyedBy: StringCodingKey.self)
+        var nested = container.nestedContainer(keyedBy: StringCodingKey.self, forKey: .tag)
+        try nested.encode("spoof", forKey: "child")
     }
 }
 
 private struct UnusedNestedKeyedTagPayload: Encodable {
     func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: TaggedCodingKey.self)
-        _ = container.nestedContainer(keyedBy: TaggedCodingKey.self, forKey: .tag)
+        var container = encoder.container(keyedBy: StringCodingKey.self)
+        _ = container.nestedContainer(keyedBy: StringCodingKey.self, forKey: .tag)
     }
 }
 
 private struct NestedUnkeyedTagPayload: Encodable {
     func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: TaggedCodingKey.self)
+        var container = encoder.container(keyedBy: StringCodingKey.self)
         var nested = container.nestedUnkeyedContainer(forKey: .tag)
         try nested.encode("spoof")
     }
@@ -192,7 +188,7 @@ private struct NestedUnkeyedTagPayload: Encodable {
 
 private struct SuperTagPayload: Encodable {
     func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: TaggedCodingKey.self)
+        var container = encoder.container(keyedBy: StringCodingKey.self)
         try "spoof".encode(to: container.superEncoder(forKey: .tag))
     }
 }
@@ -207,17 +203,13 @@ private struct EmptyContainerlessPayload: Encodable { func encode(to _: any Enco
     case superTag(SuperTagPayload)
     case containerless(EmptyContainerlessPayload)
     case childObject(AllowedNestedChildTagPayload)
-    fileprivate typealias IntArrayAlias = [Int]
-    fileprivate typealias IntAlias = Int
-    case arrayAlias(IntArrayAlias)
-    case scalarAlias(IntAlias)
+    case array([Int])
+    case scalar(Int)
 }
 
 @TaggedEncodable @TaggedDecodable private enum StringDictEvent: Equatable {
-    fileprivate typealias StringDict = [String: String]
-    fileprivate typealias IntArrayAlias = [Int]
-    case map(StringDict)
-    case array(IntArrayAlias)
+    case map([String: String])
+    case array([Int])
 }
 
 @MainActor @TaggedEncodable @TaggedDecodable private enum IsolatedTagged: Equatable { case ping(code: Int) }
@@ -235,7 +227,7 @@ private struct WideIntSample: Codable, Equatable {
 }
 
 private struct SampleError: ModuleError {
-    @ErrorReason enum Reason: Sendable {
+    @ErrorReason enum Reason {
         case failed(Int)
         case unmatched(SearchError)
     }
@@ -249,21 +241,6 @@ private struct SampleError: ModuleError {
         self.reason = reason
         self.recoverySuggestion = recoverySuggestion
     }
-}
-
-private struct ChainedError: CustomNSError, LocalizedError {
-    let label: String
-    let underlying: (any Error)?
-
-    var errorDescription: String? { label }
-
-    var errorUserInfo: [String: Any] { underlying.map { error in [NSUnderlyingErrorKey: error] } ?? [:] }
-}
-
-private struct MultiCauseError: CustomNSError, Sendable {
-    let causes: [any Error & Sendable]
-
-    var errorUserInfo: [String: Any] { [NSMultipleUnderlyingErrorsKey: causes] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -420,11 +397,6 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         let decoded = try JSONDecoder().decode([Event].self, from: encoded)
         expectNoDifference(decoded, events)
 
-        let aliasEvents: [AliasEvent] = [.item(required: 1, optional: 5), .item(required: 2, optional: nil)]
-        let aliasEncoded = try encoder.encode(aliasEvents)
-        expectNoDifference(String(data: aliasEncoded, encoding: .utf8), #"[{"_tag":"item","optional":5,"required":1},{"_tag":"item","required":2}]"#)
-        expectNoDifference(try JSONDecoder().decode([AliasEvent].self, from: aliasEncoded), aliasEvents)
-
         let conditional: [ConditionalEvent] = [.common(id: 1), .macEvent(id: 2, label: "hi"), .overloaded(value: 3), .activeBranch(Numbered(number: 9)), .siblingKeyEvent(id: 12)]
         let conditionalEncoded = try encoder.encode(conditional)
         expectNoDifference(
@@ -453,9 +425,9 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.nestedUnkeyed(NestedUnkeyedTagPayload())) }
         #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.superTag(SuperTagPayload())) }
         #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.containerless(EmptyContainerlessPayload())) }
-        #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.arrayAlias([])) }
-        #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.arrayAlias([1, 2])) }
-        #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.scalarAlias(42)) }
+        #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.array([])) }
+        #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.array([1, 2])) }
+        #expect(throws: EncodingError.self) { try encoder.encode(CollisionEvent.scalar(42)) }
 
         let nestedChildTag = CollisionEvent.childObject(AllowedNestedChildTagPayload(child: .closed))
         expectNoDifference(String(decoding: try encoder.encode(nestedChildTag), as: UTF8.self), #"{"_tag":"childObject","child":{"_tag":"closed"}}"#)

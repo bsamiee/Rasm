@@ -64,7 +64,7 @@ extension ProcessInstance {
 
     package static func current() throws(DomainError<ProcessReason>) -> Self {
         let pid: pid_t = getpid()
-        do throws(Errno) { return try Self(of: pid) } catch { throw DomainError<ProcessReason>(subject: String(pid), reason: .system(error)) }
+        return try DomainError<ProcessReason>.catching(subject: String(pid)) { try Self(of: pid) }
     }
 
     package static func name(of pid: pid_t) -> String? {
@@ -241,7 +241,7 @@ extension ProcessInstance {
         try read(exited: absence) { () throws(DomainError<ProcessReason>) -> audit_token_t in
             var name = mach_port_name_t()
             let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)
-            guard found == KERN_SUCCESS else { throw DomainError<ProcessReason>(subject: rawValue, reason: .mach(MachStatus(found))) }
+            guard found == KERN_SUCCESS else { throw .init(subject: rawValue, reason: .mach(MachStatus(found))) }
             let port = Mach.Port<Mach.SendRight>(name: name)
             var token = audit_token_t()
             let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
@@ -251,8 +251,8 @@ extension ProcessInstance {
                     unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count) }
                 }
             }
-            guard copied == KERN_SUCCESS else { throw DomainError<ProcessReason>(subject: rawValue, reason: .mach(MachStatus(copied))) }
-            guard count == words else { throw DomainError<ProcessReason>(subject: rawValue, reason: .system(.ioError)) }
+            guard copied == KERN_SUCCESS else { throw .init(subject: rawValue, reason: .mach(MachStatus(copied))) }
+            guard count == words else { throw .init(subject: rawValue, reason: .system(.ioError)) }
             return token
         }
     }
@@ -260,7 +260,7 @@ extension ProcessInstance {
     package func signal(_ signal: Int32) throws(DomainError<ProcessReason>) {
         var token = try auditToken()
         let status = unsafe proc_signal_with_audittoken(&token, signal)
-        guard status == 0 else { throw DomainError<ProcessReason>(subject: rawValue, reason: .system(Errno(rawValue: status))) }
+        guard status == 0 else { throw .init(subject: rawValue, reason: .system(Errno(rawValue: status))) }
     }
 
     package func listeningPorts() throws(Errno) -> [in_port_t] {
@@ -291,14 +291,21 @@ extension ProcessInstance {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _: Info.Type = Info.self, argument: UInt64 = 0) throws(Errno) -> Info {
-    try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Info>.size, alignment: MemoryLayout<Info>.alignment) { buffer throws(Errno) in
+package func readKernel<Value: BitwiseCopyable, Failure: Error>(_ query: (UnsafeMutableRawBufferPointer) throws(Failure) -> Void) throws(Failure) -> Value {
+    try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment) { buffer throws(Failure) -> Value in
         _ = unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0)
+        try unsafe query(buffer)
+        return unsafe buffer.load(as: Value.self)
+    }
+}
+
+func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _: Info.Type = Info.self, argument: UInt64 = 0) throws(Errno) -> Info {
+    try unsafe readKernel { buffer throws(Errno) in
         let size = Int32(buffer.count)
         errno = 0
         let written = unsafe proc_pidinfo(process, flavor, argument, buffer.baseAddress, size)
         switch (written, errno) {
-        case (size, _): return unsafe buffer.load(as: Info.self)
+        case (size, _): break
         case (0, 0): throw .noSuchProcess
         case (0, let code), (..<0, let code): throw Errno(rawValue: code)
         default: throw .ioError

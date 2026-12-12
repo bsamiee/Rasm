@@ -10,7 +10,7 @@ internal import UniformTypeIdentifiers
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite("Windowing Symbols") struct SymbolsTests {
-    @Test("FileIconCache resolves UTType hierarchy deterministically, caches directories, and evicts LRU entries") func fileIconCacheHierarchyAndLRU() async throws {
+    @Test("FileIconCache resolves UTType hierarchy deterministically, caches directories, and evicts LRU entries", .temporaryDirectory) func fileIconCacheHierarchyAndLRU() async throws {
         let resolvedTypes = Mutex<[UTType]>([])
         let cache = FileIconCache(capacity: 2) { request in
             switch request {
@@ -45,19 +45,18 @@ internal import UniformTypeIdentifiers
         #expect(pdfRetained)
         expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf])
 
-        try await withTemporaryDirectory { directory in
-            let firstJSON = directory.appending(path: "first.json")
-            let secondJSON = directory.appending(path: "second.json")
-            let folderURL = directory.appending(path: "folder", directoryHint: .isDirectory)
-            try Data("{}".utf8).write(to: firstJSON)
-            try Data("{}".utf8).write(to: secondJSON)
-            try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
-            _ = await cache.icon(for: firstJSON)
-            _ = await cache.icon(for: secondJSON)
-            expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf])
-            _ = await cache.icon(for: folderURL)
-            _ = await cache.icon(for: folderURL)
-            expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf, .folder])
-        }
+        let directory = try #require(TemporaryDirectory.current)
+        let firstJSON = directory.appending(path: "first.json")
+        let secondJSON = directory.appending(path: "second.json")
+        let folderURL = directory.appending(path: "folder", directoryHint: .isDirectory)
+        try Data("{}".utf8).write(to: firstJSON)
+        try Data("{}".utf8).write(to: secondJSON)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        _ = await cache.icon(for: firstJSON)
+        _ = await cache.icon(for: secondJSON)
+        expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf])
+        _ = await cache.icon(for: folderURL)
+        _ = await cache.icon(for: folderURL)
+        expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf, .folder])
     }
 }

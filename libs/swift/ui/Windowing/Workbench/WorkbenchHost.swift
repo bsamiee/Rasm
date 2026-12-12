@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 public import CoreTransferable
 public import Motion
@@ -90,7 +91,7 @@ extension ContainerValues {
         let local = unsafe convert(point, from: superview)
         let inset = Self.hitSlopWidth * 0.5
         let subviewRects = subviews.map(\.frame)
-        let nearDivider = zip(subviewRects, subviewRects.dropFirst()).contains { first, second in
+        let nearDivider = subviewRects.adjacentPairs().contains { first, second in
             let dividerRect: CGRect =
                 switch isVertical {
                 case true: CGRect(x: first.maxX - inset, y: bounds.minY, width: max(Self.hitSlopWidth, second.minX - first.maxX + Self.hitSlopWidth), height: bounds.height)

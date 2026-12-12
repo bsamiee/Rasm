@@ -1,5 +1,6 @@
 public import CoreFoundation
 private import CoreText
+internal import Encoding
 internal import Foundation
 public import SwiftUI
 private import Synchronization
@@ -9,14 +10,6 @@ private import Synchronization
 private enum TypographyCodingKey: String, CodingKey {
     case faces
     case scale
-}
-
-private struct AnyCodingKey: CodingKey {
-    let stringValue: String
-    var intValue: Int? { nil }
-
-    init(stringValue: String) { self.stringValue = stringValue }
-    init?(intValue _: Int) { nil }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -195,7 +188,7 @@ public struct Typography: Codable, Hashable, Sendable {
 
 extension Decoder {
     func rejectUnknownKeys<Key: CodingKey>(_ keys: Key.Type) throws {
-        let fields = try container(keyedBy: AnyCodingKey.self)
+        let fields = try container(keyedBy: StringCodingKey.self)
         if let unknown = fields.allKeys.first(where: { field in keys.init(stringValue: field.stringValue) == nil }) {
             throw DecodingError.dataCorruptedError(forKey: unknown, in: fields, debugDescription: "Unsupported theme field")
         }

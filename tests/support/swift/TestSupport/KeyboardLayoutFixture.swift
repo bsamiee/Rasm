@@ -82,158 +82,63 @@ public struct KeyboardLayoutFixture: Sendable {
     // --- [LAYOUT]
 
     public static func usANSI(keyboardType: UInt32 = ansiKeyboardType) -> Data {
-        var bytes: [UInt8] = []
-        let headerCount = 2
-        let headerSize = 12 + headerCount * 28
-        bytes.append(contentsOf: repeatElement(UInt8(0), count: headerSize))
+        let mappings = Dictionary(uniqueKeysWithValues: usANSIMap.map { mapping in (mapping.code, mapping) })
+        let deadKeys: [Int: UInt16] = [14: stateIndexMask, 50: stateIndexMask | 1]
+        let vowels: [Int: UInt16] = Dictionary(uniqueKeysWithValues: deadKeyVowels.enumerated().map { index, vowel in (vowel.code, stateIndexMask | UInt16(deadKeys.count + 2 * index)) })
+        let keyTables: [[UInt8]] = [
+            keyTable { code in vowels[code] ?? mappings[code]?.base }, keyTable { code in vowels[code].map { lower in lower + 1 } ?? mappings[code]?.shifted }, keyTable { code in deadKeys[code] },
+            keyTable { _ in nil }
+        ]
+        let stateRecords: [[UInt8]] =
+            [makeDeadKeyTriggerRecord(nextState: acuteState), makeDeadKeyTriggerRecord(nextState: graveState)]
+            + deadKeyVowels.flatMap { vowel in
+                [
+                    makeVowelStateRecord(base: vowel.baseLower, acute: vowel.acuteLower, grave: vowel.graveLower),
+                    makeVowelStateRecord(base: vowel.baseUpper, acute: vowel.acuteUpper, grave: vowel.graveUpper)
+                ]
+            }
 
-        let modifiersOffset = UInt32(bytes.count)
-        appendUInt16(0x3001, to: &bytes)
-        appendUInt16(0, to: &bytes)
-        appendUInt32(UInt32(modifierTableCount), to: &bytes)
-        for index in 0..<modifierTableCount {
-            let shifted: Bool = (index & 2) != 0
-            let optioned: Bool = (index & 8) != 0
-            let table: UInt8 =
-                switch (shifted, optioned) {
-                case (false, false): 0
-                case (true, false): 1
-                case (false, true): 2
-                case (true, true): 3
-                }
-            bytes.append(table)
+        let keyboardTypes: [UInt32] = [0, keyboardType]
+        let modifiersOffset = 12 + keyboardTypes.count * 28
+        let modifierTables = (0..<modifierTableCount).map { (modifiers: Int) -> UInt8 in
+            switch (modifiers & 2 != 0, modifiers & 8 != 0) {
+            case (false, false): 0
+            case (true, false): 1
+            case (false, true): 2
+            case (true, true): 3
+            }
         }
-        padToFour(&bytes)
+        let modifiers = encode([0x3001, 0]) + UInt32(modifierTableCount).littleEndianBytes + modifierTables
+        let charactersOffset = modifiersOffset + modifiers.count
+        let characters = indexed(keyTables, after: encode([0x4001, UInt16(keyCount)]) + UInt32(keyTables.count).littleEndianBytes, at: charactersOffset)
+        let statesOffset = charactersOffset + characters.count
+        let states = indexed(stateRecords, after: encode([0x5001, UInt16(stateRecords.count)]), at: statesOffset)
+        let terminatorsOffset = statesOffset + states.count
+        let terminators = encode([0x6001, 2, 0x00B4, 0x0060])
 
-        let charIndexOffset = UInt32(bytes.count)
-        let tableCount = 4
-        appendUInt16(0x4001, to: &bytes)
-        appendUInt16(UInt16(keyCount), to: &bytes)
-        appendUInt32(UInt32(tableCount), to: &bytes)
-        let offsetsStart: Int = bytes.count
-        bytes.append(contentsOf: repeatElement(UInt8(0), count: tableCount * 4))
-
-        var tableBase = [UInt16](repeating: noOutput, count: keyCount)
-        var tableShift = [UInt16](repeating: noOutput, count: keyCount)
-        var tableOption = [UInt16](repeating: noOutput, count: keyCount)
-        let tableShiftOption = [UInt16](repeating: noOutput, count: keyCount)
-
-        for mapping in usANSIMap {
-            tableBase[mapping.code] = mapping.base
-            tableShift[mapping.code] = mapping.shifted
-        }
-
-        var stateRecords: [Data] = [makeDeadKeyTriggerRecord(nextState: acuteState), makeDeadKeyTriggerRecord(nextState: graveState)]
-        tableOption[14] = stateIndexMask | 0
-        tableOption[50] = stateIndexMask | 1
-
-        for vowel in deadKeyVowels {
-            let lowerRecordIndex = UInt16(stateRecords.count)
-            stateRecords.append(makeVowelStateRecord(base: vowel.baseLower, acute: vowel.acuteLower, grave: vowel.graveLower))
-            tableBase[vowel.code] = stateIndexMask | lowerRecordIndex
-
-            let upperRecordIndex = UInt16(stateRecords.count)
-            stateRecords.append(makeVowelStateRecord(base: vowel.baseUpper, acute: vowel.acuteUpper, grave: vowel.graveUpper))
-            tableShift[vowel.code] = stateIndexMask | upperRecordIndex
-        }
-
-        let tables: [[UInt16]] = [tableBase, tableShift, tableOption, tableShiftOption]
-        for (tableIndex, table) in tables.enumerated() {
-            let tableOffset = UInt32(bytes.count)
-            writeUInt32(tableOffset, at: offsetsStart + tableIndex * 4, in: &bytes)
-            for entry in table { appendUInt16(entry, to: &bytes) }
-        }
-        padToFour(&bytes)
-
-        let stateIndexOffset = UInt32(bytes.count)
-        appendUInt16(0x5001, to: &bytes)
-        appendUInt16(UInt16(stateRecords.count), to: &bytes)
-        let stateOffsetsStart: Int = bytes.count
-        bytes.append(contentsOf: repeatElement(UInt8(0), count: stateRecords.count * 4))
-        for (recordIndex, record) in stateRecords.enumerated() {
-            let recordOffset = UInt32(bytes.count)
-            writeUInt32(recordOffset, at: stateOffsetsStart + recordIndex * 4, in: &bytes)
-            bytes.append(contentsOf: record)
-        }
-        padToFour(&bytes)
-
-        let terminatorsOffset = UInt32(bytes.count)
-        appendUInt16(0x6001, to: &bytes)
-        appendUInt16(2, to: &bytes)
-        appendUInt16(0x00B4, to: &bytes)
-        appendUInt16(0x0060, to: &bytes)
-        padToFour(&bytes)
-
-        writeUInt16(0x1002, at: 0, in: &bytes)
-        writeUInt16(0x0100, at: 2, in: &bytes)
-        writeUInt32(0, at: 4, in: &bytes)
-        writeUInt32(UInt32(headerCount), at: 8, in: &bytes)
-
-        let typeRanges: [(first: UInt32, last: UInt32)] = [(0, 0), (keyboardType, keyboardType)]
-        for (index, range) in typeRanges.enumerated() {
-            let base: Int = 12 + index * 28
-            writeUInt32(range.first, at: base, in: &bytes)
-            writeUInt32(range.last, at: base + 4, in: &bytes)
-            writeUInt32(modifiersOffset, at: base + 8, in: &bytes)
-            writeUInt32(charIndexOffset, at: base + 12, in: &bytes)
-            writeUInt32(stateIndexOffset, at: base + 16, in: &bytes)
-            writeUInt32(terminatorsOffset, at: base + 20, in: &bytes)
-            writeUInt32(0, at: base + 24, in: &bytes)
-        }
-
-        return Data(bytes)
+        let header = encode([0x1002, 0x0100]) + [0, UInt32(keyboardTypes.count)].flatMap(\.littleEndianBytes)
+        let sectionOffsets = [modifiersOffset, charactersOffset, statesOffset, terminatorsOffset, 0].flatMap { offset in UInt32(offset).littleEndianBytes }
+        let typeHeaders = keyboardTypes.flatMap { (type: UInt32) -> [UInt8] in type.littleEndianBytes + type.littleEndianBytes + sectionOffsets }
+        return Data([header, typeHeaders, modifiers, characters, states, terminators].joined())
     }
 
     // --- [ENCODING]
 
-    private static func makeDeadKeyTriggerRecord(nextState: UInt16) -> Data {
-        var bytes: [UInt8] = []
-        appendUInt16(noOutput, to: &bytes)
-        appendUInt16(nextState, to: &bytes)
-        appendUInt16(0, to: &bytes)
-        appendUInt16(0x0001, to: &bytes)
-        return Data(bytes)
+    private static func encode(_ fields: [UInt16]) -> [UInt8] { fields.flatMap(\.littleEndianBytes) }
+
+    private static func keyTable(_ output: (_ code: Int) -> UInt16?) -> [UInt8] { encode((0..<keyCount).map { code in output(code) ?? noOutput }) }
+
+    private static func indexed(_ sections: [[UInt8]], after header: [UInt8], at offset: Int) -> [UInt8] {
+        let firstOffset = offset + header.count + sections.count * 4
+        let offsets = sections.indices.map { index in UInt32(sections[..<index].reduce(firstOffset) { start, section in start + section.count }) }
+        return header + offsets.flatMap(\.littleEndianBytes) + sections.joined()
     }
 
-    private static func makeVowelStateRecord(base: UInt16, acute: UInt16, grave: UInt16) -> Data {
-        var bytes: [UInt8] = []
-        appendUInt16(base, to: &bytes)
-        appendUInt16(0, to: &bytes)
-        appendUInt16(2, to: &bytes)
-        appendUInt16(0x0001, to: &bytes)
-        appendUInt16(acuteState, to: &bytes)
-        appendUInt16(acute, to: &bytes)
-        appendUInt16(graveState, to: &bytes)
-        appendUInt16(grave, to: &bytes)
-        return Data(bytes)
-    }
+    private static func makeDeadKeyTriggerRecord(nextState: UInt16) -> [UInt8] { encode([noOutput, nextState, 0, 0x0001]) }
 
-    private static func appendUInt16(_ value: UInt16, to bytes: inout [UInt8]) {
-        bytes.append(UInt8(truncatingIfNeeded: value))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 8))
-    }
-
-    private static func appendUInt32(_ value: UInt32, to bytes: inout [UInt8]) {
-        bytes.append(UInt8(truncatingIfNeeded: value))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 8))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 16))
-        bytes.append(UInt8(truncatingIfNeeded: value >> 24))
-    }
-
-    private static func writeUInt16(_ value: UInt16, at offset: Int, in bytes: inout [UInt8]) {
-        bytes[offset] = UInt8(truncatingIfNeeded: value)
-        bytes[offset + 1] = UInt8(truncatingIfNeeded: value >> 8)
-    }
-
-    private static func writeUInt32(_ value: UInt32, at offset: Int, in bytes: inout [UInt8]) {
-        bytes[offset] = UInt8(truncatingIfNeeded: value)
-        bytes[offset + 1] = UInt8(truncatingIfNeeded: value >> 8)
-        bytes[offset + 2] = UInt8(truncatingIfNeeded: value >> 16)
-        bytes[offset + 3] = UInt8(truncatingIfNeeded: value >> 24)
-    }
-
-    private static func padToFour(_ bytes: inout [UInt8]) {
-        let remainder: Int = bytes.count % 4
-        if remainder != 0 { bytes.append(contentsOf: repeatElement(UInt8(0), count: 4 - remainder)) }
-    }
+    private static func makeVowelStateRecord(base: UInt16, acute: UInt16, grave: UInt16) -> [UInt8] { encode([base, 0, 2, 0x0001, acuteState, acute, graveState, grave]) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FixedWidthInteger { public var littleEndianBytes: [UInt8] { (0..<(Self.bitWidth / UInt8.bitWidth)).map { index in UInt8(truncatingIfNeeded: self >> (index * UInt8.bitWidth)) } } }

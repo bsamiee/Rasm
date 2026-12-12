@@ -22,7 +22,7 @@ Category `macos/` holds `Applications`, `AppleEvents`, `Automation`, and `Darwin
 Category vocabulary stays shared across `libs/` (`data`, `developer`, `documents`, `drawing`, `geometry`, `graphics`, `macos`, `messaging`, `network`, `observability`, `rhino`, `system`, `typography`, `ui`, `web`). Category boundaries reject upward inversions, mechanism buckets (`runtime`, `services`, `terminal`, `shared`, `common`, `utils`, `helpers`, `misc`, `types`, `internal`, `bridge`), and domain leakage:
 - `libs/swift/ui/` links zero `PrivateFrameworks` and never imports `PrivateSPI` or `WindowControl`; desktop overlays belong in `macos/`
 - `libs/swift/observability/` never imports `macos/Trust`; crash readers accept an optional code-signature closure from callers
-- `data/Errors/` imports zero `Search` and zero `Darwin` modules; `SearchError` belongs in `data/Search/`, `MachStatus` in `system/Processes/`
+- `data/Errors/` holds every error type modules share, `SearchError` and `MachStatus` included, and imports zero `Search` modules
 - Headless OKLCH, CAM16, CVD, APCA, and WCAG color math belongs in `graphics/Color/` in place of `ui/Appearance/`
 - Desktop window algebra and server control (`WindowControl`) and input synthesis (`Interaction`) belong in `macos/` in place of POSIX `system/`
 
@@ -89,7 +89,9 @@ Library modules compress boilerplate through macros, generics, and value witness
 Error subtraction follows four tiers: narrow input types (`RawRepresentable` or validated structs), `Optional` for non-actionable absence, direct host errors (`System.Errno`, `DecodingError`, `CancellationError`), and `DomainError<Reason>` for domain failures:
 - `data/Errors/` declares `DomainError<Reason: ErrorReason>`, `ErrorReason`, `AggregateError`, `ErrorCauseWalker` (`maxDepth = 2`), and `StatusCode`
 - `@ErrorReason` synthesizes `wireCase` and derives serialized `_tag` (`FileReason` -> `"FileError"`); modules expose `<X>Reason` and throw `DomainError<<X>Reason>` directly with zero `typealias` wrappers
-- `ui/` retains `ThemeError` for theme file I/O; pure layout, motion, effect, overlay, and drawing APIs return `Optional` or narrow inputs
+- `@ErrorReason` generates `init(classifying:)` on reasons with a `filesystem(NSError)` or `foundation(NSError)` case, and `DomainError.catching(subject:_:)` lifts a throwing body through it
+- `DomainError.catching(subject:as:_:)` takes the reason from its caller, for reasons without a fallback case or errors a site names itself
+- `ui/` throws `DomainError<ThemeReason>` for theme file I/O; pure layout, motion, effect, overlay, and drawing APIs return `Optional` or narrow inputs
 
 ## [07]-[ENFORCEMENT]
 

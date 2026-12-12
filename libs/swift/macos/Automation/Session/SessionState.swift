@@ -82,7 +82,7 @@ extension ApplicationSession {
 
     private func reorder() {
         let process: pid_t = instance.process.pid
-        let frontResult = Result { () throws(DomainError<AutomationReason>) in try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess()) }
+        let frontResult = Result { () throws(DomainError<AutomationReason>) in try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() } }
         guard case .success(let front) = frontResult else {
             if case .failure(let error) = frontResult { send(.failure(error)) }
             return
@@ -121,12 +121,8 @@ extension ApplicationSession {
         activation = now
         if marked.values.contains(where: { names in names.contains(.titleChanged) }) { windowUpdates.continuation.yield() }
         let read = Result { () throws(DomainError<AutomationReason>) -> InstanceState.Activity in
-            let thread: MainThread =
-                switch Result(catching: { () throws(Errno) in try MainThread(of: instance.process) }) {
-                case .success(let thread): thread
-                case .failure(let error): throw DomainError<AutomationReason>(subject: subject, reason: .system(error))
-                }
-            let pending: Duration? = try DomainError<AutomationReason>.mapping(serial?.pendingEventAge())
+            let thread: MainThread = try DomainError<AutomationReason>.catching(subject: subject) { try MainThread(of: instance.process) }
+            let pending: Duration? = try DomainError<AutomationReason>.catching { try serial?.pendingEventAge() }
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
             let running: InstanceState.Activity? = state[case: \.running]
             let standing: Bool = running?.status.is(\.unresponsive) == true

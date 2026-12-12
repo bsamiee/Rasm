@@ -1,5 +1,6 @@
 @testable internal import Color
 internal import CustomDump
+internal import Errors
 internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,9 +73,9 @@ internal import Testing
         let seeds = SchemeSeeds(
             light: PerceptualColor(oklchLightness: 0.52, chroma: 0, hue: nil), dark: PerceptualColor(oklchLightness: 0.49, chroma: 0, hue: nil),
             accent: PerceptualColor(oklchLightness: 0.56, chroma: 0.1, hue: 95))
-        #expect(throws: ColorError.self) { try SolvedColorScheme.derive(seeds: seeds, variant: .monochrome, contrast: contrast) }
-        #expect(throws: ColorError.self) { try SolvedColorScheme.solve(mode: .light, seeds: seeds, variant: .monochrome, contrast: contrast) }
-        #expect(throws: ColorError.self) { try SolvedColorScheme.solve(mode: .dark, seeds: seeds, variant: .monochrome, contrast: contrast) }
+        #expect(throws: DomainError<ColorReason>.self) { try SolvedColorScheme.derive(seeds: seeds, variant: .monochrome, contrast: contrast) }
+        #expect(throws: DomainError<ColorReason>.self) { try SolvedColorScheme.solve(mode: .light, seeds: seeds, variant: .monochrome, contrast: contrast) }
+        #expect(throws: DomainError<ColorReason>.self) { try SolvedColorScheme.solve(mode: .dark, seeds: seeds, variant: .monochrome, contrast: contrast) }
         let solved = try SolvedColorScheme.solve(seeds: seeds, variant: .monochrome, contrast: contrast)
 
         #expect(solved.verify().isEmpty)
@@ -85,7 +86,7 @@ internal import Testing
     }
 
     @Test func unsatisfiableDistinctionReportsTypedColorError() throws {
-        let failure = #expect(throws: ColorError.self) { try SolvedColorScheme.derive(distinction: 1.0) }
+        let failure = #expect(throws: DomainError<ColorReason>.self) { try SolvedColorScheme.derive(distinction: 1.0) }
         let error = try #require(failure)
         switch error.reason {
         case .unsolvedContrast(let residual): #expect(residual > 0)

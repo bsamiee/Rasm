@@ -1,7 +1,6 @@
 internal import Errors
 internal import Foundation
 package import Logging
-internal import OrderedCollections
 internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,15 +17,13 @@ private enum Diagnostic: Hashable, Sendable {
 }
 
 private final class Occurrences: Sendable {
-    private let capacity: Int
-    private let counts: Mutex<OrderedDictionary<Diagnostic, Int>> = Mutex([:])
+    private let counts: Mutex<BoundedCache<Diagnostic, Int>>
 
-    init(capacity: Int) { self.capacity = max(1, capacity) }
+    init(capacity: Int) { counts = Mutex(BoundedCache(capacity: capacity)) }
 
     func record(_ diagnostic: Diagnostic) -> Int {
         counts.withLock { held in
-            let next = held.removeValue(forKey: diagnostic).map { count in count == .max ? count : count + 1 } ?? 1
-            if held.count >= capacity { held.removeFirst() }
+            let next = held[diagnostic].map { count in count == .max ? count : count + 1 } ?? 1
             held[diagnostic] = next
             return next
         }

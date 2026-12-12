@@ -2,6 +2,7 @@ internal import AppKit
 internal import CoreGraphics
 internal import CoreText
 internal import CustomDump
+internal import Errors
 internal import Foundation
 internal import OrderedCollections
 @testable import Relay
@@ -152,10 +153,10 @@ private struct PixelBuffer: Sendable {
         expectNoDifference(direct.windows[.secondaryWeekly]?.percent, 100)
         #expect(direct.isBlocked(at: epoch))
 
-        let negative = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
+        let negative = #expect(throws: DomainError<AccountReason>.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
         expectNoDifference(negative?.reason, .outOfRange)
 
-        let overflow = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
+        let overflow = #expect(throws: DomainError<AccountReason>.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
         expectNoDifference(overflow?.reason, .outOfRange)
     }
 
@@ -239,7 +240,7 @@ private struct PixelBuffer: Sendable {
             }
             """
         let wrongAccountLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(wrongAccountJSON.utf8))
-        let mismatch = #expect(throws: AccountError.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
+        let mismatch = #expect(throws: DomainError<AccountReason>.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
         expectNoDifference(mismatch?.reason, .signInRequired(.otherAccount))
     }
 
@@ -296,72 +297,71 @@ private struct PixelBuffer: Sendable {
         #expect(hasFarText)
     }
 
-    @Test func antigravityObservationTracksAndRestoresJSONValueSettingsWithoutLoss() async throws {
-        try await withTemporaryDirectory { root in
-            let home = root.appending(path: "home", directoryHint: .isDirectory)
-            let state = root.appending(path: "state", directoryHint: .isDirectory)
-            let helper = root.appending(path: "relay-antigravity-capture")
-            try FileManager.default.createDirectory(at: home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory), withIntermediateDirectories: true)
-            let created = FileManager.default.createFile(atPath: helper.path(percentEncoded: false), contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o700])
-            try #require(created)
+    @Test(.temporaryDirectory) func antigravityObservationTracksAndRestoresJSONValueSettingsWithoutLoss() async throws {
+        let root = try #require(TemporaryDirectory.current)
+        let home = root.appending(path: "home", directoryHint: .isDirectory)
+        let state = root.appending(path: "state", directoryHint: .isDirectory)
+        let helper = root.appending(path: "relay-antigravity-capture")
+        try FileManager.default.createDirectory(at: home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory), withIntermediateDirectories: true)
+        let created = FileManager.default.createFile(atPath: helper.path(percentEncoded: false), contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o700])
+        try #require(created)
 
-            let locations = FileLocations(home: home, stateDirectory: state)
-            let observation = AntigravityObservation(locations: locations, helper: helper)
-            let settingsFile = home.appending(path: ".gemini/antigravity-cli/settings.json")
-            let identity = try AccountIdentity(accountID: "ag@example.com", organizationID: nil, email: "ag@example.com", plan: "pro")
+        let locations = FileLocations(home: home, stateDirectory: state)
+        let observation = AntigravityObservation(locations: locations, helper: helper)
+        let settingsFile = home.appending(path: ".gemini/antigravity-cli/settings.json")
+        let identity = try AccountIdentity(accountID: "ag@example.com", organizationID: nil, email: "ag@example.com", plan: "pro")
 
-            try Data(#"{"theme":"dark","statusLine":true}"#.utf8).write(to: settingsFile, options: [])
-            try await observation.track(identity)
-            struct ObjectSettings: Decodable {
-                struct Line: Decodable {
-                    enum CodingKeys: String, CodingKey {
-                        case command
-                        case stackWithDefault = "stack_with_default"
-                    }
-
-                    let command: String
-                    let stackWithDefault: Bool?
+        try Data(#"{"theme":"dark","statusLine":true}"#.utf8).write(to: settingsFile, options: [])
+        try await observation.track(identity)
+        struct ObjectSettings: Decodable {
+            struct Line: Decodable {
+                enum CodingKeys: String, CodingKey {
+                    case command
+                    case stackWithDefault = "stack_with_default"
                 }
 
-                let theme: String?
-                let statusLine: Line
-            }
-            struct FlagSettings: Decodable {
-                let theme: String
-                let statusLine: Bool
+                let command: String
+                let stackWithDefault: Bool?
             }
 
-            let installed = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
-            expectNoDifference(installed.theme, "dark")
-            let runsCaptureHelper = installed.statusLine.command.contains("relay-antigravity-capture")
-            #expect(runsCaptureHelper)
-            expectNoDifference(installed.statusLine.stackWithDefault, true)
-
-            try await observation.forget(identity)
-            let restored = try JSONDecoder().decode(FlagSettings.self, from: Data(contentsOf: settingsFile))
-            expectNoDifference(restored.theme, "dark")
-            #expect(restored.statusLine)
-
-            try Data(#"{"statusLine":{"command":"echo custom"}}"#.utf8).write(to: settingsFile, options: [])
-            try await observation.track(identity)
-            let wrapped = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
-            let hasPassThrough = wrapped.statusLine.command.contains("--pass-through")
-            let preservesCustomCommand = wrapped.statusLine.command.contains("echo custom")
-            #expect(hasPassThrough)
-            #expect(preservesCustomCommand)
-
-            try await observation.forget(identity)
-            let restoredCommand = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
-            expectNoDifference(restoredCommand.statusLine.command, "echo custom")
-
-            try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
-            let disabled = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-            expectNoDifference(disabled?.reason, .antigravitySettingsDisabled)
-
-            try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
-            let invalid = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-            expectNoDifference(invalid?.reason, .antigravityInvalidStatusLine)
+            let theme: String?
+            let statusLine: Line
         }
+        struct FlagSettings: Decodable {
+            let theme: String
+            let statusLine: Bool
+        }
+
+        let installed = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
+        expectNoDifference(installed.theme, "dark")
+        let runsCaptureHelper = installed.statusLine.command.contains("relay-antigravity-capture")
+        #expect(runsCaptureHelper)
+        expectNoDifference(installed.statusLine.stackWithDefault, true)
+
+        try await observation.forget(identity)
+        let restored = try JSONDecoder().decode(FlagSettings.self, from: Data(contentsOf: settingsFile))
+        expectNoDifference(restored.theme, "dark")
+        #expect(restored.statusLine)
+
+        try Data(#"{"statusLine":{"command":"echo custom"}}"#.utf8).write(to: settingsFile, options: [])
+        try await observation.track(identity)
+        let wrapped = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
+        let hasPassThrough = wrapped.statusLine.command.contains("--pass-through")
+        let preservesCustomCommand = wrapped.statusLine.command.contains("echo custom")
+        #expect(hasPassThrough)
+        #expect(preservesCustomCommand)
+
+        try await observation.forget(identity)
+        let restoredCommand = try JSONDecoder().decode(ObjectSettings.self, from: Data(contentsOf: settingsFile))
+        expectNoDifference(restoredCommand.statusLine.command, "echo custom")
+
+        try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
+        let disabled = await #expect(throws: DomainError<AccountReason>.self) { try await observation.track(identity) }
+        expectNoDifference(disabled?.reason, .antigravitySettingsDisabled)
+
+        try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
+        let invalid = await #expect(throws: DomainError<AccountReason>.self) { try await observation.track(identity) }
+        expectNoDifference(invalid?.reason, .antigravityInvalidStatusLine)
     }
 
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {

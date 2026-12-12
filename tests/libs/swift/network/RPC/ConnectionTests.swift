@@ -5,6 +5,7 @@ internal import Errors
 internal import Foundation
 internal import RPC
 internal import Testing
+internal import TestSupport
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,11 +24,10 @@ private struct Peer {
         handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ in throw JSONRPCError(code: -32_601, message: method) },
         _ body: (RPCConnection<Method, DomainError<RPCReason>>, inout Self) async throws -> Value
     ) async throws -> Value {
-        let (lines, incoming): (AsyncThrowingStream<Data, any Error>, AsyncThrowingStream<Data, any Error>.Continuation) = AsyncThrowingStream.makeStream()
-        let (written, outgoing) = AsyncStream<JSONValue>.makeStream()
-        var peer = Self(incoming: incoming, outgoing: written.makeAsyncIterator())
+        let transport = LineTransport(of: JSONValue.self)
+        var peer = Self(incoming: transport.input, outgoing: transport.messages.makeAsyncIterator())
         return try await RPCConnection<Method, DomainError<RPCReason>>.run(
-            reading: lines, writing: { line in outgoing.yield(try JSONDecoder().decode(JSONValue.self, from: line)) }, timeout: .seconds(5), handler: handler, failure: { failure in failure }
+            reading: transport.lines, writing: { line in try transport.write(line) }, timeout: .seconds(5), handler: handler, failure: { failure in failure }
         ) { connection in await Result { () async throws -> Value in try await body(connection, &peer) } }.get()
     }
 

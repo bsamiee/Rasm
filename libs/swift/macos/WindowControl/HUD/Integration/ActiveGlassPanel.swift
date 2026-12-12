@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 internal import WindowServer
 public import Windowing
@@ -50,6 +51,6 @@ public final class ActiveGlassPanel: SurfacePanelWindow, ~Sendable {
 
     private static func firstGlassEffectView(in root: NSView) -> NSGlassEffectView? {
         if let match = root as? NSGlassEffectView { return match }
-        return root.subviews.lazy.compactMap(firstGlassEffectView(in:)).first
+        return root.subviews.firstNonNil(firstGlassEffectView(in:))
     }
 }

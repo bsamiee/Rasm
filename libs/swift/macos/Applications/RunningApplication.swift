@@ -16,18 +16,14 @@ package import Trust
 
     package init(_ application: NSRunningApplication) throws(DomainError<ApplicationReason>) {
         let name = application.localizedName ?? application.bundleIdentifier ?? "process \(application.processIdentifier)"
-        guard !application.isTerminated, application.processIdentifier > 0 else { throw DomainError<ApplicationReason>(subject: name, reason: .notRunning) }
-        process = try Self.resolveProcess(pid: application.processIdentifier, subject: name)
+        guard !application.isTerminated, application.processIdentifier > 0 else { throw .init(subject: name, reason: .notRunning) }
+        process = try DomainError<ApplicationReason>.catching(subject: name) { try ProcessInstance(of: application.processIdentifier) }
         self.application = application
     }
 
     package init(application: NSRunningApplication, process: ProcessInstance) { (self.application, self.process) = (application, process) }
 
     package subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
-
-    private static func resolveProcess(pid: pid_t, subject: String) throws(DomainError<ApplicationReason>) -> ProcessInstance {
-        do throws(Errno) { return try ProcessInstance(of: pid) } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .system(error)) }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

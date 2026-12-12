@@ -2,6 +2,7 @@ public import AppKit
 public import Appearance
 public import Color
 internal import CoreGraphics
+internal import Errors
 public import Motion
 public import SwiftUI
 
@@ -90,16 +91,16 @@ public struct ScrollSnapSolver: Equatable, Hashable, Sendable {
 
     public func resolveTarget(proposedOffset: CGFloat, velocity: CGFloat, containerLength: CGFloat, contentLength: CGFloat) -> CGFloat {
         let maxOffset = max(0, contentLength.isFinite && containerLength.isFinite ? contentLength - containerLength : 0)
-        let clamped = min(max(proposedOffset.isFinite ? proposedOffset : 0, 0), maxOffset)
-        let projected = min(max(projectedOffset(from: clamped, velocity: velocity), 0), maxOffset)
+        let clamped = (proposedOffset.isFinite ? proposedOffset : 0).clamped(to: 0...maxOffset)
+        let projected = projectedOffset(from: clamped, velocity: velocity).clamped(to: 0...maxOffset)
         switch mode {
         case .detents(let detents, let threshold):
-            let nearest = detents.lazy.filter(\.isFinite).map { min(max($0, 0), maxOffset) }.min { lhs, rhs in (abs(lhs - projected), lhs) < (abs(rhs - projected), rhs) } ?? clamped
+            let nearest = detents.lazy.filter(\.isFinite).map { detent in detent.clamped(to: 0...maxOffset) }.min { lhs, rhs in (abs(lhs - projected), lhs) < (abs(rhs - projected), rhs) } ?? clamped
             return !(threshold > 0) || abs(nearest - clamped) <= threshold || abs(velocity) > 0 ? nearest : clamped
         case .stride(let step, let offset):
             guard step.isFinite, step > 0, offset.isFinite else { return clamped }
             let index = ((projected - offset) / step).rounded()
-            return min(max(offset + index * step, 0), maxOffset)
+            return (offset + index * step).clamped(to: 0...maxOffset)
         case .magneticEdges(let threshold):
             guard maxOffset > 0, threshold.isFinite, threshold > 0 else { return clamped }
             return switch projected {
@@ -119,7 +120,7 @@ public struct ScrollOverscrollProjection: Equatable, Hashable, Sendable {
     public func clampedOffset(for proposed: CGFloat, viewportLength: CGFloat, contentLength: CGFloat, allowsElasticity: Bool) -> CGFloat {
         guard proposed.isFinite else { return 0 }
         let maxOffset = max(0, contentLength.isFinite && viewportLength.isFinite ? contentLength - viewportLength : 0)
-        let clamped = min(max(proposed, 0), maxOffset)
+        let clamped = proposed.clamped(to: 0...maxOffset)
         return allowsElasticity ? clamped + CGFloat(rubberBand.offset(for: Double(proposed - clamped), dimension: Double(max(1, viewportLength)))) : clamped
     }
 }

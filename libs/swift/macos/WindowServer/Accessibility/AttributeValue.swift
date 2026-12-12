@@ -5,6 +5,7 @@ public import CasePaths
 public import CoreGraphics
 public import Encoding
 public import Foundation
+public import Tagged
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -54,7 +55,7 @@ private let scalarNumberFormat: FloatingPointFormatStyle<Double> = FloatingPoint
     case rect(value: CGRect)
     case color(red: Double, green: Double, blue: Double, alpha: Double)
     case range(location: Int, length: Int)
-    case element(id: Int)
+    case element(id: AccessibilityElement.ID)
     case list(values: [Self])
     case record(fields: [String: Self])
     case refused(error: Lenient<AXError>)
@@ -63,7 +64,7 @@ private let scalarNumberFormat: FloatingPointFormatStyle<Double> = FloatingPoint
 
     public var number: Double? { integer.map(Double.init) ?? real }
 
-    public var elements: [Int] { list?.compactMap(\.element) ?? element.map { id in [id] } ?? [] }
+    public var elements: [AccessibilityElement.ID] { list?.compactMap(\.element) ?? element.map { id in [id] } ?? [] }
 
     public var scalar: Scalar? {
         switch self {
@@ -78,9 +79,9 @@ private let scalarNumberFormat: FloatingPointFormatStyle<Double> = FloatingPoint
         }
     }
 
-    public func referring(to refs: [Int: Int]) -> Self? {
+    public func referring(to refs: [AccessibilityElement.ID: Int]) -> Self? {
         switch self {
-        case .element(let id): refs[id].map { ref in .element(id: ref) }
+        case .element(let id): refs[id].map { ref in .element(id: AccessibilityElement.ID(rawValue: ref)) }
         case .list(let values): .list(values: values.compactMap { value in value.referring(to: refs) })
         case .record(let fields): .record(fields: fields.compactMapValues { value in value.referring(to: refs) })
         case .bool, .integer, .real, .text, .date, .url, .point, .size, .rect, .color, .range, .refused: self
@@ -88,10 +89,10 @@ private let scalarNumberFormat: FloatingPointFormatStyle<Double> = FloatingPoint
     }
 }
 
-public struct AccessibilityElement: Hashable, Sendable {
+public struct AccessibilityElement: Identifiable, Hashable, Sendable {
     // --- [PROPERTIES]
 
-    public let id: Int
+    public let id: Tagged<Self, Int>
     public var values: [NSAccessibility.Attribute: AttributeValue]
     public let actions: [NSAccessibility.Action]
     public var window: CGWindowID?
@@ -100,7 +101,7 @@ public struct AccessibilityElement: Hashable, Sendable {
     public let rows: Int?
 
     public init(
-        id: Int, values: [NSAccessibility.Attribute: AttributeValue] = [:], actions: [NSAccessibility.Action] = [], window: CGWindowID? = nil, descriptions: [NSAccessibility.Action: String] = [:],
+        id: ID, values: [NSAccessibility.Attribute: AttributeValue] = [:], actions: [NSAccessibility.Action] = [], window: CGWindowID? = nil, descriptions: [NSAccessibility.Action: String] = [:],
         settable: Bool? = nil, rows: Int? = nil
     ) {
         self.id = id
@@ -124,7 +125,7 @@ public struct AccessibilityElement: Hashable, Sendable {
 
     public var activation: CGPoint? { values[.activationPoint]?.point }
 
-    public var children: [Int] { values[.children]?.elements ?? [] }
+    public var children: [ID] { values[.children]?.elements ?? [] }
 
     public var opensPopup: Bool {
         switch (role, values[.hasPopup]) {
@@ -135,7 +136,7 @@ public struct AccessibilityElement: Hashable, Sendable {
 
     // --- [FACTORY]
 
-    public static func assemble(root: Self, children: [Self] = []) -> [Int: Self] {
+    public static func assemble(root: Self, children: [Self] = []) -> [ID: Self] {
         let all = [root] + children
         return Dictionary(all.map { element in (element.id, element) }) { first, _ in first }
     }
@@ -148,7 +149,7 @@ extension [NSAccessibility.Attribute: AttributeValue] {
 }
 
 extension AttributeValue {
-    public init?(_ value: CFTypeRef, interning intern: (AXUIElement) -> Int?) {
+    public init?(_ value: CFTypeRef, interning intern: (AXUIElement) -> AccessibilityElement.ID?) {
         switch CFGetTypeID(value) {
         case CFBooleanGetTypeID(): self = .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
         case CFNumberGetTypeID():

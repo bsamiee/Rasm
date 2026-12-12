@@ -1,5 +1,5 @@
+internal import Algorithms
 public import Foundation
-internal import HeapModule
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,15 +20,6 @@ public struct SearchMatcher: Sendable {
             case .collect: (score, evidence())
             }
         }
-    }
-
-    private struct Ranked<Value>: Comparable {
-        let entry: Value
-        let score: Double
-        let ordinal: Int
-
-        static func == (lhs: Self, rhs: Self) -> Bool { (lhs.score, lhs.ordinal) == (rhs.score, rhs.ordinal) }
-        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.score, lhs.ordinal) < (rhs.score, rhs.ordinal) }
     }
 
     // --- [CONSTANTS]
@@ -57,24 +48,9 @@ public struct SearchMatcher: Sendable {
     public var isEmpty: Bool { tokens.isEmpty }
 
     public static func ranked<Data: Sequence>(_ data: Data, limit: Int? = nil, score: (Data.Element) -> Double?) -> [Data.Element] {
-        func hit(_ item: (offset: Int, element: Data.Element)) -> Ranked<Data.Element>? {
-            score(item.element).flatMap { value in value.isFinite ? Ranked(entry: item.element, score: value, ordinal: item.offset) : nil }
-        }
-        let ordered: [Ranked<Data.Element>] =
-            switch limit {
-            case nil: data.enumerated().compactMap(hit).sorted()
-            case let count? where count > 0:
-                data.enumerated().reduce(into: Heap<Ranked<Data.Element>>()) { best, item in
-                    guard let entry = hit(item) else { return }
-                    switch (best.count < count, best.max) {
-                    case (true, _): best.insert(entry)
-                    case (false, let last?) where entry < last: _ = best.replaceMax(with: entry)
-                    case (false, _): break
-                    }
-                }.unordered.sorted()
-            default: []
-            }
-        return ordered.map(\.entry)
+        if let limit, limit <= 0 { return [] }
+        let hits: [(entry: Data.Element, score: Double)] = data.compactMap { entry in score(entry).flatMap { value in value.isFinite ? (entry: entry, score: value) : nil } }
+        return hits.min(count: limit ?? hits.count) { first, second in first.score < second.score }.map(\.entry)
     }
 
     public func ranked<Data: Sequence>(_ data: Data, limit: Int? = nil, candidate: (Data.Element) -> (title: String, keywords: [String], subtitle: String?)?) -> [Data.Element] {

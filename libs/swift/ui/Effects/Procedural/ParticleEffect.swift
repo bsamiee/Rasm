@@ -1,5 +1,6 @@
 internal import Appearance
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 internal import ShaderLayout
@@ -100,13 +101,14 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source _: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source _: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         try encode(session: nil, destination: destination, context: context, budget: budget, into: &graph)
     }
 
-    public func encode(session: ComputeEffectSession?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(session: ComputeEffectSession?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>)
+    {
         guard case .simulation(let preset, let particleCount, let gravity, let damping, let colorMode, let seed) = self else {
-            throw MetalPipelineError(subject: "Effects.ParticleEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+            throw .init(subject: "Effects.ParticleEffect", reason: .invalidPassUsage("Effect case has no compute path"))
         }
         let base = preset.parameters
         let resolvedCount = max(1, Int(particleCount ?? base.count))
@@ -128,16 +130,14 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             }
         }
         let byteLength = resolvedCount * MemoryLayout<rasm_particle_state>.stride
-        guard byteLength <= device.maxBufferLength else {
-            throw MetalPipelineError(subject: "Effects.ParticleSimulation", reason: .resourceCreationFailed("Particle count exceeds device buffer capacity"))
-        }
-        let persistent = try session.map { activeSession throws(MetalPipelineError) in
+        guard byteLength <= device.maxBufferLength else { throw .init(subject: "Effects.ParticleSimulation", reason: .resourceCreationFailed("Particle count exceeds device buffer capacity")) }
+        let persistent = try session.map { activeSession throws(DomainError<MetalPipelineReason>) in
             try activeSession.bind(to: graph.commandQueue)
             return try activeSession.particleBuffers(count: resolvedCount, effect: self, extent: SIMD2(destination.width, destination.height), context: context, initialize: makeInitialStates)
         }
         let scratchPair: (previous: MTLGPUAddress, next: MTLGPUAddress)? =
             try persistent == nil
-            ? { () throws(MetalPipelineError) in
+            ? { () throws(DomainError<MetalPipelineReason>) in
                 let initial = makeInitialStates()
                 let previous = try graph.scratch.allocate(initial.span)
                 let next = try graph.scratch.allocate(initial.span)
@@ -186,14 +186,12 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
             scope.dispatchThreads(MTLSize(width: resolvedCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         }
 
-        let renderTarget: any MTLTexture = try { () throws(MetalPipelineError) in
+        let renderTarget: any MTLTexture = try { () throws(DomainError<MetalPipelineReason>) in
             guard !destination.usage.contains(.renderTarget) else { return destination }
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: destination.pixelFormat, width: destination.width, height: destination.height, mipmapped: false)
             descriptor.storageMode = .private
             descriptor.usage = .renderTarget
-            guard let texture = device.makeTexture(descriptor: descriptor) else {
-                throw MetalPipelineError(subject: "Effects.ParticleRender", reason: .resourceCreationFailed("Particle render target"))
-            }
+            guard let texture = device.makeTexture(descriptor: descriptor) else { throw .init(subject: "Effects.ParticleRender", reason: .resourceCreationFailed("Particle render target")) }
             return texture
         }()
         graph.residency.retain(renderTarget)

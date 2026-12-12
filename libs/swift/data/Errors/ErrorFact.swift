@@ -19,17 +19,13 @@ public func formatErrorFact<T>(_ value: T) -> String? {
             case let detail? where !detail.isEmpty: detail
             default: error.localizedDescription
             }
-        case let tuple as (Any, Any): joinTupleFacts(tuple.0, tuple.1)
-        case let tuple as (Any, Any, Any): joinTupleFacts(tuple.0, tuple.1, tuple.2)
-        case let tuple as (Any, Any, Any, Any): joinTupleFacts(tuple.0, tuple.1, tuple.2, tuple.3)
-        default: String(describing: value)
+        default:
+            switch Mirror(reflecting: value) {
+            case let mirror where mirror.displayStyle == .tuple && !mirror.children.isEmpty: mirror.children.compactMap { child in formatErrorFact(child.value) }.joinedFact(separator: " ")
+            default: String(describing: value)
+            }
         }
     return text.flatMap { rendered in rendered.isEmpty ? nil : rendered }
-}
-
-private func joinTupleFacts(_ elements: Any...) -> String? {
-    let parts = elements.compactMap { element in formatErrorFact(element) }
-    return parts.isEmpty ? nil : parts.joined(separator: " ")
 }
 
 public func extractUnderlyingErrors<T>(_ value: T) -> [any Error] {
@@ -37,6 +33,13 @@ public func extractUnderlyingErrors<T>(_ value: T) -> [any Error] {
     case let error as any Error: [error]
     case let errors as [any Error]: errors
     default: []
+    }
+}
+
+extension Sequence<String> {
+    func joinedFact(separator: String) -> String? {
+        let text = joined(separator: separator)
+        return text.isEmpty ? nil : text
     }
 }
 
@@ -53,26 +56,12 @@ extension Optional: ErrorFactFormattable {
     }
 }
 
-extension Array: ErrorFactFormattable {
-    public func formattedFact() -> String? {
-        let parts: [String] = compactMap { element in formatErrorFact(element) }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
-}
+extension Array: ErrorFactFormattable { public func formattedFact() -> String? { compactMap { element in formatErrorFact(element) }.joinedFact(separator: ", ") } }
 
-extension Set: ErrorFactFormattable {
-    public func formattedFact() -> String? {
-        let parts: [String] = compactMap { element in formatErrorFact(element) }.sorted()
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
-}
+extension Set: ErrorFactFormattable { public func formattedFact() -> String? { compactMap { element in formatErrorFact(element) }.sorted().joinedFact(separator: ", ") } }
 
 extension Dictionary: ErrorFactFormattable {
     public func formattedFact() -> String? {
-        let parts: [String] = compactMap { entry in
-            let rendered = [formatErrorFact(entry.key), formatErrorFact(entry.value)].compactMap(\.self)
-            return rendered.isEmpty ? nil : rendered.joined(separator: " ")
-        }.sorted()
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        compactMap { entry in [formatErrorFact(entry.key), formatErrorFact(entry.value)].compactMap(\.self).joinedFact(separator: " ") }.sorted().joinedFact(separator: ", ")
     }
 }

@@ -73,19 +73,19 @@ nonisolated struct ProviderDriver: Sendable {
 
     enum UsageRead: Sendable {
         case credentialRefresh(AccountUsage)
-        case request(@Sendable () async throws(AccountError) -> AccountUsage)
+        case request(@Sendable () async throws(DomainError<AccountReason>) -> AccountUsage)
     }
 
     enum UsageSource: Sendable {
-        case polling(@Sendable (Account, Bool) async throws(AccountError) -> UsageRead)
+        case polling(@Sendable (Account, Bool) async throws(DomainError<AccountReason>) -> UsageRead)
         case statusLine
     }
 
-    let activeIdentity: @Sendable (Account?) async throws(AccountError) -> AccountIdentity?
-    let activate: @Sendable (Account, Account?, @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountError) -> AccountIdentity
-    let signIn: @Sendable (SignInTarget) async throws(AccountError) -> Login
-    let signOut: @Sendable (Account, Bool) async throws(AccountError) -> Void
-    let deletePrivateStore: @Sendable (UUID) async throws(AccountError) -> Void
+    let activeIdentity: @Sendable (Account?) async throws(DomainError<AccountReason>) -> AccountIdentity?
+    let activate: @Sendable (Account, Account?, @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(DomainError<AccountReason>) -> AccountIdentity
+    let signIn: @Sendable (SignInTarget) async throws(DomainError<AccountReason>) -> Login
+    let signOut: @Sendable (Account, Bool) async throws(DomainError<AccountReason>) -> Void
+    let deletePrivateStore: @Sendable (UUID) async throws(DomainError<AccountReason>) -> Void
     let usage: UsageSource
 }
 
@@ -95,16 +95,16 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     let email: String
     let plan: String?
 
-    init(accountID: String?, organizationID: String?, email: String?, plan: String?) throws(AccountError) {
-        func require(_ value: String?, _ field: CodingKeys) -> Result<String, AggregateError<AccountError>> {
+    init(accountID: String?, organizationID: String?, email: String?, plan: String?) throws(DomainError<AccountReason>) {
+        func require(_ value: String?, _ field: CodingKeys) -> Result<String, AggregateError<DomainError<AccountReason>>> {
             value.map { value in value.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { value in value.isEmpty ? nil : value }.map(Result.success)
-                ?? .failure(AggregateError(first: AccountError(subject: field.stringValue, reason: .missing)))
+                ?? .failure(AggregateError(first: DomainError<AccountReason>(subject: field.stringValue, reason: .missing)))
         }
-        do throws(AggregateError<AccountError>) {
+        do throws(AggregateError<DomainError<AccountReason>>) {
             (self.accountID, self.email, self.organizationID) = try AggregateError.combine(
                 require(accountID, .accountID), require(email, .email), organizationID.map { value in require(value, .organizationID).map(Optional.some) } ?? .success(nil)
             ).get()
-        } catch { throw AccountError(subject: "Account identity", reason: .invalid(error)) }
+        } catch { throw .init(subject: "Account identity", reason: .invalid(error)) }
         self.plan = plan
     }
 
@@ -150,7 +150,7 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
 @CasePathable enum AuthenticationRefusal: Sendable {
     case differentAccount(email: String, signedInAs: String? = nil)
     case alreadyConnected(email: String)
-    case failure(AccountError)
+    case failure(DomainError<AccountReason>)
 }
 
 @CasePathable enum AuthenticationPhase: Sendable {
@@ -167,79 +167,38 @@ struct AuthenticationPresentation: Sendable {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-nonisolated struct AccountError: ModuleError, Equatable {
-    @CasePathable @ErrorReason enum Reason {
-        case missing
-        case outOfRange
-        indirect case invalid(AggregateError<AccountError>)
-        case unreadable(NSError)
-        case filesystem(NSError)
-        case notInstalled
-        case process(DomainError<ProcessReason>)
-        case rpc(DomainError<RPCReason>)
-        case lock(DomainError<FileReason>)
-        case timedOut(Duration)
-        case cancelled
-        case interactionNotAllowed
-        case signInRequired(SignInCause)
-        case sealed
-        case signInPageUnopened
-        case signInRefused(reason: String?)
-        case accountOnHold(appeal: URL)
-        case activeAccountChanged
-        case antigravitySettingsDisabled
-        case antigravitySettingsChanged(URL?)
-        case antigravityHelperMissing
-        case antigravityInvalidDocument
-        case antigravityInvalidStatusLine
-        case usageUnavailable
-        case keyringStorage
-        case forcedWorkspace
-        case desktopRunning
-        indirect case cleanup(operation: AccountError, release: AccountError)
-    }
+@CasePathable @ErrorReason nonisolated enum AccountReason {
+    case missing
+    case outOfRange
+    indirect case invalid(AggregateError<DomainError<Self>>)
+    case unreadable(NSError)
+    case filesystem(NSError)
+    case notInstalled
+    case process(DomainError<ProcessReason>)
+    case rpc(DomainError<RPCReason>)
+    case lock(cause: DomainError<FileReason>)
+    case timedOut(Duration)
+    case cancelled
+    case interactionNotAllowed
+    case signInRequired(SignInCause)
+    case sealed
+    case signInPageUnopened
+    case signInRefused(reason: String?)
+    case accountOnHold(appeal: URL)
+    case activeAccountChanged
+    case antigravitySettingsDisabled
+    case antigravitySettingsChanged(URL?)
+    case antigravityHelperMissing
+    case antigravityInvalidDocument
+    case antigravityInvalidStatusLine
+    case usageUnavailable
+    case keyringStorage
+    case forcedWorkspace
+    case desktopRunning
+    indirect case cleanup(operation: DomainError<Self>, release: DomainError<Self>)
 
-    let subject: String
-    let reason: Reason
-
-    init(subject: String, reason: Reason) { (self.subject, self.reason) = (subject, reason) }
-
-    init(_ provider: Provider, _ reason: Reason) { self.init(subject: provider.name, reason: reason) }
-
-    init(_ provider: Provider, child failure: DomainError<ProcessReason>) {
-        let reason: Reason =
-            switch failure.reason {
-            case .cancelled: .cancelled
-            case .subprocess(let error) where error.code == .executableNotFound: .notInstalled
-            case .exit(_, let standardError) where standardError.contains("Your account is on hold"):
-                standardError.firstMatch(of: URL.ParseStrategy()).map { link in .accountOnHold(appeal: link.output) } ?? .process(failure)
-            default: .process(failure)
-            }
-        self.init(subject: provider.tool, reason: reason)
-    }
-
-    init(lockErrors causes: AggregateError<DomainError<FileReason>>) {
-        let first = Self(subject: causes.first.subject, reason: .lock(causes.first))
-        let remaining = causes.errors.dropFirst().map { error in Self(subject: error.subject, reason: .lock(error)) }
-        let (subject, reason): (String, Reason) = remaining.isEmpty ? (first.subject, first.reason) : ("Credential locks", .invalid(AggregateError(first: first, remaining: remaining)))
-        self.init(subject: subject, reason: reason)
-    }
-
-    func releasing(_ release: Result<Void, Self>) -> Self {
-        switch release {
-        case .success: self
-        case .failure(let error): Self(subject: subject, reason: .cleanup(operation: self, release: error))
-        }
-    }
-
-    var cause: Self { reason[case: \.cleanup]?.operation.cause ?? self }
-
-    var signIn: SignInCause? { cause.reason[case: \.signInRequired] }
-
-    var isCancellation: Bool { cause.reason.is(\.cancelled) }
-
-    var errorDescription: String? {
-        switch reason {
+    func errorDescription(for subject: String) -> String? {
+        switch self {
         case .missing: "\(subject) missing"
         case .outOfRange: "\(subject) out of range"
         case .invalid(let causes): "\(subject) invalid: \(causes.errors.map(\.localizedDescription).joined(separator: ", "))"
@@ -275,4 +234,44 @@ nonisolated struct AccountError: ModuleError, Equatable {
         case .cleanup(let operation, _): operation.localizedDescription
         }
     }
+
+    static func lifting(_ error: any Error, subject: String) -> DomainError<Self>? {
+        error is DecodingError || error is EncodingError ? DomainError(subject: subject, reason: .unreadable(error as NSError)) : nil
+    }
+}
+
+nonisolated extension DomainError where Reason == AccountReason {
+    init(_ provider: Provider, _ reason: AccountReason) { self.init(subject: provider.name, reason: reason) }
+
+    init(_ provider: Provider, child failure: DomainError<ProcessReason>) {
+        let reason: AccountReason =
+            switch failure.reason {
+            case .cancelled: .cancelled
+            case .subprocess(let error) where error.code == .executableNotFound: .notInstalled
+            case .exit(_, let standardError) where standardError.contains("Your account is on hold"):
+                standardError.firstMatch(of: URL.ParseStrategy()).map { link in .accountOnHold(appeal: link.output) } ?? .process(failure)
+            default: .process(failure)
+            }
+        self.init(subject: provider.tool, reason: reason)
+    }
+
+    init(lockErrors causes: AggregateError<DomainError<FileReason>>) {
+        let first = Self(subject: causes.first.subject, reason: .lock(cause: causes.first))
+        let remaining = causes.errors.dropFirst().map { error in Self(subject: error.subject, reason: .lock(cause: error)) }
+        let (subject, reason): (String, AccountReason) = remaining.isEmpty ? (first.subject, first.reason) : ("Credential locks", .invalid(AggregateError(first: first, remaining: remaining)))
+        self.init(subject: subject, reason: reason)
+    }
+
+    func releasing(_ release: Result<Void, Self>) -> Self {
+        switch release {
+        case .success: self
+        case .failure(let error): Self(subject: subject, reason: .cleanup(operation: self, release: error))
+        }
+    }
+
+    var cause: Self { reason[case: \.cleanup]?.operation.cause ?? self }
+
+    var signIn: SignInCause? { cause.reason[case: \.signInRequired] }
+
+    var isCancellation: Bool { cause.reason.is(\.cancelled) }
 }

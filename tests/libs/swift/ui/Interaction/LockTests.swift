@@ -1,4 +1,5 @@
 internal import AppKit
+internal import ConcurrencyExtras
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
@@ -24,8 +25,7 @@ private final class RecordedLockState: Sendable {
                 self.associations.withLock { values in values.append(connected) }
                 return self.associationResult.withLock { status in status }
             }, hideCursor: { self.hideCount.withLock { count in count += 1 } }, unhideCursor: { self.unhideCount.withLock { count in count += 1 } },
-            readDelta: { self.delta.withLock { value in value } }, isSessionAvailable: { self.sessionAvailable.withLock { available in available } },
-            sessionAvailabilityChanges: { AsyncStream { continuation in continuation.finish() } })
+            readDelta: { self.delta.withLock { value in value } }, isSessionAvailable: { self.sessionAvailable.withLock { available in available } }, sessionAvailabilityChanges: { .finished })
     }
 }
 

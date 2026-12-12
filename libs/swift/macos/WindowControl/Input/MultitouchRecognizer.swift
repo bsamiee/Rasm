@@ -393,8 +393,8 @@ package struct MultitouchClient: Sendable {
             startDevice: { deviceID, handler throws(DomainError<DesktopInputReason>) in
                 let senderID = MultitouchDevice.senderID(for: deviceID)
                 let previousPaths = Mutex(Set<Int32>())
-                do throws(DomainError<WindowServerReason>) {
-                    return try MultitouchDevice.startStream(deviceID: deviceID) { streamDeviceID, contacts, timestamp, frameNumber in
+                return try DomainError<DesktopInputReason>.catching(subject: "MTDeviceStart(\(deviceID))", as: { _ in .deviceStartFailed(deviceID) }) { () throws(DomainError<WindowServerReason>) in
+                    try MultitouchDevice.startStream(deviceID: deviceID) { streamDeviceID, contacts, timestamp, frameNumber in
                         let points = contacts.map(TouchPoint.init)
                         let cursorDistance: Double? = {
                             guard case .titlebar = policy.activationRegion else { return nil }
@@ -407,7 +407,7 @@ package struct MultitouchClient: Sendable {
                             MultitouchFrame(deviceID: streamDeviceID, contacts: points, timestamp: timestamp, frameNumber: frameNumber, cursorDistanceFromWindowTop: cursorDistance, senderID: senderID)
                         )
                     }
-                } catch { throw DomainError<DesktopInputReason>(subject: "MTDeviceStart(\(deviceID))", reason: .deviceStartFailed(deviceID)) }
+                }
             }, actuateHaptic: { deviceID in performHapticActuation(policy.hapticActuation, on: deviceID) })
     }
 }
@@ -496,7 +496,7 @@ public final class MultitouchRecognizer: Sendable {
 
     public func start() throws(DomainError<DesktopInputReason>) {
         try lifecycle.withLock { _ throws(DomainError<DesktopInputReason>) in
-            guard client.isAvailable() else { throw DomainError<DesktopInputReason>(subject: "MultitouchSupport", reason: .multitouchUnavailable) }
+            guard client.isAvailable() else { throw .init(subject: "MultitouchSupport", reason: .multitouchUnavailable) }
             let devices = Set(client.deviceIDs(policy.builtInTrackpadOnly))
             let existing = state.withLock { current in Set(current.stopHandles.keys) }
             var started: [UInt64: @Sendable () -> Void] = [:]

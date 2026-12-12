@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Darwin
@@ -20,18 +21,17 @@ package struct LogLine: Encodable, Sendable {
 
         func match(_ files: [URL]) throws(DomainError<DiagnosticReason>) -> [URL] {
             guard let glob else { return files }
-            let folded: Bool
-            do { folded = try url.ifPresent { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false } == true } catch {
-                throw DomainError<DiagnosticReason>(subject: url.path(percentEncoded: false), error)
+            let folded = try DomainError<DiagnosticReason>.catching(subject: url.path(percentEncoded: false)) {
+                try url.ifPresent { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false } == true
             }
             return files.filter { file in unsafe fnmatch(glob, file.lastPathComponent, folded ? FNM_CASEFOLD : 0) == 0 }
         }
 
         func files() throws(DomainError<DiagnosticReason>) -> [URL] {
-            do {
+            try DomainError<DiagnosticReason>.catching(subject: url.path(percentEncoded: false)) {
                 let paths = try url.ifPresent { try FileManager.default.subpathsOfDirectory(atPath: url.path(percentEncoded: false)).map { path in url.appending(path: path) } } ?? []
                 return try match(paths)
-            } catch { throw DomainError<DiagnosticReason>(subject: url.path(percentEncoded: false), error) }
+            }
         }
     }
 
@@ -55,11 +55,7 @@ package struct LogLine: Encodable, Sendable {
         }
     }
 
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in try Date(iso8601: decoder.singleValueContainer().decode(String.self)) }
-        return decoder
-    }()
+    private static let decoder = JSONLines.decoder()
 
     package let file: URL
     package let text: String
@@ -86,7 +82,7 @@ extension LogLine {
         }
         let ranked = read.flatMap { result in result[case: \.success] ?? [] }
         let failures = listed.compactMap { listing in listing[case: \.failure] } + read.compactMap { result in result[case: \.failure] }
-        return (ranked.top(limit: limit, by: \.at).map(\.line), failures)
+        return (ranked.min(count: max(limit, 0)) { first, second in first.at > second.at }.map(\.line), failures)
     }
 
     private static func readNewest(in file: URL, keys: Set<URLResourceKey>, floor: Date, limit: Int, where matching: (Self) -> Bool) throws -> [(line: Self, at: Date)] {
@@ -147,7 +143,7 @@ extension LogLine {
         let keys: Set<URLResourceKey> = [.fileIdentifierKey, .fileSizeKey]
         let baseline = Result { () throws(DomainError<DiagnosticReason>) in
             try folder.files().map { file throws(DomainError<DiagnosticReason>) in
-                do { return try file.ifPresent { try file.resourceValues(forKeys: keys) } } catch { throw DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error) }
+                try DomainError<DiagnosticReason>.catching(subject: file.path(percentEncoded: false)) { try file.ifPresent { try file.resourceValues(forKeys: keys) } }
             }
         }
         let sizes = Dictionary(
@@ -162,10 +158,10 @@ extension LogLine {
                 let delivery =
                     switch batch {
                     case .success(let events): events
-                    case .failure(let error): throw DomainError<DiagnosticReason>(subject: error.subject, reason: .file(error))
+                    case .failure(let error): throw .init(subject: error.subject, reason: .file(error))
                     }
                 guard case .events(let events, _) = delivery, !events.contains(where: \.mustScanSubDirs) else { return try folder.files() }
-                do {
+                return try DomainError<DiagnosticReason>.catching(subject: folder.url.path(percentEncoded: false)) {
                     guard let root = try folder.url.ifPresent({ try folder.url.canonical().filePath }) else { return [] }
                     let paths = Set(
                         events.compactMap { event -> FilePath? in
@@ -174,7 +170,7 @@ extension LogLine {
                                 ? FilePath(root: nil, path.components.dropFirst(root.components.count)) : nil
                         })
                     return try folder.match(paths.map { path in folder.url.appending(path: path.string) })
-                } catch { throw DomainError<DiagnosticReason>(subject: folder.url.path(percentEncoded: false), error) }
+                }
             }
             switch listed {
             case .failure(let failure):

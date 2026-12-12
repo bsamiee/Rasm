@@ -1,8 +1,9 @@
 public import AppKit
+internal import Concurrency
 public import CoreGraphics
+internal import Errors
 internal import Foundation
 public import SwiftUI
-internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -118,7 +119,7 @@ private struct TrackpadIdentity: Hashable {
     private var touchIDs: [TrackpadIdentity: Int] = [:]
     private var deviceIDs: [TrackpadIdentity: Int] = [:]
     private var nextIdentifier = 1
-    private nonisolated let continuations = Mutex<[UUID: AsyncStream<TrackpadFrame?>.Continuation]?>([:])
+    private let broadcast = Broadcast<TrackpadFrame?>()
 
     public override init(frame: NSRect = .zero) {
         super.init(frame: frame)
@@ -130,8 +131,6 @@ private struct TrackpadIdentity: Hashable {
         configure()
     }
 
-    isolated deinit { finishStreams() }
-
     private func configure() {
         allowedTouchTypes = .indirect
         setAccessibilityElement(false)
@@ -139,18 +138,7 @@ private struct TrackpadIdentity: Hashable {
 
     // --- [STREAMS]
 
-    public func frames() -> AsyncStream<TrackpadFrame?> {
-        let (stream, continuation) = AsyncStream<TrackpadFrame?>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let id = UUID()
-        continuation.yield(reducer.current)
-        continuation.onTermination = { [weak self] _ in self?.continuations.withLock { held in _ = held?.removeValue(forKey: id) } }
-        let isOpen = continuations.withLock { held in
-            held?[id] = continuation
-            return held != nil
-        }
-        if !isOpen { continuation.finish() }
-        return stream
-    }
+    public func frames() -> AsyncStream<TrackpadFrame?> { broadcast.stream(initial: .some(reducer.current), bufferingPolicy: .bufferingNewest(1)) }
 
     // --- [LIFECYCLE]
 
@@ -209,14 +197,8 @@ private struct TrackpadIdentity: Hashable {
     }
 
     private func publish(_ frame: TrackpadFrame?) {
-        let active = continuations.withLock { held in held.map { table in Array(table.values) } ?? [] }
-        for continuation in active { continuation.yield(frame) }
+        broadcast.yield(frame)
         onFrame?(frame)
-    }
-
-    private func finishStreams() {
-        let ending = continuations.withLock { held in held.take() } ?? [:]
-        for continuation in ending.values { continuation.finish() }
     }
 }
 

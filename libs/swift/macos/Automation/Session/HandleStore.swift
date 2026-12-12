@@ -9,19 +9,21 @@ internal import Logging
 internal import OrderedCollections
 internal import Processes
 internal import System
+internal import Tagged
+internal import WindowServer
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 extension ApplicationSession {
     struct HandleStore {
-        var table: [AXUIElement: Int] = [:]
-        var handles: [Int: AXUIElement] = [:]
+        var table: [AXUIElement: AccessibilityElement.ID] = [:]
+        var handles: [AccessibilityElement.ID: AXUIElement] = [:]
         private var nextHandle = 0
         var locators: OrderedSet<Locator>
         let tableFile: (url: URL, handle: Result<TableDescriptor, DomainError<AutomationReason>>)
-        var located: [Int: Int] = [:]
+        var located: [Int: AccessibilityElement.ID] = [:]
         var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
-        var owners: [Int: Int] = [:]
+        var owners: [AccessibilityElement.ID: Int] = [:]
         var controls: [Int: (control: Control, container: Int)] = [:]
         var lists: [Int: Int] = [:]
 
@@ -43,15 +45,15 @@ extension ApplicationSession {
                 tableFile = (file, .success(pair.1))
             case .failure(let error):
                 locators = []
-                tableFile = (file, .failure(DomainError<AutomationReason>(subject: file.path(percentEncoded: false), cause: error)))
+                tableFile = (file, .failure(DomainError<AutomationReason>(subject: file.path(percentEncoded: false), error)))
             }
         }
 
         // --- [IDENTITY]
 
-        mutating func intern(_ element: AXUIElement) -> Int {
+        mutating func intern(_ element: AXUIElement) -> AccessibilityElement.ID {
             if let known = table[element] { return known }
-            let id = nextHandle
+            let id = AccessibilityElement.ID(rawValue: nextHandle)
             nextHandle += 1
             table[element] = id
             handles[id] = element

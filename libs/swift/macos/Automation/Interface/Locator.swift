@@ -1,5 +1,6 @@
 internal import Errors
 package import AppKit
+internal import CasePaths
 internal import Encoding
 package import Foundation
 internal import UniformTypeIdentifiers
@@ -10,15 +11,13 @@ package struct Locator: Codable, Hashable, Sendable {
     // --- [STEP]
 
     package struct Step: Codable, Hashable, Sendable {
-        package enum Key: Codable, Hashable, Sendable {
+        @CasePathable package enum Key: Codable, Hashable, Sendable {
             case identifier(value: String)
             case document(type: String, url: URL?)
             case label(value: String)
             case sole
             case members
             indirect case offset(from: Step?, by: Int)
-
-            var isDocument: Bool { if case .document = self { true } else { false } }
 
             fileprivate var level: Int {
                 switch self {
@@ -88,7 +87,7 @@ package struct Locator: Codable, Hashable, Sendable {
 
     // --- [CONSTANTS]
 
-    private static let encoder: JSONEncoder = JSONLines.encoder(sortedKeys: true)
+    private static let encoder: JSONEncoder = JSONLines.encoder(keyOrder: .sorted)
     private static let decoder = JSONDecoder()
 
     // --- [PROPERTIES]
@@ -97,7 +96,7 @@ package struct Locator: Codable, Hashable, Sendable {
 
     package init(steps: [Step]) { self.steps = steps }
 
-    var positional: Bool { if case .offset = steps.last?.key { true } else { false } }
+    var positional: Bool { steps.last?.key.is(\.offset) == true }
 
     var stored: Self { Self(steps: steps.map(\.stored)) }
 
@@ -106,7 +105,7 @@ package struct Locator: Codable, Hashable, Sendable {
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
     func text() throws(DomainError<AutomationReason>) -> String {
-        do { return String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } catch { throw DomainError<AutomationReason>(subject: String(describing: Self.self), cause: error) }
+        try DomainError<AutomationReason>.catching(subject: String(describing: Self.self)) { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) }
     }
 
     package func encode(to encoder: any Encoder) throws {

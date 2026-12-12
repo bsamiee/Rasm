@@ -3,6 +3,7 @@ internal import Concurrency
 package import Encoding
 package import Errors
 package import Foundation
+internal import Processes
 package import Subprocess
 internal import Synchronization
 
@@ -69,8 +70,8 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue, failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure,
         _ body: @escaping @Sendable (RPCConnection) async -> Value
     ) async throws(Failure) -> (status: TerminationStatus, value: Value) {
-        do {
-            let result = try await Subprocess.run(configuration, input: .inputWriter, output: .sequence, error: .discarded) { execution in
+        do throws(DomainError<ProcessReason>) {
+            let result = try await configuration.run(input: .inputWriter, output: .sequence, error: .discarded, accepting: { _ in true }) { execution in
                 let input = execution.standardInputWriter
                 let lines = JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes)
                 let value = await run(reading: lines, writing: { line in _ = try await input.write(line) }, timeout: timeout, clock: clock, handler: handler, failure: failure, body)
@@ -78,7 +79,7 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
                 return value
             }
             return (result.terminationStatus, result.closureResult)
-        } catch { throw failure(DomainError<RPCReason>(subject: "\(configuration.executable)", cause: error)) }
+        } catch { throw failure(DomainError<RPCReason>(subject: "\(configuration.executable)", cause: error.cause)) }
     }
 
     package var isClosed: Bool { state.withLock { state in state.closed != nil } }

@@ -21,8 +21,8 @@ nonisolated struct ClaudeOAuthToken: Sendable {
     let document: JSONDocument<Attributes>
     let accessToken: String
 
-    init?(_ document: JSONDocument<Attributes>) throws(AccountError) {
-        guard let token = document.known.accessToken else { throw AccountError(subject: "Claude access token", reason: .missing) }
+    init?(_ document: JSONDocument<Attributes>) throws(DomainError<AccountReason>) {
+        guard let token = document.known.accessToken else { throw .init(subject: "Claude access token", reason: .missing) }
         guard !token.isEmpty, document.known.refreshToken?.isEmpty != true else { return nil }
         (self.document, accessToken) = (document, token)
     }
@@ -40,7 +40,7 @@ nonisolated struct ClaudeOAuthAccount: Codable, Sendable {
     let organizationUuid: String?
     let organizationType: String?
 
-    func identity(plan: String?) throws(AccountError) -> AccountIdentity {
+    func identity(plan: String?) throws(DomainError<AccountReason>) -> AccountIdentity {
         try AccountIdentity(accountID: accountUuid, organizationID: organizationUuid, email: emailAddress, plan: plan ?? organizationType)
     }
 }
@@ -103,10 +103,10 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     // --- [STORE_CONTENT]
 
-    func read() async throws(AccountError) -> ClaudeStoreContent {
+    func read() async throws(DomainError<AccountReason>) -> ClaudeStoreContent {
         let item = try await readItem()?.known
         guard let oauth = item?.claudeAiOauth else {
-            guard item?.keychainOverflow == nil else { throw AccountError(subject: service, reason: .sealed) }
+            guard item?.keychainOverflow == nil else { throw .init(subject: service, reason: .sealed) }
             return .signedOut(.missing)
         }
         guard let token = try ClaudeOAuthToken(oauth) else { return .signedOut(.ended) }
@@ -115,27 +115,27 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         return .credential(ClaudeCredential(token: token, account: account, identity: try account.known.identity(plan: token.document.known.subscriptionType)))
     }
 
-    func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) {
+    func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(DomainError<AccountReason>) {
         try await writeOAuth(credential.token.document, over: item)
         try await writeAccount(credential.account)
     }
 
     // --- [ACCOUNT_FILE]
 
-    func identity() throws(AccountError) -> AccountIdentity? { try readAccount()?.known.identity(plan: nil) }
+    func identity() throws(DomainError<AccountReason>) -> AccountIdentity? { try readAccount()?.known.identity(plan: nil) }
 
-    func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? { try Self.read(existingConfigFile)?.known.oauthAccount }
+    func readAccount() throws(DomainError<AccountReason>) -> JSONDocument<ClaudeOAuthAccount>? { try Self.read(existingConfigFile)?.known.oauthAccount }
 
-    func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
+    func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(DomainError<AccountReason>) {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
-        try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(AccountError) in
-            do {
+        try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(DomainError<AccountReason>) in
+            try await DomainError<AccountReason>.catching(subject: file.lastPathComponent) {
                 let fields = try Self.read(file)?.fields ?? [:]
                 let mode = try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }
-                try await JSONEncoder().encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true)), subject: file.lastPathComponent).write(
+                try await JSONEncoder().encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true))).write(
                     to: file, permissions: mode ?? .ownerReadWrite)
-            } catch let error as AccountError { throw error } catch { throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
+            }
         }
     }
 
@@ -149,8 +149,10 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         }
     }
 
-    private static func read(_ file: URL) throws(AccountError) -> JSONDocument<ClaudeAccountFile>? {
-        try file.contents().map { data throws(AccountError) in try JSONDecoder().decode(JSONDocument<ClaudeAccountFile>.self, from: data, subject: file.lastPathComponent) }
+    private static func read(_ file: URL) throws(DomainError<AccountReason>) -> JSONDocument<ClaudeAccountFile>? {
+        try file.contents().map { data throws(DomainError<AccountReason>) in
+            try DomainError<AccountReason>.catching(subject: file.lastPathComponent) { try JSONDecoder().decode(JSONDocument<ClaudeAccountFile>.self, from: data) }
+        }
     }
 
     // --- [KEYCHAIN_ITEM]
@@ -159,30 +161,33 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     private func item(_ service: String) -> KeychainItem { KeychainItem(service: service, account: username) }
 
-    func readItem() async throws(AccountError) -> JSONDocument<ClaudeCredentialItem>? {
+    func readItem() async throws(DomainError<AccountReason>) -> JSONDocument<ClaudeCredentialItem>? {
         let password = if let held = try await item(service).read() { held } else { try credentialFile.contents() }
-        return try password.map { data throws(AccountError) in try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data, subject: "Claude credential") }
+        return try password.map { data throws(DomainError<AccountReason>) in
+            try DomainError<AccountReason>.catching(subject: "Claude credential") { try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data) }
+        }
     }
 
-    func writeOAuth(_ oauth: JSONDocument<ClaudeOAuthToken.Attributes>, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) {
+    func writeOAuth(_ oauth: JSONDocument<ClaudeOAuthToken.Attributes>, over item: JSONDocument<ClaudeCredentialItem>?) async throws(DomainError<AccountReason>) {
         let known = ClaudeCredentialItem(claudeAiOauth: oauth, keychainOverflow: nil)
-        try await self.item(service).write(JSONEncoder().encode(JSONDocument(fields: item?.fields ?? [:], known: known), subject: "Claude credential"))
+        let document = JSONDocument(fields: item?.fields ?? [:], known: known)
+        try await self.item(service).write(DomainError<AccountReason>.catching(subject: "Claude credential") { try JSONEncoder().encode(document) })
         try credentialFile.remove()
     }
 
-    func deleteItem() async throws(AccountError) {
+    func deleteItem() async throws(DomainError<AccountReason>) {
         for suffix in Self.itemSuffixes { try await item(service + suffix).delete() }
         try credentialFile.remove()
     }
 
-    func moveItems(to destination: Self) async throws(AccountError) -> Bool {
+    func moveItems(to destination: Self) async throws(DomainError<AccountReason>) -> Bool {
         var moved = false
         for suffix in Self.itemSuffixes {
             let (source, target) = (item(service + suffix), destination.item(destination.service + suffix))
             guard let held = try await source.read() else { continue }
             if try await target.read() == nil {
                 try await target.write(held)
-                guard try await target.read() == held else { throw AccountError(subject: target.service, reason: .missing) }
+                guard try await target.read() == held else { throw .init(subject: target.service, reason: .missing) }
                 moved = true
             }
             try await source.delete()
@@ -194,27 +199,29 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     static func storageWriteLockfile(in directory: URL) -> URL { directory.appending(path: ".storage-write.lock") }
 
-    static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
+    static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(DomainError<AccountReason>) -> Value) async throws(DomainError<AccountReason>) -> Value {
+        let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(DomainError<AccountReason>) in
             try directory.createDirectory()
-            do throws(Errno) {
+            return try DomainError<AccountReason>.catching(subject: directory.lastPathComponent) {
                 let canonical = try directory.canonical()
                 return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in Lockfile(url, stale: .seconds(60), update: .seconds(5)) } + [
                     Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))
                 ]
-            } catch { throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
+            }
         }
         return try await runLocked(lockfiles.flatMap(\.self), body)
     }
 
-    private static func runLocked<Value: Sendable>(_ lockfiles: [Lockfile], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        let (outcome, released): (Result<Value, AccountError>, AggregateError<DomainError<FileReason>>?)
-        do throws(AggregateError<DomainError<FileReason>>) { (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body) } catch { throw AccountError(lockErrors: error) }
+    private static func runLocked<Value: Sendable>(
+        _ lockfiles: [Lockfile], _ body: @escaping @Sendable () async throws(DomainError<AccountReason>) -> Value
+    ) async throws(DomainError<AccountReason>) -> Value {
+        let (outcome, released): (Result<Value, DomainError<AccountReason>>, AggregateError<DomainError<FileReason>>?)
+        do throws(AggregateError<DomainError<FileReason>>) { (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body) } catch { throw .init(lockErrors: error) }
         return switch (outcome, released) {
         case (.success(let value), .none): value
-        case (.success, .some(let errors)): throw AccountError(lockErrors: errors)
+        case (.success, .some(let errors)): throw .init(lockErrors: errors)
         case (.failure(let error), .none): throw error
-        case (.failure(let error), .some(let errors)): throw error.releasing(.failure(AccountError(lockErrors: errors)))
+        case (.failure(let error), .some(let errors)): throw error.releasing(.failure(DomainError<AccountReason>(lockErrors: errors)))
         }
     }
 }

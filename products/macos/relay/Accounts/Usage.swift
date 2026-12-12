@@ -28,8 +28,8 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     let percent: Double
     let resetsAt: Date?
 
-    init(kind: RateLimitKind, percent: Double, resetsAt: Date?) throws(AccountError) {
-        guard (0...100).contains(percent) else { throw AccountError(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange) }
+    init(kind: RateLimitKind, percent: Double, resetsAt: Date?) throws(DomainError<AccountReason>) {
+        guard (0...100).contains(percent) else { throw .init(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange) }
         (self.kind, self.percent, self.resetsAt) = (kind, percent, resetsAt)
     }
 
@@ -80,12 +80,13 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     }
 
     init<Item>(
-        windows source: some Sequence<Item>, subject: String, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?, _ window: (Item) throws(AccountError) -> RateLimitWindow
-    ) throws(AccountError) {
-        do throws(AggregateError<AccountError>) {
-            let windows = try AggregateError.traverse(source) { item in AggregateError.lift(Result(catching: { () throws(AccountError) in try window(item) }), \.self) }.get()
+        windows source: some Sequence<Item>, subject: String, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?,
+        _ window: (Item) throws(DomainError<AccountReason>) -> RateLimitWindow
+    ) throws(DomainError<AccountReason>) {
+        do throws(AggregateError<DomainError<AccountReason>>) {
+            let windows = try AggregateError.traverse(source) { item in AggregateError.lift(Result(catching: { () throws(DomainError<AccountReason>) in try window(item) }), \.self) }.get()
             self.init(windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt)
-        } catch { throw AccountError(subject: subject, reason: .invalid(error)) }
+        } catch { throw .init(subject: subject, reason: .invalid(error)) }
     }
 
     init(from decoder: any Decoder) throws {

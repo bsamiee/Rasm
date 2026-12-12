@@ -1,6 +1,8 @@
 public import Errors
+internal import Algorithms
 internal import AppKit
 internal import Concurrency
+internal import Encoding
 internal import Files
 internal import Foundation
 public import KeyLayout
@@ -104,7 +106,7 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
     ) {
         self.client = client
         self.policy = policy
-        self.journal = stateDirectory.map { directory in AtomicJournal(path: directory.appending("hotkeys-journal.json")) }
+        self.journal = stateDirectory.map { directory in AtomicJournal(path: directory.appending("hotkeys-journal.json"), encoder: JSONLines.encoder(keyOrder: .sorted), decoder: JSONLines.decoder()) }
         self.clockNow = clockNow
         self.isMenuTrackingActive = isMenuTrackingActive
     }
@@ -122,11 +124,11 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
     public func register(_ binding: HotKeyBinding) throws(DomainError<DesktopInputReason>) {
         if entries[binding.id]?.binding == binding { return }
         if let duplicate = entries.values.first(where: { entry in entry.binding.id != binding.id && entry.binding.shortcut == binding.shortcut }) {
-            throw DomainError<DesktopInputReason>(subject: "binding \(duplicate.binding.id)", reason: .duplicateBinding(binding.shortcut))
+            throw .init(subject: "binding \(duplicate.binding.id)", reason: .duplicateBinding(binding.shortcut))
         }
         if !binding.allowReserved {
             let reserved = try resolveReservedShortcuts()
-            if reserved.contains(binding.shortcut) { throw DomainError<DesktopInputReason>(subject: "binding \(binding.id)", reason: .reservedShortcut(binding.shortcut)) }
+            if reserved.contains(binding.shortcut) { throw .init(subject: "binding \(binding.id)", reason: .reservedShortcut(binding.shortcut)) }
         }
 
         entries.removeValue(forKey: binding.id)
@@ -164,9 +166,7 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
         return try restoreSymbolicJournal(Self.deduplicated(loaded + takenOverSymbolicHotKeys))
     }
 
-    private static func deduplicated(_ entries: [SymbolicHotKeyJournalEntry]) -> [SymbolicHotKeyJournalEntry] {
-        Dictionary(entries.map { entry in (entry.hotKeyID, entry) }, uniquingKeysWith: { original, _ in original }).values.sorted(using: KeyPathComparator(\.hotKeyID))
-    }
+    private static func deduplicated(_ entries: [SymbolicHotKeyJournalEntry]) -> [SymbolicHotKeyJournalEntry] { entries.uniqued(on: \.hotKeyID).sorted(using: KeyPathComparator(\.hotKeyID)) }
 
     private func restoreSymbolicJournal(_ pending: [SymbolicHotKeyJournalEntry]) throws(DomainError<DesktopInputReason>) -> [UInt32] {
         guard !pending.isEmpty else { return [] }
@@ -194,29 +194,25 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
     public func events() -> AsyncStream<InputEvent> { broadcaster.stream() }
 
     private func registerClientToken(id: String, shortcut: SystemShortcut) throws(DomainError<DesktopInputReason>) -> AnyObject {
-        do throws(DomainError<KeyLayoutReason>) { return try client.register(shortcut) { [weak self] kind in self?.emitHotKey(bindingID: id, shortcut: shortcut, kind: kind) } } catch {
-            throw DomainError<DesktopInputReason>(error)
-        }
+        try DomainError<DesktopInputReason>.catching { try client.register(shortcut) { [weak self] kind in self?.emitHotKey(bindingID: id, shortcut: shortcut, kind: kind) } }
     }
 
     private func resolveReservedShortcuts() throws(DomainError<DesktopInputReason>) -> Set<SystemShortcut> {
         let now = clockNow()
         if let cached = cachedReserved, now - cached.fetchedAt < policy.reservedCacheTTL { return cached.shortcuts }
-        do throws(DomainError<KeyLayoutReason>) {
-            let fetched = try client.reservedShortcuts()
-            cachedReserved = (fetched, now)
-            return fetched
-        } catch { throw DomainError<DesktopInputReason>(error) }
+        let fetched = try DomainError<DesktopInputReason>.catching { try client.reservedShortcuts() }
+        cachedReserved = (fetched, now)
+        return fetched
     }
 
     private func loadSymbolicJournal() throws(DomainError<DesktopInputReason>) -> [SymbolicHotKeyJournalEntry] {
         guard let journal else { return [] }
-        do throws(DomainError<FileReason>) { return try journal.load() } catch { throw DomainError<DesktopInputReason>(subject: journal.path.string, reason: .foundation(error as NSError)) }
+        return try DomainError<DesktopInputReason>.catching(subject: journal.path.string) { try journal.load() }
     }
 
     private func persistSymbolicJournal(_ entries: [SymbolicHotKeyJournalEntry]) throws(DomainError<DesktopInputReason>) {
         guard let journal else { return }
-        do throws(DomainError<FileReason>) { try journal.save(entries) } catch { throw DomainError<DesktopInputReason>(subject: journal.path.string, reason: .foundation(error as NSError)) }
+        try DomainError<DesktopInputReason>.catching(subject: journal.path.string) { try journal.save(entries) }
     }
 
     private func emitHotKey(bindingID: String, shortcut: SystemShortcut, kind: GlobalHotKeyEventKind) {

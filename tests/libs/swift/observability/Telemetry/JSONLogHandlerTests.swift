@@ -8,6 +8,7 @@ internal import OTel
 internal import Synchronization
 internal import Telemetry
 internal import Testing
+internal import TestSupport
 internal import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,9 +29,8 @@ internal import struct os.OSLogType
         #expect(export.entries.isEmpty)
     }
 
-    @Test func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        defer { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+    @Test(.temporaryDirectory) func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
+        let folder = try #require(TemporaryDirectory.current)
         let file = RotatingFile(folder.appending(component: "records.log"))
         let export = InMemoryLogHandler()
         var terminal = InMemoryLogHandler()
@@ -54,9 +54,8 @@ internal import struct os.OSLogType
         expectNoDifference(terminal.entries.count, 0)
     }
 
-    @Test func writesEachLineToTheUnifiedLogUnderItsServiceWithItsPublicFieldsInTheClear() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        defer { do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) } }
+    @Test(.temporaryDirectory) func writesEachLineToTheUnifiedLogUnderItsServiceWithItsPublicFieldsInTheClear() throws {
+        let folder = try #require(TemporaryDirectory.current)
         let service = "\(String(reflecting: Self.self)).\(UUID().uuidString)"
         let label = String(reflecting: Self.self)
         let file = RotatingFile(folder.appending(component: "records.log"))
@@ -78,9 +77,8 @@ internal import struct os.OSLogType
         expectNoDifference(entries.map(\.privateFields), [" path=/Users/a/b"])
     }
 
-    @Test func recordsErrorCauseChainsCappedAtDepthTwoViaErrorCauseWalker() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        defer { do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) } }
+    @Test(.temporaryDirectory) func recordsErrorCauseChainsCappedAtDepthTwoViaErrorCauseWalker() throws {
+        let folder = try #require(TemporaryDirectory.current)
         let depth3 = NSError(domain: "Depth", code: 3, userInfo: [NSLocalizedDescriptionKey: "depth-three"])
         let depth2 = NSError(domain: "Depth", code: 2, userInfo: [NSLocalizedDescriptionKey: "depth-two", NSUnderlyingErrorKey: depth3])
         let depth1 = NSError(domain: "Depth", code: 1, userInfo: [NSLocalizedDescriptionKey: "depth-one", NSUnderlyingErrorKey: depth2])

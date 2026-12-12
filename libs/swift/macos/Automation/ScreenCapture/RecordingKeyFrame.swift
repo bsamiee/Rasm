@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import CoreGraphics
+internal import DequeModule
 internal import Encoding
 package import Foundation
 @unsafe @preconcurrency internal import ScreenCaptureKit
@@ -30,7 +31,7 @@ extension Recording {
         private enum CodingKeys: CodingKey { case at, changed, markers }
 
         private struct SelectionState: Sendable {
-            var kept: [KeyFrame]
+            var kept: Deque<KeyFrame>
             var pending: (image: CGImage, at: Date, changed: CGRect)?
 
             consuming func appendingMarker(_ marker: Marker) -> Self {

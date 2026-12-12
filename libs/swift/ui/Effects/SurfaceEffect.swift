@@ -1,4 +1,5 @@
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 public import Motion
@@ -21,11 +22,11 @@ public struct ProceduralLayerPass: Sendable {
 
     public let placement: Placement
     public let configuration: MetalSurfaceConfiguration
-    public let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+    public let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
 
     public init(
         placement: Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
-        encode: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encode: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
     ) {
         self.placement = placement
         self.configuration = configuration
@@ -56,7 +57,7 @@ public protocol LayerSurfaceEffect: SurfaceEffect { func layerShader(in size: CG
 internal protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
 public protocol ComputeEffect: Sendable, Equatable {
-    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError)
+    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>)
 }
 
 extension SurfaceEffect {
@@ -317,7 +318,7 @@ private struct ProceduralPassSurface: View {
     @ViewBuilder var body: some View {
         if let primary = layers.first {
             let captured = layers
-            MetalSurface(configuration: primary.configuration) { graph, drawable, size, timestamp, context, budget throws(MetalPipelineError) in
+            MetalSurface(configuration: primary.configuration) { graph, drawable, size, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
                 for layer in captured { try layer.encode(&graph, drawable, size, timestamp, context, budget) }
             }
         }

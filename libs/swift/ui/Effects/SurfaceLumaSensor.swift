@@ -1,4 +1,5 @@
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 internal import ShaderLayout
@@ -51,7 +52,7 @@ public actor SurfaceLumaSensor {
     private let frameRing: FrameRing
     private let pipelineLibrary: PipelineLibrary
 
-    public init(device: any MTLDevice, maxAnalysisDimension: Int = defaultMaxAnalysisDimension) throws(MetalPipelineError) {
+    public init(device: any MTLDevice, maxAnalysisDimension: Int = defaultMaxAnalysisDimension) throws(DomainError<MetalPipelineReason>) {
         self.device = device
         self.maxAnalysisDimension = max(1, maxAnalysisDimension)
         self.frameRing = try FrameRing(device: device, depth: .double, label: "Effects.SurfaceLumaSensor")
@@ -65,18 +66,18 @@ public actor SurfaceLumaSensor {
 
     // --- [ANALYSIS]
 
-    public func measureLuminance(of texture: any MTLTexture) async throws(MetalPipelineError) -> Double? {
-        guard texture.device === device else { throw MetalPipelineError(subject: "Effects.SurfaceLumaSensor", reason: .invalidPassUsage("Texture belongs to a different device")) }
+    public func measureLuminance(of texture: any MTLTexture) async throws(DomainError<MetalPipelineReason>) -> Double? {
+        guard texture.device === device else { throw .init(subject: "Effects.SurfaceLumaSensor", reason: .invalidPassUsage("Texture belongs to a different device")) }
         guard texture.textureType == .type2D, !texture.isFramebufferOnly, texture.usage.isEmpty || texture.usage.contains(.shaderRead) else {
-            throw MetalPipelineError(subject: "Effects.SurfaceLumaSensor", reason: .invalidPassUsage("Luma analysis requires a shader-readable 2D texture"))
+            throw .init(subject: "Effects.SurfaceLumaSensor", reason: .invalidPassUsage("Luma analysis requires a shader-readable 2D texture"))
         }
         let pipeline = try await pipelineLibrary.computePipeline(functionName: "surface_luma_reduce")
         guard let resultBuffer = device.makeBuffer(length: MemoryLayout<rasm_luma_reduce_result>.stride, options: .storageModeShared) else {
-            throw MetalPipelineError(subject: "Effects.SurfaceLumaSensor", reason: .resourceCreationFailed("Luma result buffer"))
+            throw .init(subject: "Effects.SurfaceLumaSensor", reason: .resourceCreationFailed("Luma result buffer"))
         }
         unsafe resultBuffer.contents().storeBytes(of: rasm_luma_reduce_result(), as: rasm_luma_reduce_result.self)
         let slot = try await frameRing.acquireSlot()
-        let submissionID = try frameRing.submit(slot, label: "Effects.SurfaceLumaSensor") { graph throws(MetalPipelineError) in
+        let submissionID = try frameRing.submit(slot, label: "Effects.SurfaceLumaSensor") { graph throws(DomainError<MetalPipelineReason>) in
             let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 1))
             let writer = ArgumentTableWriter(table: table)
             writer.setTexture(texture, at: 0, residency: &graph.residency)
@@ -93,13 +94,13 @@ public actor SurfaceLumaSensor {
         return reduced.sum_weight > 0 ? Double(reduced.sum_luma) / Double(reduced.sum_weight) : nil
     }
 
-    public func measureLuminance(of image: CGImage) async throws(MetalPipelineError) -> Double? {
+    public func measureLuminance(of image: CGImage) async throws(DomainError<MetalPipelineReason>) -> Double? {
         guard let sampledSize = Self.analysisDimensions(width: image.width, height: image.height, limit: maxAnalysisDimension) else { return nil }
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
             let cgContext = unsafe CGContext(
                 data: nil, width: sampledSize.width, height: sampledSize.height, bitsPerComponent: 8, bytesPerRow: sampledSize.width * 4, space: colorSpace,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { throw MetalPipelineError(subject: "Effects.SurfaceLumaSensor", reason: .resourceCreationFailed("Luma raster context")) }
+        else { throw .init(subject: "Effects.SurfaceLumaSensor", reason: .resourceCreationFailed("Luma raster context")) }
         cgContext.interpolationQuality = .low
         cgContext.setBlendMode(.copy)
         cgContext.draw(image, in: CGRect(x: 0, y: 0, width: sampledSize.width, height: sampledSize.height))
@@ -107,7 +108,7 @@ public actor SurfaceLumaSensor {
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor), let data = unsafe cgContext.data else {
-            throw MetalPipelineError(subject: "Effects.SurfaceLumaSensor", reason: .resourceCreationFailed("Luma raster texture"))
+            throw .init(subject: "Effects.SurfaceLumaSensor", reason: .resourceCreationFailed("Luma raster texture"))
         }
         withExtendedLifetime(cgContext) {
             unsafe texture.replace(region: MTLRegionMake2D(0, 0, sampledSize.width, sampledSize.height), mipmapLevel: 0, withBytes: data, bytesPerRow: cgContext.bytesPerRow)

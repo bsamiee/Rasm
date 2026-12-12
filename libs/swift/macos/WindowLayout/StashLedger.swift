@@ -42,11 +42,11 @@ public struct StashEntry<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public let windowID: WindowID
     public let edge: LayoutEdge
     public fileprivate(set) var restoredFrame: CGRect
-    public fileprivate(set) var displayID: UInt32
+    public fileprivate(set) var displayID: DisplayFrame.ID
     public let peekSize: Double
     public fileprivate(set) var isRevealed: Bool
 
-    public init(windowID: WindowID, edge: LayoutEdge, restoredFrame: CGRect, displayID: UInt32, peekSize: Double = StashPolicy.standard.peekWidth, isRevealed: Bool = false) {
+    public init(windowID: WindowID, edge: LayoutEdge, restoredFrame: CGRect, displayID: DisplayFrame.ID, peekSize: Double = StashPolicy.standard.peekWidth, isRevealed: Bool = false) {
         self.windowID = windowID
         self.edge = edge
         self.restoredFrame = restoredFrame

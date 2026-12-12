@@ -3,12 +3,6 @@ language: swiftlang
 severity: error
 rule:
     kind: typealias_declaration
-    all:
-        - has: { field: name, kind: type_identifier, pattern: $ALIAS }
-        - any:
-              - inside: { kind: source_file }
-              - has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(public|package|internal)$' } }
-              - all:
-                    - not: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(private|fileprivate)$' } } }
-                    - not: { inside: { kind: 'class_body, enum_class_body', inside: { kind: class_declaration, has: { kind: inheritance_specifier } } } }
-message: '`typealias $ALIAS` introduces a redundant alias layer, name the underlying type directly (only compiler-required protocol `associatedtype` witnesses remain exempt)'
+    has: { field: name, kind: type_identifier, pattern: $ALIAS }
+message: '`typealias $ALIAS` names a type that has a name, write the type at each use'
+note: 'A conforming type states an associated type no member names through a generic parameter of that name'

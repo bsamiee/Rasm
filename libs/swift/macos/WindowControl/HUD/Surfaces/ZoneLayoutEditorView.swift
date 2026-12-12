@@ -1,5 +1,6 @@
 internal import Appearance
 public import CoreGraphics
+internal import Errors
 public import Foundation
 public import Interaction
 internal import OrderedCollections
@@ -393,8 +394,8 @@ private enum ZoneGridOperations {
     static func clampedCanvasRect(_ rect: CGRect, referenceSize: CGSize) -> CGRect {
         let width = min(max(rect.width, minimumCanvasZoneDimension), referenceSize.width)
         let height = min(max(rect.height, minimumCanvasZoneDimension), referenceSize.height)
-        let x = min(max(rect.minX, 0), max(0, referenceSize.width - width))
-        let y = min(max(rect.minY, 0), max(0, referenceSize.height - height))
+        let x = rect.minX.clamped(to: 0...max(0, referenceSize.width - width))
+        let y = rect.minY.clamped(to: 0...max(0, referenceSize.height - height))
         return CGRect(x: x, y: y, width: width, height: height)
     }
 

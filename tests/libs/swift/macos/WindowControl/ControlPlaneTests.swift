@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
@@ -7,7 +8,9 @@ internal import Foundation
 internal import RPC
 internal import Synchronization
 internal import System
+internal import Tagged
 internal import Testing
+internal import TestSupport
 internal import WindowControl
 internal import WindowLayout
 internal import WindowServer
@@ -17,46 +20,6 @@ internal import WindowServer
 private struct SocketReply: Decodable {
     let id: Int
     let result: WindowControlResponse
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func connectSocket(at path: FilePath) throws -> FileDescriptor {
-    var address = sockaddr_un()
-    let pathBytes = Array(path.string.utf8)
-    guard pathBytes.count < MemoryLayout.size(ofValue: address.sun_path) else { throw Errno.fileNameTooLong }
-    address.sun_family = sa_family_t(AF_UNIX)
-    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-    withUnsafeMutableBytes(of: &address.sun_path) { target in unsafe target.copyBytes(from: pathBytes) }
-    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { throw Errno(rawValue: errno) }
-    var noSigPipe: Int32 = 1
-    var timeout = timeval(tv_sec: 2, tv_usec: 0)
-    let configured =
-        unsafe Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0
-        && (unsafe Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))) == 0
-    let connected =
-        configured
-        && withUnsafeBytes(of: address) { bytes in
-            unsafe bytes.withMemoryRebound(to: sockaddr.self) { socketAddress in unsafe Darwin.connect(fd, socketAddress.baseAddress, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0 }
-        }
-    guard connected else {
-        let error = Errno(rawValue: errno)
-        _ = Darwin.close(fd)
-        throw error
-    }
-    return FileDescriptor(rawValue: fd)
-}
-
-private func readLine(from fd: FileDescriptor) throws -> Data {
-    var collected = Data()
-    var byte: UInt8 = 0
-    while true {
-        let count = unsafe Darwin.read(fd.rawValue, &byte, 1)
-        guard count > 0 else { throw count == 0 ? Errno.brokenPipe : Errno(rawValue: errno) }
-        if byte == UInt8(ascii: "\n") { return collected }
-        collected.append(byte)
-    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -118,16 +81,16 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
 
     @Test func windowControlRequestRoundTripsFlatTaggedJSON() throws {
         let executeRequest: WindowControlRequest = .execute(command: .place(action: .region(rect: WindowPlacement.rightHalf)), target: .window(id: 99))
-        let executeData = try executeRequest.encodedJSON()
+        let executeData = try JSONEncoder().encode(executeRequest)
         let executeText = String(decoding: executeData, as: UTF8.self)
         #expect(executeText.contains("\"_tag\":\"execute\""))
-        expectNoDifference(try WindowControlRequest.decoded(from: executeData), executeRequest)
+        expectNoDifference(try JSONDecoder().decode(WindowControlRequest.self, from: executeData), executeRequest)
 
         let queryRequest: WindowControlRequest = .query(kind: .state)
-        let queryData = try queryRequest.encodedJSON()
+        let queryData = try JSONEncoder().encode(queryRequest)
         let queryText = String(decoding: queryData, as: UTF8.self)
         #expect(queryText.contains("\"_tag\":\"query\""))
-        expectNoDifference(try WindowControlRequest.decoded(from: queryData), queryRequest)
+        expectNoDifference(try JSONDecoder().decode(WindowControlRequest.self, from: queryData), queryRequest)
     }
 
     // --- [WINDOW_CONTROLLER_AND_SERVER]
@@ -147,10 +110,7 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
             default: break
             }
         }
-        let displayUUID = UUID(uuidString: "33333333-3333-3333-3333-333333333333") ?? UUID()
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040), isMain: true)
-        let window = WindowSnapshot(id: 77, pid: 700, bundleID: "com.example.App", appName: "App", title: "Main", frame: CGRect(x: 100, y: 100, width: 600, height: 400), displayID: 1, spaceID: 5)
-        let initialState = DesktopState(displays: [display], activeDisplayID: 1, activeSpaceByDisplay: [displayUUID: 5], windows: [77: window], focusedWindowID: 77)
+        let initialState = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 77, pid: 700)])
         let layouts = Mutex<[WorkspaceLayoutSnapshot]>([])
         let persistence = LayoutPersistence(
             loadAll: { layouts.withLock { $0 } }, save: { layout in layouts.withLock { items in items = items.filter { item in item.id != layout.id } + [layout] } },
@@ -161,7 +121,7 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
         let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.maximize)))
         expectNoDifference(summary.focusedWindowID, 77)
         let written = recordedFrames.withLock { log in log }
-        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: display.usableBounds, lane: .ordinary)])
+        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: DesktopFixtures.primaryDisplay.usableBounds, lane: .ordinary)])
 
         _ = await controller.dispatch(.execute(command: .stash(edge: .minX)))
         _ = await controller.dispatch(.stashHover(cursor: CGPoint(x: 4, y: 200), at: .milliseconds(100)))
@@ -185,35 +145,32 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
         #expect(await controller.state.stash.entries.isEmpty)
     }
 
-    @Test func controlServerRejectsPeersOutsideConfiguredUID() async throws {
-        let socketPath = FilePath("/tmp/wm-denied-\(UUID().uuidString.prefix(8)).sock")
+    @Test(.socketDirectory) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
+        let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "denied.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
         let server = ControlServer(configuration: ControlServerConfiguration(socketPath: socketPath, requestTimeout: .seconds(2), allowedUID: Darwin.geteuid() &+ 1), controller: controller)
         let failures = Mutex<[DomainError<ControlReason>]>([])
         let serving = Task.immediate { try await server.serve(onDrop: { error in failures.withLock { errors in errors.append(error) } }) }
         defer { serving.cancel() }
-        let peer = try connectSocket(at: socketPath)
+        let peer = try UnixSocket.connect(to: socketPath, receiveTimeout: .seconds(2))
         defer { _ = Darwin.close(peer.rawValue) }
         var byte: UInt8 = 0
         expectNoDifference(unsafe Darwin.read(peer.rawValue, &byte, 1), 0)
         let failure = try #require(failures.withLock { errors in errors.first })
-        guard case .rpc(let rpc) = failure.reason, case .transport(let error) = rpc.reason else {
-            Issue.record(failure)
-            return
-        }
+        let error = try #require(failure.reason[case: \.rpc]?.reason[case: \.transport])
         expectNoDifference(error.domain, NSPOSIXErrorDomain)
         expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
         serving.cancel()
         try await serving.value
     }
 
-    @Test func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
-        let socketPath = FilePath("/tmp/wm-allowed-\(UUID().uuidString.prefix(8)).sock")
+    @Test(.socketDirectory) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
+        let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "allowed.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
         let server = ControlServer(configuration: ControlServerConfiguration(socketPath: socketPath, requestTimeout: .seconds(2)), controller: controller)
         let serving = Task.immediate { try await server.serve(onDrop: { Issue.record($0) }) }
         defer { serving.cancel() }
-        let peer = try connectSocket(at: socketPath)
+        let peer = try UnixSocket.connect(to: socketPath, receiveTimeout: .seconds(2))
         defer { _ = Darwin.close(peer.rawValue) }
         let requests: [(json: String, expected: WindowControlResponse)] = [
             (
@@ -223,7 +180,7 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
         ]
         for (index, request) in requests.enumerated() {
             _ = try peer.writeAll(Data((request.json + "\n").utf8))
-            let reply = try JSONDecoder().decode(SocketReply.self, from: readLine(from: peer))
+            let reply = try JSONDecoder().decode(SocketReply.self, from: peer.readLine())
             expectNoDifference(reply.id, index + 1)
             expectNoDifference(reply.result, request.expected)
         }
@@ -232,12 +189,7 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
     }
 
     @Test func controlServerHandlesExecuteQueryAndTimeoutDeterministically() async throws {
-        let displayUUID = UUID(uuidString: "44444444-4444-4444-4444-444444444444") ?? UUID()
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_600, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_600, height: 860), isMain: true)
-        let window = WindowSnapshot(
-            id: 88, pid: 800, bundleID: "com.example.Browser", appName: "Browser", title: "Docs", frame: CGRect(x: 100, y: 100, width: 600, height: 400), displayID: 1, spaceID: 9)
-        let controller = WindowController(
-            initialState: DesktopState(displays: [display], activeDisplayID: 1, activeSpaceByDisplay: [displayUUID: 9], windows: [88: window], focusedWindowID: 88), effects: { _ in })
+        let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
         let server = ControlServer(configuration: ControlServerConfiguration(socketPath: FilePath("/tmp/test-window-control.sock"), requestTimeout: .seconds(2)), controller: controller)
         let clock = TestClock()
 

@@ -66,7 +66,7 @@ private func isScheduledWakeup(_ effect: OverlayEffect) -> Bool {
     }
 }
 
-private func measureOverlayReducerArbitration(_ fixture: OverlayScenarioFixture) -> Digest {
+private func measureOverlayReducerArbitration(_ fixture: OverlayScenarioFixture) -> Int {
     var state = OverlayReducerState()
     var now = OverlayInstant()
     let attachCount = OverlayReducer.reduce(&state, event: .attach(mountID: fixture.mountID, isActive: true, clickThrough: false, now: now)).count
@@ -88,15 +88,17 @@ private func measureOverlayReducerArbitration(_ fixture: OverlayScenarioFixture)
         let effects = OverlayReducer.reduce(&state, event: .wakeupFired(now: now))
         return scheduled + effects.count(where: isScheduledWakeup)
     }
-    verifyCondition(state.lastScheduledWakeup == nil && idleWakeupSchedules == 0, label: "OverlayReducer 0.0Hz idle wakeup invariant")
+    precondition(state.lastScheduledWakeup == nil && idleWakeupSchedules == 0, "OverlayReducer 0.0Hz idle wakeup invariant")
 
-    return Digest.compute { digest in
-        digest.combine(lifecycleEffects + dismissAllCount + drainCount + pauseCount)
-        digest.combine(state.orderedEntries.count)
-        digest.combine(idleWakeupSchedules)
-    }
+    var digest = Hasher()
+    digest.combine(lifecycleEffects + dismissAllCount + drainCount + pauseCount)
+    digest.combine(state.orderedEntries.count)
+    digest.combine(idleWakeupSchedules)
+    return digest.finalize()
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-let benchmarks: @Sendable () -> Void = { registerRegimes("Overlays/ReducerAndIdle0Hz", profile: .alloc, maxIterations: 250, build: makeOverlayScenario, measure: measureOverlayReducerArbitration) }
+let benchmarks: @Sendable () -> Void = {
+    register("Overlays/ReducerAndIdle0Hz", over: .regimes, profile: .alloc, maxIterations: 250, build: makeOverlayScenario) { fixture, _ in measureOverlayReducerArbitration(fixture) }
+}

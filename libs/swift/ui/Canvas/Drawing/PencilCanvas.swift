@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 internal import CoreGraphics
 internal import Effects
+internal import Errors
 internal import Foundation
 public import Interaction
 @unsafe @preconcurrency internal import Metal
@@ -10,6 +11,7 @@ internal import Motion
 public import PencilKit
 internal import QuartzCore
 public import SwiftUI
+internal import Tagged
 internal import Windowing
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -81,7 +83,7 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
     private var tool = PKInkingTool(.pen)
     private weak var documentUndo: UndoManager?
     private weak var observedWindow: NSWindow?
-    private var windowObserverToken: WindowObservationToken?
+    private var windowObserverToken: Tagged<WindowObserver, UUID>?
 
     private var committed = PKDrawing()
     private var contact: DrawingContact<ID>?
@@ -101,7 +103,7 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
         let surfaceConfig = MetalSurfaceConfiguration(pixelFormat: .bgra8Unorm, colorSpace: .sRGB, wantsExtendedDynamicRangeContent: false, presentsWithTransaction: true)
         weak var weakSelf: PencilCanvasHostView<ID>?
         self.metalSurface = MetalSurfaceView(
-            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(MetalPipelineError) in
+            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(DomainError<MetalPipelineReason>) in
                 guard let host = weakSelf, let texture = host.backingTexture else { return }
                 guard texture.width == drawable.texture.width, texture.height == drawable.texture.height else { return }
                 graph.residency.retain(texture)

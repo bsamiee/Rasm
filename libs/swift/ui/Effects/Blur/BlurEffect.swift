@@ -1,5 +1,6 @@
 internal import Appearance
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 internal import ShaderLayout
@@ -84,13 +85,14 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         try encode(source: source, destination: destination, session: nil, budget: budget, into: &graph)
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession?, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession?, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>)
+    {
         guard source !== destination, source.device === destination.device else {
-            throw MetalPipelineError(subject: "Effects.BlurEffect", reason: .invalidPassUsage("Blur requires distinct textures from the same device"))
+            throw .init(subject: "Effects.BlurEffect", reason: .invalidPassUsage("Blur requires distinct textures from the same device"))
         }
         switch self {
         case .dualKawase(let radius, let applyKarisFilter, let passes):
@@ -100,7 +102,7 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
                 flags: applyKarisFilter ? [] : .no_karis)
             let resolvedSession = session ?? ComputeEffectSession(device: destination.device)
             guard resolvedSession.device === destination.device else {
-                throw MetalPipelineError(subject: "Effects.DualKawaseBlur", reason: .invalidPassUsage("Session and destination must belong to the same device"))
+                throw .init(subject: "Effects.DualKawaseBlur", reason: .invalidPassUsage("Session and destination must belong to the same device"))
             }
             let levels: [any MTLTexture] =
                 uniforms.radius > 0 ? try resolvedSession.pyramidTextures(width: destination.width, height: destination.height, pixelFormat: destination.pixelFormat, levels: passes) : []
@@ -126,7 +128,7 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
                 direction: axis.direction, radius: Float(clampedRadius) * Float(budget.sampleScale), sigma: Float(sigma.map { max(0.1, $0) } ?? max(clampedRadius * 0.42, 0.5)),
                 tap_count: UInt32(max(1, budget.maxBlurTaps)), flags: [])
             try EffectLibrary.dispatchCompute(functionName: "blur_separable", label: "Effects.GaussianBlur", uniforms: uniforms, source: source, destination: destination, into: &graph)
-        case .variableMask, .backdrop, .directional, .spectralRainbow: throw MetalPipelineError(subject: "Effects.BlurEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+        case .variableMask, .backdrop, .directional, .spectralRainbow: throw .init(subject: "Effects.BlurEffect", reason: .invalidPassUsage("Effect case has no compute path"))
         }
     }
 }

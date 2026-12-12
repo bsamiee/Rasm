@@ -8,20 +8,11 @@ import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite struct KeyboardLayoutTests {
-    private static func overwrite(_ value: UInt32, at offset: Int, in data: Data) -> Data {
-        var bytes = [UInt8](data)
-        bytes[offset] = UInt8(truncatingIfNeeded: value)
-        bytes[offset + 1] = UInt8(truncatingIfNeeded: value >> 8)
-        bytes[offset + 2] = UInt8(truncatingIfNeeded: value >> 16)
-        bytes[offset + 3] = UInt8(truncatingIfNeeded: value >> 24)
-        return Data(bytes)
-    }
-
-    private static func overwrite(_ value: UInt16, at offset: Int, in data: Data) -> Data {
-        var bytes = [UInt8](data)
-        bytes[offset] = UInt8(truncatingIfNeeded: value)
-        bytes[offset + 1] = UInt8(truncatingIfNeeded: value >> 8)
-        return Data(bytes)
+    private static func overwrite(_ value: some FixedWidthInteger, at offset: Int, in data: Data) -> Data {
+        var bytes = data
+        let replacement = value.littleEndianBytes
+        bytes.replaceSubrange(offset..<(offset + replacement.count), with: replacement)
+        return bytes
     }
 
     private static func readUInt32(at offset: Int, in data: Data) -> UInt32 {

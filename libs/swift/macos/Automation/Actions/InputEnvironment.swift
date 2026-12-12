@@ -28,16 +28,12 @@ extension ActionStep.InputEnvironment {
                 Result { () throws(DomainError<KeyLayoutReason>) in try typing ? KeyboardLayout.current(keyboardType: keyboardType) : nil }
             )
         }
-        let keyboard: KeyboardLayout? =
-            switch resolved {
-            case .success(let layout): layout
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let keyboard: KeyboardLayout? = try DomainError<AutomationReason>.catching { try resolved.get() }
         self.policy = policy
         layout = { character, modifiers in keyboard?.strokes(typing: character, holding: modifiers) }
         frame = { (at: SIMD2<Double>?) throws(DomainError<AutomationReason>) in
             guard let point = at.map({ point in CGPoint(x: point.x, y: point.y) }) ?? CursorController(connection: connection).cursorLocation() else {
-                throw DomainError<AutomationReason>(subject: "pointer location", reason: .absent)
+                throw .init(subject: "pointer location", reason: .absent)
             }
             let subject = "input at \(SIMD2<Double>(point.x, point.y).coordinates)"
             let displays: [Display] =
@@ -51,9 +47,9 @@ extension ActionStep.InputEnvironment {
                 }
             let refresh = displays.compactMap { display in frames[display.id] }.max()
             return switch (displays.isEmpty, refresh) {
-            case (true, _): throw DomainError<AutomationReason>(subject: subject, reason: .outsideDisplays)
+            case (true, _): throw .init(subject: subject, reason: .outsideDisplays)
             case (false, .some(let refresh)): refresh
-            case (false, .none): throw DomainError<AutomationReason>(subject: "frame interval of \(subject)", reason: .absent)
+            case (false, .none): throw .init(subject: "frame interval of \(subject)", reason: .absent)
             }
         }
         self.doubleClick = doubleClick

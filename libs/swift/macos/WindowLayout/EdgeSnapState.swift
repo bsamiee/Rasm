@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Errors
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -140,9 +141,9 @@ public struct EdgeSnapState<DisplayID: Hashable & Sendable>: Hashable, Sendable 
         cursor: CGPoint, on target: DisplayTarget, mode: SnapMode, velocity: CGVector = .zero, otherDisplays: [DisplayTarget] = [], previous: Self? = nil, policy: EdgeSnapPolicy = .standard
     ) -> Self? {
         let usable = target.usableBounds
-        guard DisplayFrame.isUsableRect(usable), DisplayFrame.isUsableRect(target.bounds), (target.bounds.minX...target.bounds.maxX).contains(cursor.x),
-            (target.bounds.minY...target.bounds.maxY).contains(cursor.y)
-        else { return nil }
+        guard usable.isFiniteNonEmpty, target.bounds.isFiniteNonEmpty, (target.bounds.minX...target.bounds.maxX).contains(cursor.x), (target.bounds.minY...target.bounds.maxY).contains(cursor.y) else {
+            return nil
+        }
         let guardChecker = SeamCrossingGuard(velocityThreshold: policy.seamCrossingVelocityThreshold)
         let seamMargin = max(policy.snapThreshold, usable.width * policy.compoundWideStripFraction)
         let isCrossingSeam = otherDisplays.contains { other in guardChecker.isCrossing(cursor: cursor, velocity: velocity, from: target.bounds, toward: other.bounds, snapMargin: seamMargin) }

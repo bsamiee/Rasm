@@ -1,3 +1,4 @@
+public import Errors
 public import Metal
 public import MetalFX
 
@@ -6,7 +7,8 @@ public import MetalFX
 public protocol ShaderBindingLayout: Sendable {
     associatedtype Parameters
     static var tableSizes: ArgumentTableSizes { get }
-    static func bind(_ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch: inout ScratchArena, residency: inout RecordingResidency) throws(MetalPipelineError)
+    static func bind(
+        _ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch: inout ScratchArena, residency: inout RecordingResidency) throws(DomainError<MetalPipelineReason>)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -101,9 +103,9 @@ public struct FencePool: ~Copyable, Sendable {
         external.removeAll(keepingCapacity: true)
     }
 
-    public mutating func acquire() throws(MetalPipelineError) -> any MTLFence {
+    public mutating func acquire() throws(DomainError<MetalPipelineReason>) -> any MTLFence {
         if nextIndex == pooled.count {
-            guard let fence = device.makeFence() else { throw MetalPipelineError(subject: "FencePool", reason: .resourceCreationFailed("MTLFence")) }
+            guard let fence = device.makeFence() else { throw .init(subject: "FencePool", reason: .resourceCreationFailed("MTLFence")) }
             pooled.append(fence)
         }
         let fence = pooled[nextIndex]
@@ -297,9 +299,9 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.executeCommands(buffer: buffer, range: range)
     }
 
-    public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(MetalPipelineError) {
+    public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(DomainError<MetalPipelineReason>) {
         guard !afterEncoderStages.contains(.fragment), !afterEncoderStages.contains(.tile) else {
-            throw MetalPipelineError(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))
+            throw .init(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))
         }
         encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
     }
@@ -520,7 +522,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     // --- [BINDINGS]
 
-    public mutating func bindLayout<Layout: ShaderBindingLayout>(_ layout: Layout.Type, parameters: borrowing Layout.Parameters) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+    public mutating func bindLayout<Layout: ShaderBindingLayout>(_ layout: Layout.Type, parameters: borrowing Layout.Parameters) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
         let table = try argumentTables.acquire(sizes: layout.tableSizes)
         let writer = ArgumentTableWriter(table: table)
         try layout.bind(parameters, into: writer, scratch: &scratch, residency: &residency)
@@ -531,10 +533,10 @@ public struct PassGraph: ~Copyable, ~Sendable {
     // --- [PASSES]
 
     public mutating func renderPass<Value>(
-        descriptor: MTL4RenderPassDescriptor, label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout RenderPassScope) throws(MetalPipelineError) -> Value
-    ) throws(MetalPipelineError) -> Value {
+        descriptor: MTL4RenderPassDescriptor, label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout RenderPassScope) throws(DomainError<MetalPipelineReason>) -> Value
+    ) throws(DomainError<MetalPipelineReason>) -> Value {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else {
-            throw MetalPipelineError(subject: label ?? "RenderPass", reason: .resourceCreationFailed("MTL4RenderCommandEncoder"))
+            throw .init(subject: label ?? "RenderPass", reason: .resourceCreationFailed("MTL4RenderCommandEncoder"))
         }
         for index in 0..<8 { if let attachment = descriptor.colorAttachments[index] { retainAttachment(attachment) } }
         retainAttachment(descriptor.depthAttachment)
@@ -545,24 +547,24 @@ public struct PassGraph: ~Copyable, ~Sendable {
     }
 
     public mutating func computePass<Value>(
-        label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(MetalPipelineError) -> Value
-    ) throws(MetalPipelineError) -> Value {
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { throw MetalPipelineError(subject: label ?? "ComputePass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder")) }
+        label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(DomainError<MetalPipelineReason>) -> Value
+    ) throws(DomainError<MetalPipelineReason>) -> Value {
+        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { throw .init(subject: label ?? "ComputePass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder")) }
         return try executePass(encoder: encoder, label: label, usages: usages, makeScope: ComputePassScope.init, body)
     }
 
     public mutating func machineLearningPass<Value>(
-        label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(MetalPipelineError) -> Value
-    ) throws(MetalPipelineError) -> Value {
+        label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(DomainError<MetalPipelineReason>) -> Value
+    ) throws(DomainError<MetalPipelineReason>) -> Value {
         guard let encoder = commandBuffer.makeMachineLearningCommandEncoder() else {
-            throw MetalPipelineError(subject: label ?? "MachineLearningPass", reason: .resourceCreationFailed("MTL4MachineLearningCommandEncoder"))
+            throw .init(subject: label ?? "MachineLearningPass", reason: .resourceCreationFailed("MTL4MachineLearningCommandEncoder"))
         }
         return try executePass(encoder: encoder, label: label, usages: usages, makeScope: MachineLearningPassScope.init, body)
     }
 
     public mutating func metalFXPass<Value>(
-        fence: (any MTLFence)? = nil, usages: [PassResourceUsage] = [], _ body: (inout MetalFXPassScope) throws(MetalPipelineError) -> Value
-    ) throws(MetalPipelineError) -> Value {
+        fence: (any MTLFence)? = nil, usages: [PassResourceUsage] = [], _ body: (inout MetalFXPassScope) throws(DomainError<MetalPipelineReason>) -> Value
+    ) throws(DomainError<MetalPipelineReason>) -> Value {
         let accesses = BarrierTracker.accesses(for: usages)
         let dependencies = tracker.dependencies(for: accesses, consumer: .metalFX)
         let activeFence: any MTLFence =
@@ -575,7 +577,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
         let needsJoin = !dependencies.afterQueue.isEmpty || dependencies.fences.keys.contains(where: { $0 != ObjectIdentifier(activeFence) })
         if needsJoin {
-            guard let encoder = commandBuffer.makeComputeCommandEncoder() else { throw MetalPipelineError(subject: "MetalFXPass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder")) }
+            guard let encoder = commandBuffer.makeComputeCommandEncoder() else { throw .init(subject: "MetalFXPass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder")) }
             if !dependencies.afterQueue.isEmpty { encoder.barrier(afterQueueStages: dependencies.afterQueue, beforeStages: .dispatch, visibilityOptions: [.device]) }
             for dependency in dependencies.fences.values { encoder.waitForFence(dependency.fence, beforeEncoderStages: .dispatch) }
             encoder.updateFence(activeFence, afterEncoderStages: .dispatch)
@@ -605,8 +607,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
     consuming func finish() -> FinishedPassGraph { FinishedPassGraph(scratch: scratch, argumentTables: argumentTables, fences: fences, retentions: residency.finalize()) }
 
     private mutating func executePass<Encoder: MTL4CommandEncoder, Scope: RecordingScope & ~Copyable, Value>(
-        encoder: Encoder, label: String?, usages: [PassResourceUsage], makeScope: (Encoder, consuming RecordingResidency) -> Scope, _ body: (inout Scope) throws(MetalPipelineError) -> Value
-    ) throws(MetalPipelineError) -> Value {
+        encoder: Encoder, label: String?, usages: [PassResourceUsage], makeScope: (Encoder, consuming RecordingResidency) -> Scope,
+        _ body: (inout Scope) throws(DomainError<MetalPipelineReason>) -> Value
+    ) throws(DomainError<MetalPipelineReason>) -> Value {
         defer { encoder.endEncoding() }
         encoder.label = label
         let accesses = BarrierTracker.accesses(for: usages)

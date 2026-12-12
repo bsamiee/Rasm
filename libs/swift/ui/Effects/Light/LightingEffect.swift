@@ -1,5 +1,6 @@
 internal import Appearance
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 internal import Motion
@@ -88,12 +89,12 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         guard case .layerStylesSDF(let glowRadius, let outerStrength, let innerStrength, let outerColor, let innerColor) = self else {
-            throw MetalPipelineError(subject: "Effects.LightingEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+            throw .init(subject: "Effects.LightingEffect", reason: .invalidPassUsage("Effect case has no compute path"))
         }
         guard source.width == destination.width, source.height == destination.height, source !== destination else {
-            throw MetalPipelineError(subject: "Effects.LayerStylesSDF", reason: .invalidPassUsage("EDT requires distinct, equal-sized source and destination textures"))
+            throw .init(subject: "Effects.LayerStylesSDF", reason: .invalidPassUsage("EDT requires distinct, equal-sized source and destination textures"))
         }
         let width = source.width
         let height = source.height
@@ -106,11 +107,11 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
             inner_glow_color: context.resolveColor(innerColor, fallback: \.primaryInk, opacity: min(max(innerStrength, 0), 1)), stroke_color: .zero, bevel_highlight_color: .zero,
             bevel_shadow_color: .zero, drop_shadow_offset: .zero, inner_shadow_offset: .zero, drop_shadow_radius: 0, inner_shadow_radius: 0, outer_glow_radius: radius, inner_glow_radius: radius,
             stroke_width: 0, bevel_depth: 0, stroke_position: .center, flags: [.outer_glow, .inner_glow])
-        let textures = try [MTLPixelFormat.rg32Float, .rg32Float, .rgba32Float].enumerated().map { index, format throws(MetalPipelineError) in
+        let textures = try [MTLPixelFormat.rg32Float, .rg32Float, .rgba32Float].enumerated().map { index, format throws(DomainError<MetalPipelineReason>) in
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
             descriptor.storageMode = .private
             descriptor.usage = [.shaderRead, .shaderWrite]
-            guard let texture = device.makeTexture(descriptor: descriptor) else { throw MetalPipelineError(subject: label, reason: .resourceCreationFailed("EDT texture \(index)")) }
+            guard let texture = device.makeTexture(descriptor: descriptor) else { throw .init(subject: label, reason: .resourceCreationFailed("EDT texture \(index)")) }
             return texture
         }
         let localSites = 2048
@@ -118,7 +119,7 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         let (rowOverflow, columnOverflow) = (max(0, width - localSites) * height, max(0, height - localSites) * width)
         let overflowBytes = max(16, 2 * max(rowOverflow, columnOverflow) * siteBytes)
         guard let overflow = device.makeBuffer(length: overflowBytes, options: .storageModePrivate) else {
-            throw MetalPipelineError(subject: label, reason: .resourceCreationFailed("EDT overflow buffer (\(overflowBytes) bytes)"))
+            throw .init(subject: label, reason: .resourceCreationFailed("EDT overflow buffer (\(overflowBytes) bytes)"))
         }
         let edtAddress = try graph.scratch.allocate(edtUniforms).gpuAddress
         let layerAddress = try graph.scratch.allocate(uniforms).gpuAddress
@@ -127,7 +128,7 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         let colPipeline = try EffectLibrary.cachedComputePipeline(functionName: "edt_col_pass", subject: label, device: device)
         let composite = try EffectLibrary.cachedComputePipeline(functionName: "layer_effects_composite", subject: label, device: device)
         let steps: [(output: any MTLTexture, input: any MTLTexture, linePass: Bool)] = [(textures[0], source, false), (textures[1], textures[0], true), (textures[2], textures[1], true)]
-        let tables = try steps.map { step throws(MetalPipelineError) in
+        let tables = try steps.map { step throws(DomainError<MetalPipelineReason>) in
             let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: step.linePass ? 2 : 1, textures: 2))
             let writer = ArgumentTableWriter(table: table)
             writer.setAddress(edtAddress, at: 0)

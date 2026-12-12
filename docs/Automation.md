@@ -70,9 +70,10 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [16]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
 
 Key files and shared Swift modules (`libs/swift/data/Encoding`, `libs/swift/network/RPC`, `Package.swift`):
-- `Automation/AutomationError.swift` defines `AutomationError` (`ModuleError`, `@CasePathable Reason`), encoded with `SearchError`
-- `Encoding` holds `ModuleError`, `SearchError`, `EncodedResult` (`$error` envelope), `EncodedError` (`cause` depth `< 2`), and `FiniteFloatEncoder`
-- `Encoding` `TagCoding` supplies `_tag` helpers and direct `CodingKeys`; `JSONLines.chunks` streams newline-delimited JSON
+- `Automation/AutomationReason.swift` defines `AutomationReason` (`@CasePathable @ErrorReason`), thrown as `DomainError<AutomationReason>` and encoded with `SearchError`
+- `Errors` holds `DomainError`, `ModuleError`, and `SearchError`, every `ModuleError` encoding its `cause` chain to depth `2`
+- `Encoding` holds `EncodedResult` (`$error` envelope), `EncodedError` (any error, hoisting a `SearchError` cause by default), and `FiniteFloatEncoder`
+- `Encoding` `@TaggedCodable` codes an enum under its `_tag` key, `tag:` and `cases:` renaming both; `JSONLines` builds every configured JSON coder and streams newline-delimited JSON
 - `RPCServer.serve` reads `DispatchIO` `standardInputChunks()` via `JSONLines.chunks` and emits `Response.{value,stream,chunks}` (`ChunkValues`)
 - `Automation/Session/ApplicationSession.swift` watches one instance's windows, dialogs, controls, status, and exit; `SessionQuit.swift` quits
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state

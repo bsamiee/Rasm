@@ -4,17 +4,16 @@ internal import Foundation
 internal import Processes
 internal import System
 internal import Testing
+internal import TestSupport
 
 @testable internal import Diagnostics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) final class ProcessSamplerTests {
-    let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
+@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct ProcessSamplerTests {
+    let folder: URL
 
-    init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-
-    deinit { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+    init() throws { folder = try #require(TemporaryDirectory.current) }
 
     @Test func samplesReturnsEmptyWhenDirectoryDoesNotExist() throws {
         let missing = folder.appending(component: "nonexistent", directoryHint: .isDirectory)

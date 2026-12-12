@@ -1,5 +1,6 @@
 public import AppKit
 internal import Desktop
+internal import Errors
 internal import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -265,24 +266,5 @@ public enum PanelPlacement: Equatable, Sendable {
         let byUUID: NSScreen? = uuid.flatMap { target in screens.first { screen in Desktop.Display.WorkArea(screen: screen)?.uuid == target } }
         let byDisplayID: NSScreen? = displayID.flatMap { target in screens.first { screen in screen.cgDirectDisplayID == target } }
         return byUUID ?? byDisplayID ?? fallback ?? NSScreen.main
-    }
-}
-
-extension CGFloat {
-    public func pixelAligned(scale: CGFloat) -> CGFloat {
-        let resolvedScale = scale.isFinite && scale > 0 ? scale : 1
-        return (self * resolvedScale).rounded() / resolvedScale
-    }
-}
-
-extension CGPoint { public func pixelAligned(scale: CGFloat) -> CGPoint { CGPoint(x: x.pixelAligned(scale: scale), y: y.pixelAligned(scale: scale)) } }
-
-extension CGRect {
-    public func pixelAligned(scale: CGFloat) -> CGRect {
-        let alignedMinX = minX.pixelAligned(scale: scale)
-        let alignedMinY = minY.pixelAligned(scale: scale)
-        let alignedMaxX = maxX.pixelAligned(scale: scale)
-        let alignedMaxY = maxY.pixelAligned(scale: scale)
-        return CGRect(x: alignedMinX, y: alignedMinY, width: max(0, alignedMaxX - alignedMinX), height: max(0, alignedMaxY - alignedMinY))
     }
 }

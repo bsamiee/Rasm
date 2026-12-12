@@ -1,4 +1,5 @@
 public import Color
+public import Errors
 internal import Foundation
 public import SwiftUI
 
@@ -155,7 +156,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         self.overrides = overrides
     }
 
-    public init(seeds: SchemeSeeds, variant: SchemeVariant = .fidelity, gamut: ColorGamut = .displayP3) throws(ColorError) {
+    public init(seeds: SchemeSeeds, variant: SchemeVariant = .fidelity, gamut: ColorGamut = .displayP3) throws(DomainError<ColorReason>) {
         let standard = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .standard, gamut: gamut)
         let high = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .high, gamut: gamut)
         self.init(standardScheme: standard, highContrastScheme: high)

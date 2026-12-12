@@ -1,5 +1,6 @@
 public import AppKit
 public import CoreGraphics
+internal import Errors
 public import Foundation
 public import SwiftUI
 
@@ -241,7 +242,7 @@ public struct TabletSample: Equatable, Sendable {
         defer { super.tabletProximity(with: event) }
         guard let proximity = TabletProximity(event: event) else { return }
         let isAllowedDevice = proximityTracker.receive(proximity)
-        if (!isAllowedDevice || !proximity.isEntering), activeSource == .tablet(deviceID: proximity.deviceID) { cancelActiveStroke() }
+        if !isAllowedDevice || !proximity.isEntering, activeSource == .tablet(deviceID: proximity.deviceID) { cancelActiveStroke() }
         onProximity?(proximity)
     }
 

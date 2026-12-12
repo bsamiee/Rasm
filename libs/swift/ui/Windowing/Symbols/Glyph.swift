@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Errors
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -66,7 +67,7 @@ public struct Glyph: View {
 
     private func draw(_ drawing: SymbolDrawing, in canvasSize: CGSize, context: inout GraphicsContext) {
         let bounds = drawing.bounds
-        guard !bounds.isEmpty, bounds.minX.isFinite, bounds.minY.isFinite, bounds.maxX.isFinite, bounds.maxY.isFinite, canvasSize.width.isFinite, canvasSize.height.isFinite else { return }
+        guard !bounds.isEmpty, bounds.minX.isFinite, bounds.minY.isFinite, bounds.maxX.isFinite, bounds.maxY.isFinite, canvasSize.isFinite else { return }
         let scale = min(canvasSize.width / bounds.width, canvasSize.height / bounds.height)
         guard scale > 0, scale.isFinite else { return }
         let transform = CGAffineTransform(translationX: (canvasSize.width - bounds.width * scale) / 2, y: (canvasSize.height - bounds.height * scale) / 2).scaledBy(x: scale, y: scale).translatedBy(

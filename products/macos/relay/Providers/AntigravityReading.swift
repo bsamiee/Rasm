@@ -1,3 +1,5 @@
+internal import Encoding
+internal import Errors
 internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -44,20 +46,15 @@ nonisolated struct AntigravityReading: Sendable {
         static let positions = Dictionary(uniqueKeysWithValues: allCases.enumerated().map { offset, bucket in (bucket.rawValue, offset) })
     }
 
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
+    private static let decoder = JSONLines.decoder(dates: .iso8601, keys: .convertFromSnakeCase)
 
     // --- [READING]
 
     let identity: AccountIdentity
     let usage: AccountUsage
 
-    static func decode(_ data: Data, observedAt: Date) throws(AccountError) -> Self? {
-        let status = try decoder.decode(StatusLine.self, from: data, subject: "Antigravity status line")
+    static func decode(_ data: Data, observedAt: Date) throws(DomainError<AccountReason>) -> Self? {
+        let status = try DomainError<AccountReason>.catching(subject: "Antigravity status line") { try decoder.decode(StatusLine.self, from: data) }
         guard let email = status.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty, let quota = status.quota else { return nil }
         let samples = quota.compactMap { id, bucket -> (id: String, remaining: Double, resetsAt: Date?)? in
             guard bucket.disabled != true, let remaining = bucket.remainingFraction else { return nil }
@@ -65,9 +62,10 @@ nonisolated struct AntigravityReading: Sendable {
         }
         guard !samples.isEmpty else { return nil }
         let ordered = samples.sorted { lhs, rhs in (KnownBucket.positions[lhs.id] ?? .max, lhs.id) < (KnownBucket.positions[rhs.id] ?? .max, rhs.id) }
-        let usage = try AccountUsage(windows: ordered, subject: "Antigravity usage", ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil) { sample throws(AccountError) in
+        let usage = try AccountUsage(windows: ordered, subject: "Antigravity usage", ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil) {
+            sample throws(DomainError<AccountReason>) in
             let label = KnownBucket(rawValue: sample.id)?.label ?? sample.id
-            guard (0...1).contains(sample.remaining) else { throw AccountError(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
+            guard (0...1).contains(sample.remaining) else { throw .init(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
             return try RateLimitWindow(kind: .model(label), percent: 100 - sample.remaining * 100, resetsAt: sample.resetsAt)
         }
         let identity = try AccountIdentity(accountID: email.lowercased(), organizationID: nil, email: email, plan: status.planTier)

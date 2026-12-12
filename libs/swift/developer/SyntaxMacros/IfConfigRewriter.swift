@@ -57,20 +57,22 @@ func collectEnumMembers<Case>(
     return (result.nodes, result.diagnostics, result.declared)
 }
 
-func buildSwitchCases<Case>(in nodes: [EnumMemberNode<Case>], transform: (Case) -> SwitchCaseSyntax) -> SwitchCaseListSyntax {
-    let elements: [SwitchCaseListSyntax.Element] = nodes.map { node in
+func buildSwitchCases<Case>(in nodes: [EnumMemberNode<Case>], transform: (Case) -> SwitchCaseSyntax?) -> SwitchCaseListSyntax {
+    let elements: [SwitchCaseListSyntax.Element] = nodes.compactMap { node in
         switch node {
-        case .case(let entry): .switchCase(transform(entry).with(\.trailingTrivia, .newline))
+        case .case(let entry): return transform(entry).map { arm in .switchCase(arm.with(\.trailingTrivia, .newline)) }
         case .ifConfig(let ifConfig, let clauses):
-            .ifConfigDecl(
-                ifConfig.with(
-                    \.clauses,
-                    IfConfigClauseListSyntax(
-                        ifConfig.clauses.enumerated().map { index, clause in
-                            clause.with(\.poundKeyword, clause.poundKeyword.with(\.leadingTrivia, .newline)).with(
-                                \.elements, .switchCases(buildSwitchCases(in: clauses[index], transform: transform).with(\.leadingTrivia, .newline)))
-                        })
-                ).with(\.poundEndif, ifConfig.poundEndif.with(\.leadingTrivia, .newline).with(\.trailingTrivia, .newline)))
+            let arms = clauses.map { clause in buildSwitchCases(in: clause, transform: transform) }
+            return arms.allSatisfy(\.isEmpty)
+                ? nil
+                : .ifConfigDecl(
+                    ifConfig.with(
+                        \.clauses,
+                        IfConfigClauseListSyntax(
+                            zip(ifConfig.clauses, arms).map { clause, cases in
+                                clause.with(\.poundKeyword, clause.poundKeyword.with(\.leadingTrivia, .newline)).with(\.elements, .switchCases(cases.with(\.leadingTrivia, .newline)))
+                            })
+                    ).with(\.poundEndif, ifConfig.poundEndif.with(\.leadingTrivia, .newline).with(\.trailingTrivia, .newline)))
         }
     }
     return SwitchCaseListSyntax(elements)

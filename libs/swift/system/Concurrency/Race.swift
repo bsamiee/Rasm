@@ -8,11 +8,9 @@ extension Task where Success == Never, Failure == Never {
     package static func withTimeout<Value: Sendable, E: Error>(
         _ timeout: Duration, expired: E, clock: some Clock<Duration> = SuspendingClock(), _ work: @escaping @Sendable () async throws(E) -> Value
     ) async throws(E) -> Value {
-        try await race(work) {
-            do {
-                try await clock.sleep(for: timeout);
-                return .failure(expired)
-            } catch { return nil }
+        switch try await withTimeout(timeout, clock: clock, work) {
+        case let value?: value
+        case nil: throw expired
         }
     }
 

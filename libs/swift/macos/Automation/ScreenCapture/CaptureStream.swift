@@ -1,6 +1,7 @@
 internal import Errors
 internal import AVFoundation
 internal import Applications
+internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Foundation
@@ -30,12 +31,12 @@ private struct CaptureStream {
         }
         let display: SCDisplay =
             switch displays.count {
-            case 0: throw DomainError<AutomationReason>(subject: subject, reason: .outsideDisplays)
+            case 0: throw .init(subject: subject, reason: .outsideDisplays)
             case 1: displays[0]
-            default: throw DomainError<AutomationReason>(subject: subject, reason: .spansDisplays)
+            default: throw .init(subject: subject, reason: .spansDisplays)
             }
         let applications = content.applications.filter { application in application.processID == pid }
-        guard !applications.isEmpty else { throw DomainError<AutomationReason>(subject: subject, reason: .absent) }
+        guard !applications.isEmpty else { throw .init(subject: subject, reason: .absent) }
         let filter = SCContentFilter(display: display, including: applications, exceptingWindows: [])
         let shown = plan.frame.intersection(display.frame)
         let size = CapturePlan.fit(frame: shown, at: CGFloat(filter.pointPixelScale), longestSide: longestSide)
@@ -51,7 +52,7 @@ private struct CaptureStream {
             let type = UTType(filenameExtension: url.pathExtension).map { type in AVFileType(type.identifier) }
             guard let type, file.availableOutputFileTypes.contains(type) else {
                 let extensions = file.availableOutputFileTypes.compactMap { type in UTType(type.rawValue)?.preferredFilenameExtension }
-                throw DomainError<AutomationReason>(subject: url.path(percentEncoded: false), reason: .noEncoder(extensions: extensions))
+                throw .init(subject: url.path(percentEncoded: false), reason: .noEncoder(extensions: extensions))
             }
             file.outputURL = url
             file.outputFileType = type
@@ -88,7 +89,7 @@ private struct CaptureStream {
             case .failure: false
             }
         let ran = await Result { () async throws(DomainError<AutomationReason>) -> Value? in
-            do { try started.get() } catch { throw error is CancellationError ? cancelled : DomainError<AutomationReason>(subject: subject, cause: error) }
+            try DomainError<AutomationReason>.catching(subject: subject) { try started.get() }
             let start = try await Task.withTimeout(bound, expired: expired) { () async throws(DomainError<AutomationReason>) -> CaptureStreamDelegate.Frame? in
                 await output.first.stream.first { _ in true }
             }
@@ -96,7 +97,7 @@ private struct CaptureStream {
                 guard output.hasFailures else { throw cancelled }
                 return nil
             }
-            guard let image = start.image else { throw DomainError<AutomationReason>(subject: subject, reason: .absent) }
+            guard let image = start.image else { throw .init(subject: subject, reason: .absent) }
             return .some(try await body((image, start.at), output))
         }
         let teardown: [DomainError<AutomationReason>] = await withTaskCancellationShield {
@@ -104,12 +105,12 @@ private struct CaptureStream {
             let stopping = await Result { () async throws(DomainError<AutomationReason>) in
                 guard stream.isCapturing else { return }
                 try await Task.withTimeout(bound, expired: expired, cancelled: cancelled) { (completion: @escaping @Sendable (Result<Void, DomainError<AutomationReason>>) -> Void) in
-                    stream.stopCapture { error in completion(error.map { .failure(DomainError<AutomationReason>(subject: subject, cause: $0)) } ?? .success(())) }
+                    stream.stopCapture { error in completion(error.map { .failure(DomainError<AutomationReason>(subject: subject, $0)) } ?? .success(())) }
                 }
             }
             let recordDetach = Result { () throws(DomainError<AutomationReason>) in
                 guard let recorder, case .success = recording else { return }
-                do { try stream.removeRecordingOutput(recorder) } catch { throw DomainError<AutomationReason>(subject: subject, cause: error) }
+                try DomainError<AutomationReason>.catching(subject: subject) { try stream.removeRecordingOutput(recorder) }
             }
             let ended = await Result { () async throws(DomainError<AutomationReason>) in
                 guard recorder != nil, case .success = recording, didStart || output.recordingStarted else { return }
@@ -119,7 +120,7 @@ private struct CaptureStream {
             }
             let streamDetach = Result { () throws(DomainError<AutomationReason>) in
                 guard case .success = attached else { return }
-                do { try stream.removeStreamOutput(output, type: .screen) } catch { throw DomainError<AutomationReason>(subject: subject, cause: error) }
+                try DomainError<AutomationReason>.catching(subject: subject) { try stream.removeStreamOutput(output, type: .screen) }
             }
             let failures: [DomainError<AutomationReason>] = [stopping, recordDetach, ended, streamDetach].compactMap { outcome in
                 switch outcome {
@@ -140,7 +141,7 @@ private struct CaptureStream {
             guard let value = try ran.get() else { throw cancelled }
             return value
         case 1: throw failures[0]
-        default: throw DomainError<AutomationReason>(subject: subject, reason: .attempts(failures))
+        default: throw .init(subject: subject, reason: .attempts(failures))
         }
     }
 }
@@ -152,15 +153,15 @@ extension ApplicationSession {
         _ source: Capture.Source, longestSide: Capture.LongestSide?, movie: URL?,
         run: @escaping @Sendable (CapturePlan, CGRect, (image: CGImage, at: Date), CaptureStreamDelegate) async throws(DomainError<AutomationReason>) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Result<Value, DomainError<AutomationReason>>, activation: ApplicationSession.ActivationState?, restored: DomainError<AutomationReason>?) {
-        if let missing = Permission.screenCapture.missing { throw DomainError<AutomationReason>(subject: "record of \(instance.displayName)", reason: .privacy(missing)) }
-        return try await presenting(source.ref) { () async throws(DomainError<AutomationReason>) -> Result<Value, DomainError<AutomationReason>> in
+        if let missing = Permission.screenCapture.missing { throw .init(subject: "record of \(instance.displayName)", reason: .privacy(missing)) }
+        return try await presenting(source[case: \.element]) { () async throws(DomainError<AutomationReason>) -> Result<Value, DomainError<AutomationReason>> in
             await Result { () async throws(DomainError<AutomationReason>) in
                 let initial = try await capturePlan(source, showing: true)
                 let plans = try initial.plans.map { entry throws(DomainError<AutomationReason>) in try entry.get() }
                 let area = plans.map(\.frame).reduce(CGRect.null) { joint, frame in joint.union(frame) }
-                guard !area.isNull, !area.isEmpty else { throw DomainError<AutomationReason>(subject: "window", reason: .absent) }
+                guard !area.isNull, !area.isEmpty else { throw .init(subject: "window", reason: .absent) }
                 let resolved = if initial.plans.count == 1 { initial } else { try await capturePlan(.region(frame: area), showing: false, reusing: initial.content) }
-                guard let entry = resolved.plans.first else { throw DomainError<AutomationReason>(subject: "window", reason: .absent) }
+                guard let entry = resolved.plans.first else { throw .init(subject: "window", reason: .absent) }
                 let plan = try entry.get()
                 let content =
                     switch resolved.content {

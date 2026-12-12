@@ -102,6 +102,7 @@
                     {
                         "input": "default",
                         "projects": [
+                            "Concurrency",
                             "DarwinExports",
                             "Encoding",
                             "Errors",

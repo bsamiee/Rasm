@@ -29,7 +29,7 @@ extension ActionStep {
 
         private func drew(_ pictured: Int, after stills: (first: CGImage, second: CGImage)) async throws(DomainError<AutomationReason>) -> Bool {
             let image = try await session.still(pictured)
-            do throws(DomainError<ImagingReason>) { return try image.drew(after: stills.first, stills.second) } catch { throw DomainError<AutomationReason>(error) }
+            return try DomainError<AutomationReason>.catching { try image.drew(after: stills.first, stills.second) }
         }
 
         func confirm(
@@ -70,7 +70,7 @@ extension ActionStep {
                     if let pictured, let stills { await Result { () async throws(DomainError<AutomationReason>) in try await drew(pictured, after: stills) } } else { nil }
                 switch (drawn, fallback) {
                 case (.success(true), _): return (.change, StepOutcome.Evidence(ref: pictured, change: .drawn), nil)
-                case (_, true): throw DomainError<AutomationReason>(subject: "\(kind)", reason: .noChangeSeen)
+                case (_, true): throw .init(subject: "\(kind)", reason: .noChangeSeen)
                 case (.failure(let failure), false): return (undrawn, nil, StepOutcome.Attempt(route: kind, failure: failure))
                 case (.success(false), false), (.none, false): return (undrawn, nil, nil)
                 }
@@ -85,7 +85,7 @@ extension ActionStep {
                 switch (read?.states(after, masked: masked) == true, read == before) {
                 case (true, _): return (.value, nil, nil)
                 case (false, true): return (undrawn, nil, nil)
-                case (false, false): throw DomainError<AutomationReason>(subject: "\(attribute.rawValue) after \(description)", reason: .readBack(read))
+                case (false, false): throw .init(subject: "\(attribute.rawValue) after \(description)", reason: .readBack(read))
                 }
             case .position(let before):
                 let reached: [Double]? = try await Task.withTimeout(session.policy.messagingTimeout, clock: clock) { () async throws(DomainError<AutomationReason>) -> [Double] in
@@ -114,7 +114,7 @@ extension ActionStep {
                             case .event(let event): if await session.evidence(of: event.change, target: target) != nil { return event.change[case: \.prompting].flatMap(\.activation) }
                             case .failure(let failure): throw failure
                             case .state(.failed(let failure)): throw failure
-                            case .state(.exited): throw DomainError<AutomationReason>(subject: subject, reason: .system(.noSuchProcess))
+                            case .state(.exited): throw .init(subject: subject, reason: .system(.noSuchProcess))
                             case .state, .observation: continue
                             }
                         }

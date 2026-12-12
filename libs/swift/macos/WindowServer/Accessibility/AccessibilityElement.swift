@@ -185,7 +185,9 @@ extension AXUIElement {
         return (answer, value)
     }
 
-    public func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int? = { _ in nil }) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
+    public func attributes(
+        _ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }
+    ) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var slots: CFArray?
         let error = unsafe AXUIElementCopyMultipleAttributeValues(self, requested.map(\.rawValue) as CFArray, [], &slots)
         guard error == .success else { return (error, [:]) }
@@ -281,7 +283,7 @@ extension AXUIElement {
         return label.map { label in "\(roleName) \(String(reflecting: label))" } ?? roleName
     }
 
-    package func element(_ id: Int, interning intern: (AXUIElement) -> Int) -> (answer: AXError, element: AccessibilityElement) {
+    package func element(_ id: AccessibilityElement.ID, interning intern: (AXUIElement) -> AccessibilityElement.ID) -> (answer: AXError, element: AccessibilityElement) {
         let listed = attributeNames()
         let names = listed.names
         let sized: [NSAccessibility.Attribute] = names.contains(.ariaPosInSet) && !names.contains(.ariaSetSize) ? [.ariaSetSize] : []

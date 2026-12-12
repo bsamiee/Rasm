@@ -3,6 +3,7 @@ public import CoreGraphics
 public import Foundation
 public import KeyLayout
 internal import Synchronization
+public import Tagged
 public import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -87,7 +88,7 @@ public struct ZonePreview: Equatable, Hashable, Sendable {
 }
 
 public struct DragHoverEvent: Equatable, Hashable, Sendable {
-    public let windowID: CGWindowID?
+    public let windowID: WindowSnapshot.ID?
     public let cursor: CGPoint
     public let velocity: CGVector
     public let phase: InputTriggerPhase
@@ -96,13 +97,14 @@ public struct DragHoverEvent: Equatable, Hashable, Sendable {
     public let deltaFromOrigin: CGVector
     public let isModifierDrag: Bool
     public let multiZoneSpanningRequested: Bool
-    public let snapPreview: EdgeSnapState<UInt32>?
+    public let snapPreview: EdgeSnapState<DisplayFrame.ID>?
     public let zonePreview: ZonePreview?
     public let dropZone: DropZone?
 
     public init(
-        windowID: CGWindowID?, cursor: CGPoint, phase: InputTriggerPhase, velocity: CGVector = .zero, modifiers: Set<Modifier> = [], dragKind: DragKind = .move, deltaFromOrigin: CGVector = .zero,
-        isModifierDrag: Bool = false, multiZoneSpanningRequested: Bool = false, snapPreview: EdgeSnapState<UInt32>? = nil, zonePreview: ZonePreview? = nil, dropZone: DropZone? = nil
+        windowID: WindowSnapshot.ID?, cursor: CGPoint, phase: InputTriggerPhase, velocity: CGVector = .zero, modifiers: Set<Modifier> = [], dragKind: DragKind = .move,
+        deltaFromOrigin: CGVector = .zero, isModifierDrag: Bool = false, multiZoneSpanningRequested: Bool = false, snapPreview: EdgeSnapState<DisplayFrame.ID>? = nil, zonePreview: ZonePreview? = nil,
+        dropZone: DropZone? = nil
     ) {
         self.windowID = windowID
         self.cursor = cursor

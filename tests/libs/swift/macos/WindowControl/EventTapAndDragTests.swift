@@ -3,6 +3,7 @@ internal import CustomDump
 internal import Foundation
 internal import KeyLayout
 internal import Synchronization
+internal import Tagged
 internal import Testing
 internal import WindowLayout
 
@@ -76,8 +77,9 @@ private final class TestEventTapState: Sendable {
     }
 
     @Test func dragMonitorDetectsEdgeSnapZoneHoverAndSeamCrossingGuard() {
-        let primary = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))
-        let secondary = EdgeSnapState<UInt32>.DisplayTarget(displayID: 2, bounds: CGRect(x: 1440, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 1440, y: 24, width: 1920, height: 1056))
+        let primary = EdgeSnapState<DisplayFrame.ID>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))
+        let secondary = EdgeSnapState<DisplayFrame.ID>.DisplayTarget(
+            displayID: 2, bounds: CGRect(x: 1440, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 1440, y: 24, width: 1920, height: 1056))
         let zones = ZoneLayout(name: "Columns", kind: .columns(count: 2, spacing: 10), showSpacing: true, spacing: 10)
         let snapshot = DragEnvironmentSnapshot(displays: [primary, secondary], zonesByDisplay: [1: zones], draggingWindowID: 77)
         let monitor = DragMonitor(snapshotProvider: { _ in snapshot })
@@ -173,7 +175,7 @@ private final class TestEventTapState: Sendable {
     }
 
     @Test func dragMonitorSpansMultipleZonesAndComputesDropZonePreview() {
-        let display = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800), usableBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let display = EdgeSnapState<DisplayFrame.ID>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800), usableBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         let zones = ZoneLayout(name: "Columns", kind: .columns(count: 2, spacing: 0), showSpacing: false, spacing: 0)
         let snapshot = DragEnvironmentSnapshot(displays: [display], zonesByDisplay: [1: zones], draggingWindowID: 99, activeWindowFrame: CGRect(x: 0, y: 0, width: 1000, height: 800))
 

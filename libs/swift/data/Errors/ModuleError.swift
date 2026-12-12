@@ -11,8 +11,6 @@ public protocol ModuleError: CustomNSError, Encodable, LocalizedError {
     var customMessage: String? { get }
 }
 
-public protocol HoistableError: Error, Encodable { func encode(to encoder: any Encoder, message: String) throws }
-
 private enum ModuleErrorCodingKeys: String, CodingKey {
     case tag = "_tag"
     case subject, reason, values, message, recoverySuggestion
@@ -25,7 +23,7 @@ extension ModuleError {
 
     public var customMessage: String? { nil }
 
-    public var errorDescription: String? { customMessage ?? "\(subject) \(reason.formattedDescription)" }
+    public var errorDescription: String? { customMessage ?? reason.errorDescription(for: subject) ?? "\(subject) \(reason.formattedDescription)" }
 
     public var recoverySuggestion: String? { reason.recoverySuggestion(for: subject) }
 
@@ -40,7 +38,9 @@ extension ModuleError {
 
     // --- [ENCODING]
 
-    public func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws { try ErrorCauseWalker(self).encode(to: encoder) }
+
+    func encodeFields(to encoder: any Encoder) throws {
         let details = reason.wireCase
         var fields = encoder.container(keyedBy: ModuleErrorCodingKeys.self)
         try fields.encode(Self.errorTag, forKey: .tag)

@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import SwiftUI
 
@@ -89,7 +90,7 @@ public enum RovingFocus: Sendable {
     }
 
     private static func coordinates<ID: Equatable>(of target: ID, in rows: [[ID]]) -> (row: Int, column: Int)? {
-        rows.enumerated().lazy.compactMap { rowIndex, row in row.firstIndex(of: target).map { columnIndex in (rowIndex, columnIndex) } }.first
+        rows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: target).map { columnIndex in (rowIndex, columnIndex) } }
     }
 
     private static func verticalStep<ID>(in rows: [[ID]], from location: (row: Int, column: Int), rowDelta: Int, boundary: RovingBoundary) -> ID? {

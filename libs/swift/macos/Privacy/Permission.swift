@@ -174,9 +174,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     private func notificationName() throws(DomainError<PrivacyReason>) -> String {
-        guard let name = rasm_tcc_service_notification_name_copy(descriptor.service) as String?, !name.isEmpty else {
-            throw DomainError<PrivacyReason>(subject: rawValue, reason: .notificationUnavailable)
-        }
+        guard let name = rasm_tcc_service_notification_name_copy(descriptor.service) as String?, !name.isEmpty else { throw .init(subject: rawValue, reason: .notificationUnavailable) }
         return name
     }
 
@@ -196,12 +194,8 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         let requested = Set(permissions)
         let tracked = allCases.filter(requested.contains)
         let names = try tracked.map { permission throws(DomainError<PrivacyReason>) -> String in try permission.notificationName() }
-        let wakes = try observeNotifications(names)
+        let wakes = try DomainError<PrivacyReason>.catching(subject: String(describing: Self.self), as: PrivacyReason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
         let snapshot: @Sendable () -> [Self: Status] = { Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status) }) }
         return chain([snapshot()].async, wakes.map { _ in snapshot() }).removeDuplicates()
-    }
-
-    private static func observeNotifications(_ names: [String]) throws(DomainError<PrivacyReason>) -> AsyncStream<Void> {
-        do throws(NotifyStatus) { return try DarwinNotification.observe(names) } catch { throw DomainError<PrivacyReason>(subject: String(describing: Self.self), reason: .notify(error)) }
     }
 }

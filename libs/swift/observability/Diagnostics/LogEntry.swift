@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Dispatch
 package import Errors
@@ -31,8 +32,8 @@ package struct LogEntry: Encodable, Sendable {
         case error
         case fault
 
-        private static let levels: [OSLogEntryLog.Level: Self] = Dictionary(uniqueKeysWithValues: allCases.map { level in (level.codes.level, level) })
-        private static let messageTypes: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { level in (level.codes.messageType, level) })
+        private static let levels: [OSLogEntryLog.Level: Self] = allCases.keyed(by: \.codes.level)
+        private static let messageTypes: [String: Self] = allCases.keyed(by: \.codes.messageType)
 
         fileprivate init?(_ level: OSLogEntryLog.Level) {
             guard let known = Self.levels[level] else { return nil }
@@ -117,7 +118,7 @@ extension LogEntry.Source {
                 case .process(let instance): try instance.executable()
                 case .executable(let url): try url.canonical().filePath
                 }
-        } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { image = nil } catch { throw DomainError<DiagnosticReason>(subject: subject, reason: .system(error)) }
+        } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { image = nil } catch { throw .init(subject: subject, reason: .system(error)) }
         let own: NSPredicate =
             switch self {
             case .process(let instance): NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)
@@ -152,7 +153,7 @@ extension LogEntry {
     ) async throws(DomainError<DiagnosticReason>) -> [Self] {
         try await withTaskExecutorPreference(queue) { () throws(DomainError<DiagnosticReason>) -> [Self] in
             let matching = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature)
-            do {
+            return try DomainError<DiagnosticReason>.catching(subject: source.subject) {
                 let current = try ProcessInstance.current()
                 let (store, floor): (OSLogStore, Date) =
                     switch source {
@@ -177,7 +178,7 @@ extension LogEntry {
                     found += batch.suffix(limit - found.count).reversed()
                 }
                 return found
-            } catch { throw DomainError<DiagnosticReason>(subject: source.subject, error) }
+            }
         }
     }
 
@@ -192,19 +193,17 @@ extension LogEntry {
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
         let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(arguments))
         let decoder = JSONDecoder()
-        do {
-            let ran = try await Subprocess.run(log, input: .none, output: .sequence, error: .string(limit: 1 << 20)) { execution in
+        do throws(DomainError<ProcessReason>) {
+            try await log.run(
+                input: .none, output: .sequence, error: .string(limit: Configuration.outputByteLimit), subject: source.subject,
+                accepting: { status in status.isSuccess || status == .signaled(SIGTERM) }
+            ) { execution in
                 defer { try? execution.send(signal: .terminate) }
                 try await read(
                     execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
                         try decoder.decode(Self.self, from: Data(line.utf8))
                     }.mapError { error in DomainError<DiagnosticReason>(subject: source.subject, error) })
             }
-            switch (ran.terminationStatus, ran.standardError) {
-            case (.exited(0), _), (.signaled(SIGTERM), _): break
-            case (let status, let standardError):
-                throw DomainError<DiagnosticReason>(subject: source.subject, reason: .process(DomainError<ProcessReason>(subject: source.subject, reason: .exit(status, standardError: standardError))))
-            }
-        } catch { throw DomainError<DiagnosticReason>(subject: source.subject, error) }
+        } catch { throw .init(subject: source.subject, error.cause) }
     }
 }

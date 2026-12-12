@@ -13,16 +13,12 @@ package actor ScriptingDictionaries {
     package init(cachedDefinition: @escaping @Sendable (Installation) -> URL?) { self.cachedDefinition = cachedDefinition }
 
     package func dictionary(of installation: Installation) async throws(DomainError<AutomationReason>) -> ScriptingDictionary {
-        let processes: Set<ProcessInstance> =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Set(RunningApplication.all(matching: installation.runs).map(\.process)) }) {
-            case .success(let processes): processes
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let processes: Set<ProcessInstance> = try DomainError<AutomationReason>.catching { try Set(RunningApplication.all(matching: installation.runs).map(\.process)) }
         let descriptor = DictionaryCache.Descriptor(
             url: installation.url, identifier: installation.identifier, build: installation.build, executableName: installation.executableName,
             scriptingDefinitionFile: installation.scriptingDefinitionFile, isDynamic: installation.scriptingDefinitionIsDynamic)
-        do throws(DomainError<AppleEventReason>) { return try await cache.dictionary(for: descriptor, running: processes, fallbackDefinition: cachedDefinition(installation)) } catch {
-            throw DomainError<AutomationReason>(subject: installation.name, reason: .event(error))
+        return try await DomainError<AutomationReason>.catching(subject: installation.name) {
+            try await cache.dictionary(for: descriptor, running: processes, fallbackDefinition: cachedDefinition(installation))
         }
     }
 }

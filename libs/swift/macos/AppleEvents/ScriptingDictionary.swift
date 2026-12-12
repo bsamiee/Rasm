@@ -1,5 +1,6 @@
+internal import Algorithms
 internal import Carbon.OpenScripting
-internal import CasePathsCore
+public import CasePaths
 public import CoreServices.AE
 internal import Encoding
 public import Errors
@@ -40,7 +41,7 @@ public final class ScriptingDictionary: Encodable, Sendable {
         case fileSpecification = "file specification"
     }
 
-    public enum TypeName: Hashable, Comparable, ExpressibleByStringLiteral, Sendable {
+    @CasePathable @dynamicMemberLookup public enum TypeName: Hashable, Comparable, ExpressibleByStringLiteral, Sendable {
         case primitive(Primitive)
         case named(String)
 
@@ -52,13 +53,6 @@ public final class ScriptingDictionary: Encodable, Sendable {
             switch self {
             case .primitive(let primitive): primitive.rawValue
             case .named(let name): name
-            }
-        }
-
-        public var primitive: Primitive? {
-            switch self {
-            case .primitive(let primitive): primitive
-            case .named: nil
             }
         }
 
@@ -292,7 +286,7 @@ extension ScriptingDictionary {
     // --- [TERMS]
 
     static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<DomainError<AppleEventReason>>> {
-        let named = scopes.lazy.compactMap { scope in scope.byName[name] }.first ?? []
+        let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let codes = named.isEmpty ? [FourCharCode(codeString: name)].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
         return AggregateError.lift(
             SearchError.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
@@ -302,9 +296,9 @@ extension ScriptingDictionary {
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
-        let found: [Term] = scopes.lazy.compactMap { scope in scope.byCode[code] }.first ?? []
+        let found: [Term] = scopes.firstNonNil { scope in scope.byCode[code] } ?? []
         return found.first { term in
-            let matched = scopes.lazy.compactMap { scope in scope.byName[term.name] }.first ?? []
+            let matched = scopes.firstNonNil { scope in scope.byName[term.name] } ?? []
             return !matched.isEmpty && matched.allSatisfy { candidate in candidate.code == term.code }
         }?.name ?? code.codeString
     }

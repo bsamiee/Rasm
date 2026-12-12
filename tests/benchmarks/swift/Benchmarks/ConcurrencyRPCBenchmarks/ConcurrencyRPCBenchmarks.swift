@@ -32,7 +32,7 @@ private func makeBroadcastFixture(for regime: Regime) -> BroadcastFixture {
         case .hard: (16, 1_024)
         }
     var prng = DeterministicPRNG(seed: 0xC00C_0001)
-    let payloads: [UInt64] = (0..<messages).map { _ in prng.nextUInt64() }
+    let payloads: [UInt64] = (0..<messages).map { _ in prng.next() }
     return BroadcastFixture(subscriberCount: subscribers, messageCount: messages, payloads: payloads)
 }
 
@@ -85,15 +85,15 @@ private func makeRPCFaultFixture(for regime: Regime) -> RPCFaultFixture {
 
 // --- [WORKLOADS]
 
-private func measureBroadcastFanOut(_ fixture: BroadcastFixture, record _: (BenchmarkMetric, Int) -> Void) async -> Digest {
+private func measureBroadcastFanOut(_ fixture: BroadcastFixture) async -> Int {
     let broadcast = Broadcast<UInt64>()
     let streams: [AsyncStream<UInt64>] = (0..<fixture.subscriberCount).map { _ in broadcast.stream(bufferingPolicy: .unbounded) }
-    let perSubscriberDigests: [UInt64] = await withTaskGroup(of: UInt64.self) { group in
+    let perSubscriberDigests: [Int] = await withTaskGroup(of: Int.self) { group in
         for stream in streams {
             group.addTask {
-                var digest = Digest()
+                var digest = Hasher()
                 for await value in stream { digest.combine(value) }
-                return digest.rawValue
+                return digest.finalize()
             }
         }
         for value in fixture.payloads { broadcast.yield(value) }
@@ -101,15 +101,14 @@ private func measureBroadcastFanOut(_ fixture: BroadcastFixture, record _: (Benc
         return await group.reduce(into: []) { collected, value in collected.append(value) }
     }
     let firstDigest = perSubscriberDigests.first ?? 0
-    verifyCondition(
-        perSubscriberDigests.count == fixture.subscriberCount && perSubscriberDigests.allSatisfy { value in value == firstDigest }, label: "Broadcast fan-out digest parity across all subscribers")
-    return Digest.compute { digest in
-        digest.combine(fixture.subscriberCount)
-        digest.combine(firstDigest)
-    }
+    precondition(perSubscriberDigests.count == fixture.subscriberCount && perSubscriberDigests.allSatisfy { value in value == firstDigest }, "Broadcast fan-out digest parity across all subscribers")
+    var digest = Hasher()
+    digest.combine(fixture.subscriberCount)
+    digest.combine(firstDigest)
+    return digest.finalize()
 }
 
-private func measureJSONLinesFraming(_ fixture: FramingFixture, record _: (BenchmarkMetric, Int) -> Void) async throws -> Digest {
+private func measureJSONLinesFraming(_ fixture: FramingFixture) async throws -> Int {
     let (rawStream, continuation) = AsyncStream<Data>.makeStream()
     for chunk in fixture.chunks { continuation.yield(chunk) }
     continuation.finish()
@@ -117,43 +116,43 @@ private func measureJSONLinesFraming(_ fixture: FramingFixture, record _: (Bench
     let decoder = JSONDecoder()
     let encoder = JSONLines.encoder(keyOrder: .sorted)
     var lineCount = 0
-    var digest = Digest()
+    var digest = Hasher()
 
     for try await line in JSONLines.chunks(rawStream, maxBytes: 16_384) {
         let message = try JSONLines.decode(JSONValue.self, from: line, using: decoder)
         let framed = try JSONLines.encode(message, using: encoder)
         lineCount += 1
         digest.combine(framed.count)
-        digest.combine(bytes: framed.prefix(12))
+        digest.combine(framed.prefix(12))
     }
-    verifyCondition(lineCount == fixture.expectedLines, label: "JSONLines.chunks reassembled frame count")
+    precondition(lineCount == fixture.expectedLines, "JSONLines.chunks reassembled frame count")
     digest.combine(lineCount)
-    return digest
+    return digest.finalize()
 }
 
-private func measureRPCFaultClassification(_ fixture: RPCFaultFixture) throws -> Digest {
+private func measureRPCFaultClassification(_ fixture: RPCFaultFixture) throws -> Int {
     let encoder = JSONLines.encoder(keyOrder: .sorted)
-    return try Digest.compute { digest in
-        let counts: (refused: Int, timedOut: Int) = try fixture.errors.reduce(into: (refused: 0, timedOut: 0)) { tally, fault in
-            let line = try JSONLines.encode(EncodedError(error: fault, search: .nest), using: encoder)
-            switch fault.reason {
-            case .refused(let rpcError):
-                tally.refused += 1
-                digest.combine(rpcError.code)
-            case .timedOut: tally.timedOut += 1
-            case .transport, .closed, .atCapacity, .decodingFailed, .malformed, .encodingFailed, .cancelled: break
-            }
-            digest.combine(line.count)
+    var digest = Hasher()
+    let counts: (refused: Int, timedOut: Int) = try fixture.errors.reduce(into: (refused: 0, timedOut: 0)) { tally, fault in
+        let line = try JSONLines.encode(EncodedError(error: fault, search: .nest), using: encoder)
+        switch fault.reason {
+        case .refused(let rpcError):
+            tally.refused += 1
+            digest.combine(rpcError.code)
+        case .timedOut: tally.timedOut += 1
+        case .transport, .closed, .atCapacity, .decodingFailed, .malformed, .encodingFailed, .cancelled: break
         }
-        digest.combine(counts.refused)
-        digest.combine(counts.timedOut)
+        digest.combine(line.count)
     }
+    digest.combine(counts.refused)
+    digest.combine(counts.timedOut)
+    return digest.finalize()
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    registerAsyncRegimes("Concurrency/BroadcastFanOut", profile: .async, maxIterations: 200, build: makeBroadcastFixture, measure: measureBroadcastFanOut)
-    registerAsyncRegimes("RPC/JSONLinesFraming", profile: .async, maxIterations: 150, build: makeFramingFixture, measure: measureJSONLinesFraming)
-    registerRegimes("RPC/FaultClassificationAndEncoding", profile: .alloc, maxIterations: 300, build: makeRPCFaultFixture, measure: measureRPCFaultClassification)
+    register("Concurrency/BroadcastFanOut", over: .regimes, profile: .async, maxIterations: 200, build: makeBroadcastFixture) { fixture, _ in await measureBroadcastFanOut(fixture) }
+    register("RPC/JSONLinesFraming", over: .regimes, profile: .async, maxIterations: 150, build: makeFramingFixture) { fixture, _ in try await measureJSONLinesFraming(fixture) }
+    register("RPC/FaultClassificationAndEncoding", over: .regimes, profile: .alloc, maxIterations: 300, build: makeRPCFaultFixture) { fixture, _ in try measureRPCFaultClassification(fixture) }
 }

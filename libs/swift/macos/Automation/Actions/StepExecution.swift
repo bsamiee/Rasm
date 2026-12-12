@@ -126,7 +126,7 @@ extension ActionStep {
     }
 
     private func writeClipboard(_ value: AttributeValue.Scalar) throws(DomainError<AutomationReason>) -> PreparedStep {
-        guard let text = value.text else { throw DomainError<AutomationReason>(subject: "clipboard", reason: .invalidValue(value)) }
+        guard let text = value.text else { throw .init(subject: "clipboard", reason: .invalidValue(value)) }
         try Pasteboard.write(text, to: .general)
         return .completed(StepOutcome(proof: .accepted))
     }
@@ -191,7 +191,7 @@ extension ActionStep {
         func findAimed(in hit: AXUIElement?) async throws(DomainError<AutomationReason>) -> Int? {
             guard let hit else { return nil }
             for link in hit.parentChain {
-                let current = try DomainError<AutomationReason>.mapping(link.get())
+                let current = try DomainError<AutomationReason>.catching { try link.get() }
                 if let ref = await session.reference(of: current) { return ref }
             }
             return nil
@@ -209,17 +209,17 @@ extension ActionStep {
             } : (nil, nil)
         let window: CGWindowID? = scrolled?.window ?? shown ?? numbers.first ?? focused
         let input = Input(contact: contact, path: samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)
-        guard let route = keyed ? InputRoute.process(receiver: receiver) : window.map(InputRoute.window(number:)) else { throw DomainError<AutomationReason>(subject: description, reason: .absent) }
+        guard let route = keyed ? InputRoute.process(receiver: receiver) : window.map(InputRoute.window(number:)) else { throw .init(subject: description, reason: .absent) }
         let position: [Double] = scrolled?.position ?? []
         let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
         let served: Bool = landing.map { landing in landing.owner != process && landing.element != nil } == true
-        let fronted: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
+        let fronted: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
         let plain: Bool =
             (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1 && edges == Self.everyEdge && schedule.count == 1 && modifiers.isEmpty
             && hold == .zero
         let pressing = { (start: AXUIElement) throws(DomainError<AutomationReason>) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? in
             for link in start.parentChain {
-                let current: AXUIElement = try DomainError<AutomationReason>.mapping(link.get())
+                let current: AXUIElement = try DomainError<AutomationReason>.catching { try link.get() }
                 let role: NSAccessibility.Role? = current.role
                 let offered: (answer: AXError, actions: [NSAccessibility.Action]) = current.actions()
                 let pressable: Bool = try current.answered(offered.answer, offered.actions, reading: "actions")?.contains(.press) == true

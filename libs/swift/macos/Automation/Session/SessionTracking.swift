@@ -57,9 +57,7 @@ extension ApplicationSession {
 
     nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(DomainError<AutomationReason>) -> Bool {
         guard let reports else { return false }
-        return try await waitForProcessed(in: reports, clock: clock, within: limit, subject: "main thread of \(instance.displayName)", expired: nil) { report in
-            if case .idle = report { true } else { false }
-        }
+        return try await waitForProcessed(in: reports, clock: clock, within: limit, subject: "main thread of \(instance.displayName)", expired: nil) { report in report.is(\.idle) }
     }
 
     private nonisolated func waitForProcessed(
@@ -68,14 +66,14 @@ extension ApplicationSession {
     ) async throws(DomainError<AutomationReason>) -> Bool {
         let wait: @Sendable () async throws(DomainError<AutomationReason>) -> Bool = { () async throws(DomainError<AutomationReason>) -> Bool in
             for await report in reports where predicate(report) { return true }
-            throw DomainError<AutomationReason>(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+            throw .init(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
         }
         return if let expired { try await Task.withTimeout(limit, expired: expired, clock: clock, wait) } else { try await Task.withTimeout(limit, clock: clock, wait) ?? false }
     }
 
     // --- [TABLES]
 
-    func intern(_ element: AXUIElement) -> Int { handleStore.intern(element) }
+    func intern(_ element: AXUIElement) -> AccessibilityElement.ID { handleStore.intern(element) }
 
     func reference(of element: AXUIElement) -> Int? { handleStore.table[element].flatMap { id in handleStore.owners[id] } }
 
@@ -85,7 +83,7 @@ extension ApplicationSession {
         switch handleStore.tableFile.handle {
         case .success(let handle):
             do { _ = try handle.raw.writeAll(JSONLines.encode(locator.steps)) } catch {
-                send(.failure(DomainError<AutomationReason>(subject: handleStore.tableFile.url.path(percentEncoded: false), cause: error)))
+                send(.failure(DomainError<AutomationReason>(subject: handleStore.tableFile.url.path(percentEncoded: false), error)))
             }
         case .failure(let failure): send(.failure(failure))
         }
@@ -94,7 +92,7 @@ extension ApplicationSession {
 
     package func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
 
-    func root(of locator: Locator) -> Int? { handleStore.locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in handleStore.located[ref] } }
+    func root(of locator: Locator) -> AccessibilityElement.ID? { handleStore.locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in handleStore.located[ref] } }
 
     func locate(_ tree: InterfaceTree) {
         handleStore.located.merge(tree.located) { _, read in read }
@@ -116,7 +114,7 @@ extension ApplicationSession {
 
     func pruneHandlesIfNeeded() {
         guard handleStore.table.count > policy.handleLimit else { return }
-        let live: Set<Int> = Set(handleStore.located.values).union(reconciliation.notifiedWindows.values.compactMap { element in handleStore.table[element] }).union(
+        let live: Set<AccessibilityElement.ID> = Set(handleStore.located.values).union(reconciliation.notifiedWindows.values.compactMap { element in handleStore.table[element] }).union(
             [handleStore.table[applicationElement]].compactMap(\.self))
         let stale = handleStore.table.filter { _, id in !live.contains(id) }.keys
         for element in stale { handleStore.forget(element) }
@@ -183,8 +181,8 @@ extension ApplicationSession {
         let rewalked: [AXUIElement: Set<NSAccessibility.Notification>] = marked.filter { element, names in
             !names.isDisjoint(with: invalidatingNotifications) || (names.contains(.valueChanged) && !restated.contains(element))
         }
-        let touched: Set<Int> = Set(
-            try rewalked.keys.map { element throws(DomainError<AutomationReason>) -> Int? in
+        let touched: Set<AccessibilityElement.ID> = Set(
+            try rewalked.keys.map { element throws(DomainError<AutomationReason>) -> AccessibilityElement.ID? in
                 guard let rooted = reference(of: element).flatMap({ ref in root(of: handleStore.locators[ref]) }) else {
                     return try readAvailable(element).flatMap { read in read.values[.window]?.element ?? read.values[.topLevelUIElement]?.element }
                 }
@@ -199,10 +197,12 @@ extension ApplicationSession {
                 focused = element
                 if let control = handleStore.owners[element], let held = handleStore.controls[control] { emit(.focused(control: control, kind: held.control.kind)) }
             }
-            let windows: Set<Int> = Set(app.values[.windows]?.elements ?? [])
-            let known: Set<Int> = Set(open.values.filter { container in container.parent == nil && container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
-            let selected: [Int] = selectedWindow ? [NSAccessibility.Attribute.mainWindow, .focusedWindow].compactMap { attribute in app.values[attribute]?.element }.filter(windows.contains) : []
-            let full: Set<Int> = touched.union(windows.subtracting(known)).union(selected)
+            let windows: Set<AccessibilityElement.ID> = Set(app.values[.windows]?.elements ?? [])
+            let known: Set<AccessibilityElement.ID> = Set(
+                open.values.filter { container in container.parent == nil && container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
+            let selected: [AccessibilityElement.ID] =
+                selectedWindow ? [NSAccessibility.Attribute.mainWindow, .focusedWindow].compactMap { attribute in app.values[attribute]?.element }.filter(windows.contains) : []
+            let full: Set<AccessibilityElement.ID> = touched.union(windows.subtracting(known)).union(selected)
             if windows != known || !full.isEmpty { _ = try merged(try snapshot(of: app, full: full)) }
         }
         for (element, names) in marked where names.contains(.uiElementDestroyed) { handleStore.forget(element) }
@@ -214,15 +214,11 @@ extension ApplicationSession {
         let subject = "activating \(instance.displayName)"
         let ahead: Bool = instance.isActive
         let activations = messages()
-        let frontPID: pid_t = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess()) ?? instance.process.pid
-        let front: RunningApplication? =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try RunningApplication.all { app in app.processIdentifier == frontPID }.first }) {
-            case .success(let app): app
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
-        if !ahead { guard instance.activate() else { throw DomainError<AutomationReason>(subject: subject, reason: .refused) } }
+        let frontPID: pid_t = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() } ?? instance.process.pid
+        let front: RunningApplication? = try DomainError<AutomationReason>.catching { try RunningApplication.all { app in app.processIdentifier == frontPID }.first }
+        if !ahead { guard instance.activate() else { throw .init(subject: subject, reason: .refused) } }
         let seen: Void? = if ahead { () } else { try await next({ change in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
-        if seen == nil { throw DomainError<AutomationReason>(subject: subject, reason: .unanswered) }
+        if seen == nil { throw .init(subject: subject, reason: .unanswered) }
         if !ahead, let front, front != instance { _ = front.activate() }
         return ahead ? .foreground : .restored(back: front != nil && front != instance)
     }
@@ -261,7 +257,7 @@ extension ApplicationSession {
                     replayed = max(replayed, event.sequence)
                 case .failure(let failure): throw failure
                 case .state(.failed(let failure)): throw failure
-                case .state(.exited): throw DomainError<AutomationReason>(subject: subject, reason: .system(.noSuchProcess))
+                case .state(.exited): throw .init(subject: subject, reason: .system(.noSuchProcess))
                 case .state, .observation: continue
                 }
             }
@@ -308,7 +304,7 @@ extension ApplicationSession {
     @concurrent nonisolated static func press(_ element: AXUIElement, action: NSAccessibility.Action, within timeout: Duration) async throws(DomainError<AutomationReason>) -> AXError {
         let subject = "messaging timeout on \(element.diagnosticName)"
         let timed = element.setMessagingTimeout(Float(timeout / 2 / .seconds(1)))
-        guard timed == .success else { throw DomainError<AutomationReason>(timed, subject: subject, process: element.process) }
+        guard timed == .success else { throw .init(timed, subject: subject, process: element.process) }
         let answer = element.performAction(action)
         let restored = element.setMessagingTimeout(0)
         guard restored == .success else {
@@ -363,13 +359,9 @@ extension ApplicationSession {
     package nonisolated func execute(
         arguments: [String: AppleEventValue], dictionaries: ScriptingDictionaries
     ) async throws(DomainError<AutomationReason>) -> (reply: AppleEventValue, written: Result<[URL], DomainError<AutomationReason>>, released: DomainError<AutomationReason>?) {
-        guard let url = instance.bundleURL else { throw DomainError<AutomationReason>(subject: instance.displayName, reason: .absent) }
+        guard let url = instance.bundleURL else { throw .init(subject: instance.displayName, reason: .absent) }
         await consent()
-        let installation: Installation =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Installation(at: url) }) {
-            case .success(let installation): installation
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let installation: Installation = try DomainError<AutomationReason>.catching { try Installation(at: url) }
         let dictionary = try await dictionaries.dictionary(of: installation)
         let pid = instance.process.pid
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(DomainError<AutomationReason>) in
@@ -382,6 +374,6 @@ extension ApplicationSession {
             let wrapped: [DomainError<AutomationReason>] = failures.errors.map { error in DomainError<AutomationReason>(subject: subject, reason: .event(error)) }
             return wrapped.count > 1 ? DomainError<AutomationReason>(subject: subject, reason: .attempts(wrapped)) : wrapped[0]
         }
-        return (try reply.get(), written.mapError { error in DomainError<AutomationReason>(subject: instance.displayName, cause: error) }, hold.released)
+        return (try reply.get(), written.mapError { error in DomainError<AutomationReason>(subject: instance.displayName, error) }, hold.released)
     }
 }

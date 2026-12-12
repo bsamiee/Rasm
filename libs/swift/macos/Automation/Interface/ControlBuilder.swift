@@ -1,9 +1,11 @@
+internal import Algorithms
 internal import AppKit
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Foundation
 internal import RegexBuilder
 internal import Synchronization
+internal import Tagged
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,11 +14,11 @@ struct ControlBuilder {
     // --- [TYPES]
 
     struct Built: Sendable {
-        let refs: [Int: Int]
-        let titles: Set<Int>
-        let taken: Set<Int>
-        let byOwner: [Int: [Control]]
-        let located: [(ref: Int, element: Int)]
+        let refs: [AccessibilityElement.ID: Int]
+        let titles: Set<AccessibilityElement.ID>
+        let taken: Set<AccessibilityElement.ID>
+        let byOwner: [AccessibilityElement.ID: [Control]]
+        let located: [(ref: Int, element: AccessibilityElement.ID)]
     }
 
     private struct Entry {
@@ -27,25 +29,25 @@ struct ControlBuilder {
     }
 
     private struct Address {
-        let owner: Int
+        let owner: AccessibilityElement.ID
         let entry: Entry
         let locator: Locator
         let ref: Int
     }
 
     private struct Topology {
-        let titles: Set<Int>
-        let taken: Set<Int>
-        let sections: [Int: String]
-        let lists: [Int: [Int]]
-        let indexed: [Int: Int]
-        let marked: Set<Int>
-        let tabs: [Int: Int]
-        let columned: [Int: String]
-        let inside: [Int: [AccessibilityElement]]
-        let beneath: [Int: [AccessibilityElement]]
-        let parentOf: [Int: Int]
-        let separated: Set<Int>
+        let titles: Set<AccessibilityElement.ID>
+        let taken: Set<AccessibilityElement.ID>
+        let sections: [AccessibilityElement.ID: String]
+        let lists: [AccessibilityElement.ID: [AccessibilityElement.ID]]
+        let indexed: [AccessibilityElement.ID: Int]
+        let marked: Set<AccessibilityElement.ID>
+        let tabs: [AccessibilityElement.ID: AccessibilityElement.ID]
+        let columned: [AccessibilityElement.ID: String]
+        let inside: [AccessibilityElement.ID: [AccessibilityElement]]
+        let beneath: [AccessibilityElement.ID: [AccessibilityElement]]
+        let parentOf: [AccessibilityElement.ID: AccessibilityElement.ID]
+        let separated: Set<AccessibilityElement.ID>
         let entries: [Entry]
     }
 
@@ -54,9 +56,9 @@ struct ControlBuilder {
     private static let unitRegexCache: Mutex<[String: Regex<Substring>]> = Mutex([:])
 
     let snapshot: AccessibilitySnapshot
-    let held: [Int: AccessibilityElement]
+    let held: [AccessibilityElement.ID: AccessibilityElement]
     let hierarchy: InterfaceHierarchy
-    let recognizedLabels: [Int: RecognizedText]
+    let recognizedLabels: [AccessibilityElement.ID: RecognizedText]
     let locale: Locale
 
     // --- [DISCOVERY]
@@ -81,50 +83,52 @@ struct ControlBuilder {
         let sectionObjectKey = AccessibilitySectionKey.object
         let sectionDescriptionKey = AccessibilitySectionKey.description
         let rawSections: [AttributeValue] = held.values.flatMap { element in element.values[.sections]?.list ?? [] }
-        let sectionPairs: [(Int, String)] = rawSections.compactMap { section -> (Int, String)? in
+        let sectionPairs: [(AccessibilityElement.ID, String)] = rawSections.compactMap { section -> (AccessibilityElement.ID, String)? in
             guard let fields = section.record, let object = fields[sectionObjectKey]?.element, let description = fields[sectionDescriptionKey]?.text, !description.isEmpty else { return nil }
             return (object, description)
         }
         let sections = Dictionary(sectionPairs) { first, _ in first }
-        let own: [Int: Control.Kind] = Dictionary(
+        let own: [AccessibilityElement.ID: Control.Kind] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { member in
                 Control.Kind(member, measured: measured.contains(member.id), recognized: recognizedLabels[member.id]).map { kind in (member.id, kind) }
             })
-        let lists: [Int: [Int]] = Dictionary(uniqueKeysWithValues: operable.compactMap { member in own[member.id] == .collection ? (member.id, member.members(in: held, paging: snapshot.page)) : nil })
-        let indexed: [Int: Int] = Dictionary(lists.flatMap { list, members in held[list]?.indices(of: members, in: held) ?? [] }) { first, _ in first }
-        let rowKinds: [(Int, Control.Kind)] = lists.values.joined().map { item in (item, held[item]?.position == nil ? own[item] ?? .row : .row) }
+        let lists: [AccessibilityElement.ID: [AccessibilityElement.ID]] = Dictionary(
+            uniqueKeysWithValues: operable.compactMap { member in own[member.id] == .collection ? (member.id, member.members(in: held, paging: snapshot.page)) : nil })
+        let indexed: [AccessibilityElement.ID: Int] = Dictionary(lists.flatMap { list, members in held[list]?.indices(of: members, in: held) ?? [] }) { first, _ in first }
+        let rowKinds: [(AccessibilityElement.ID, Control.Kind)] = lists.values.joined().map { item in (item, held[item]?.position == nil ? own[item] ?? .row : .row) }
         let classes = own.merging(rowKinds) { _, row in row }
         let marked = Set(operable.filter { member in member.text(.value) != nil && !measured.contains(member.id) }.map(\.id))
         let tabs = Dictionary(operable.flatMap { member in (member.role == .tabGroup ? member.tabs(in: held) : []).map { tab in (tab.id, member.id) } }) { first, _ in first }
         let columnElements: [AccessibilityElement] = operable.filter { member in member.role == .column }
-        let columns: [Int: [AccessibilityElement]] = Dictionary(grouping: columnElements) { column in parents[column.id] ?? column.id }
-        let headers: [Int: [Int: String]] = columns.mapValues { columns in
+        let columns: [AccessibilityElement.ID: [AccessibilityElement]] = Dictionary(grouping: columnElements) { column in parents[column.id] ?? column.id }
+        let headers: [AccessibilityElement.ID: [AccessibilityElement.ID: String]] = columns.mapValues { columns in
             Dictionary(
-                columns.compactMap { column -> (Int, String)? in
+                columns.compactMap { column -> (AccessibilityElement.ID, String)? in
                     guard let id = column.values[.header]?.element, let title = held[id]?.label(recognized: recognizedLabels[id])?.text, !title.isEmpty else { return nil }
                     return (column.id, title)
                 }
             ) { first, _ in first }
         }
-        let headed: [Int: String] = Dictionary(
+        let headed: [AccessibilityElement.ID: String] = Dictionary(
             operable.compactMap { member in
                 member.role == .cell ? (parents[member.id].flatMap { table in headers[table]?[member.id] } ?? member.text(.header)).map { header in (member.id, header) } : nil
             }
         ) { first, _ in first }
-        let placements: [(element: AccessibilityElement, parent: Int?, consumer: Int?, column: String?)] = operable.map { member in
+        let placements: [(element: AccessibilityElement, parent: AccessibilityElement.ID?, consumer: AccessibilityElement.ID?, column: String?)] = operable.map { member in
             let inner = hierarchy.lineage[member.id]?.inner ?? []
-            let parent = zip([member.id] + inner, inner).lazy.compactMap { below, scope -> Int? in
+            let scopes = [member.id] + inner
+            let parent = scopes.adjacentPairs().firstNonNil { below, scope -> AccessibilityElement.ID? in
                 switch classes[scope] {
                 case .collection where classes[below] == .row && !inner.dropFirst().contains(scope): scope
                 case .row: scope
                 default: nil
                 }
-            }.first
+            }
             let consumer = inner.first { scope in
                 let role = held[scope]?.role
                 return (classes[scope] == .choice && (role == .popUpButton || role == .comboBox)) || classes[scope] == .measure
             }
-            return (member, parent, consumer, ([member.id] + inner).lazy.compactMap { scope in headed[scope] }.first)
+            return (member, parent, consumer, scopes.firstNonNil { scope in headed[scope] })
         }
         let columned = Dictionary(uniqueKeysWithValues: placements.compactMap { entry in entry.column.map { column in (entry.element.id, column) } })
         let enclosed = placements.compactMap { entry in entry.consumer.map { consumer in (element: entry.element, consumer: consumer) } }
@@ -164,13 +168,13 @@ struct ControlBuilder {
                 default:
                     {
                         let direct: Control.Label? = element.label(recognized: recognizedLabels[element.id]) ?? element.caption(in: held)
-                        return direct ?? fallback.lazy.compactMap(element.labelled).first
+                        return direct ?? fallback.firstNonNil(element.labelled)
                     }()
                 }
             let set = leaders[element.id]
             return Entry(element: element, kind: set != nil ? .choice : kind, set: set, label: label)
         }
-        let separatorIDs: [Int] = operable.compactMap { member -> Int? in
+        let separatorIDs: [AccessibilityElement.ID] = operable.compactMap { member -> AccessibilityElement.ID? in
             let isMenuItem = member.role == .menuItem
             let isDisabled = member.flag(.enabled) == false
             let hasNoLabel = member.label(recognized: recognizedLabels[member.id]) == nil
@@ -179,8 +183,10 @@ struct ControlBuilder {
         }
         let separators = Set(separatorIDs)
         let separatorParents = Set(separators.compactMap { separator in parents[separator] })
-        let siblingGroups: [[Int]] = separatorParents.compactMap { parent in held[parent]?.elementChildren }
-        let separatedIDs: [Int] = siblingGroups.flatMap { siblings -> [Int] in zip(siblings, siblings.dropFirst()).compactMap { before, after in separators.contains(before) ? after : nil } }
+        let siblingGroups: [[AccessibilityElement.ID]] = separatorParents.compactMap { parent in held[parent]?.elementChildren }
+        let separatedIDs: [AccessibilityElement.ID] = siblingGroups.flatMap { siblings -> [AccessibilityElement.ID] in
+            siblings.adjacentPairs().compactMap { before, after in separators.contains(before) ? after : nil }
+        }
         let separated = Set(separatedIDs)
         return Topology(
             titles: titles, taken: taken, sections: sections, lists: lists, indexed: indexed, marked: marked, tabs: tabs, columned: columned, inside: inside, beneath: beneath, parentOf: parentOf,
@@ -223,7 +229,7 @@ struct ControlBuilder {
         let labels = (element.values[.userInputLabels]?.list?.compactMap(\.text) ?? []).filter { text in !text.isEmpty && text != entry.label?.text }
         let stopParent = topology.parentOf[element.id]
         let ancestors = sequence(first: element.id) { child in hierarchy.parents[child] }.prefix(held.count)
-        let section: String? = ancestors.prefix { scope in scope != stopParent }.lazy.compactMap { scope in topology.sections[scope] }.first
+        let section: String? = ancestors.prefix { scope in scope != stopParent }.firstNonNil { scope in topology.sections[scope] }
         return Control.Presentation(
             label: entry.label, labels: labels.isEmpty ? nil : labels, section: section, help: entry.set == nil ? element.text(.help) : nil,
             frame: frames.first.map { first in frames.dropFirst().reduce(first) { union, frame in union.union(frame) } })
@@ -246,7 +252,7 @@ struct ControlBuilder {
         let selection = listed.first { option in option.statesSelection ? option.values[.value]?.number == 1 || option.flag(.selected) == true : topology.marked.contains(option.id) }
         let chosen = selection ?? (role == .popUpButton ? element.text(.value).flatMap { text in listed.first { option in option.optionText(recognized: recognizedLabels[option.id]) == text } } : nil)
         let read = element.values[.value].flatMap { value in value.elements.isEmpty ? value : nil }
-        let measureFallback = (topology.inside[element.id] ?? []).lazy.compactMap { unitElement in unitElement.text(.value) }.first.map(AttributeValue.text(value:))
+        let measureFallback = (topology.inside[element.id] ?? []).firstNonNil { unitElement in unitElement.text(.value) }.map(AttributeValue.text(value:))
         let value: AttributeValue? =
             switch (kind, element.subrole) {
             case (_, .some(.secureTextField)): nil
@@ -274,7 +280,7 @@ struct ControlBuilder {
             required: element.flag(.required), current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)))
     }
 
-    private func collection(_ entry: Entry, topology: Topology, refs: [Int: Int]) -> Control.Collection {
+    private func collection(_ entry: Entry, topology: Topology, refs: [AccessibilityElement.ID: Int]) -> Control.Collection {
         let element = entry.element
         let kind = entry.kind
         let level: Int? = kind == .row ? element.values[.disclosureLevel]?.integer : nil
@@ -289,7 +295,7 @@ struct ControlBuilder {
             scroll: Control.Scroll(area: scrollArea, in: held))
     }
 
-    private func text(_ entry: Entry, refs: [Int: Int]) -> Control.Text {
+    private func text(_ entry: Entry, refs: [AccessibilityElement.ID: Int]) -> Control.Text {
         let element = entry.element
         let singleRange: [AttributeValue]? = element.values[.selectedTextRange].map { range in [range] }
         let ranges: [AttributeValue] = element.values[.selectedTextRanges]?.list ?? singleRange ?? []
@@ -312,7 +318,7 @@ struct ControlBuilder {
         let topology = discover()
         let addressed = address(topology, withheld: withheld, intern: intern)
         let refs = Dictionary(hierarchy.scopes.map { scope in (scope.element.id, scope.ref) } + addressed.map { address in (address.entry.element.id, address.ref) }) { first, _ in first }
-        let built: [(owner: Int, control: Control, located: [(ref: Int, element: Int)])] = addressed.map { address in
+        let built: [(owner: AccessibilityElement.ID, control: Control, located: [(ref: Int, element: AccessibilityElement.ID)])] = addressed.map { address in
             let entry = address.entry
             let element = entry.element
             let role = element.role ?? .unknown
@@ -344,7 +350,7 @@ struct ControlBuilder {
                     separated: topology.separated.contains(element.id) ? true : nil,
                     alternate: element.values[.menuItemPrimaryUIElement]?.element.flatMap { item in item == element.id ? nil : refs[item] }),
                 collection: collection(entry, topology: topology, refs: refs), text: text(entry, refs: refs))
-            let located: [(ref: Int, element: Int)] =
+            let located: [(ref: Int, element: AccessibilityElement.ID)] =
                 [(ref: address.ref, element: element.id)] + zip(optionRefs, listed.map(\.id)).map { ref, member in (ref: ref, element: member) } + [opened].compactMap(\.self)
             return (owner: address.owner, control: control, located: located)
         }

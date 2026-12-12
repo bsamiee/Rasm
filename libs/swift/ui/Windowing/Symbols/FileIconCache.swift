@@ -1,6 +1,6 @@
 internal import AppKit
+internal import Errors
 public import Foundation
-internal import OrderedCollections
 internal import SwiftUI
 public import UniformTypeIdentifiers
 
@@ -92,12 +92,11 @@ public actor FileIconCache {
 
     // --- [STATE]
 
-    public let capacity: Int
-    private var entries: OrderedDictionary<CacheKey, SymbolSource> = [:]
+    private var entries: BoundedCache<CacheKey, SymbolSource>
     private let nativeResolver: @Sendable (FileIconRequest) -> SymbolSource
 
     public init(capacity: Int = 256, nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource = FileIconCache.defaultNativeResolver) {
-        self.capacity = max(1, capacity)
+        entries = BoundedCache(capacity: capacity)
         self.nativeResolver = nativeResolver
     }
 
@@ -112,25 +111,21 @@ public actor FileIconCache {
 
     // --- [LOOKUP]
 
+    public var capacity: Int { entries.capacity }
+
     public var count: Int { entries.count }
 
     public func clear() { entries.removeAll() }
 
     public func cachedIcon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) -> SymbolSource? {
-        let key = CacheKey.contentType(rules: rules, type: contentType, folderState: folderState)
-        guard let existing = entries[key] else { return nil }
-        promote(key, value: existing)
-        return existing
+        entries.touch(.contentType(rules: rules, type: contentType, folderState: folderState))
     }
 
     public func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) -> SymbolSource {
         let key = CacheKey.contentType(rules: rules, type: contentType, folderState: folderState)
-        if let existing = entries[key] {
-            promote(key, value: existing)
-            return existing
-        }
+        if let existing = entries.touch(key) { return existing }
         let resolved = rules.icon(for: contentType, folderState: folderState) ?? nativeResolver(.contentType(contentType, folderState: folderState))
-        store(resolved, for: key)
+        entries[key] = resolved
         return resolved
     }
 
@@ -146,36 +141,20 @@ public actor FileIconCache {
 
         if metadata.isDirectory == true, folderState == nil {
             let dirKey = CacheKey.directory(rules: rules, url: url.standardizedFileURL)
-            if let existing = entries[dirKey] {
-                promote(dirKey, value: existing)
-                return existing
-            }
+            if let existing = entries.touch(dirKey) { return existing }
             let resolved = nativeResolver(.file(url, contentType: type, isDirectory: true))
-            store(resolved, for: dirKey)
+            entries[dirKey] = resolved
             return resolved
         }
 
         let key = CacheKey.contentType(rules: rules, type: type, folderState: resolvedFolderState)
-        if let existing = entries[key] {
-            promote(key, value: existing)
-            return existing
-        }
+        if let existing = entries.touch(key) { return existing }
         let resolved = nativeResolver(.contentType(type, folderState: resolvedFolderState))
-        store(resolved, for: key)
+        entries[key] = resolved
         return resolved
     }
 
-    // --- [CACHE_STORAGE]
-
-    private func promote(_ key: CacheKey, value: SymbolSource) {
-        entries.removeValue(forKey: key)
-        entries[key] = value
-    }
-
-    private func store(_ value: SymbolSource, for key: CacheKey) {
-        entries[key] = value
-        while entries.count > capacity { entries.removeFirst() }
-    }
+    // --- [METADATA]
 
     @concurrent private static func readMetadata(for url: URL) async -> (contentType: UTType?, isDirectory: Bool?, isPackage: Bool?) {
         guard url.isFileURL else { return (nil, nil, nil) }

@@ -1,6 +1,7 @@
 internal import Appearance
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
+public import Errors
 public import Foundation
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
@@ -19,11 +20,11 @@ public enum MetalSurfaceRenderThread: Sendable {
 public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {} }
 
 public enum MetalSurfaceScheduling<State: Equatable & Sendable>: Sendable {
-    case mainDisplayLink(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
-    case onDemand(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
+    case mainDisplayLink(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void)
+    case onDemand(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void)
     case dedicatedThread(
         stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State,
-        encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
+        encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -173,7 +174,7 @@ private struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
     var renderActivity: RenderActivity
     var configuration: MetalSurfaceConfiguration
     var isAttachedToWindow: Bool
-    var encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+    var encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
 }
 
 private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
@@ -195,17 +196,17 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         guard active.isAttachedToWindow, !active.renderActivity.isPaused, active.budget.permitsShaders, !active.budget.isPaused, circuitBreaker.withLock({ breaker in breaker.shouldAttemptFrame() })
         else { return }
         let frameBudget = active.configuration.frameBudgetSeconds
-        do throws(MetalPipelineError) {
+        do throws(DomainError<MetalPipelineReason>) {
             guard let slot = try frameRing.tryAcquireSlot() else { return }
             let drawable = update.drawable
             let drawableSize = CGSize(width: drawable.texture.width, height: drawable.texture.height)
             let liveContext = active.context.withTime(update.targetTimestamp)
             let submissionID = try frameRing.submit(slot, drawable: drawable, presentation: active.configuration.presentation, label: "Effects.MetalSurface.Dedicated") {
-                graph throws(MetalPipelineError) in try active.encoder(&graph, drawable, drawableSize, update.targetTimestamp, active.state, liveContext, active.budget)
+                graph throws(DomainError<MetalPipelineReason>) in try active.encoder(&graph, drawable, drawableSize, update.targetTimestamp, active.state, liveContext, active.budget)
             }
             Task { [weak self] in
                 guard let self else { return }
-                do throws(MetalPipelineError) {
+                do throws(DomainError<MetalPipelineReason>) {
                     let metrics = try await frameRing.awaitCompletion(submissionID)
                     let elapsed = max(0, metrics.gpuEndTime - metrics.gpuStartTime)
                     circuitBreaker.withLock { breaker in breaker.recordCommitDuration(elapsed) }
@@ -324,7 +325,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private var dedicatedStackSize: Int?
     private var circuitBreaker: GPUCircuitBreaker
     private var lastSubmittedSize: CGSize = .zero
-    public private(set) var lastPipelineError: MetalPipelineError?
+    public private(set) var lastPipelineError: DomainError<MetalPipelineReason>?
 
     // --- [INITIALIZATION]
 
@@ -468,7 +469,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private func configurePipeline() {
         guard let metalLayer, let device = metalLayer.device ?? MTLCreateSystemDefaultDevice() else { return }
         metalLayer.device = device
-        do throws(MetalPipelineError) {
+        do throws(DomainError<MetalPipelineReason>) {
             let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
             try ring.residency.attachLayer(metalLayer, to: ring.commandQueue, owner: self, evictable: false)
             self.frameRing = ring
@@ -484,7 +485,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private func updateDrawableSize() {
         guard let metalLayer else { return }
         let scale = unsafe window?.backingScaleFactor ?? 2.0
-        guard bounds.width.isFinite, bounds.height.isFinite, scale.isFinite, scale > 0 else { return }
+        guard bounds.size.isFinite, scale.isFinite, scale > 0 else { return }
         metalLayer.contentsScale = scale
         let pixelSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         if lastSubmittedSize != pixelSize {
@@ -525,8 +526,8 @@ private final class DedicatedDisplayLinkRunner: Thread {
 
     private func syncDedicatedRunner(
         stackSize: Int, state: State,
-        encoder: @escaping @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void, isActive: Bool,
-        frameRateRange: CAFrameRateRange
+        encoder: @escaping @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void,
+        isActive: Bool, frameRateRange: CAFrameRateRange
     ) {
         guard let metalLayer, let frameRing else { return }
         let snapshot = BackgroundRenderSnapshot(
@@ -567,7 +568,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
 
     private func renderMainFrame(
         drawable: any CAMetalDrawable, targetTimestamp: CFTimeInterval,
-        encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
     ) {
         guard isAttachedToWindow, budget.permitsShaders else { return }
         if case .mainDisplayLink = scheduling, renderActivity.isPaused || budget.isPaused { return }
@@ -576,14 +577,14 @@ private final class DedicatedDisplayLinkRunner: Thread {
         let drawableSize = CGSize(width: drawable.texture.width, height: drawable.texture.height)
         let liveContext = context.withTime(targetTimestamp)
         let activeBudget = budget
-        do throws(MetalPipelineError) {
+        do throws(DomainError<MetalPipelineReason>) {
             guard let slot = try frameRing.tryAcquireSlot() else { return }
-            let submissionID = try frameRing.submit(slot, drawable: drawable, presentation: configuration.presentation, label: "Effects.MetalSurface") { graph throws(MetalPipelineError) in
-                try encoder(&graph, drawable, drawableSize, targetTimestamp, liveContext, activeBudget)
+            let submissionID = try frameRing.submit(slot, drawable: drawable, presentation: configuration.presentation, label: "Effects.MetalSurface") {
+                graph throws(DomainError<MetalPipelineReason>) in try encoder(&graph, drawable, drawableSize, targetTimestamp, liveContext, activeBudget)
             }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                do throws(MetalPipelineError) {
+                do throws(DomainError<MetalPipelineReason>) {
                     let metrics = try await frameRing.awaitCompletion(submissionID)
                     circuitBreaker.recordCommitDuration(max(0, metrics.gpuEndTime - metrics.gpuStartTime))
                 } catch {
@@ -605,12 +606,12 @@ private final class DedicatedDisplayLinkRunner: Thread {
 extension MetalSurfaceView where State == EmptySurfaceState {
     public convenience init(
         configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), context: EffectContext = .idle, budget: EffectBudget = .full, renderActivity: RenderActivity = .active,
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
     ) { self.init(scheduling: .mainDisplayLink(encoder: encoder), configuration: configuration, context: context, budget: budget, renderActivity: renderActivity) }
 
     public func update(
         configuration: MetalSurfaceConfiguration, context: EffectContext, budget: EffectBudget, renderActivity: RenderActivity,
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
     ) { update(configuration: configuration, context: context, budget: budget, renderActivity: renderActivity, scheduling: .mainDisplayLink(encoder: encoder)) }
 }
 
@@ -645,6 +646,6 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
 extension MetalSurface where State == EmptySurfaceState {
     public init(
         configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
     ) { self.init(scheduling: .mainDisplayLink(encoder: encoder), configuration: configuration) }
 }

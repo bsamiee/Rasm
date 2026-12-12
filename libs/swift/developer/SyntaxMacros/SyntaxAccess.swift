@@ -35,6 +35,23 @@ func effectiveACL(for enumDecl: EnumDeclSyntax, in context: some MacroExpansionC
 
 func unescape(_ token: TokenSyntax) -> String { token.identifier?.name ?? token.trimmedDescription }
 
+func nominalName(of type: TypeSyntax) -> String? {
+    switch type.as(TypeSyntaxEnum.self) {
+    case .identifierType(let identifier): identifier.name.text
+    case .memberType(let member): member.name.text
+    default: nil
+    }
+}
+
+extension EnumCaseElementSyntax {
+    var unlabeledPayload: TypeSyntax? {
+        switch (parameterClause?.parameters.count, parameterClause?.parameters.first) {
+        case (1, let only?) where only.firstName == nil || only.firstName?.tokenKind == .wildcard: only.type
+        default: nil
+        }
+    }
+}
+
 private func accessPrefix(of modifiers: DeclModifierListSyntax, includeInternal: Bool) -> String? {
     modifiers.lazy.compactMap { modifier -> String? in
         switch (modifier.name.tokenKind, includeInternal) {

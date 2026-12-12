@@ -50,12 +50,9 @@ import Testing
         let segments = longEmojiCluster.unicodeInputSegments()
         let hasMultipleSegments = segments.count >= 2
         #expect(hasMultipleSegments)
-        for segment in segments {
-            if case .unicode(let text) = segment {
-                let withinBound = text.utf16.count <= 20
-                #expect(withinBound)
-            }
-        }
+        let unitCounts: [Int] = segments.compactMap { segment in if case .unicode(let text) = segment { text.utf16.count } else { nil } }
+        expectNoDifference(unitCounts.count, segments.count)
+        #expect(unitCounts.allSatisfy { count in count <= 20 })
     }
 
     @Test func keyStrokesRespectModifiersAndRejectUnmappedModifiedCharacters() throws {

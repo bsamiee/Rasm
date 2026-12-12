@@ -63,7 +63,7 @@ public final class WallpaperPaletteService<ClockType: Clock & Sendable>: Sendabl
     private let imagingQueue: ImagingQueue?
     private let clock: ClockType
     private let policy: WallpaperPalettePolicy
-    private let cache = Mutex([UInt32?: (bounds: CGRect?, sampleTime: ClockType.Instant, palette: ResolvedAccentPalette)]())
+    private let cache = Mutex([DisplayFrame.ID?: (bounds: CGRect?, sampleTime: ClockType.Instant, palette: ResolvedAccentPalette)]())
 
     // --- [INITIALIZATION]
 
@@ -134,7 +134,7 @@ public final class WallpaperPaletteService<ClockType: Clock & Sendable>: Sendabl
 
         guard let wallpaper = try await captureWallpaperImage(display?.bounds) else { return await systemFallbackPalette() }
 
-        do throws(DomainError<ImagingReason>) {
+        return try await DomainError<WindowServerReason>.catching(subject: "wallpaper palette \(wallpaper.windowID)") {
             guard let extracted = try ImagePalette.extract(from: CIImage(cgImage: wallpaper.image), count: policy.swatchCount, context: imagingQueue?.ciContext) else {
                 return await systemFallbackPalette()
             }
@@ -142,6 +142,6 @@ public final class WallpaperPaletteService<ClockType: Clock & Sendable>: Sendabl
 
             cache.withLock { current in current[display?.id] = (display?.bounds, clock.now, resolved) }
             return resolved
-        } catch { throw DomainError<WindowServerReason>(subject: "wallpaper palette \(wallpaper.windowID)", reason: .imaging(error)) }
+        }
     }
 }

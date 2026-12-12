@@ -1,5 +1,6 @@
 public import AppKit
 internal import CoreGraphics
+internal import Errors
 public import Foundation
 internal import KeyLayout
 internal import Motion
@@ -452,8 +453,7 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
             switch state {
             case .began:
                 if drag.phase != .idle { drag.reset() }
-                let startPoint =
-                    converter.translation(in: coordinateSpace).flatMap { delta in delta.x.isFinite && delta.y.isFinite ? CGPoint(x: location.x - delta.x, y: location.y - delta.y) : nil } ?? location
+                let startPoint = converter.translation(in: coordinateSpace).flatMap { delta in delta.isFinite ? CGPoint(x: location.x - delta.x, y: location.y - delta.y) : nil } ?? location
                 if let began = drag.receive(.began(location: startPoint, timestamp: timestamp, modifiers: eventModifiers)) { emit(began, channel: channel, onTransition: onTransition) }
                 if drag.phase == .pending, let firstChange = drag.receive(.changed(location: location, timestamp: timestamp, velocity: velocity, modifiers: eventModifiers)) {
                     emit(firstChange, channel: channel, onTransition: onTransition)

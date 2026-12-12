@@ -46,19 +46,6 @@ extension ApplicationSession {
         let pasteboard: EncodedResult<Pasteboard>?
         let frames: EncodedResult<[Recording.KeyFrame]>?
         let released: [DomainError<AutomationReason>]
-
-        private enum CodingKeys: CodingKey { case outcomes, state, diagnosis, written, pasteboard, frames, released }
-
-        package func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(outcomes, forKey: .outcomes)
-            try fields.encode(state, forKey: .state)
-            try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
-            try fields.encode(written, forKey: .written)
-            try fields.encodeIfPresent(pasteboard, forKey: .pasteboard)
-            try fields.encodeIfPresent(frames, forKey: .frames)
-            try fields.encode(released.map { EncodedError(error: $0, search: .nest) }, forKey: .released)
-        }
     }
 
     // --- [ACTING]

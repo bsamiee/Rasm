@@ -1,3 +1,4 @@
+public import Errors
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,10 +19,8 @@ private struct ScratchSlab: Sendable {
     let gpuAddress: MTLGPUAddress
     var lastUsedFrame: UInt64
 
-    init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(MetalPipelineError) {
-        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
-            throw MetalPipelineError(subject: "ScratchSlab", reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
-        }
+    init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(DomainError<MetalPipelineReason>) {
+        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else { throw .init(subject: "ScratchSlab", reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)")) }
         buffer.label = "Rasm.ScratchArena.Slab.\(index)"
         self.buffer = buffer
         self.length = length
@@ -81,16 +80,16 @@ public struct ScratchArena: ~Copyable, Sendable {
         return unregistered
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
         let byteCount = MemoryLayout<T>.stride
         let (slabIndex, offset) = try reserve(byteCount: byteCount, alignment: alignment)
         unsafe slabs[slabIndex].write(value, at: offset)
         return ScratchSlice(gpuAddress: slabs[slabIndex].gpuAddress + UInt64(offset), byteCount: byteCount)
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
         let (byteCount, overflow) = values.count.multipliedReportingOverflow(by: MemoryLayout<T>.stride)
-        guard !overflow else { throw MetalPipelineError(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch span byte count overflow")) }
+        guard !overflow else { throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch span byte count overflow")) }
         guard byteCount > 0 else { return ScratchSlice(gpuAddress: 0, byteCount: 0) }
         let (slabIndex, offset) = try reserve(byteCount: byteCount, alignment: alignment)
         unsafe slabs[slabIndex].write(values, at: offset)
@@ -123,10 +122,10 @@ public struct ScratchArena: ~Copyable, Sendable {
         return overflow ? maximumCapacity : min(doubled, maximumCapacity)
     }
 
-    private mutating func reserve(byteCount: Int, alignment: Int) throws(MetalPipelineError) -> (slabIndex: Int, offset: Int) {
+    private mutating func reserve(byteCount: Int, alignment: Int) throws(DomainError<MetalPipelineReason>) -> (slabIndex: Int, offset: Int) {
         let alignedSize = max(byteCount, 1)
         guard alignedSize <= maximumCapacity, let effectiveAlignment = nextPowerOfTwo(max(alignment, Self.minimumAlignment)), effectiveAlignment <= maximumCapacity else {
-            throw MetalPipelineError(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation exceeds supported buffer size or alignment"))
+            throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation exceeds supported buffer size or alignment"))
         }
         for index in slabs.indices.dropFirst(activeIndex) {
             let start = index == activeIndex ? activeOffset : 0
@@ -141,7 +140,7 @@ public struct ScratchArena: ~Copyable, Sendable {
         let index = slabs.count
         let newSlab = try ScratchSlab(device: device, length: nextCapacity, index: index, frame: frameSequence)
         guard let offset = newSlab.offset(forByteCount: alignedSize, alignment: effectiveAlignment, startingAt: 0) else {
-            throw MetalPipelineError(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation cannot fit an aligned buffer"))
+            throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation cannot fit an aligned buffer"))
         }
         highWaterCapacity = grownCapacity(after: nextCapacity)
         slabs.append(newSlab)

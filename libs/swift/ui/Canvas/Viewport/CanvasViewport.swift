@@ -1,5 +1,6 @@
 public import AppKit
 public import CoreGraphics
+internal import Errors
 public import Foundation
 internal import Interaction
 public import Motion
@@ -51,11 +52,11 @@ public struct CanvasViewport: Equatable, Sendable {
         scaleRange: ClosedRange<CGFloat> = Self.defaultScaleRange, nearestSamplingMinimumZoom: CGFloat = Self.defaultNearestSamplingMinimumZoom,
         pixelGridMinimumZoom: CGFloat = Self.defaultPixelGridMinimumZoom
     ) {
-        guard scale.isFinite, rotation.radians.isFinite, backingScale.isFinite, backingScale > 0, (1 / backingScale).isFinite, viewportSize.width.isFinite, viewportSize.height.isFinite,
-            viewportSize.width >= 0, viewportSize.height >= 0, scaleRange.lowerBound > 0, (1 / scaleRange.lowerBound).isFinite, scaleRange.upperBound.isFinite, nearestSamplingMinimumZoom.isFinite,
-            nearestSamplingMinimumZoom > 0, pixelGridMinimumZoom.isFinite, pixelGridMinimumZoom > 0
+        guard scale.isFinite, rotation.radians.isFinite, backingScale.isFinite, backingScale > 0, (1 / backingScale).isFinite, viewportSize.isFinite, viewportSize.width >= 0, viewportSize.height >= 0,
+            scaleRange.lowerBound > 0, (1 / scaleRange.lowerBound).isFinite, scaleRange.upperBound.isFinite, nearestSamplingMinimumZoom.isFinite, nearestSamplingMinimumZoom > 0,
+            pixelGridMinimumZoom.isFinite, pixelGridMinimumZoom > 0
         else { return nil }
-        let clamped = min(scaleRange.upperBound, max(scale, scaleRange.lowerBound))
+        let clamped = scale.clamped(to: scaleRange)
         guard (offset.x / clamped).isFinite, (offset.y / clamped).isFinite else { return nil }
         self.offset = offset
         self.scale = clamped
@@ -70,7 +71,7 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public var effectiveBackingScale: CGFloat { scale * backingScale }
 
-    public var pixelAlignedOffset: CGPoint { CGPoint(x: (offset.x * backingScale).rounded() / backingScale, y: (offset.y * backingScale).rounded() / backingScale) }
+    public var pixelAlignedOffset: CGPoint { offset.pixelAligned(scale: backingScale) }
 
     public var usesNearestSampling: Bool { scale >= nearestSamplingMinimumZoom }
 
@@ -112,7 +113,7 @@ public struct CanvasViewport: Equatable, Sendable {
                 CGPoint(
                     x: Self.bandAxis(offset.x, min: limits.minX, max: limits.maxX, dimension: viewportSize.width, band: rubberBand),
                     y: Self.bandAxis(offset.y, min: limits.minY, max: limits.maxY, dimension: viewportSize.height, band: rubberBand))
-            } else { CGPoint(x: min(max(offset.x, limits.minX), limits.maxX), y: min(max(offset.y, limits.minY), limits.maxY)) }
+            } else { offset.clamped(to: limits) }
     }
 
     public mutating func zoom(by multiplier: CGFloat, anchoredAt anchor: CGPoint) {
@@ -122,8 +123,8 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public mutating func zoom(to requestedScale: CGFloat, anchoredAt anchor: CGPoint) {
         guard !requestedScale.isNaN else { return }
-        let target = min(scaleRange.upperBound, max(requestedScale, scaleRange.lowerBound))
-        guard target != scale, anchor.x.isFinite, anchor.y.isFinite else { return }
+        let target = requestedScale.clamped(to: scaleRange)
+        guard target != scale, anchor.isFinite else { return }
         let worldPoint = anchor.applying(viewportToWorld)
         place(worldPoint, at: anchor, scale: target, rotation: rotation, followsFit: false)
     }
@@ -134,7 +135,7 @@ public struct CanvasViewport: Equatable, Sendable {
     }
 
     public mutating func rotate(to requestedAngle: Angle, anchoredAt anchor: CGPoint) {
-        guard requestedAngle.radians.isFinite, anchor.x.isFinite, anchor.y.isFinite else { return }
+        guard requestedAngle.radians.isFinite, anchor.isFinite else { return }
         let normalized = Self.normalizedAngle(requestedAngle)
         guard normalized != rotation else { return }
         let worldPoint = anchor.applying(viewportToWorld)
@@ -148,13 +149,13 @@ public struct CanvasViewport: Equatable, Sendable {
         let rotatedSize = Self.boundingSize(of: content.size, rotatedBy: rotation)
         guard rotatedSize.width > 0, rotatedSize.height > 0 else { return }
         let fitted = min(available.width / rotatedSize.width, available.height / rotatedSize.height, maximumScale)
-        let target = min(scaleRange.upperBound, max(fitted, scaleRange.lowerBound))
+        let target = fitted.clamped(to: scaleRange)
         guard place(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: target, rotation: rotation, followsFit: follow) else { return }
         viewportSize = bounds.size
     }
 
     public mutating func resize(to newSize: CGSize, backingScale newBackingScale: CGFloat, contentBounds: CGRect? = nil, margin: CGFloat = 0, maximumFitScale: CGFloat = 1) {
-        guard newSize.width.isFinite, newSize.height.isFinite, newSize.width >= 0, newSize.height >= 0, newBackingScale.isFinite, newBackingScale > 0, (1 / newBackingScale).isFinite else { return }
+        guard newSize.isFinite, newSize.width >= 0, newSize.height >= 0, newBackingScale.isFinite, newBackingScale > 0, (1 / newBackingScale).isFinite else { return }
         let previousSize = viewportSize
         backingScale = newBackingScale
         viewportSize = newSize
@@ -221,7 +222,7 @@ public struct DecelerationCurve: Equatable, Sendable {
     public let duration: TimeInterval
 
     public init(initialVelocity: CGVector, decelerationRate: Double = Self.defaultRate, stopThreshold: Double = Self.defaultStopThreshold) {
-        let velocity = CGVector(dx: initialVelocity.dx.isFinite ? initialVelocity.dx : 0, dy: initialVelocity.dy.isFinite ? initialVelocity.dy : 0)
+        let velocity = initialVelocity.finiteOrZero
         let rate = decelerationRate.isFinite && decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : Self.defaultRate
         let stop = stopThreshold.isFinite && stopThreshold > 0 ? stopThreshold : Self.defaultStopThreshold
         let lambda = -1000.0 * log(rate)
@@ -262,7 +263,7 @@ public struct LogZoomSpring: Equatable, Sendable {
     private let logDelta: Double
 
     public init?(startScale: CGFloat, targetScale: CGFloat, anchor: CGPoint, initialLogVelocity: Double = 0, spring: Spring = .snappy) {
-        guard startScale.isFinite, startScale > 0, targetScale.isFinite, targetScale > 0, anchor.x.isFinite, anchor.y.isFinite, initialLogVelocity.isFinite else { return nil }
+        guard startScale.isFinite, startScale > 0, targetScale.isFinite, targetScale > 0, anchor.isFinite, initialLogVelocity.isFinite else { return nil }
         let delta = log(targetScale / startScale)
         self.startScale = startScale
         self.targetScale = targetScale

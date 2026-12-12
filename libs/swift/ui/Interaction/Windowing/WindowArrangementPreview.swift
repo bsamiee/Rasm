@@ -1,5 +1,5 @@
 public import Appearance
-public import OrderedCollections
+public import IdentifiedCollections
 public import SwiftUI
 internal import WindowLayout
 
@@ -65,7 +65,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
 
     public let displayFrame: CGRect
-    public let windows: OrderedDictionary<WindowID, WindowArrangementItem<WindowID>>
+    public let windows: IdentifiedArrayOf<WindowArrangementItem<WindowID>>
     @Binding public var selectedID: WindowID?
     public let onActivate: ((WindowID) -> Void)?
     public let emptyTitle: LocalizedStringResource
@@ -77,7 +77,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
         onActivate: ((WindowID) -> Void)? = nil
     ) {
         self.displayFrame = displayFrame
-        self.windows = OrderedDictionary(windows.map { item in (item.id, item) }, uniquingKeysWith: { _, latest in latest })
+        self.windows = IdentifiedArray(windows, uniquingIDsWith: { _, latest in latest })
         self._selectedID = selectedID
         self.onActivate = onActivate
         self.emptyTitle = emptyTitle
@@ -95,9 +95,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
                 Text(emptyTitle).font(theme.typography.callout).foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas])).frame(
                     maxWidth: .infinity, maxHeight: .infinity)
             case false:
-                WindowArrangementCanvasLayout {
-                    ForEach(windows.values) { item in windowTile(for: item).layoutValue(key: NormalizedFrameLayoutKey.self, value: item.normalizedRect(within: displayFrame)) }
-                }
+                WindowArrangementCanvasLayout { ForEach(windows) { item in windowTile(for: item).layoutValue(key: NormalizedFrameLayoutKey.self, value: item.normalizedRect(within: displayFrame)) } }
             }
         }.aspectRatio(aspectRatio, contentMode: .fit).padding(theme.spacing.sm).surface(.panel)
     }

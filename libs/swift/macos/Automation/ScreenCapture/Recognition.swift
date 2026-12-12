@@ -63,9 +63,8 @@ extension Recognition {
         let documents: [DocumentObservation.Container] =
             switch await Result(catching: { try await request.perform(on: image).map(\.document) }) {
             case .success(let docs): docs
-            case .failure(let error) where error is CancellationError: throw DomainError<AutomationReason>(subject: subject, reason: .cancelled)
-            case .failure(VisionError.requestCancelled): throw DomainError<AutomationReason>(subject: subject, reason: .cancelled)
-            case .failure(let error): throw DomainError<AutomationReason>(subject: subject, reason: .foundation(error as NSError))
+            case .failure(VisionError.requestCancelled): throw .init(subject: subject, reason: .cancelled)
+            case .failure(let error): throw .init(subject: subject, error)
             }
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let trailing: Set<NormalizedRect> = Set(
@@ -76,7 +75,7 @@ extension Recognition {
         let rows: [(text: String, box: NormalizedRect, trailing: Bool)] = extractLines(
             from: documents, labels: labels, trailing: trailing, maxCandidates: request.textRecognitionOptions.maximumCandidateCount)
         let regions: [CGRect] = rows.map { row in row.box.toImageCoordinates(pixels) }
-        let contrasts: [Float] = try DomainError<AutomationReason>.mapping(imaging: image.contrasts(in: regions, using: CapturePlan.imagingQueue?.ciContext))
+        let contrasts: [Float] = try DomainError<AutomationReason>.catching { try image.contrasts(in: regions, using: CapturePlan.imagingQueue?.ciContext) }
         let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
         let recognizedText: [RecognizedText] = zip(rows, contrasts).map { row, contrast in
             RecognizedText(text: row.text, frame: placed(row.box), imageFrame: row.box.toImageCoordinates(delivered, origin: .upperLeft), enabled: contrast >= threshold, trailing: row.trailing)

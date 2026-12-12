@@ -1,6 +1,7 @@
 package import Errors
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
+internal import CasePaths
 @unsafe @preconcurrency package import CoreFoundation
 internal import CoreGraphics
 internal import DequeModule
@@ -161,7 +162,7 @@ package final class AXObserverSession: Sendable {
             for item in pending {
                 let remaining = ContinuousClock.now.duration(to: deadline)
                 guard remaining > .zero else { return }
-                _ = item.element.setMessagingTimeout(max(Float.leastNonzeroMagnitude, remaining.floatingSeconds))
+                _ = item.element.setMessagingTimeout(max(Float.leastNonzeroMagnitude, Float(remaining / .seconds(1))))
                 _ = AXObserverRemoveNotification(observerToDetach, item.element, item.notification.rawValue as CFString)
             }
         }
@@ -182,11 +183,7 @@ final class AXWindowIdentityCache: Sendable {
         func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
     }
 
-    private enum Observation: Sendable {
-        case idle, unavailable, active(AXObserverSession), closed
-
-        var session: AXObserverSession? { if case .active(let session) = self { session } else { nil } }
-    }
+    @CasePathable fileprivate enum Observation: Sendable { case idle, unavailable, active(AXObserverSession), closed }
 
     private struct State: Sendable {
         var observation: Observation = .idle
@@ -243,8 +240,7 @@ final class AXWindowIdentityCache: Sendable {
             current.byID[id] = key
             current.byElement[key] = id
             current.recency.append(id)
-            let needsObservation: Bool = if case .idle = current.observation { true } else { false }
-            return (replaced + (overflow.map { [$0] } ?? []), needsObservation, true)
+            return (replaced + (overflow.map { [$0] } ?? []), current.observation.is(\.idle), true)
         }
         guard inserted else { return }
         if needsObservation {
@@ -258,14 +254,14 @@ final class AXWindowIdentityCache: Sendable {
             }
             if !accepted { session?.invalidate() }
         }
-        let session = state.withLock { current in current.observation.session }
+        let session = state.withLock { current in current.observation[case: \.active] }
         removed.forEach { key in session?.removeNotification(.uiElementDestroyed, for: key.element) }
         session?.addNotification(.uiElementDestroyed, for: element)
         if state.withLock({ current in current.byElement[key] == nil }) { session?.forgetNotification(.uiElementDestroyed, for: element) }
     }
 
     func remove(_ id: CGWindowID) {
-        let (key, session) = state.withLock { current in (current.remove(id), current.observation.session) }
+        let (key, session) = state.withLock { current in (current.remove(id), current.observation[case: \.active]) }
         if let key { session?.removeNotification(.uiElementDestroyed, for: key.element) }
     }
 
@@ -277,7 +273,7 @@ final class AXWindowIdentityCache: Sendable {
             current.destroyed[key] = id
             current.destroyedRecency.append(key)
             if current.destroyed.count > policy.windowCacheCapacity, let oldest = current.destroyedRecency.popFirst() { current.destroyed.removeValue(forKey: oldest) }
-            return (id, current.observation.session)
+            return (id, current.observation[case: \.active])
         }
         session?.forgetNotification(.uiElementDestroyed, for: element)
         return id
@@ -285,7 +281,7 @@ final class AXWindowIdentityCache: Sendable {
 
     func invalidate() {
         let session = state.withLock { current in
-            let former = current.observation.session
+            let former = current.observation[case: \.active]
             current = State(observation: .closed)
             return former
         }
@@ -294,8 +290,6 @@ final class AXWindowIdentityCache: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-private extension Duration { var floatingSeconds: Float { Float(components.seconds) + Float(components.attoseconds) * 1e-18 } }
 
 private let liveAXObserverInfoTrampoline: AXObserverCallbackWithInfo = { _, element, notification, info, context in
     unsafe LiveAXObserverRegistry.dispatch(element: element, notification: notification, info: info, context: context)

@@ -3,232 +3,218 @@ public import SwiftSyntax
 internal import SwiftSyntaxBuilder
 public import SwiftSyntaxMacros
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private enum TagCasing: String {
+    case declared
+    case capitalized
+
+    func tag(for name: String) -> String {
+        switch self {
+        case .declared: name
+        case .capitalized: name.prefix(1).uppercased() + name.dropFirst()
+        }
+    }
+}
+
+private enum TaggedConformance: String {
+    case encodable = "Encodable"
+    case decodable = "Decodable"
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct TaggedField {
-    let wireKey: String
-    let binding: String
-    let argumentLabel: String
+private struct TaggedValue {
+    let label: TokenSyntax?
+    let binding: TokenSyntax
     let type: TypeSyntax
 }
 
-private enum TaggedPayload {
-    case empty
-    case unlabeled(TypeSyntax)
-    case labeled([TaggedField])
+private struct TaggedCase {
+    let name: TokenSyntax
+    let tag: String
+    let values: [TaggedValue]
 }
 
-private struct TaggedCase {
-    let pattern: String
-    let wireTag: String
-    let payload: TaggedPayload
+private struct TaggedUnion {
+    let annotated: AnnotatedEnum
+    let nodes: [EnumMemberNode<TaggedCase>]
+    let key: ExprSyntax
+    let fields: TokenSyntax
+    let tag: TokenSyntax
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public struct TaggedEncodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
-        of _: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
+        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] {
-        let analyzed = try analyzeCases(macro: "@TaggedEncodable", declaration: declaration, in: context)
-        let usedGenerics = usedGenericParameters(in: payloadTypes(in: analyzed.nodes), declared: analyzed.enumInfo.genericNames)
-        let constraint = whereClause(for: usedGenerics, conformances: ["Swift::Encodable"])
-        return [try extensionDeclaration(of: type, conformingTo: protocols, whereClause: constraint, body: encodeMethodBody(analyzed: analyzed, in: context))]
-    }
+    ) throws -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
 }
 
 public struct TaggedDecodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
-        of _: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
+        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] {
-        let analyzed = try analyzeCases(macro: "@TaggedDecodable", declaration: declaration, in: context)
-        let usedGenerics = usedGenericParameters(in: payloadTypes(in: analyzed.nodes), declared: analyzed.enumInfo.genericNames)
-        let constraint = whereClause(for: usedGenerics, conformances: ["Swift::Decodable"])
-        return [try extensionDeclaration(of: type, conformingTo: protocols, whereClause: constraint, body: decodeInitializerBody(analyzed: analyzed, in: context))]
-    }
+    ) throws -> [ExtensionDeclSyntax] { try taggedExtensions([.decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
 }
 
 public struct TaggedCodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
-        of _: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
+        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] {
-        let analyzed = try analyzeCases(macro: "@TaggedCodable", declaration: declaration, in: context)
-        let encodeBody = encodeMethodBody(analyzed: analyzed, in: context)
-        let decodeBody = decodeInitializerBody(analyzed: analyzed, in: context)
-        let usedGenerics = usedGenericParameters(in: payloadTypes(in: analyzed.nodes), declared: analyzed.enumInfo.genericNames)
-        guard !usedGenerics.isEmpty else {
-            return [
-                try extensionDeclaration(
-                    of: type, conformingTo: protocols, whereClause: "",
-                    body: """
-                        \(encodeBody)
-                        \(decodeBody)
-                        """)
-            ]
-        }
-        let encodeProtocols: [TypeSyntax] = wantsConformance(protocols, matching: ["Codable", "Swift.Codable", "Encodable", "Swift.Encodable"]) ? ["Swift::Encodable"] : []
-        let decodeProtocols: [TypeSyntax] = wantsConformance(protocols, matching: ["Codable", "Swift.Codable", "Decodable", "Swift.Decodable"]) ? ["Swift::Decodable"] : []
-        return [
-            try extensionDeclaration(of: type, conformingTo: encodeProtocols, whereClause: whereClause(for: usedGenerics, conformances: ["Swift::Encodable"]), body: encodeBody),
-            try extensionDeclaration(of: type, conformingTo: decodeProtocols, whereClause: whereClause(for: usedGenerics, conformances: ["Swift::Decodable"]), body: decodeBody)
-        ]
+    ) throws -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable, .decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
+}
+
+private func taggedExtensions(
+    _ conformances: [TaggedConformance], for attribute: AttributeSyntax, on declaration: some DeclGroupSyntax, of type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
+    in context: some MacroExpansionContext
+) throws -> [ExtensionDeclSyntax] {
+    let union = try TaggedUnion(attribute, on: declaration, in: context)
+    let generics = usedGenericParameters(in: union.nodes.allCases().flatMap(\.values).map(\.type), declared: union.annotated.genericNames)
+    let requested = Set(protocols.compactMap(nominalName))
+    return try conformances.map { conformance in
+        let name = "Swift::\(conformance.rawValue)"
+        let body =
+            switch conformance {
+            case .encodable: union.encodeMethod
+            case .decodable: union.decodeInitializer
+            }
+        return try extensionDeclaration(
+            of: type, conformingTo: requested.isDisjoint(with: [conformance.rawValue, "Codable"]) ? [] : [TypeSyntax("\(raw: name)")], whereClause: whereClause(for: generics, conformances: [name]),
+            body: body)
     }
 }
 
-private func wantsConformance(_ protocols: [TypeSyntax], matching names: Set<String>) -> Bool { protocols.contains { proto in names.contains(proto.trimmedDescription) } }
+extension TaggedUnion {
+    // --- [ANALYSIS]
 
-private func encodeMethodBody(analyzed: (enumInfo: AnnotatedEnum, nodes: [EnumMemberNode<TaggedCase>]), in context: some MacroExpansionContext) -> String {
-    let fieldsVar = context.makeUniqueName("fields")
-    let payloadVar = context.makeUniqueName("payload")
-    let body = switchExpression(subject: ExprSyntax("self"), cases: buildSwitchCases(in: analyzed.nodes) { entry in encodeSwitchCase(for: entry, fieldsVar: fieldsVar, payloadVar: payloadVar) })
-    return """
-            \(analyzed.enumInfo.acl)func encode(to encoder: any Swift::Encoder) throws {
-                \(body)
-            }
-        """
-}
-
-private func decodeInitializerBody(analyzed: (enumInfo: AnnotatedEnum, nodes: [EnumMemberNode<TaggedCase>]), in context: some MacroExpansionContext) -> String {
-    let fieldsVar = context.makeUniqueName("fields")
-    let tagVar = context.makeUniqueName("tag")
-    let defaultArm = SwitchCaseSyntax(
-        """
-        default:
-            throw Swift::DecodingError.dataCorruptedError(forKey: Encoding::TaggedCodingKey.tag, in: \(fieldsVar), debugDescription: "\\(\(tagVar)) is not a valid \\(Self.self)")
-        """)
-    let caseList = buildSwitchCases(in: analyzed.nodes) { entry in decodeSwitchCase(for: entry, fieldsVar: fieldsVar) }
-    let switchExpr = switchExpression(subject: ExprSyntax("\(tagVar)"), cases: SwitchCaseListSyntax(Array(caseList) + [.switchCase(defaultArm.with(\.trailingTrivia, .newline))]))
-    return """
-            \(analyzed.enumInfo.acl)init(from decoder: any Swift::Decoder) throws {
-                let \(fieldsVar) = try decoder.container(keyedBy: Encoding::TaggedCodingKey.self)
-                let \(tagVar) = try \(fieldsVar).decode(Swift::String.self, forKey: Encoding::TaggedCodingKey.tag)
-                \(switchExpr)
-            }
-        """
-}
-
-private func analyzeCases(macro: String, declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws -> (enumInfo: AnnotatedEnum, nodes: [EnumMemberNode<TaggedCase>]) {
-    let enumInfo = try requireAnnotatedEnum(macro: macro, declaration: declaration, in: context)
-    let collected = collectEnumMembers(in: enumInfo.enumDecl.memberBlock.members, macro: macro) { element in parseCase(element, macro: macro, in: context) }
-    guard collected.diagnostics.isEmpty else { throw DiagnosticsError(diagnostics: collected.diagnostics) }
-    return (enumInfo, collected.nodes)
-}
-
-private func parseCase(_ element: EnumCaseElementSyntax, macro: String, in context: some MacroExpansionContext) -> (case: TaggedCase?, diagnostics: [Diagnostic]) {
-    let rawName = unescape(element.name)
-    let pattern = element.name.trimmedDescription
-    guard let parameters = element.parameterClause?.parameters, !parameters.isEmpty else { return (TaggedCase(pattern: pattern, wireTag: rawName, payload: .empty), []) }
-    if parameters.count == 1, let only = parameters.first, only.firstName == nil || only.firstName?.tokenKind == .wildcard {
-        return switch invalidUnlabeledDiagnostic(only.type, macro: macro) {
-        case let message?: (nil, [Diagnostic(node: only.type, message: message)])
-        case nil: (TaggedCase(pattern: pattern, wireTag: rawName, payload: .unlabeled(only.type)), [])
-        }
+    init(_ attribute: AttributeSyntax, on declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws {
+        let macro = "@\(attribute.attributeName.trimmedDescription)"
+        let annotated = try requireAnnotatedEnum(macro: macro, declaration: declaration, in: context)
+        let (reserved, key, casing) = try taggingArguments(of: attribute)
+        let collected = collectEnumMembers(in: annotated.enumDecl.memberBlock.members, macro: macro) { element in parseCase(element, macro: macro, reserving: reserved, casing: casing, in: context) }
+        let colliding = Dictionary(grouping: collected.nodes.allCases(), by: \.tag).values.compactMap { cases in cases.first { entry in unescape(entry.name) != unescape(cases[0].name) } }
+        let diagnostics = collected.diagnostics + colliding.map { entry in Diagnostic(node: entry.name, message: MacroExpansionErrorMessage("Tag '\(entry.tag)' names more than one case")) }
+        guard diagnostics.isEmpty else { throw DiagnosticsError(diagnostics: diagnostics) }
+        self.init(annotated: annotated, nodes: collected.nodes, key: key, fields: context.makeUniqueName("fields"), tag: context.makeUniqueName("tag"))
     }
-    let perParameter = parameters.map { parameter -> (field: TaggedField?, diagnostics: [Diagnostic]) in
-        let iuoDiagnostics: [Diagnostic] =
-            switch parameter.type.as(TypeSyntaxEnum.self) {
-            case .implicitlyUnwrappedOptionalType:
-                [Diagnostic(node: parameter.type, message: MacroExpansionErrorMessage("Implicitly unwrapped optionals are not supported; write 'T?' or 'Optional<T>' directly"))]
-            default: []
-            }
-        guard let firstName = parameter.firstName, firstName.tokenKind != .wildcard else {
-            return (nil, iuoDiagnostics + [Diagnostic(node: parameter, message: MacroExpansionErrorMessage("\(macro) requires all associated values to be labeled when flattening multiple fields"))])
-        }
-        let wireKey = unescape(firstName)
-        return switch wireKey {
-        case "_tag": (nil, iuoDiagnostics + [Diagnostic(node: firstName, message: MacroExpansionErrorMessage("\"_tag\" is reserved by \(macro) for the case discriminant"))])
-        default: (TaggedField(wireKey: wireKey, binding: context.makeUniqueName(wireKey).trimmedDescription, argumentLabel: "\(firstName.trimmedDescription): ", type: parameter.type), iuoDiagnostics)
-        }
-    }
-    let duplicateDiagnostics = perParameter.compactMap(\.field).reduce(into: (seen: Set<String>(), diagnostics: [Diagnostic]())) { state, field in
-        if !state.seen.insert(field.wireKey).inserted {
-            state.diagnostics.append(Diagnostic(node: element, message: MacroExpansionErrorMessage("Duplicate coding key '\(field.wireKey)' in case '\(rawName)'")))
-        }
-    }.diagnostics
-    let diagnostics = perParameter.flatMap(\.diagnostics) + duplicateDiagnostics
-    return diagnostics.isEmpty ? (TaggedCase(pattern: pattern, wireTag: rawName, payload: .labeled(perParameter.compactMap(\.field))), []) : (nil, diagnostics)
-}
 
-private func encodeSwitchCase(for entry: TaggedCase, fieldsVar: TokenSyntax, payloadVar: TokenSyntax) -> SwitchCaseSyntax {
-    switch entry.payload {
-    case .empty:
-        SwitchCaseSyntax(
+    // --- [BODIES]
+
+    var encodeMethod: String {
+        let cases = buildSwitchCases(in: nodes) { entry in
+            let bindings = entry.values.map { value in "let \(value.binding)" }
+            let writes = entry.values.map { value in
+                switch value.label {
+                case let label?: "try \(fields).encodeField(\(value.binding), forKey: \(codingKey(for: label)))"
+                case nil: "try encoder.encodeTaggedPayload(\(value.binding), tag: \(key))"
+                }
+            }
+            return SwitchCaseSyntax(
+                """
+                case .\(entry.name.trimmed)\(raw: argumentClause(bindings)):
+                    var \(fields) = encoder.container(keyedBy: Encoding::StringCodingKey.self)
+                    try \(fields).encode(\(literal: entry.tag), forKey: \(key))
+                    \(raw: writes.joined(separator: "\n    "))
+                """)
+        }
+        return """
+                \(annotated.acl)func encode(to encoder: any Swift::Encoder) throws {
+                    \(switchExpression(subject: "self", cases: cases))
+                }
             """
-            case .\(raw: entry.pattern):
-                var \(fieldsVar) = encoder.container(keyedBy: Encoding::TaggedCodingKey.self)
-                try \(fieldsVar).encode(\(literal: entry.wireTag), forKey: Encoding::TaggedCodingKey.tag)
-            """)
-    case .unlabeled:
-        SwitchCaseSyntax(
-            """
-            case .\(raw: entry.pattern)(let \(payloadVar)):
-                var \(fieldsVar) = encoder.container(keyedBy: Encoding::TaggedCodingKey.self)
-                try \(fieldsVar).encode(\(literal: entry.wireTag), forKey: Encoding::TaggedCodingKey.tag)
-                try encoder.encodeTaggedPayload(\(payloadVar))
-            """)
-    case .labeled(let fields): encodeLabeledSwitchCase(pattern: entry.pattern, wireTag: entry.wireTag, fields: fields, fieldsVar: fieldsVar)
     }
-}
 
-private func encodeLabeledSwitchCase(pattern: String, wireTag: String, fields: [TaggedField], fieldsVar: TokenSyntax) -> SwitchCaseSyntax {
-    let bindings = fields.map { field in "let \(field.binding)" }.joined(separator: ", ")
-    let encodes = fields.map { field in "try \(fieldsVar).encodeField(\(field.binding), forKey: Encoding::TaggedCodingKey(\(ExprSyntax(literal: field.wireKey))))" }.joined(separator: "\n    ")
-    return SwitchCaseSyntax(
-        """
-        case .\(raw: pattern)(\(raw: bindings)):
-            var \(fieldsVar) = encoder.container(keyedBy: Encoding::TaggedCodingKey.self)
-            try \(fieldsVar).encode(\(literal: wireTag), forKey: Encoding::TaggedCodingKey.tag)
-            \(raw: encodes)
-        """)
-}
-
-private func decodeSwitchCase(for entry: TaggedCase, fieldsVar: TokenSyntax) -> SwitchCaseSyntax {
-    switch entry.payload {
-    case .empty: SwitchCaseSyntax("case \(literal: entry.wireTag): self = .\(raw: entry.pattern)")
-    case .unlabeled(let payloadType): SwitchCaseSyntax("case \(literal: entry.wireTag): self = try .\(raw: entry.pattern)(decoder.decodeTaggedPayload(\(raw: typeMetatypeTarget(payloadType)).self))")
-    case .labeled(let fields): decodeLabeledSwitchCase(pattern: entry.pattern, wireTag: entry.wireTag, fields: fields, fieldsVar: fieldsVar)
-    }
-}
-
-private func decodeLabeledSwitchCase(pattern: String, wireTag: String, fields: [TaggedField], fieldsVar: TokenSyntax) -> SwitchCaseSyntax {
-    let decodes = fields.map { field in
-        "\(field.argumentLabel)\(fieldsVar).decodeField(forKey: Encoding::TaggedCodingKey(\(ExprSyntax(literal: field.wireKey))), as: \(typeMetatypeTarget(field.type)).self)"
-    }.joined(separator: ",\n        ")
-    return SwitchCaseSyntax(
-        """
-        case \(literal: wireTag):
-            self = try .\(raw: pattern)(
-                \(raw: decodes)
-            )
-        """)
-}
-
-private func payloadTypes(in nodes: [EnumMemberNode<TaggedCase>]) -> [TypeSyntax] {
-    nodes.allCases().flatMap { entry -> [TypeSyntax] in
-        switch entry.payload {
-        case .empty: []
-        case .unlabeled(let type): [type]
-        case .labeled(let fields): fields.map(\.type)
+    var decodeInitializer: String {
+        let cases = buildSwitchCases(in: nodes) { entry in
+            let arguments = entry.values.map { value in
+                switch value.label {
+                case let label?: "\(label.trimmed): try \(fields).decodeField(forKey: \(codingKey(for: label)), as: \(metatype(of: value.type)))"
+                case nil: "try decoder.decodeTaggedPayload(\(metatype(of: value.type)), tag: \(key))"
+                }
+            }
+            return SwitchCaseSyntax("case \(literal: entry.tag): self = .\(entry.name.trimmed)\(raw: argumentClause(arguments))")
         }
+        let refusal = SwitchCaseSyntax(
+            """
+            default:
+                throw Swift::DecodingError.dataCorruptedError(forKey: \(key), in: \(fields), debugDescription: "\\(\(tag)) is not a valid \\(Self.self)")
+            """)
+        return """
+                \(annotated.acl)init(from decoder: any Swift::Decoder) throws {
+                    let \(fields) = try decoder.container(keyedBy: Encoding::StringCodingKey.self)
+                    let \(tag) = try \(fields).decode(Swift::String.self, forKey: \(key))
+                    \(switchExpression(subject: ExprSyntax("\(tag)"), cases: SwitchCaseListSyntax(Array(cases) + [.switchCase(refusal)])))
+                }
+            """
     }
 }
 
-private func typeMetatypeTarget(_ type: TypeSyntax) -> String {
-    let trimmed = type.trimmedDescription
-    return switch type.as(TypeSyntaxEnum.self) {
-    case .optionalType, .someOrAnyType, .compositionType, .functionType, .attributedType: "(\(trimmed))"
-    default: trimmed
-    }
+private func taggingArguments(of attribute: AttributeSyntax) throws -> (reserved: String, key: ExprSyntax, casing: TagCasing) {
+    let arguments: LabeledExprListSyntax =
+        switch attribute.arguments {
+        case .argumentList(let list): list
+        default: []
+        }
+    func argument(_ label: String) -> ExprSyntax? { arguments.first { argument in argument.label?.text == label }?.expression }
+    let tag = argument("tag")
+    let segments = tag?.as(StringLiteralExprSyntax.self).map { literal in Array(literal.segments) }
+    let (reserved, key): (String, ExprSyntax) =
+        switch (tag, segments?.first, segments?.count) {
+        case (nil, _, _): ("_tag", "Encoding::StringCodingKey.tag")
+        case (let literal?, .stringSegment(let segment), 1): (segment.content.text, "Encoding::StringCodingKey(stringValue: \(literal.trimmed))")
+        case (let other?, _, _): throw DiagnosticsError(diagnostics: [Diagnostic(node: other, message: MacroExpansionErrorMessage("The tag key must be a string literal"))])
+        }
+    let casing: TagCasing =
+        switch argument("cases") {
+        case nil: .declared
+        case let expression?:
+            switch expression.as(MemberAccessExprSyntax.self).flatMap({ access in TagCasing(rawValue: access.declName.baseName.text) }) {
+            case let named?: named
+            case nil: throw DiagnosticsError(diagnostics: [Diagnostic(node: expression, message: MacroExpansionErrorMessage("The casing of cases must name a case of TagCasing"))])
+            }
+        }
+    return (reserved, key, casing)
 }
 
-private func invalidUnlabeledDiagnostic(_ type: TypeSyntax, macro: String) -> MacroExpansionErrorMessage? {
+private func parseCase(
+    _ element: EnumCaseElementSyntax, macro: String, reserving reserved: String, casing: TagCasing, in context: some MacroExpansionContext
+) -> (case: TaggedCase?, diagnostics: [Diagnostic]) {
+    let name = unescape(element.name)
+    let values = (element.parameterClause?.parameters ?? []).map { parameter in
+        let label = parameter.firstName.flatMap { token in token.tokenKind == .wildcard ? nil : token }
+        return TaggedValue(label: label, binding: context.makeUniqueName(label.map(unescape) ?? "payload"), type: parameter.type)
+    }
+    let labels = values.compactMap(\.label).map(unescape)
+    let refusals: [Diagnostic] = values.flatMap { value -> [(node: Syntax, message: String)] in
+        let optional: [(node: Syntax, message: String)] =
+            value.type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) ? [(Syntax(value.type), "Implicitly unwrapped optionals are not supported; write 'T?' or 'Optional<T>' directly")] : []
+        let label: [(node: Syntax, message: String)] =
+            switch (value.label, value.type.as(TypeSyntaxEnum.self)) {
+            case (let label?, _) where unescape(label) == reserved: [(Syntax(label), "\"\(reserved)\" is reserved by \(macro) for the case discriminant")]
+            case (_?, _): []
+            case (nil, _) where element.unlabeledPayload == nil: [(Syntax(value.type), "\(macro) requires all associated values to be labeled when flattening multiple fields")]
+            case (nil, .optionalType), (nil, .arrayType), (nil, .dictionaryType), (nil, .tupleType), (nil, .functionType), (nil, .someOrAnyType), (nil, .compositionType):
+                [(Syntax(value.type), "\(macro) unlabeled single payload must be a non-optional, non-collection nominal type")]
+            case (nil, _): []
+            }
+        return optional + label
+    }.map { refusal in Diagnostic(node: refusal.node, message: MacroExpansionErrorMessage(refusal.message)) }
+    let repeated = labels.enumerated().filter { offset, label in label != reserved && labels.prefix(offset).contains(label) }.map { _, label in
+        Diagnostic(node: element, message: MacroExpansionErrorMessage("Duplicate coding key '\(label)' in case '\(name)'"))
+    }
+    return (TaggedCase(name: element.name, tag: casing.tag(for: name), values: values), refusals + repeated)
+}
+
+private func codingKey(for label: TokenSyntax) -> String { "Encoding::StringCodingKey(stringValue: \(ExprSyntax(literal: unescape(label))))" }
+
+private func argumentClause(_ arguments: [String]) -> String { arguments.isEmpty ? "" : "(\(arguments.joined(separator: ", ")))" }
+
+private func metatype(of type: TypeSyntax) -> String {
     switch type.as(TypeSyntaxEnum.self) {
-    case .implicitlyUnwrappedOptionalType: MacroExpansionErrorMessage("Implicitly unwrapped optionals are not supported; write 'T?' or 'Optional<T>' directly")
-    case .optionalType, .arrayType, .dictionaryType, .tupleType, .functionType, .someOrAnyType, .compositionType:
-        MacroExpansionErrorMessage("\(macro) unlabeled single payload must be a non-optional, non-collection nominal type")
-    default: nil
+    case .optionalType, .someOrAnyType, .compositionType, .functionType, .attributedType: "(\(type.trimmed)).self"
+    default: "\(type.trimmed).self"
     }
 }

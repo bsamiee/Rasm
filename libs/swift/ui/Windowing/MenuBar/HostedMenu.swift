@@ -1,7 +1,7 @@
 public import AppKit
 private import CoreImage
 private import CoreImage.CIFilterBuiltins
-internal import OrderedCollections
+internal import Errors
 public import SwiftUI
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -51,25 +51,15 @@ public import SwiftUI
         }
     }
 
-    private var storage: OrderedDictionary<CacheKey, CGFloat> = [:]
+    private var storage = BoundedCache<CacheKey, CGFloat>(capacity: MenuRowHeightCache.maximumEntries)
 
     public var count: Int { storage.count }
 
     public init() {}
 
-    public func cachedHeight(forKey typographyKey: String, width: CGFloat) -> CGFloat? {
-        let key = CacheKey(typographyKey: typographyKey, width: width)
-        guard let value = storage.removeValue(forKey: key) else { return nil }
-        storage[key] = value
-        return value
-    }
+    public func cachedHeight(forKey typographyKey: String, width: CGFloat) -> CGFloat? { storage.touch(CacheKey(typographyKey: typographyKey, width: width)) }
 
-    public func storeHeight(_ height: CGFloat, forKey typographyKey: String, width: CGFloat) {
-        let key = CacheKey(typographyKey: typographyKey, width: width)
-        _ = storage.removeValue(forKey: key)
-        if storage.count >= Self.maximumEntries { storage.removeFirst() }
-        storage[key] = height
-    }
+    public func storeHeight(_ height: CGFloat, forKey typographyKey: String, width: CGFloat) { storage[CacheKey(typographyKey: typographyKey, width: width)] = height }
 
     public func resolveHeight(forKey typographyKey: String, width: CGFloat, measure: () -> CGFloat) -> CGFloat {
         if let existing = cachedHeight(forKey: typographyKey, width: width) { return existing }

@@ -19,9 +19,7 @@ private struct HeldInstallation: Sendable {
     let read: Result<Installation, DomainError<ApplicationReason>>
 }
 
-private struct DidUpdateMessage: NotificationCenter.AsyncMessage {
-    typealias Subject = NSMetadataQuery
-
+private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
     static var name: Notification.Name { .NSMetadataQueryDidUpdate }
 
     static func makeMessage(_: Notification) -> Self? { Self() }
@@ -65,7 +63,7 @@ extension Installation {
                 case .failure(let failure): return .some(DomainError<ApplicationReason>(subject: failure.subject, reason: .file(failure)))
                 }
             }
-            let queryUpdates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage.self, bufferSize: 1).map { _ in DomainError<ApplicationReason>?.none }
+            let queryUpdates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: 1).map { _ in DomainError<ApplicationReason>?.none }
             let updates = merge(queryUpdates, fileEvents, workspaceChanges)
             var held: [URL: HeldInstallation] = [:]
             for await update in chain([DomainError<ApplicationReason>?.none].async, updates) {
@@ -98,19 +96,14 @@ extension Installation {
 
     package static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(DomainError<ApplicationReason>) -> Listing {
         let subject = document.isFileURL ? document.path(percentEncoded: false) : document.absoluteString
-        if document.isFileURL { try verifyReachable(document, subject: subject) }
+        if document.isFileURL { _ = try DomainError<ApplicationReason>.catching(subject: subject) { try document.checkResourceIsReachable() } }
         let candidates = [NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)
         let (listing, _) = await read(candidates)
         let matched = listing.installations.filter { installation in matches(predicate, bundleIdentifier: installation.identifier, displayName: installation.name, bundle: installation.url) }
         guard !matched.isEmpty else {
-            throw DomainError<ApplicationReason>(
-                subject: subject, reason: .unmatched(SearchError(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))))
+            throw .init(subject: subject, reason: .unmatched(SearchError(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))))
         }
         return Listing(installations: matched, unreadable: listing.unreadable)
-    }
-
-    private static func verifyReachable(_ document: URL, subject: String) throws(DomainError<ApplicationReason>) {
-        do { _ = try document.checkResourceIsReachable() } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
     }
 
     @concurrent private static func read(_ candidates: [URL], reusing held: [URL: HeldInstallation] = [:]) async -> (listing: Listing, held: [URL: HeldInstallation]) {

@@ -1,5 +1,7 @@
 public import Errors
 internal import AppKit
+internal import CasePathsCore
+internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Foundation
@@ -371,27 +373,8 @@ public final class ServerConnection: Sendable {
     }
 
     private struct NotificationScheduleState: Sendable {
-        enum Submission: Sendable {
-            case confirmed(Set<CGWindowID>)
-            case failed(DomainError<WindowServerReason>)
-
-            func needsUpdate(for windowIDs: Set<CGWindowID>) -> Bool {
-                switch self {
-                case .confirmed(let submitted): submitted != windowIDs
-                case .failed: true
-                }
-            }
-
-            var failure: DomainError<WindowServerReason>? {
-                switch self {
-                case .confirmed: nil
-                case .failed(let error): error
-                }
-            }
-        }
-
         var subscribedWindowIDs: Set<CGWindowID> = []
-        var lastSubmission: Submission = .confirmed([])
+        var lastSubmission: Result<Set<CGWindowID>, DomainError<WindowServerReason>> = .success([])
         var scheduledFlush = false
         var activeMissionControl: Bool?
         var subscribers: [UUID: Subscription] = [:]
@@ -412,30 +395,9 @@ public final class ServerConnection: Sendable {
         }
     }
 
-    private final class EventLoopRequest<Value: Sendable>: Sendable {
-        private let condition = NSCondition()
-        private let outcome = Mutex<Result<Value, DomainError<WindowServerReason>>?>(nil)
-
-        func complete(with result: Result<Value, DomainError<WindowServerReason>>) {
-            condition.lock()
-            outcome.withLock { $0 = result }
-            condition.signal()
-            condition.unlock()
-        }
-
-        func value() throws(DomainError<WindowServerReason>) -> Value {
-            condition.lock()
-            defer { condition.unlock() }
-            while true {
-                if let result = outcome.withLock({ $0 }) { return try result.get() }
-                condition.wait()
-            }
-        }
-    }
-
     private final class EventConnectionStartup: Sendable {
         let connection = Mutex<OwnedConnection?>(nil)
-        let completion = EventLoopRequest<Void>()
+        let completion = BlockingSlot<Result<Void, DomainError<WindowServerReason>>>()
     }
 
     @TaskLocal private static var activeTransactionScope: TransactionScopeBox?
@@ -473,9 +435,9 @@ public final class ServerConnection: Sendable {
             let result = Result { () throws(DomainError<WindowServerReason>) in
                 try startup.connection.withLock { current throws(DomainError<WindowServerReason>) in current = .live(try openLiveConnection()) }
             }
-            startup.completion.complete(with: result)
+            startup.completion.deliver(result)
         }
-        try startup.completion.value()
+        try startup.completion.wait().get()
         guard let openedEvent = startup.connection.withLock({ current in current.take() }) else { throw DomainError<WindowServerReason>(subject: "WindowServer event connection", reason: .notOpen) }
         self.queryConnection = Mutex(OwnedConnection.live(consume openedQuery))
         self.eventConnection = Mutex(consume openedEvent)
@@ -511,12 +473,12 @@ public final class ServerConnection: Sendable {
             }
         }
         if let thread = eventThread, CFRunLoopGetCurrent() !== runLoop {
-            let completion = EventLoopRequest<Void>()
+            let removed = BlockingSlot<Void>()
             thread.perform {
                 remove()
-                completion.complete(with: .success(()))
+                removed.deliver(())
             }
-            _ = try? completion.value()
+            removed.wait()
         } else {
             remove()
         }
@@ -613,7 +575,7 @@ public final class ServerConnection: Sendable {
         let (result, subscribers) = eventConnection.withLock { connection -> (Result<Void, DomainError<WindowServerReason>>, [AsyncThrowingStream<WindowServerEvent, any Error>.Continuation]) in
             let snapshot = state.withLock { current -> Set<CGWindowID>? in
                 current.scheduledFlush = false
-                guard current.lastSubmission.needsUpdate(for: current.subscribedWindowIDs) else { return nil }
+                guard current.lastSubmission[case: \.success] != current.subscribedWindowIDs else { return nil }
                 return current.subscribedWindowIDs
             }
             guard let snapshot else { return (.success(()), []) }
@@ -625,11 +587,11 @@ public final class ServerConnection: Sendable {
                     let status = CGError(rawValue: rasm_sls_window_notifications_request(connection.id, sortedIDs.span)) ?? .failure
                     guard status == .success else { throw DomainError<WindowServerReason>(status, subject: "SLSRequestNotificationsForWindows") }
                 }
-                state.withLock { current in current.lastSubmission = .confirmed(snapshot) }
+                state.withLock { current in current.lastSubmission = .success(snapshot) }
                 return (.success(()), [])
             } catch {
                 let subscribers = state.withLock { current in
-                    current.lastSubmission = .failed(error)
+                    current.lastSubmission = .failure(error)
                     return current.subscribers.values.map(\.continuation)
                 }
                 return (.failure(error), subscribers)
@@ -648,7 +610,7 @@ public final class ServerConnection: Sendable {
         let (stream, continuation) = AsyncThrowingStream<WindowServerEvent, any Error>.makeStream()
         let id = UUID()
         try eventConnection.withLock { connection throws(DomainError<WindowServerReason>) in
-            if let failure = state.withLock({ current in current.lastSubmission.failure }) { throw failure }
+            if let failure = state.withLock({ current in current.lastSubmission[case: \.failure] }) { throw failure }
             let onMissionControl: @Sendable () -> Void = { [weak self] in
                 self?.deliverNotification(to: continuation) { [weak self] in .missionControlChanged(active: self?.probeMissionControlShield() ?? false) }
             }
@@ -738,15 +700,15 @@ public final class ServerConnection: Sendable {
 
     private func onEventLoop<Value: Sendable>(_ work: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value) throws(DomainError<WindowServerReason>) -> Value {
         guard let thread = eventThread, CFRunLoopGetCurrent() !== thread.runLoop else { return try work() }
-        let request = EventLoopRequest<Value>()
-        thread.perform { request.complete(with: Result { () throws(DomainError<WindowServerReason>) in try work() }) }
-        return try request.value()
+        let outcome = BlockingSlot<Result<Value, DomainError<WindowServerReason>>>()
+        thread.perform { outcome.deliver(Result { () throws(DomainError<WindowServerReason>) in try work() }) }
+        return try outcome.wait().get()
     }
 
     private func scheduleNotificationUpdate(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) {
         let shouldSchedule = state.withLock { current -> Bool in
             let next = change(current.subscribedWindowIDs)
-            let needsFlush = next != current.subscribedWindowIDs || current.lastSubmission.needsUpdate(for: next)
+            let needsFlush = next != current.subscribedWindowIDs || current.lastSubmission[case: \.success] != next
             current.subscribedWindowIDs = next
             guard needsFlush else { return false }
             guard !current.scheduledFlush else { return false }

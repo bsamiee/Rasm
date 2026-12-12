@@ -1,4 +1,5 @@
 internal import Errors
+internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
@@ -7,6 +8,7 @@ internal import CoreGraphics
 internal import Foundation
 internal import Processes
 internal import System
+internal import Tagged
 internal import Trust
 internal import WindowServer
 
@@ -47,7 +49,7 @@ extension AXUIElement {
         var handles: [AXUIElement] = [self]
         let read = element(0) { handle in
             handles.append(handle)
-            return handles.count - 1
+            return AccessibilityElement.ID(rawValue: handles.count - 1)
         }
         let built = try answered(read.answer, read.element, reading: "element") ?? read.element
         return (built, handles)
@@ -93,7 +95,7 @@ extension AXUIElement {
         return ((found as? [AnyObject]) ?? []).compactMap(Self.decode)
     }
 
-    func runs(of read: AccessibilityElement, interning intern: (AXUIElement) -> Int) throws(DomainError<AutomationReason>) -> [Control.Run] {
+    func runs(of read: AccessibilityElement, interning intern: (AXUIElement) -> AccessibilityElement.ID) throws(DomainError<AutomationReason>) -> [Control.Run] {
         guard read.subrole != .secureTextField else { return [] }
         let listed = try readParameterizedAttributes()
         let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { range in range.length > 0 ? CFRange(location: range.location, length: range.length) : nil }
@@ -134,7 +136,7 @@ extension AXUIElement {
         }
         let collected = rawRuns.flatMap { run in
             let cuts = [run.range.location] + breaks.filter { cut in run.range.location < cut && cut < NSMaxRange(run.range) } + [NSMaxRange(run.range)]
-            return zip(cuts, cuts.dropFirst()).map { startCut, endCut in (range: NSRange(location: startCut, length: endCut - startCut), attributes: run.attributes) }
+            return cuts.adjacentPairs().map { startCut, endCut in (range: NSRange(location: startCut, length: endCut - startCut), attributes: run.attributes) }
         }
         return try collected.map { run throws(DomainError<AutomationReason>) in
             let bounds = CFRange(location: start + run.range.location, length: run.range.length)

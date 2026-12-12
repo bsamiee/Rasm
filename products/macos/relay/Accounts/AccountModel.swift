@@ -1,3 +1,4 @@
+internal import Errors
 internal import Foundation
 internal import Observation
 
@@ -6,7 +7,7 @@ internal import Observation
 enum StorageState: Equatable, Sendable {
     case loading
     case available
-    case unavailable(AccountError)
+    case unavailable(DomainError<AccountReason>)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,10 +57,10 @@ enum StorageState: Equatable, Sendable {
 
 struct FailureRecord {
     let operation: AccountOperation
-    let cause: AccountError
+    let cause: DomainError<AccountReason>
     let repeats: Int
 
-    init(operation: AccountOperation, cause: AccountError, after previous: Self?) {
+    init(operation: AccountOperation, cause: DomainError<AccountReason>, after previous: Self?) {
         self.operation = operation
         self.cause = cause
         repeats = previous.map { previous in previous.operation == operation && previous.cause == cause ? previous.repeats + 1 : 0 } ?? 0

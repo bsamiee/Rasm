@@ -1,6 +1,6 @@
 internal import Errors
 internal import Applications
-internal import CasePathsCore
+internal import CasePaths
 internal import CoreGraphics
 internal import Foundation
 internal import Imaging
@@ -15,7 +15,7 @@ internal import WindowServer
 struct CapturePlan: Sendable {
     // --- [TYPES]
 
-    enum Content: Sendable {
+    @CasePathable enum Content: Sendable {
         case backingStore(row: InstanceState.Window)
         case filter(SCContentFilter, windows: [CGWindowID], displays: [SCDisplay], density: Float)
         case regions([(filter: SCContentFilter, frame: CGRect)], windows: [CGWindowID])
@@ -39,7 +39,7 @@ struct CapturePlan: Sendable {
         }
     }
 
-    var backingStore: Bool { if case .backingStore = content { true } else { false } }
+    var backingStore: Bool { content.is(\.backingStore) }
 
     // --- [OPERATIONS]
 
@@ -51,11 +51,9 @@ struct CapturePlan: Sendable {
 
     static func shareable() async throws(DomainError<AutomationReason>) -> SCShareableContent {
         let subject = "ScreenCaptureKit"
-        do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError {
-            throw DomainError<AutomationReason>(subject: subject, reason: .cancelled)
-        } catch {
-            if let missing = Permission.screenCapture.missing { throw DomainError<AutomationReason>(subject: subject, reason: .privacy(missing)) }
-            throw DomainError<AutomationReason>(subject: subject, reason: .foundation(error as NSError))
+        do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError { throw .init(subject: subject, reason: .cancelled) } catch {
+            if let missing = Permission.screenCapture.missing { throw .init(subject: subject, reason: .privacy(missing)) }
+            throw .init(subject: subject, reason: .foundation(error as NSError))
         }
     }
 
@@ -75,7 +73,7 @@ struct CapturePlan: Sendable {
         let catalog = WindowCatalog(connection: connection)
         let policy = backingStore ? CapturePolicy(source: .backingStore, includeChildSheets: false) : .default
         let service = CaptureService(connection: connection, catalog: catalog, imagingQueue: Self.imagingQueue, policy: policy)
-        do throws(DomainError<WindowServerReason>) {
+        return try await DomainError<AutomationReason>.catching {
             switch content {
             case .backingStore(let row):
                 let options = CaptureRequestOptions(sourceRect: frame, longestSide: longestSide?.rawValue)
@@ -87,7 +85,7 @@ struct CapturePlan: Sendable {
                 let options = CaptureRequestOptions(longestSide: longestSide?.rawValue)
                 return try await service.captureRegions(parts, in: frame, options: options, subject: subject)
             }
-        } catch { throw DomainError<AutomationReason>(error) }
+        }
     }
 
     static func build(

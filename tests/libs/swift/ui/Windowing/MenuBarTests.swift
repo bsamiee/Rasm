@@ -1,5 +1,5 @@
 internal import AppKit
-internal import OrderedCollections
+internal import Errors
 internal import SwiftUI
 internal import Testing
 internal import TestSupport
@@ -80,22 +80,21 @@ internal import Windowing
         #expect(customUncached)
     }
 
-    @MainActor @Test func preferencePreservationAndHostedMenuOrdering() async throws {
-        try await withTemporaryDirectory { folder in
-            let defaults = try #require(UserDefaults(suiteName: folder.appending(component: "preferences").path(percentEncoded: false)))
-            let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: "RelayStatus")
-            let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: "RelayStatus")
-            defaults.set(false, forKey: visibleKey)
-            defaults.set(184.5, forKey: positionKey)
+    @MainActor @Test(.temporaryDirectory) func preferencePreservationAndHostedMenuOrdering() throws {
+        let folder = try #require(TemporaryDirectory.current)
+        let defaults = try #require(UserDefaults(suiteName: folder.appending(component: "preferences").path(percentEncoded: false)))
+        let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: "RelayStatus")
+        let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: "RelayStatus")
+        defaults.set(false, forKey: visibleKey)
+        defaults.set(184.5, forKey: positionKey)
 
-            let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
-            defaults.set(true, forKey: visibleKey)
-            StatusItemPreferenceKeys.restore(preserved, into: defaults)
-            let restoredVisibleFalse = defaults.bool(forKey: visibleKey) == false
-            let restoredPosition = defaults.double(forKey: positionKey) == 184.5
-            #expect(restoredVisibleFalse)
-            #expect(restoredPosition)
-        }
+        let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
+        defaults.set(true, forKey: visibleKey)
+        StatusItemPreferenceKeys.restore(preserved, into: defaults)
+        let restoredVisibleFalse = defaults.bool(forKey: visibleKey) == false
+        let restoredPosition = defaults.double(forKey: positionKey) == 184.5
+        #expect(restoredVisibleFalse)
+        #expect(restoredPosition)
 
         let glyph = NSImage(size: NSSize(width: 14, height: 14))
         let item = HostedMenu.makeMenuItem(title: "Inspect", image: glyph, preferredImageVisibility: .visible, badge: NSMenuItemBadge(count: 3), keyEquivalent: "i")
@@ -135,15 +134,14 @@ internal import Windowing
         interactiveMenu.onKeyEquivalent = { event in event.charactersIgnoringModifiers == "r" }
         var matchedTarget: AnyObject?
         var matchedAction: Selector?
-        if let keyEvent = NSEvent.keyEvent(
+        let typed = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "r", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)
-        {
-            let handled = unsafe interactiveMenu.delegate?.menuHasKeyEquivalent?(interactiveMenu, for: keyEvent, target: &matchedTarget, action: &matchedAction)
-            let keyEquivalentHandled = handled == true
-            let actionAssigned = matchedAction != nil
-            #expect(keyEquivalentHandled)
-            #expect(actionAssigned)
-        }
+        let keyEvent = try #require(typed)
+        let handled = unsafe interactiveMenu.delegate?.menuHasKeyEquivalent?(interactiveMenu, for: keyEvent, target: &matchedTarget, action: &matchedAction)
+        let keyEquivalentHandled = handled == true
+        let actionAssigned = matchedAction != nil
+        #expect(keyEquivalentHandled)
+        #expect(actionAssigned)
     }
 
     @MainActor @Test func statusItemSessionDisablesAndTearsDownCleanly() {

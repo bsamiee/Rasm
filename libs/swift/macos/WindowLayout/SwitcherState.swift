@@ -1,5 +1,7 @@
+internal import Algorithms
 internal import Foundation
 internal import Search
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -94,8 +96,8 @@ public struct SwitcherCandidate<WindowID: Hashable & Sendable>: Hashable, Sendab
     public let appName: String
     public let title: String
     public let tabGroupID: String?
-    public let spaceID: UInt64
-    public let displayID: UInt32
+    public let spaceID: Tagged<Space, UInt64>
+    public let displayID: DisplayFrame.ID
     public let mruRank: Int
     public let creationRank: Int
     public let isMinimized: Bool
@@ -104,8 +106,8 @@ public struct SwitcherCandidate<WindowID: Hashable & Sendable>: Hashable, Sendab
     public let isWindowless: Bool
 
     public init(
-        id: WindowID, appBundleID: String, appName: String, title: String, tabGroupID: String? = nil, spaceID: UInt64 = 0, displayID: UInt32 = 0, mruRank: Int = 0, creationRank: Int = 0,
-        isMinimized: Bool = false, isHidden: Bool = false, isFullscreen: Bool = false, isWindowless: Bool = false
+        id: WindowID, appBundleID: String, appName: String, title: String, tabGroupID: String? = nil, spaceID: Tagged<Space, UInt64> = 0, displayID: DisplayFrame.ID = 0, mruRank: Int = 0,
+        creationRank: Int = 0, isMinimized: Bool = false, isHidden: Bool = false, isFullscreen: Bool = false, isWindowless: Bool = false
     ) {
         self.id = id
         self.appBundleID = appBundleID
@@ -141,8 +143,8 @@ public struct SwitcherState<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [OPERATIONS]
 
     public static func resolve(
-        profile: SwitcherProfile, candidates: [SwitcherCandidate<WindowID>], activeAppBundleID: String? = nil, activeSpaceID: UInt64? = nil, activeDisplayID: UInt32? = nil, query: String = "",
-        selectedID: WindowID? = nil
+        profile: SwitcherProfile, candidates: [SwitcherCandidate<WindowID>], activeAppBundleID: String? = nil, activeSpaceID: Tagged<Space, UInt64>? = nil, activeDisplayID: DisplayFrame.ID? = nil,
+        query: String = "", selectedID: WindowID? = nil
     ) -> Self {
         let rule: Rule<SwitcherCandidate<WindowID>> = profile.filter.rule(activeAppBundleID: activeAppBundleID, activeSpaceID: activeSpaceID, activeDisplayID: activeDisplayID)
         let filtered = candidates.filter(rule.test)
@@ -164,7 +166,7 @@ public struct SwitcherState<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
         let key: (SwitcherCandidate<WindowID>) -> TabGroupKey<WindowID> = { profile.filter.groupKey(for: $0) }
         let groupSizes = Dictionary(grouping: filtered, by: key).mapValues(\.count)
-        let grouped = ranked.uniqued(by: key)
+        let grouped = ranked.uniqued(on: key)
         let counts = Dictionary(grouped.map { item in (item.id, groupSizes[key(item)] ?? 1) }, uniquingKeysWith: max)
         let selectedGroup = selectedID.flatMap { target in filtered.first { item in item.id == target }.map(key) }
         let nextIndex = selectedGroup.flatMap { target in grouped.firstIndex { item in key(item) == target } } ?? 0
@@ -189,7 +191,7 @@ public struct SwitcherState<WindowID: Hashable & Sendable>: Hashable, Sendable {
 }
 
 extension SwitcherFilter {
-    fileprivate func rule<WindowID: Hashable & Sendable>(activeAppBundleID: String?, activeSpaceID: UInt64?, activeDisplayID: UInt32?) -> Rule<SwitcherCandidate<WindowID>> {
+    fileprivate func rule<WindowID: Hashable & Sendable>(activeAppBundleID: String?, activeSpaceID: Tagged<Space, UInt64>?, activeDisplayID: DisplayFrame.ID?) -> Rule<SwitcherCandidate<WindowID>> {
         let appConstraint = activeAppOnly ? activeAppBundleID : nil
         let spaceConstraint = activeSpaceOnly ? activeSpaceID : nil
         let displayConstraint = activeDisplayOnly ? activeDisplayID : nil

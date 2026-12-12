@@ -29,7 +29,7 @@ struct Space: Encodable, Hashable, Sendable {
     }
 }
 
-@CasePathable package enum InstanceState: Equatable, Encodable, Sendable {
+@CasePathable @TaggedEncodable package enum InstanceState: Equatable, Sendable {
     // --- [TYPES]
 
     package struct Activity: Equatable, Sendable {
@@ -159,27 +159,26 @@ extension RunningApplication {
 }
 
 extension InstanceState.Termination: Encodable {
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case status, signal, unread, failure, detail, reportPending, report
+    @TaggedEncodable fileprivate enum Status {
+        case status(status: TerminationStatus.Code)
+        case signal(signal: TerminationStatus.Code)
+        case unread(failure: DomainError<AutomationReason>)
     }
 
+    private enum CodingKeys: CodingKey { case detail, report, reportPending }
+
     package func encode(to encoder: any Encoder) throws {
+        let (status, detail): (Status, [ProcessExit.Detail]) =
+            switch exit {
+            case .exited(.exited(let code), let detail): (.status(status: code), detail)
+            case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
+            case .statusWithheld(let detail): (.unread(failure: DomainError(subject: "exit status", reason: .refused)), detail)
+            case .unobserved(.exited(let code)?): (.status(status: code), [])
+            case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
+            case .unobserved(nil): (.unread(failure: DomainError(subject: "exit status", reason: .absent)), [])
+            }
+        try status.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let detail: [ProcessExit.Detail] =
-            switch exit {
-            case .exited(_, let detail), .statusWithheld(let detail): detail
-            case .unobserved: []
-            }
-        let (tag, field, value): (CodingKeys, CodingKeys, any Encodable) =
-            switch exit {
-            case .exited(.exited(let code), _), .unobserved(.some(.exited(let code))): (.status, .status, code)
-            case .exited(.signaled(let signal), _), .unobserved(.some(.signaled(let signal))): (.signal, .signal, signal)
-            case .statusWithheld: (.unread, .failure, EncodedError(error: DomainError<AutomationReason>(subject: "exit status", reason: .refused), search: .nest))
-            case .unobserved(nil): (.unread, .failure, EncodedError(error: DomainError<AutomationReason>(subject: "exit status", reason: .absent), search: .nest))
-            }
-        try fields.encode(tag.rawValue, forKey: .tag)
-        try fields.encode(value, forKey: field)
         if !detail.isEmpty { try fields.encode(detail, forKey: .detail) }
         let pending: Bool? = report == nil && exit.producesReport != false ? true : nil
         let encodedReport: EncodedResult<CrashReport>? = report.map { result in EncodedResult(result) }
@@ -200,29 +199,5 @@ extension InstanceState.Activity: Encodable {
         let encodedStatusItems: EncodedResult<Int>? = statusItems.map { result in EncodedResult(result) }
         try fields.encodeIfPresent(encodedUsage, forKey: .usage)
         try fields.encodeIfPresent(encodedStatusItems, forKey: .statusItems)
-    }
-}
-
-extension InstanceState {
-    // --- [ENCODING]
-
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case failure, termination
-    }
-
-    package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-        case .running(let activity):
-            try fields.encode("running", forKey: .tag)
-            try encoder.encodeTaggedPayload(activity)
-        case .failed(let failure):
-            try fields.encode("failed", forKey: .tag)
-            try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
-        case .exited(let termination):
-            try fields.encode("exited", forKey: .tag)
-            try fields.encode(termination, forKey: .termination)
-        }
     }
 }

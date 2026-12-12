@@ -3,6 +3,7 @@ import Darwin
 import DarwinC
 import Foundation
 import Testing
+import TestSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,13 +19,10 @@ import Testing
         expectNoDifference(name, "com.apple.quarantine")
     }
 
-    @Test func quarantineExtendedAttributeWorksWithPOSIXExtendedAttributeSyscalls() throws {
+    @Test(.temporaryDirectory) func quarantineExtendedAttributeWorksWithPOSIXExtendedAttributeSyscalls() throws {
         let xattrName = try unsafe String(cString: #require(quarantineExtendedAttributeName()))
         let payload = Array("0081;65000000;Safari;".utf8)
-        let folder = FileManager.default.temporaryDirectory.appending(component: "DarwinCTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let fileURL = folder.appending(component: "probe.bin")
+        let fileURL = try #require(TemporaryDirectory.current).appending(component: "probe.bin")
         let created = FileManager.default.createFile(atPath: fileURL.path(percentEncoded: false), contents: Data([0x01]))
         try #require(created)
         let path = fileURL.path(percentEncoded: false)

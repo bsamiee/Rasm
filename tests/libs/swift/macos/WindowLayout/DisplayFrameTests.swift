@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CustomDump
+internal import Tagged
 internal import Testing
 internal import WindowLayout
 
@@ -12,10 +13,10 @@ internal import WindowLayout
             let column = index % 3
             let row = index / 3
             let x = column == 2 && row < 2 ? 4600 : column * 1920
-            return DisplayFrame(id: UInt32(index + 1), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), scale: 1, isMain: index == 0)
+            return DisplayFrame(id: DisplayFrame.ID(rawValue: UInt32(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), scale: 1, isMain: index == 0)
         }
         let ids = DisplayFrame.clockwise(displays.reversed(), id: \.id, bounds: \.bounds).map(\.id)
-        let expected: [UInt32] = [1, 2, 3, 6, 9, 8, 7, 4, 5]
+        let expected: [DisplayFrame.ID] = [1, 2, 3, 6, 9, 8, 7, 4, 5]
         expectNoDifference(ids, expected)
     }
 

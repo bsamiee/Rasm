@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Errors
 internal import Motion
 internal import SwiftUI
 internal import Testing

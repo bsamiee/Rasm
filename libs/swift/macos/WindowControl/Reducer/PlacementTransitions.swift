@@ -1,4 +1,5 @@
 internal import CoreGraphics
+public import Tagged
 public import WindowLayout
 internal import WindowServer
 
@@ -6,7 +7,7 @@ internal import WindowServer
 
 enum FrameHistoryPolicy: Sendable {
     case record
-    case recordFrom([CGWindowID: CGRect])
+    case recordFrom([WindowSnapshot.ID: CGRect])
     case skip
 }
 
@@ -52,7 +53,7 @@ public enum PlacementTransitions: Sendable {
         return commitWindowFrame(frame, for: window, display: display, lane: .ordinary, state: &state)
     }
 
-    public static func applyGridTileAll(in spaceID: UInt64, state: inout DesktopState, columns: Int? = nil) -> [DesktopEffect] {
+    public static func applyGridTileAll(in spaceID: Tagged<Space, UInt64>, state: inout DesktopState, columns: Int? = nil) -> [DesktopEffect] {
         guard let display = display(for: spaceID, in: state) else { return [] }
         let entries = tileEntries(in: spaceID, on: display, state: state)
         let bounds = display.paddedBounds(using: state.policy.padding)
@@ -60,20 +61,20 @@ public enum PlacementTransitions: Sendable {
         return commitBatchFrames(solved, display: display, history: .record, state: &state)
     }
 
-    public static func applyCascadeAll(in spaceID: UInt64, state: inout DesktopState) -> [DesktopEffect] {
+    public static func applyCascadeAll(in spaceID: Tagged<Space, UInt64>, state: inout DesktopState) -> [DesktopEffect] {
         guard let display = display(for: spaceID, in: state) else { return [] }
         let entries = tileEntries(in: spaceID, on: display, state: state)
         let solved = GridTileSolver.cascadeAll(entries, in: display.paddedBounds(using: state.policy.padding))
         return commitBatchFrames(solved, display: display, history: .record, state: &state)
     }
 
-    private static func display(for spaceID: UInt64, in state: DesktopState) -> DisplayFrame? {
+    private static func display(for spaceID: Tagged<Space, UInt64>, in state: DesktopState) -> DisplayFrame? {
         if let active = state.activeDisplay, state.activeSpaceByDisplay[active.uuid] == spaceID { return active }
         if let matched = state.displays.first(where: { display in state.activeSpaceByDisplay[display.uuid] == spaceID }) { return matched }
         return state.orderedWindows.first { window in window.spaceID == spaceID }.flatMap { window in state.display(for: window) }
     }
 
-    private static func tileEntries(in spaceID: UInt64, on display: DisplayFrame, state: DesktopState) -> [TileEntry<CGWindowID>] {
+    private static func tileEntries(in spaceID: Tagged<Space, UInt64>, on display: DisplayFrame, state: DesktopState) -> [TileEntry<WindowSnapshot.ID>] {
         state.orderedWindows.filter { window in window.spaceID == spaceID && window.displayID == display.id && !window.isMinimized && !window.isHidden && state.stash.entries[window.id] == nil }.map {
             window in TileEntry(id: window.id, currentFrame: window.frame, minSize: state.policy.minimumWindowSize)
         }
@@ -109,18 +110,20 @@ public enum PlacementTransitions: Sendable {
 
     // --- [FRAME_HISTORY]
 
-    static func commitWindowFrame(_ frame: CGRect, for window: WindowSnapshot, display: DisplayFrame, lane: WriteLane, state: inout DesktopState, spaceID: UInt64? = nil) -> [DesktopEffect] {
+    static func commitWindowFrame(
+        _ frame: CGRect, for window: WindowSnapshot, display: DisplayFrame, lane: WriteLane, state: inout DesktopState, spaceID: Tagged<Space, UInt64>? = nil
+    ) -> [DesktopEffect] {
         state.ledger = state.ledger.recording(frame, previousFrame: window.frame, for: window.id, in: display)
         state.windows[window.id] = window.with { value in
             value.frame = frame
             value.displayID = display.id
             value.spaceID = spaceID ?? window.spaceID
         }
-        let request = FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: frame, lane: lane)
+        let request = FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: frame, lane: lane)
         return [.writeFrames([request])] + state.focusBorderEffects(affecting: [window.id])
     }
 
-    static func commitBatchFrames(_ frames: [CGWindowID: CGRect], display: DisplayFrame, history: FrameHistoryPolicy, state: inout DesktopState) -> [DesktopEffect] {
+    static func commitBatchFrames(_ frames: [WindowSnapshot.ID: CGRect], display: DisplayFrame, history: FrameHistoryPolicy, state: inout DesktopState) -> [DesktopEffect] {
         let updates = frames.keys.sorted().compactMap { id -> (window: WindowSnapshot, frame: CGRect)? in
             guard let window = state.windows[id], let frame = frames[id] else { return nil }
             return (window, frame)
@@ -147,8 +150,8 @@ public enum PlacementTransitions: Sendable {
                     )
                 })
         ) { _, updated in updated }
-        let requests = updates.map { update in FrameWriteRequest(windowID: update.window.id, pid: update.window.pid, targetFrame: update.frame) }
-        return (requests.isEmpty ? [] : [.writeFrames(requests)]) + state.focusBorderEffects(affecting: Set(requests.map(\.windowID)))
+        let requests = updates.map { update in FrameWriteRequest(windowID: update.window.id.rawValue, pid: update.window.pid, targetFrame: update.frame) }
+        return (requests.isEmpty ? [] : [.writeFrames(requests)]) + state.focusBorderEffects(affecting: Set(updates.map(\.window.id)))
     }
 
     private static func undoWindowFrame(target: WindowTarget, state: inout DesktopState) -> [DesktopEffect] {
@@ -163,7 +166,7 @@ public enum PlacementTransitions: Sendable {
             value.displayID = display.id
             value.spaceID = spaceID
         }
-        return [.writeFrames([FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: frame)])] + state.focusBorderEffects(affecting: [window.id])
+        return [.writeFrames([FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: frame)])] + state.focusBorderEffects(affecting: [window.id])
     }
 
     private static func restoreInitialFrame(target: WindowTarget, state: inout DesktopState) -> [DesktopEffect] {
@@ -174,7 +177,8 @@ public enum PlacementTransitions: Sendable {
     // --- [CYCLE]
 
     static func stepCycleCommand(
-        cycleID: String, steps: [WindowCommand], transition: CycleTransition, windowID: CGWindowID, state: inout DesktopState, sequenceOriginID: String? = nil, triggeredFromScreenChange: Bool = false
+        cycleID: String, steps: [WindowCommand], transition: CycleTransition, windowID: WindowSnapshot.ID, state: inout DesktopState, sequenceOriginID: String? = nil,
+        triggeredFromScreenChange: Bool = false
     ) -> WindowCommand? {
         let stepped = state.cycles.stepping(
             key: CycleKey(windowID: windowID, cycleID: cycleID), actionIDs: steps.indices.map { index in "\(cycleID)#\(index)" }, transition: transition, sequenceOriginActionID: sequenceOriginID,

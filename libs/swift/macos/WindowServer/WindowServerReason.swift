@@ -9,14 +9,12 @@ public import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct AccessibilityStatus: Error, Equatable, Hashable, Sendable, StatusCode, CustomNSError, LocalizedError {
+public struct AccessibilityStatus: StatusCode {
     public let code: AXError
 
     public init(_ code: AXError) { self.code = code }
 
     public static var errorDomain: String { String(reflecting: AXError.self) }
-
-    public var errorCode: Int { Int(code.rawValue) }
 
     public var name: String {
         switch code {
@@ -39,8 +37,6 @@ public struct AccessibilityStatus: Error, Equatable, Hashable, Sendable, StatusC
         @unknown default: String(code.rawValue)
         }
     }
-
-    public var errorDescription: String? { name }
 }
 
 @CasePathable @ErrorReason public enum WindowServerReason {

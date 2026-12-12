@@ -29,7 +29,7 @@ private struct TaggedPayload<Value> { let value: Value }
 
 extension TaggedPayload: Encodable where Value: Encodable {
     func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: TaggedCodingKey.self)
+        var container = encoder.container(keyedBy: StringCodingKey.self)
         try container.encode("payload", forKey: .tag)
         try encoder.encodeTaggedPayload(value)
     }
@@ -86,7 +86,7 @@ private struct RequiredTagPayload: Decodable {
         #expect(throws: EncodingError.self) { try encoder.encode(TaggedPayload(value: OptionalTagPayload(tag: "spoof", signed: nil, unsigned: nil))) }
         let failure = #expect(throws: DecodingError.self) { try JSONDecoder().decode(TaggedPayload<RequiredTagPayload>.self, from: encoded) }
         switch failure {
-        case .keyNotFound(let key, _): #expect(key.stringValue == TaggedCodingKey.tag.stringValue)
+        case .keyNotFound(let key, _): #expect(key.stringValue == StringCodingKey.tag.stringValue)
         case nil: break
         case let failure?: Issue.record("Expected missing discriminator, found \(failure)")
         }

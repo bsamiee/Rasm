@@ -1,8 +1,8 @@
 internal import Appearance
 public import Foundation
+internal import IdentifiedCollections
 internal import Interaction
 internal import Motion
-internal import OrderedCollections
 public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -11,7 +11,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
     // --- [STATE]
 
     @Binding private var query: FilterQuery<FieldID>
-    private let fields: OrderedDictionary<FieldID, FilterFieldDescriptor<FieldID>>
+    private let fields: IdentifiedArrayOf<FilterFieldDescriptor<FieldID>>
     private let showsSearchField: Bool
     private let searchPrompt: LocalizedStringResource
 
@@ -23,7 +23,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
 
     public init(query: Binding<FilterQuery<FieldID>>, fields: [FilterFieldDescriptor<FieldID>], showsSearchField: Bool = true, searchPrompt: LocalizedStringResource? = nil) {
         _query = query
-        self.fields = OrderedDictionary(fields.map { field in (field.id, field) }, uniquingKeysWith: { first, _ in first })
+        self.fields = IdentifiedArray(fields, uniquingIDsWith: { first, _ in first })
         self.showsSearchField = showsSearchField
         self.searchPrompt = searchPrompt ?? LocalizedStringResource("Search", bundle: .module)
     }
@@ -50,7 +50,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
 
             if !query.criteria.isEmpty {
                 FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
-                    ForEach($query.criteria) { $criterion in if let descriptor = fields[criterion.fieldID] { criterionPill(criterion: $criterion, descriptor: descriptor) } }
+                    ForEach($query.criteria) { $criterion in if let descriptor = fields[id: criterion.fieldID] { criterionPill(criterion: $criterion, descriptor: descriptor) } }
                 }
             }
         }.motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: query.criteria.map(\.id)).trackFocusModality()
@@ -60,7 +60,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
 
     private var addFilterMenu: some View {
         Menu {
-            ForEach(fields.values) { field in
+            ForEach(fields) { field in
                 Button {
                     let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition())
                     query.add(created)

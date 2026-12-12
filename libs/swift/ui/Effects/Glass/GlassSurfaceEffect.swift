@@ -1,5 +1,7 @@
+internal import Algorithms
 internal import Appearance
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 internal import Motion
@@ -53,9 +55,9 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         guard source.width == destination.width, source.height == destination.height, source !== destination else {
-            throw MetalPipelineError(subject: "Effects.GlassEffect", reason: .invalidPassUsage("Glass requires distinct, equal-sized source and destination textures"))
+            throw .init(subject: "Effects.GlassEffect", reason: .invalidPassUsage("Glass requires distinct, equal-sized source and destination textures"))
         }
         let size = CGSize(width: destination.width, height: destination.height)
         switch self {
@@ -67,11 +69,11 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
             try EffectLibrary.dispatchCompute(
                 functionName: "liquid_lens_effect", label: "Effects.PhysicalLiquidLens", uniforms: makeLiquidLensUniforms(size: size, context: context, budget: budget), source: source,
                 destination: destination, into: &graph)
-        case .enclosureBevel, .reliefSurface: throw MetalPipelineError(subject: "Effects.GlassEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+        case .enclosureBevel, .reliefSurface: throw .init(subject: "Effects.GlassEffect", reason: .invalidPassUsage("Effect case has no compute path"))
         }
     }
 
-    private func frostBackdrop(source: any MTLTexture, radius: Float, into graph: inout PassGraph) throws(MetalPipelineError) -> any MTLTexture {
+    private func frostBackdrop(source: any MTLTexture, radius: Float, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
         let availableLevels = Int.bitWidth - max(source.width, source.height).leadingZeroBitCount
         let levelCount = 1 + Int(min(Float(availableLevels - 1), ceil(log2(max(radius, 1)))))
         guard levelCount > 1 else { return source }
@@ -81,17 +83,17 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         descriptor.mipmapLevelCount = levelCount
         descriptor.usage = [.shaderRead, .shaderWrite, .pixelFormatView]
         descriptor.storageMode = .private
-        guard let pyramid = device.makeTexture(descriptor: descriptor) else { throw MetalPipelineError(subject: label, reason: .resourceCreationFailed("Frost pyramid texture")) }
-        let views = try (0..<levelCount).map { level throws(MetalPipelineError) in
+        guard let pyramid = device.makeTexture(descriptor: descriptor) else { throw .init(subject: label, reason: .resourceCreationFailed("Frost pyramid texture")) }
+        let views = try (0..<levelCount).map { level throws(DomainError<MetalPipelineReason>) in
             guard let view = pyramid.makeTextureView(pixelFormat: pyramid.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1) else {
-                throw MetalPipelineError(subject: label, reason: .resourceCreationFailed("Frost mip \(level)"))
+                throw .init(subject: label, reason: .resourceCreationFailed("Frost mip \(level)"))
             }
             return view
         }
         let uniforms = rasm_blur_uniforms(direction: .zero, radius: 1, sigma: 0, tap_count: 0, flags: .no_karis)
         let address = try graph.scratch.allocate(uniforms).gpuAddress
         let pipeline = try EffectLibrary.cachedComputePipeline(functionName: "blur_kawase_downsample", subject: label, device: device)
-        let tables = try zip(views, views.dropFirst()).map { input, output throws(MetalPipelineError) in
+        let tables = try views.adjacentPairs().map { input, output throws(DomainError<MetalPipelineReason>) in
             let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 2))
             let writer = ArgumentTableWriter(table: table)
             writer.setAddress(address, at: 0)

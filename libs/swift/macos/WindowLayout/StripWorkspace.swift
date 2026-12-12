@@ -17,7 +17,7 @@ public enum ColumnAlignment: String, Hashable, Codable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@TaggedEncodable @TaggedDecodable public enum ProportionalSize: Hashable, Sendable {
+@TaggedCodable public enum ProportionalSize: Hashable, Sendable {
     // --- [CASES]
 
     case fraction(ratio: Double)
@@ -35,7 +35,7 @@ public enum ColumnAlignment: String, Hashable, Codable, Sendable {
     }
 }
 
-@TaggedEncodable @TaggedDecodable public enum OffsetTransition: Hashable, Sendable {
+@TaggedCodable public enum OffsetTransition: Hashable, Sendable {
     case jump(target: Double)
     case spring(target: Double, initialVelocity: Double)
     case deceleration(velocity: Double)
@@ -321,8 +321,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         let target = current + min(max(-current, offset), columns.count - 1 - current)
         guard target != current else { return self }
         var next = columns
-        let moved = next.remove(at: current)
-        next.insert(moved, at: target)
+        next.moveSubranges(RangeSet(current..<current + 1), to: target < current ? target : target + 1)
         return Self(columns: next, viewport: ViewportState(activeColumnIndex: target, viewOffset: viewport.viewOffset, transition: viewport.transition), axisSolveRevision: axisSolveRevision + 1)
     }
 

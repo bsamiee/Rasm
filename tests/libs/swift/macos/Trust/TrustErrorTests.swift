@@ -86,17 +86,16 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustReason)] = [
         #expect(!running.location.path(percentEncoded: false).isEmpty)
     }
 
-    @Test func codeSignatureRejectsMissingExecutablePathWithSecurityError() async throws {
-        try await withTemporaryDirectory { folder in
-            let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
-            let thrown = #expect(throws: DomainError<TrustReason>.self) { _ = try CodeSignature(at: missing) }
-            expectNoDifference(thrown?.subject, missing.string)
-            let isSecurity: Bool =
-                switch thrown?.reason {
-                case .security: true
-                default: false
-                }
-            #expect(isSecurity)
-        }
+    @Test(.temporaryDirectory) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
+        let folder = try #require(TemporaryDirectory.current)
+        let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
+        let thrown = #expect(throws: DomainError<TrustReason>.self) { _ = try CodeSignature(at: missing) }
+        expectNoDifference(thrown?.subject, missing.string)
+        let isSecurity: Bool =
+            switch thrown?.reason {
+            case .security: true
+            default: false
+            }
+        #expect(isSecurity)
     }
 }

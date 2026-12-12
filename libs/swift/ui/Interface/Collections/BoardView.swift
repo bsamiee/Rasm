@@ -1,8 +1,8 @@
 internal import Appearance
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interaction
 internal import Motion
-internal import OrderedCollections
 public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -118,7 +118,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func move(_ cardID: Card.ID, _ direction: BoardDirection) {
         let snapshot = board
         guard let destination = snapshot.destination(direction, for: cardID), let plan = snapshot.plan([cardID], to: destination, allows: canMove), plan.changesOrder else { return }
-        let targetColumnID = snapshot.columnsByID.keys[plan.destination.column]
+        let targetColumnID = snapshot.columns[plan.destination.column].id
         apply(plan, in: snapshot)
         guard board.columnID(containing: cardID) == targetColumnID else { return }
         let nextTarget = FocusTarget(card: cardID, column: targetColumnID)
@@ -128,7 +128,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     private func apply(_ plan: BoardSnapshot<ColumnID, Card>.Move, in snapshot: BoardSnapshot<ColumnID, Card>) {
         guard plan.changesOrder else { return }
-        let columns = snapshot.columnsByID.values
+        let columns = snapshot.columns
         let targetColumnID = columns[plan.destination.column].id
         let movedCards = plan.sources.map { source in (card: columns[source.column].cards[source.row], sourceColumn: columns[source.column].id) }
         let animation = theme.motion.animation(for: .snappy, policy: motionPolicy)

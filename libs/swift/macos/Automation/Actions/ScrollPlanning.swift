@@ -66,7 +66,7 @@ extension ActionStep {
         from element: AXUIElement, skipSelf: Bool = false, matching: (CGRect?, CGSize?, SIMD2<Double>?) -> Bool
     ) throws(DomainError<AutomationReason>) -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? {
         for link in element.parentChain.dropFirst(skipSelf ? 1 : 0) {
-            let ancestor: AXUIElement = try DomainError<AutomationReason>.mapping(link.get())
+            let ancestor: AXUIElement = try DomainError<AutomationReason>.catching { try link.get() }
             guard ancestor.role == .scrollArea else { continue }
             let read = ancestor.attributes([.position, .size, .contentSize])
             guard read.answer == .success else { throw ancestor.failure(read.answer, reading: "attributes") }
@@ -147,18 +147,18 @@ extension ActionStep {
         guard scrolling == .writing, settable.allSatisfy(\.self) else { return (window, host, position, nil, [], try scrolling == .reporting ? showing() : nil) }
         let moved: [Bool] = try pending.map { axis throws(DomainError<AutomationReason>) in
             let answer: AXError = axis.bar.writeAttribute(.value, value: axis.goal as NSNumber)
-            guard answer == .success else { throw DomainError<AutomationReason>(answer, subject: "scroll bar of \(axis.bar.diagnosticName)", process: axis.bar.process, call: .action) }
+            guard answer == .success else { throw .init(answer, subject: "scroll bar of \(axis.bar.diagnosticName)", process: axis.bar.process, call: .action) }
             let after: Double? = try axis.bar.value(.value)?.number
             return after.map { after in after != axis.before } ?? false
         }
-        guard moved.contains(true) else { throw DomainError<AutomationReason>(subject: "scroll bars of \(aimed?.diagnosticName ?? "process \(process)")", reason: .readBack(nil)) }
+        guard moved.contains(true) else { throw .init(subject: "scroll bars of \(aimed?.diagnosticName ?? "process \(process)")", reason: .readBack(nil)) }
         return (window, host, position, .value, [], try showing())
     }
 
     static func reach(
         _ element: AXUIElement?, at ref: Int, revealing: Bool
     ) throws(DomainError<AutomationReason>) -> (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
-        guard let element else { throw DomainError<AutomationReason>(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
+        guard let element else { throw .init(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
         let aimed: CGRect? = element.frame
         let foundArea = try aimed.flatMap { aimed throws(DomainError<AutomationReason>) -> (element: AXUIElement, frame: CGRect, content: CGSize)? in
             guard
@@ -180,7 +180,7 @@ extension ActionStep {
         let alternate: Bool = try element.answered(offered.answer, offered.actions, reading: "actions")?.contains(.showAlternateUI) == true
         let revealed: AXError = alternate ? element.performAction(.showAlternateUI) : .success
         guard let point = read.values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
-            throw DomainError<AutomationReason>(subject: "position of \(element.diagnosticName)", reason: .absent)
+            throw .init(subject: "position of \(element.diagnosticName)", reason: .absent)
         }
         let tried: [StepOutcome.Attempt] =
             revealed == .success
@@ -214,7 +214,7 @@ extension ActionStep {
             guard extent > size, let value = try bar.value(.value)?.number else { return nil }
             let goal: Double = min(max((center - start + value * (extent - size) - size / 2) / (extent - size), 0), 1)
             let answer: AXError = bar.writeAttribute(.value, value: goal as NSNumber)
-            guard answer == .success else { throw DomainError<AutomationReason>(answer, subject: "scroll bar of \(bar.diagnosticName)", process: bar.process, call: .action) }
+            guard answer == .success else { throw .init(answer, subject: "scroll bar of \(bar.diagnosticName)", process: bar.process, call: .action) }
             return try bar.value(.value)?.number
         }
         let scrolled = moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil

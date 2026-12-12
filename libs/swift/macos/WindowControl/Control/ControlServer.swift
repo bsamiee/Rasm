@@ -1,11 +1,10 @@
 public import Errors
 internal import Concurrency
-public import CoreGraphics
 internal import Darwin
 internal import Encoding
-public import Foundation
 internal import RPC
 public import System
+public import Tagged
 public import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,31 +22,23 @@ public enum WindowQueryKind: String, Hashable, Codable, Sendable, CaseIterable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@TaggedEncodable @TaggedDecodable public enum WindowControlRequest: Equatable, Hashable, Sendable {
+@TaggedCodable public enum WindowControlRequest: Equatable, Hashable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget = .focused)
     case query(kind: WindowQueryKind)
-
-    public func encodedJSON(prettyPrinted: Bool = false) throws -> Data {
-        let encoder = JSONLines.encoder(keyOrder: .sorted)
-        encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
-        return try encoder.encode(self)
-    }
-
-    public static func decoded(from data: Data) throws -> Self { try JSONLines.decode(Self.self, from: data) }
 }
 
-@TaggedEncodable @TaggedDecodable public enum WindowQueryResponse: Equatable, Sendable {
+@TaggedCodable public enum WindowQueryResponse: Equatable, Sendable {
     case state(DesktopStateSummary)
     case windows(items: [WindowSnapshot])
     case displays(items: [DisplayFrame])
     case focusedWindow(window: WindowSnapshot?)
     case zones(store: ZoneStore)
-    case stashed(entries: [StashEntry<CGWindowID>])
-    case workspaces(layouts: [WorkspaceLayoutSnapshot], activeVirtualWorkspace: Int)
+    case stashed(entries: [StashEntry<WindowSnapshot.ID>])
+    case workspaces(layouts: [WorkspaceLayoutSnapshot], activeVirtualWorkspace: Tagged<VirtualWorkspace, Int>)
     case interactionMode(mode: String)
 }
 
-@TaggedEncodable @TaggedDecodable public enum WindowControlResponse: Equatable, Sendable {
+@TaggedCodable public enum WindowControlResponse: Equatable, Sendable {
     case executed(summary: CommandExecutionSummary)
     case queried(response: WindowQueryResponse)
 }
@@ -111,15 +102,15 @@ public final class ControlServer: Sendable {
 
     public func serve(onDrop: @escaping @Sendable (DomainError<ControlReason>) -> Void = { _ in }) async throws(DomainError<ControlReason>) {
         let server = self
-        do throws(DomainError<RPCReason>) {
+        try await DomainError<ControlReason>.catching(as: ControlReason.rpc) { () async throws(DomainError<RPCReason>) in
             try await UnixSocketServer.serve(
                 at: configuration.socketPath, allowedUID: configuration.allowedUID, maxConcurrentCalls: configuration.maxConcurrentCalls, maxLineBytes: configuration.maxLineBytes,
-                onDrop: { error in onDrop(DomainError<ControlReason>(error)) }
+                onDrop: { error in onDrop(DomainError<ControlReason>(subject: error.subject, reason: .rpc(error))) }
             ) { (method: SocketMethod) async throws -> RPCServer.Response in
                 let response = try await server.handle(method.request)
                 return .value(response)
             }
-        } catch { throw DomainError<ControlReason>(error) }
+        }
     }
 
     private func dispatch(_ request: WindowControlRequest) async throws(DomainError<ControlReason>) -> WindowControlResponse {

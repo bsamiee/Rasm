@@ -2,6 +2,7 @@ public import AppKit
 internal import KeyLayout
 internal import Motion
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -249,7 +250,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
     private var dragOverlayView: DragInterceptingView?
     private var observer: WindowObserver?
-    private var observerToken: WindowObservationToken?
+    private var observerToken: Tagged<WindowObserver, UUID>?
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private weak var previousActiveApplication: NSRunningApplication?

@@ -36,7 +36,7 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
         let customTree = InterfaceTree(
             sequence: 0, containers: [], located: [:], cursor: .custom(digest: "abcd1234", hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)),
             draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40))
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(customTree))
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(keyOrder: .sorted).encode(customTree))
         guard case .object(let fields) = encoded, case .object(let pointer)? = fields["pointer"], case .object(let cursor)? = pointer["cursor"] else {
             Issue.record("Expected encoded cursor object")
             return

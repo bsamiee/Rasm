@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Errors
 public import Foundation
 public import OrderedCollections
 
@@ -55,7 +56,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         public init(axis: LayoutAxis, first: Node, second: Node, ratio: Double = 0.5, id: UUID = UUID()) {
             self.id = id
             self.axis = axis
-            self.ratio = SplitTree.clampRatio(ratio)
+            self.ratio = ratio.clamped(to: SplitTree.ratioLimits)
             self.first = first
             self.second = second
         }
@@ -76,8 +77,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 
-    public static var minimumRatio: Double { 0.1 }
-    public static var maximumRatio: Double { 0.9 }
+    public static var ratioLimits: ClosedRange<Double> { 0.1...0.9 }
     public static var unitBounds: CGRect { CGRect(x: 0, y: 0, width: 1, height: 1) }
     private static var geometryEpsilon: Double { 0.0001 }
 
@@ -108,8 +108,6 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public func hasSameTopology(as other: Self) -> Bool { zoomedPane == other.zoomedPane && root.hasSameTopology(as: other.root) }
 
-    public static func clampRatio(_ value: Double) -> Double { min(max(value, minimumRatio), maximumRatio) }
-
     public func inserting(_ newPane: PaneID, relativeTo target: PaneID, placement: SplitPlacement, ratio: Double = 0.5) -> Self {
         guard !contains(newPane) else { return self }
         if case .empty = root { return Self(root: .leaf(newPane), zoomedPane: nil) }
@@ -124,7 +122,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         return Self(root: nextRoot, zoomedPane: nextZoom)
     }
 
-    public func resizing(splitID: UUID, ratio: Double) -> Self { Self(root: Self.resize(splitID: splitID, ratio: Self.clampRatio(ratio), in: root), zoomedPane: zoomedPane) }
+    public func resizing(splitID: UUID, ratio: Double) -> Self { Self(root: Self.resize(splitID: splitID, ratio: ratio.clamped(to: Self.ratioLimits), in: root), zoomedPane: zoomedPane) }
 
     public func swapping(_ firstPane: PaneID, with secondPane: PaneID) -> Self {
         guard firstPane != secondPane, contains(firstPane), contains(secondPane) else { return self }
@@ -273,7 +271,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                 }
             split.first = first.node
             split.second = second.node
-            split.ratio = clampRatio(Double(firstWeight) / Double(max(1, totalWeight)))
+            split.ratio = (Double(firstWeight) / Double(max(1, totalWeight))).clamped(to: ratioLimits)
             return (.split(split), horizontal, vertical)
         }
     }

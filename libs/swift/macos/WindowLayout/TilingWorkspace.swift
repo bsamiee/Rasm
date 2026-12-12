@@ -1,4 +1,6 @@
+internal import Algorithms
 public import CoreGraphics
+internal import Errors
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -247,7 +249,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
                 return (item, areas)
             }
         }
-        return visits.lazy.compactMap { item, areas -> (path: [Int], axis: LayoutAxis, position: Double)? in
+        return visits.firstNonNil { item, areas -> (path: [Int], axis: LayoutAxis, position: Double)? in
             guard item.rect.contains(point) else { return nil }
             let axis: LayoutAxis
             let paths: [[Int]]
@@ -258,11 +260,11 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
             }
             let tolerance = min(12, min(item.rect.width, item.rect.height) / 10)
             let coordinate = axis == .horizontal ? point.x : point.y
-            let positions = zip(areas, areas.dropFirst()).map { first, second in axis == .horizontal ? (first.maxX + second.minX) / 2 : (first.maxY + second.minY) / 2 }
+            let positions = areas.adjacentPairs().map { first, second in axis == .horizontal ? (first.maxX + second.minX) / 2 : (first.maxY + second.minY) / 2 }
             return zip(paths, positions).filter { entry in abs(coordinate - entry.1) <= tolerance }.min { lhs, rhs in abs(coordinate - lhs.1) < abs(coordinate - rhs.1) }.map { path, position in
                 (path, axis, position)
             }
-        }.first { _ in true }
+        }
     }
 
     private func childBounds(in bounds: CGRect, gap: Double, accordionOffset: Double) -> [CGRect] {
@@ -312,19 +314,19 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     public func inserting(_ id: WindowID, beside target: WindowID? = nil, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
         guard !contains(id) else { return self }
         let incoming = Self.single(id)
-        let clamped = min(max(0.05, Self.validRatio(ratio)), 0.95)
+        let clamped = Self.validRatio(ratio).clamped(to: 0.05...0.95)
         let divide: (Self) -> Self? = { leaf in .split(axis: axis, ratio: clamped, first: leaf, second: incoming) }
         return switch (target.flatMap { editingMember($0, divide) }, self) {
         case (let edited?, _): edited
         case (nil, .container(let style, let weights, let children, _)):
             .container(style: style, weights: Self.validWeights(weights, count: children.count) + [1], children: children + [incoming], activeIndex: children.count)
         case (nil, .split), (nil, .leaf):
-            nodes().lazy.compactMap { node -> WindowID? in
+            nodes().firstNonNil { node -> WindowID? in
                 switch node {
                 case .leaf(let members, _, _): members.first
                 case .split, .container: nil
                 }
-            }.first { _ in true }.flatMap { editingMember($0, divide) } ?? incoming
+            }.flatMap { editingMember($0, divide) } ?? incoming
         }
     }
 
@@ -346,7 +348,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     }
 
     public func updatingSplitRatio(at path: [Int], ratio: Double) -> Self {
-        let clamped = min(max(0.05, Self.validRatio(ratio)), 0.95)
+        let clamped = Self.validRatio(ratio).clamped(to: 0.05...0.95)
         let steps = path.reduce(into: [(node: Self, index: Int)]()) { ancestors, index in
             let parent = ancestors.last.map(\.node) ?? self
             guard parent.children.indices.contains(index) else { return }
@@ -462,7 +464,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         }[0]
     }
 
-    private static func validRatio(_ ratio: Double) -> Double { ratio.isFinite ? (ratio > 0 && ratio < 1 ? ratio : min(max(0.05, ratio), 0.95)) : 0.5 }
+    private static func validRatio(_ ratio: Double) -> Double { ratio.isFinite ? (ratio > 0 && ratio < 1 ? ratio : ratio.clamped(to: 0.05...0.95)) : 0.5 }
 
     private static func validWeights(_ weights: [Double], count: Int) -> [Double] {
         weights.count == count ? weights.map { weight in weight.isFinite && weight > 0 ? weight : 1 } : Array(repeating: 1, count: count)

@@ -1,4 +1,5 @@
 public import Errors
+internal import CasePaths
 internal import Concurrency
 public import CoreGraphics
 internal import Foundation
@@ -135,16 +136,11 @@ private let synthesizedFnKeyCodes: Set<CGKeyCode> = Set(
 public struct TapRouterState: Equatable, Sendable {
     // --- [STATE]
 
-    private enum ModifierTrigger: Equatable, Sendable {
+    @CasePathable fileprivate enum ModifierTrigger: Equatable, Sendable {
         case released(lastAt: Duration?)
         case pending(ModifierTriggerEvent, pressedAt: Duration)
         case held(startedAt: Duration)
         case blockedUntilRelease
-
-        var isHeld: Bool {
-            if case .held = self { return true }
-            return false
-        }
     }
 
     private enum MouseTrigger: Equatable, Sendable {
@@ -167,7 +163,7 @@ public struct TapRouterState: Equatable, Sendable {
     public var modalLayerActive = false
     public var systemGestureFilter: SystemGestureFilter
 
-    public var isTriggered: Bool { modifier.isHeld || mouse != .released }
+    public var isTriggered: Bool { modifier.is(\.held) || mouse != .released }
     public var isCascadeTripped: Bool { cascade == .tripped }
     fileprivate var allowsSystemGestures: Bool { !secureInputPaused && !modalLayerActive && !isCascadeTripped }
     fileprivate var allowsDrag: Bool { allowsSystemGestures && !isTriggered }
@@ -225,7 +221,7 @@ public struct TapRouterState: Equatable, Sendable {
                 (handleMiddleMouse(sample, policy: policy), true)
             case .systemGesture(let rawType, let subtype):
                 ([], policy.systemGestures.isEnabled && systemGestureFilter.shouldSuppressSystemEvent(rawType: rawType, subtype: subtype, at: sample.timestamp))
-            case .keyDown where policy.bypassTriggerKey && isPending: (bypassPendingTrigger(), false)
+            case .keyDown where policy.bypassTriggerKey && modifier.is(\.pending): (bypassPendingTrigger(), false)
             case .keyDown where policy.escapeCancelsTrigger && isTriggered && sample.keyCode == escapeKeyCode: cancelChord(sample, policy: policy)
             case .keyDown where policy.interceptKeyChordsWhileTriggered && isTriggered: handleChord(sample)
             default: ([], false)
@@ -252,11 +248,6 @@ public struct TapRouterState: Equatable, Sendable {
         case .held: return cancelActiveTriggers(at: pointer, policy: policy)
         case .released, .blockedUntilRelease: return []
         }
-    }
-
-    private var isPending: Bool {
-        if case .pending = modifier { return true }
-        return false
     }
 
     private mutating func bypassPendingTrigger() -> [InputEvent] {
@@ -321,9 +312,9 @@ public struct TapRouterState: Equatable, Sendable {
 
     private mutating func cancelActiveTriggers(at location: CGPoint, policy: EventTapPolicy) -> [InputEvent] {
         let modifierEvent: [InputEvent] =
-            if modifier.isHeld, let trigger = policy.triggerModifier { [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .cancelled, cursorLocation: location))] } else { [] }
+            if modifier.is(\.held), let trigger = policy.triggerModifier { [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .cancelled, cursorLocation: location))] } else { [] }
         let mouseEvent: [InputEvent] = if mouse != .released { [.mouseTrigger(MouseTriggerEvent(buttonNumber: policy.middleClickButtonNumber, phase: .cancelled, location: location))] } else { [] }
-        if modifier.isHeld || isPending { modifier = .blockedUntilRelease }
+        if modifier.is(\.held) || modifier.is(\.pending) { modifier = .blockedUntilRelease }
         mouse = .released
         return modifierEvent + mouseEvent
     }
@@ -372,7 +363,7 @@ private final class LiveEventTapClient: Sendable {
     func reenable() { tap.withLock { $0 }?.setEnabled(true) }
 
     func start(location: CGEventTapLocation, mask: CGEventMask, handler: @escaping @Sendable (TapEventSample) -> TapRouting) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void {
-        do throws(DomainError<WindowServerReason>) {
+        try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.eventTapCreationFailed) { () throws(DomainError<WindowServerReason>) in
             let created = try EventTap(location: location, eventsOfInterest: mask, threadName: "rasm.desktopinput.eventtap") { [self] type, event in
                 guard !blocker.isReplay(event), let sample = sampleFromCGEvent(type: type, event: event) else { return .passThrough }
                 let result = handler(sample)
@@ -406,7 +397,7 @@ private final class LiveEventTapClient: Sendable {
                 blocker.stop()
                 created.invalidate()
             }
-        } catch { throw DomainError<DesktopInputReason>(subject: error.subject, reason: .eventTapCreationFailed(error)) }
+        }
     }
 }
 

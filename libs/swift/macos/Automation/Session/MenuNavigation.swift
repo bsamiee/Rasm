@@ -1,4 +1,5 @@
 internal import Errors
+internal import Algorithms
 internal import AppKit
 internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
@@ -28,7 +29,7 @@ extension ApplicationSession {
         guard let opens = handleStore.controls[ref]?.control.opens, let id = handleStore.located[ref], let item = handleStore.handles[id] else { throw stale(ref) }
         let (answer, itemElement) = try read(item)
         guard answer == .success else { throw item.failure(answer, reading: "menu item") }
-        let children: [Int] = itemElement.values[.children]?.elements ?? []
+        let children: [AccessibilityElement.ID] = itemElement.values[.children]?.elements ?? []
         guard let menuID = children.first(where: { child in handleStore.handles[child]?.role == .menu }) else { throw stale(ref) }
         let (elements, truncated) = try walk([(id: menuID, reach: .menu, depth: 2)], page: nil)
         let snap = AccessibilitySnapshot(
@@ -55,7 +56,7 @@ extension ApplicationSession {
         }
         let listing: Int? = handleStore.owners[id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
         let parent: Int? = head.element.values[.parent]?.element.flatMap { parentID in handleStore.owners[parentID] }
-        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { ref in ref.flatMap { ref in handleStore.controls[ref] } }.first
+        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].firstNonNil { ref in ref.flatMap { ref in handleStore.controls[ref] } }
         let (elements, truncated) = try walk([(id: id, reach: .menu, depth: 2)], page: nil)
         let shown: [AccessibilityElement] = elements.values.map { element in
             guard element.id == id, let row else { return element }
@@ -83,15 +84,10 @@ extension ApplicationSession {
         _ body: ([Container]) async throws(DomainError<AutomationReason>) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Value, activation: ActivationState?, restored: DomainError<AutomationReason>?) {
         let process: pid_t = instance.process.pid
-        let frontPID: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
-        let front: RunningApplication? =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) -> RunningApplication? in
-                guard let frontPID else { return nil }
-                return try RunningApplication.all { app in app.processIdentifier == frontPID }.first
-            }) {
-            case .success(let app): app
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let frontPID: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
+        let front: RunningApplication? = try DomainError<AutomationReason>.catching {
+            try frontPID.flatMap { frontPID in try RunningApplication.all { app in app.processIdentifier == frontPID }.first }
+        }
         var levels: [(container: Container?, activation: ActivationState?, keeping: Bool)] = []
         let value = await Result { () async throws(DomainError<AutomationReason>) -> Value in
             for ref in refs { levels.append(try await popUp(ref, opening: opening, keeping: keeping, clock: clock)) }
@@ -107,7 +103,7 @@ extension ApplicationSession {
         let restoring: Result<Bool?, DomainError<AutomationReason>> = await withTaskCancellationShield {
             await Result { () async throws(DomainError<AutomationReason>) -> Bool? in
                 guard !standing else { return nil }
-                let fronted: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
+                let fronted: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
                 guard fronted == process, let front, front.process.pid != process else { return nil }
                 let activations = await self.messages()
                 guard front.activate() else { return false }
@@ -135,10 +131,10 @@ extension ApplicationSession {
             switch (value, restoration) {
             case (.success(let presented), _): presented
             case (.failure(let error), nil): throw error
-            case (.failure(let error), let restoration?): throw DomainError<AutomationReason>(subject: instance.displayName, reason: .attempts([error, restoration]))
+            case (.failure(let error), let restoration?): throw .init(subject: instance.displayName, reason: .attempts([error, restoration]))
             }
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
+        let fronted: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
         let ahead: Bool = standing && !shown.isEmpty && front?.process.pid != process && fronted == process
         let stated: ActivationState? = ahead ? .foreground : shown.first { held in held == .foreground } ?? shown.first
         let activation: ActivationState? = back.map(ActivationState.restored(back:)) ?? stated
@@ -190,7 +186,7 @@ extension ApplicationSession {
         let subject = "\(action.rawValue) on \(element.diagnosticName)"
         let process: pid_t = instance.process.pid
         if native || extra, !instance.isActive {
-            let owner = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
+            let owner = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
             if owner != process { _ = instance.activate() }
         }
         let events = messages(replaying: false)
@@ -213,9 +209,9 @@ extension ApplicationSession {
                     for await wake in chain([Result<AXError, DomainError<AutomationReason>>?.none].async, merge(states, replies.map(Optional.some))) {
                         if let resolved = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return resolved }
                         if case .some(.failure(let error)) = wake { throw error }
-                        if case .some(.success(let code)) = wake, code != .success { throw DomainError<AutomationReason>(code, subject: subject, process: process, call: .action) }
+                        if case .some(.success(let code)) = wake, code != .success { throw .init(code, subject: subject, process: process, call: .action) }
                     }
-                    throw DomainError<AutomationReason>(subject: subject, reason: .unanswered)
+                    throw .init(subject: subject, reason: .unanswered)
                 }
                 return (readback, pressed)
             })
@@ -296,7 +292,7 @@ extension ApplicationSession {
         let answer = element.performAction(.cancel)
         if answer != .success {
             let subject = "\(NSAccessibility.Action.cancel.rawValue) on \(element.diagnosticName)"
-            throw DomainError<AutomationReason>(answer, subject: subject, process: instance.process.pid, call: .action)
+            throw .init(answer, subject: subject, process: instance.process.pid, call: .action)
         }
         _ = try await next({ change in if case .closed(let container, _, _, _) = change, container == level { () } else { nil } }, in: events, clock: clock)
     }

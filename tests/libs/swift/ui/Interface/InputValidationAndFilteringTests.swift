@@ -136,7 +136,7 @@ private struct SampleRecord: Sendable {
 
     @MainActor @Test func secretClipboardWritesConcealedTypesAndExpiresWithTestClock() async {
         let pasteboard = NSPasteboard.withUniqueName()
-        let clock = makeTestClock()
+        let clock = TestClock()
         let clipboard = SecretClipboard(clock: clock, pasteboard: pasteboard)
         let clipboardType = type(of: clipboard)
 
@@ -159,7 +159,7 @@ private struct SampleRecord: Sendable {
 
     @MainActor @Test func filterQueryEvaluatesAllOperatorsConjunctionsCodableAndRendersFilterBar() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .testGMT
+        calendar.timeZone = .gmt
         calendar.locale = .testPOSIX
         let epoch = Date.testEpoch
         let nextDay = try #require(calendar.date(byAdding: .day, value: 1, to: epoch))

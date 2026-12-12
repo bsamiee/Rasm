@@ -1,17 +1,14 @@
 public import CoreGraphics
 public import Errors
-public import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct GraphicsStatus: Error, Equatable, Hashable, Sendable, StatusCode, CustomNSError, LocalizedError {
+public struct GraphicsStatus: StatusCode {
     public let code: CGError
 
     public init(_ code: CGError) { self.code = code }
 
     public static var errorDomain: String { String(reflecting: CGError.self) }
-
-    public var errorCode: Int { Int(code.rawValue) }
 
     public var name: String {
         switch code {

@@ -1,4 +1,5 @@
 internal import Appearance
+public import ConcurrencyExtras
 public import Foundation
 internal import Interaction
 internal import OrderedCollections
@@ -65,7 +66,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         Group(sections: content) { sections in
             let panes = sections.flatMap { section in
                 section.content.compactMap { subview in
-                    subview.containerValues.settingsPane.flatMap { descriptor in descriptor.id.unwrap(as: Selection.self).map { _ in (descriptor: descriptor, subview: subview, section: section) } }
+                    subview.containerValues.settingsPane.flatMap { descriptor in paneSelection(descriptor.id).map { _ in (descriptor: descriptor, subview: subview, section: section) } }
                 }
             }
             let entries = panes.map(\.descriptor)
@@ -81,13 +82,15 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                 ScrollView { if let activePane { activePane.subview.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) } }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.colors.canvas)
             }.onChange(of: [Optional(selectedKey), activeKey], initial: true) {
-                guard let activeKey, let typed = activeKey.unwrap(as: Selection.self) else { return }
+                guard let activeKey, let typed = paneSelection(activeKey) else { return }
                 if selection != typed { selection = typed }
                 if !selectionModel.isSelected(activeKey) { selectionModel.replaceSelection(with: [activeKey]) }
                 highlightedID = activeKey
             }
         }.trackFocusModality()
     }
+
+    private func paneSelection(_ id: AnyHashableSendable) -> Selection? { id.base as? Selection ?? id as? Selection }
 
     private func sidebar(entries: [SettingsPaneDescriptor], sectionsByItem: [AnyHashableSendable: SectionConfiguration]) -> some View {
         let matcher = SearchMatcher(query, locale: locale)
@@ -102,7 +105,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                     Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
                     TextField(.search, text: $query).textFieldStyle(.plain).focused($searchFocused).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                         guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
-                        guard let next = selectionModel.moveListFocus(press.key == .upArrow ? .up : .down, in: eligible, current: highlightedID), let typed = next.unwrap(as: Selection.self) else {
+                        guard let next = selectionModel.moveListFocus(press.key == .upArrow ? .up : .down, in: eligible, current: highlightedID), let typed = paneSelection(next) else {
                             return .ignored
                         }
                         highlightedID = next
@@ -110,7 +113,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                         return .handled
                     }.onSubmit {
                         let target = highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? eligible.first
-                        if let typed = target?.unwrap(as: Selection.self) { selection = typed }
+                        if let typed = target.flatMap(paneSelection) { selection = typed }
                     }
                     if !query.isEmpty { FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { query = "" } }
                 }.modifier(FieldChromeModifier(chrome: .glass, isFocused: searchFocused)).padding([.horizontal, .top], theme.spacing.sm)
@@ -118,7 +121,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
             SelectableList(
                 entries, selectionModel: selectionModel, visibleItems: visible, highlightedID: $highlightedID, sectionsByItem: sectionsByItem,
-                onSelectionChange: { selected in if let typed = selected.first?.unwrap(as: Selection.self) { selection = typed } }
+                onSelectionChange: { selected in if let typed = selected.first.flatMap(paneSelection) { selection = typed } }
             ) { descriptor, isSelected, isHighlighted in
                 CollectionRow(Text(descriptor.title), subtitle: descriptor.subtitle.map { subtitle in Text(subtitle) }, isSelected: isSelected, isHighlighted: isHighlighted) {
                     Image(systemName: descriptor.systemImage).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)

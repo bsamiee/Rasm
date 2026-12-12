@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Errors
 public import Foundation
 internal import Interaction
 public import SwiftUI
@@ -74,10 +75,10 @@ private struct CanvasPlacementDrag {
     private func solve(in context: Context) -> (point: CGPoint, target: UUID?)? {
         let viewport = context.viewport
         let anchor = CGPoint(x: pointer.x - viewportGrip.width, y: pointer.y - viewportGrip.height)
-        guard anchor.x.isFinite, anchor.y.isFinite else { return nil }
+        guard anchor.isFinite else { return nil }
         let target = context.snapping?.target(near: anchor, in: viewport.worldToViewport, retaining: projection?.solution?.target)
         let point = target?.value ?? anchor.applying(viewport.viewportToWorld)
-        guard point.x.isFinite, point.y.isFinite else { return nil }
+        guard point.isFinite else { return nil }
         return (point, target?.key)
     }
 }
@@ -120,7 +121,7 @@ private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
 
     // --- [PRESENTATION]
 
-    private var canMove: Bool { isEnabled && isDragEnabled && viewport != nil && position.x.isFinite && position.y.isFinite }
+    private var canMove: Bool { isEnabled && isDragEnabled && viewport != nil && position.isFinite }
 
     private var canNudge: Bool { canMove && drag == nil && keyboardStep.isFinite && keyboardStep > 0 }
 
@@ -219,7 +220,7 @@ private struct MovableCanvasPlacement<Handle: View>: ViewModifier {
     }
 
     private func commit(_ destination: CGPoint) -> Bool {
-        guard destination.x.isFinite, destination.y.isFinite, destination != position else { return false }
+        guard destination.isFinite, destination != position else { return false }
         position = destination
         return true
     }
@@ -240,11 +241,11 @@ struct CanvasPlacementLayout: Layout {
             case .bounds(let worldBounds):
                 let center = CGPoint(x: worldBounds.midX, y: worldBounds.midY).applying(transform)
                 let scaledSize = CGSize(width: worldBounds.width * viewport.scale, height: worldBounds.height * viewport.scale)
-                guard center.x.isFinite, center.y.isFinite, scaledSize.width.isFinite, scaledSize.height.isFinite else { continue }
+                guard center.isFinite, scaledSize.isFinite else { continue }
                 subview.place(at: center, anchor: .center, proposal: ProposedViewSize(scaledSize))
             case .point(let worldPoint, let anchor):
                 let point = worldPoint.applying(transform)
-                guard point.x.isFinite, point.y.isFinite else { continue }
+                guard point.isFinite else { continue }
                 subview.place(at: point, anchor: anchor, proposal: .unspecified)
             }
         }

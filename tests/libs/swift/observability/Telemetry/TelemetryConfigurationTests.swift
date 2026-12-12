@@ -8,6 +8,7 @@ internal import OTel
 internal import ServiceLifecycle
 internal import Synchronization
 internal import Testing
+internal import TestSupport
 internal import Tracing
 internal import struct os.OSSignposter
 
@@ -47,10 +48,8 @@ internal import struct os.OSSignposter
         expectNoDifference(failures.map(\.value), ["Bad=bogus"])
     }
 
-    @Test func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+    @Test(.temporaryDirectory) func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
+        let folder = try #require(TemporaryDirectory.current)
         let file = folder.appending(component: "preferences.plist")
         try Data("initial\n".utf8).write(to: file)
 

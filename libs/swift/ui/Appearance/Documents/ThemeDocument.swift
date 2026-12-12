@@ -1,6 +1,7 @@
 public import Color
 public import CoreTransferable
 internal import Encoding
+public import Errors
 public import Foundation
 public import SwiftUI
 internal import UniformTypeIdentifiers
@@ -74,7 +75,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
-                    underlyingError: ThemeError(subject: String(version), reason: .unsupportedVersion(version))))
+                    underlyingError: DomainError<ThemeReason>(subject: String(version), reason: .unsupportedVersion(version))))
         }
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let id = try fields.decode(UUID.self, forKey: .id)
@@ -154,24 +155,26 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    public func resolve(lookingUp lookup: (UUID) -> Self?) throws(ThemeError) -> Resolved {
-        var memo: [UUID: Result<Resolved, ThemeError>] = [:]
+    public func resolve(lookingUp lookup: (UUID) -> Self?) throws(DomainError<ThemeReason>) -> Resolved {
+        var memo: [UUID: Result<Resolved, DomainError<ThemeReason>>] = [:]
         return try resolve(lookingUp: lookup, memo: &memo).get()
     }
 
-    package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, ThemeError>]) -> Result<Resolved, ThemeError> {
+    package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, DomainError<ThemeReason>>]) -> Result<Resolved, DomainError<ThemeReason>> {
         if let cached = memo[id] { return cached }
-        func collectChain(_ chain: [Self], visited: Set<UUID>) -> Result<(ancestors: [Self], inherited: Resolved?), ThemeError> {
+        func collectChain(_ chain: [Self], visited: Set<UUID>) -> Result<(ancestors: [Self], inherited: Resolved?), DomainError<ThemeReason>> {
             guard let child = chain.last, let parentID = child.parent else { return .success((chain, nil)) }
             if let cached = memo[parentID] { return cached.map { resolved in (chain, resolved) } }
-            guard !visited.contains(parentID) else { return .failure(ThemeError(document: child.id, reason: .inheritanceCycle(document: child.id, ancestor: parentID))) }
-            guard let ancestor = lookup(parentID), ancestor.id == parentID else { return .failure(ThemeError(document: child.id, reason: .missingParent(document: child.id, parent: parentID))) }
+            guard !visited.contains(parentID) else { return .failure(DomainError<ThemeReason>(document: child.id, reason: .inheritanceCycle(document: child.id, ancestor: parentID))) }
+            guard let ancestor = lookup(parentID), ancestor.id == parentID else {
+                return .failure(DomainError<ThemeReason>(document: child.id, reason: .missingParent(document: child.id, parent: parentID)))
+            }
             return collectChain(chain + [ancestor], visited: visited.union([parentID]))
         }
         let collected = collectChain([self], visited: [id])
-        let result: Result<Resolved, ThemeError> = collected.flatMap { chain, base in
+        let result: Result<Resolved, DomainError<ThemeReason>> = collected.flatMap { chain, base in
             let ancestors = chain.dropFirst().reversed()
-            let foldedParent: Result<Resolved?, ThemeError> = ancestors.reduce(.success(base)) { acc, ancestor in
+            let foldedParent: Result<Resolved?, DomainError<ThemeReason>> = ancestors.reduce(.success(base)) { acc, ancestor in
                 acc.flatMap { currentInherited in
                     let resolved = ancestor.resolving(over: currentInherited)
                     memo[ancestor.id] = resolved
@@ -184,9 +187,11 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         return result
     }
 
-    private func resolving(over inherited: Resolved?) -> Result<Resolved, ThemeError> {
-        guard !name.allSatisfy(\.isWhitespace) else { return .failure(ThemeError(document: id, reason: .invalidName(id))) }
-        guard colors.values.lazy.flatMap(\.values).allSatisfy({ color in Self.isValidColor(Self.channels(color)) }) else { return .failure(ThemeError(document: id, reason: .invalidColor(id))) }
+    private func resolving(over inherited: Resolved?) -> Result<Resolved, DomainError<ThemeReason>> {
+        guard !name.allSatisfy(\.isWhitespace) else { return .failure(DomainError<ThemeReason>(document: id, reason: .invalidName(id))) }
+        guard colors.values.lazy.flatMap(\.values).allSatisfy({ color in Self.isValidColor(Self.channels(color)) }) else {
+            return .failure(DomainError<ThemeReason>(document: id, reason: .invalidColor(id)))
+        }
         let flattened = Dictionary(
             uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
                 let base = inherited?.document.colors[appearance] ?? [:]
@@ -197,24 +202,26 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
         let mergedTypography = typography?.merging(over: inherited?.document.typography) ?? inherited?.document.typography
-        let solvedPalette: Result<Palette?, ColorError> =
+        let solvedPalette: Result<Palette?, DomainError<ColorReason>> =
             switch (seeds, variant) {
             case (nil, nil): .success(inherited?.solvedPalette)
-            default: Result { () throws(ColorError) in try mergedSeeds.map { activeSeeds throws(ColorError) in try Palette(seeds: activeSeeds, variant: mergedVariant ?? .fidelity) } }
+            default:
+                Result { () throws(DomainError<ColorReason>) in
+                    try mergedSeeds.map { activeSeeds throws(DomainError<ColorReason>) in try Palette(seeds: activeSeeds, variant: mergedVariant ?? .fidelity) }
+                }
             }
         let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
-        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { ThemeError(document: id, reason: .colorScheme(cause: $0)) }
+        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { DomainError<ThemeReason>(document: id, reason: .colorScheme($0)) }
     }
 
     // --- [TRANSFER]
 
-    public func encoded() throws(ThemeError) -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let outcome = Result { try encoder.encode(FiniteFloatEncoder(self)) }.mapError { error in ThemeError(document: id, reason: .encoding(cause: error as NSError)) }
-        let data = try outcome.get()
-        guard data.count <= Self.maximumDocumentBytes else { throw ThemeError(document: id, reason: .oversizedDocument(id, bytes: data.count)) }
+    public func encoded() throws(DomainError<ThemeReason>) -> Data {
+        let data = try DomainError<ThemeReason>.catching(subject: id.uuidString, as: { (error: any Error) in .encoding(error as NSError) }) {
+            try JSONLines.encoder(keyOrder: .sorted, layout: .pretty).encode(FiniteFloatEncoder(self))
+        }
+        guard data.count <= Self.maximumDocumentBytes else { throw .init(document: id, reason: .oversizedDocument(id, bytes: data.count)) }
         return data
     }
 

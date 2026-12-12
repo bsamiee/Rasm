@@ -58,7 +58,7 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
     }
 }
 
-@TaggedEncodable @TaggedDecodable public enum RadialOutcome: Hashable, Sendable {
+@TaggedCodable public enum RadialOutcome: Hashable, Sendable {
     case center
     case slot(index: Int, ring: Int)
     case resumeCurrent

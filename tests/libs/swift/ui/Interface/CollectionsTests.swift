@@ -1,9 +1,9 @@
 internal import AppKit
 internal import CustomDump
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interaction
 internal import Interface
-internal import OrderedCollections
 internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
@@ -52,14 +52,14 @@ private struct ListItem: Identifiable, Equatable, Sendable {
         let downFromOne = try #require(initial.destination(.down, for: 1))
         let moveDownPlan = try #require(initial.plan([1], to: downFromOne))
         let afterDown = initial.applying(moveDownPlan)
-        let todoOrderAfterDown = afterDown.columnsByID["todo"]?.cards.map(\.id)
+        let todoOrderAfterDown = afterDown.columns[id: "todo"]?.cards.map(\.id)
 
         let nextFromTwo = try #require(afterDown.destination(.next, for: 2))
         let vetoed = afterDown.plan([2], to: nextFromTwo) { _, _, target in target != "doing" }
         let crossPlan = try #require(afterDown.plan([2, 1], to: ReorderDifference<Int, String>.Destination(position: .end, collectionID: "done")))
         let afterCross = afterDown.applying(crossPlan)
-        let doneOrder = afterCross.columnsByID["done"]?.cards.map(\.id)
-        let todoOrderAfterCross = afterCross.columnsByID["todo"]?.cards.map(\.id)
+        let doneOrder = afterCross.columns[id: "done"]?.cards.map(\.id)
+        let todoOrderAfterCross = afterCross.columns[id: "todo"]?.cards.map(\.id)
 
         let noopPlan = try #require(afterCross.plan([2], to: ReorderDifference<Int, String>.Destination(position: .before(1), collectionID: "done")))
         let selfAnchorRejected = afterCross.plan([2], to: ReorderDifference<Int, String>.Destination(position: .before(2), collectionID: "done"))

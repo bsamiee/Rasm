@@ -1,5 +1,8 @@
+internal import Algorithms
 public import CoreGraphics
+internal import Errors
 public import Foundation
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -175,10 +178,10 @@ public struct PaddingPolicy: Hashable, Codable, Sendable {
     }
 }
 
-public struct DisplayFrame: Hashable, Codable, Sendable {
+public struct DisplayFrame: Identifiable, Hashable, Codable, Sendable {
     // --- [PROPERTIES]
 
-    public let id: UInt32
+    public let id: Tagged<Self, UInt32>
     public let uuid: UUID
     public let bounds: CGRect
     public let usableBounds: CGRect
@@ -194,7 +197,7 @@ public struct DisplayFrame: Hashable, Codable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        id: UInt32, bounds: CGRect, uuid: UUID = UUID(), usableBounds: CGRect? = nil, diagonalInches: Double = 0, bezelRadii: BezelRadii = .zero, scale: Double = 1, isMain: Bool = false,
+        id: ID, bounds: CGRect, uuid: UUID = UUID(), usableBounds: CGRect? = nil, diagonalInches: Double = 0, bezelRadii: BezelRadii = .zero, scale: Double = 1, isMain: Bool = false,
         isBuiltIn: Bool = false, isAsleep: Bool = false, isOnline: Bool = true, rotation: Double = 0
     ) {
         self.id = id
@@ -213,7 +216,7 @@ public struct DisplayFrame: Hashable, Codable, Sendable {
 
     // --- [QUERIES]
 
-    public var isUsable: Bool { !isAsleep && isOnline && Self.isUsableRect(bounds) }
+    public var isUsable: Bool { !isAsleep && isOnline && bounds.isFiniteNonEmpty }
 
     public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
 
@@ -272,7 +275,7 @@ extension DisplayFrame {
         return Array(rows.joined())
     }
 
-    public static func directionalTarget(from originID: UInt32, direction: DisplayDirection, in displays: [Self], wrap: Bool = true, spanOverlapRatio: Double = 0.1) -> Self? {
+    public static func directionalTarget(from originID: ID, direction: DisplayDirection, in displays: [Self], wrap: Bool = true, spanOverlapRatio: Double = 0.1) -> Self? {
         let usable = displays.filter(\.isUsable)
         guard let origin = usable.first(where: { display in display.id == originID }) else { return nil }
         let others = usable.filter { display in display.id != originID }
@@ -315,7 +318,7 @@ extension DisplayFrame {
         outerEdgeDisplay(for: edge, from: nil, in: displays, overlapThreshold: overlapThreshold)
     }
 
-    public static func outerEdgeDisplay(for edge: CGRectEdge, from originID: UInt32?, in displays: [Self], overlapThreshold: Double = 100) -> Self? {
+    public static func outerEdgeDisplay(for edge: CGRectEdge, from originID: ID?, in displays: [Self], overlapThreshold: Double = 100) -> Self? {
         let usable = displays.filter(\.isUsable)
         let direction = LayoutEdge(edge).direction
         func outward(from candidate: Self) -> Self? {
@@ -344,10 +347,6 @@ extension DisplayFrame {
 
     public static func denormalizedRect(_ normalized: CGRect, within bounds: CGRect) -> CGRect {
         CGRect(x: bounds.minX + normalized.minX * bounds.width, y: bounds.minY + normalized.minY * bounds.height, width: normalized.width * bounds.width, height: normalized.height * bounds.height)
-    }
-
-    public static func isUsableRect(_ rect: CGRect) -> Bool {
-        !rect.isNull && !rect.isInfinite && rect.minX.isFinite && rect.minY.isFinite && rect.width.isFinite && rect.height.isFinite && rect.width > 0 && rect.height > 0
     }
 
     public static func clampedRect(_ rect: CGRect, to bounds: CGRect, minSize: CGSize = .zero) -> CGRect {
@@ -393,7 +392,7 @@ extension DisplayFrame {
                 other.id != entry.id && other.bounds.maxX <= entry.bounds.minX && intervalsOverlap(other.bounds.minY, other.bounds.maxY, entry.bounds.minY, entry.bounds.maxY)
             }
         }.sorted { lhs, rhs in (-lhs.bounds.maxY, lhs.bounds.minX, lhs.id) < (-rhs.bounds.maxY, rhs.bounds.minX, rhs.id) }
-        return (top + right + bottom + left).uniqued(by: \.id)
+        return (top + right + bottom + left).uniqued(on: \.id)
     }
 
     private static func intervalsOverlap(_ aMin: Double, _ aMax: Double, _ bMin: Double, _ bMax: Double) -> Bool { min(aMax, bMax) - max(aMin, bMin) > 0 }
@@ -435,12 +434,5 @@ extension DisplayFrame {
             case .down: lhs.bounds.midY > rhs.bounds.midY
             }
         }
-    }
-}
-
-extension Sequence {
-    func uniqued<Key: Hashable>(by key: (Element) -> Key) -> [Element] {
-        var seen = Set<Key>()
-        return filter { element in seen.insert(key(element)).inserted }
     }
 }

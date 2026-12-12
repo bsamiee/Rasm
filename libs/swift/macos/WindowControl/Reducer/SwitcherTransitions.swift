@@ -1,4 +1,3 @@
-public import CoreGraphics
 public import WindowLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,7 +20,7 @@ extension PlacementTransitions {
         return [.presentSwitcher(updated)]
     }
 
-    public static func selectSwitcherWindow(_ windowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] {
+    public static func selectSwitcherWindow(_ windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
         guard case .switcher(let current) = state.interactionMode else { return [] }
         let updated = resolveSwitcher(profile: current.profile, query: current.query, selectedID: windowID, state: state)
         state.interactionMode = .switcher(updated)
@@ -71,7 +70,7 @@ extension PlacementTransitions {
         return [.presentSwitcher(updated)]
     }
 
-    private static func resolveSwitcher(profile: SwitcherProfile, query: String, selectedID: CGWindowID?, state: DesktopState) -> SwitcherState<CGWindowID> {
+    private static func resolveSwitcher(profile: SwitcherProfile, query: String, selectedID: WindowSnapshot.ID?, state: DesktopState) -> SwitcherState<WindowSnapshot.ID> {
         SwitcherState.resolve(
             profile: profile, candidates: state.switcherCandidates, activeAppBundleID: state.focusedWindowID.flatMap { state.windows[$0]?.bundleID }, activeSpaceID: state.activeSpaceID,
             activeDisplayID: state.activeDisplayID, query: query, selectedID: selectedID)

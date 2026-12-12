@@ -1,27 +1,17 @@
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum TagCasing: Sendable { case declared, capitalized }
+
 // --- [MODELS] --------------------------------------------------------------------------
-
-public struct TaggedCodingKey: CodingKey, Hashable, Sendable {
-    public static let tag = Self("_tag")
-
-    public let stringValue: String
-    public var intValue: Int? { nil }
-
-    public init(_ stringValue: String) { self.stringValue = stringValue }
-    public init?(stringValue: String) { self.stringValue = stringValue }
-    public init?(intValue _: Int) { nil }
-}
 
 private final class TaggedPayloadState {
     var didOpenKeyedContainer = false
     var failure: EncodingError?
-
-    func fail(_ value: Any, at path: [any CodingKey], description: String) {
-        failure = failure ?? EncodingError.invalidValue(value, EncodingError.Context(codingPath: path, debugDescription: description))
-    }
 }
 
 private struct TaggedPayloadEncoder: Encoder {
     let base: any Encoder
+    let tag: StringCodingKey
     let state: TaggedPayloadState
 
     var codingPath: [any CodingKey] { base.codingPath }
@@ -29,7 +19,7 @@ private struct TaggedPayloadEncoder: Encoder {
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
         state.didOpenKeyedContainer = true
-        return KeyedEncodingContainer(TaggedKeyedEncodingContainer(base: base.container(keyedBy: type), state: state))
+        return KeyedEncodingContainer(TaggedKeyedEncodingContainer(base: base.container(keyedBy: type), tag: tag, state: state))
     }
 
     func unkeyedContainer() -> any UnkeyedEncodingContainer { RejectingUnkeyedEncodingContainer(codingPath: codingPath) }
@@ -39,38 +29,38 @@ private struct TaggedPayloadEncoder: Encoder {
 
 private struct TaggedKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingProxy {
     var base: KeyedEncodingContainer<Key>
+    let tag: StringCodingKey
     let state: TaggedPayloadState
 
-    private func isTag(_ key: Key) -> Bool { key.stringValue == TaggedCodingKey.tag.stringValue }
+    private func refusal(of key: Key) -> EncodingError? {
+        key.stringValue == tag.stringValue
+            ? EncodingError.invalidValue(key.stringValue, EncodingError.Context(codingPath: codingPath + [key], debugDescription: "Unlabeled payload cannot encode reserved '\(tag.stringValue)' key"))
+            : nil
+    }
+
+    private func refuses(_ key: Key) -> Bool {
+        let refusal = refusal(of: key)
+        state.failure = state.failure ?? refusal
+        return refusal != nil
+    }
 
     func prepareKey(_ key: Key) throws -> Key {
-        guard !isTag(key) else {
-            throw EncodingError.invalidValue(key.stringValue, EncodingError.Context(codingPath: codingPath + [key], debugDescription: "Unlabeled payload cannot encode reserved '_tag' key"))
-        }
+        if let refusal = refusal(of: key) { throw refusal }
         return key
     }
 
     mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
-        guard !isTag(key) else {
-            state.fail(key.stringValue, at: codingPath + [key], description: "Unlabeled payload cannot encode reserved '_tag' key")
-            return KeyedEncodingContainer(RejectingKeyedEncodingContainer<NestedKey>(codingPath: codingPath + [key]))
-        }
+        guard !refuses(key) else { return KeyedEncodingContainer(RejectingKeyedEncodingContainer<NestedKey>(codingPath: codingPath + [key])) }
         return base.nestedContainer(keyedBy: keyType, forKey: key)
     }
 
     mutating func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
-        guard !isTag(key) else {
-            state.fail(key.stringValue, at: codingPath + [key], description: "Unlabeled payload cannot encode reserved '_tag' key")
-            return RejectingUnkeyedEncodingContainer(codingPath: codingPath + [key])
-        }
+        guard !refuses(key) else { return RejectingUnkeyedEncodingContainer(codingPath: codingPath + [key]) }
         return base.nestedUnkeyedContainer(forKey: key)
     }
 
     mutating func superEncoder(forKey key: Key) -> any Encoder {
-        guard !isTag(key) else {
-            state.fail(key.stringValue, at: codingPath + [key], description: "Unlabeled payload cannot encode reserved '_tag' key")
-            return RejectingEncoder(codingPath: codingPath + [key])
-        }
+        guard !refuses(key) else { return RejectingEncoder(codingPath: codingPath + [key]) }
         return base.superEncoder(forKey: key)
     }
 }
@@ -125,11 +115,14 @@ private struct RejectingEncoder: Encoder {
 
 private struct TaggedPayloadDecoder: Decoder {
     let base: any Decoder
+    let tag: StringCodingKey
 
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> { KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: try base.container(keyedBy: type))) }
+    func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
+        KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: try base.container(keyedBy: type), tag: tag))
+    }
 
     func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
         throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "Unlabeled payload must decode from a keyed container"))
@@ -142,17 +135,18 @@ private struct TaggedPayloadDecoder: Decoder {
 
 private struct TaggedKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingProxy {
     let base: KeyedDecodingContainer<Key>
+    let tag: StringCodingKey
 
-    var allKeys: [Key] { base.allKeys.filter { key in key.stringValue != TaggedCodingKey.tag.stringValue } }
+    var allKeys: [Key] { base.allKeys.filter { key in key.stringValue != tag.stringValue } }
 
     func prepareKey(_ key: Key) throws -> Key {
-        guard key.stringValue != TaggedCodingKey.tag.stringValue else {
-            throw DecodingError.keyNotFound(key, DecodingError.Context(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode reserved '_tag' key"))
+        guard key.stringValue != tag.stringValue else {
+            throw DecodingError.keyNotFound(key, DecodingError.Context(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode reserved '\(tag.stringValue)' key"))
         }
         return key
     }
 
-    func contains(_ key: Key) -> Bool { key.stringValue != TaggedCodingKey.tag.stringValue && base.contains(key) }
+    func contains(_ key: Key) -> Bool { key.stringValue != tag.stringValue && base.contains(key) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -161,11 +155,14 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
     EncodingError.invalidValue(value, EncodingError.Context(codingPath: path, debugDescription: "Unlabeled payload must encode a keyed container"))
 }
 
-@attached(extension, conformances: Encodable, names: named(encode(to:))) public macro TaggedEncodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedEncodableMacro")
+@attached(extension, conformances: Encodable, names: named(encode(to:))) public macro TaggedEncodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
+    #externalMacro(module: "SyntaxMacros", type: "TaggedEncodableMacro")
 
-@attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedDecodableMacro")
+@attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
+    #externalMacro(module: "SyntaxMacros", type: "TaggedDecodableMacro")
 
-@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedCodableMacro")
+@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
+    #externalMacro(module: "SyntaxMacros", type: "TaggedCodableMacro")
 
 extension KeyedEncodingContainer {
     public mutating func encodeField<T: Encodable>(_ value: T, forKey key: Key) throws { try encode(value, forKey: key) }
@@ -180,12 +177,14 @@ extension KeyedDecodingContainer {
 }
 
 extension Encoder {
-    public func encodeTaggedPayload<Payload: Encodable>(_ payload: Payload) throws {
+    public func encodeTaggedPayload<Payload: Encodable>(_ payload: Payload, tag: StringCodingKey = .tag) throws {
         let state = TaggedPayloadState()
-        try payload.encode(to: TaggedPayloadEncoder(base: self, state: state))
+        try payload.encode(to: TaggedPayloadEncoder(base: self, tag: tag, state: state))
         if let failure = state.failure { throw failure }
         guard state.didOpenKeyedContainer else { throw invalidPayload(payload, at: codingPath) }
     }
 }
 
-extension Decoder { public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self) throws -> Payload { try Payload(from: TaggedPayloadDecoder(base: self)) } }
+extension Decoder {
+    public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self, tag: StringCodingKey = .tag) throws -> Payload { try Payload(from: TaggedPayloadDecoder(base: self, tag: tag)) }
+}

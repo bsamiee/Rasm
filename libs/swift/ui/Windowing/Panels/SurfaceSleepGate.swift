@@ -1,9 +1,11 @@
+internal import Concurrency
 internal import Desktop
 internal import Errors
 public import Foundation
 internal import Host
 public import Motion
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,9 +77,9 @@ public struct SurfaceSleepState: Equatable, Sendable {
     public private(set) var activity: RenderActivity
     public private(set) var lastPowerAllowanceDiagnostic: SystemMonitorDiagnostic?
 
-    private let broadcast = EventBroadcast<RenderActivity>()
+    @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
     private var monitorTask: Task<Void, Never>?
-    private var windowToken: WindowObservationToken?
+    private var windowToken: Tagged<WindowObserver, UUID>?
     private weak var observedWindowObserver: WindowObserver?
 
     public init(initialState: SurfaceSleepState? = nil) {
@@ -135,7 +137,7 @@ public struct SurfaceSleepState: Equatable, Sendable {
 
     public func performTeardown() {
         stopMonitoring()
-        broadcast.finishAll()
+        broadcast = Broadcast()
     }
 
     public func setThrottleHz(_ hz: Int?) { state.requestedThrottleHz = hz }

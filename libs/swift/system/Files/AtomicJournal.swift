@@ -5,59 +5,37 @@ package import System
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
-    // --- [TYPES]
-
-    package enum DateCoding: Equatable, Sendable {
-        case iso8601
-        case deferredToDate
-
-        fileprivate var decoding: JSONDecoder.DateDecodingStrategy {
-            switch self {
-            case .iso8601: .iso8601
-            case .deferredToDate: .deferredToDate
-            }
-        }
-
-        fileprivate var encoding: JSONEncoder.DateEncodingStrategy {
-            switch self {
-            case .iso8601: .iso8601
-            case .deferredToDate: .deferredToDate
-            }
-        }
-    }
-
     // --- [STATE]
 
     package let path: FilePath
     package let permissions: FilePermissions
-    package let dateCoding: DateCoding
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
 
     package var url: URL { path.url }
 
-    package init(path: FilePath, permissions: FilePermissions = .ownerReadWrite, dateCoding: DateCoding = .iso8601) {
+    package init(path: FilePath, encoder: JSONEncoder, decoder: JSONDecoder, permissions: FilePermissions = .ownerReadWrite) {
         self.path = path
         self.permissions = permissions
-        self.dateCoding = dateCoding
+        self.encoder = encoder
+        self.decoder = decoder
     }
 
-    package init(url: URL, permissions: FilePermissions = .ownerReadWrite, dateCoding: DateCoding = .iso8601) { self.init(path: url.filePath, permissions: permissions, dateCoding: dateCoding) }
+    package init(url: URL, encoder: JSONEncoder, decoder: JSONDecoder, permissions: FilePermissions = .ownerReadWrite) {
+        self.init(path: url.filePath, encoder: encoder, decoder: decoder, permissions: permissions)
+    }
 
     // --- [OPERATIONS]
 
     package func load() throws(DomainError<FileReason>) -> [Entry] {
         let target = url
         guard let data = try DomainError<FileReason>.ifPresent(target, { try Data(contentsOf: target) }) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = dateCoding.decoding
-        do { return try decoder.decode([Entry].self, from: data) } catch { throw DomainError<FileReason>(file: target, error) }
+        return try DomainError<FileReason>.catching(subject: target.path(percentEncoded: false)) { try decoder.decode([Entry].self, from: data) }
     }
 
     package func save(_ entries: [Entry]) throws(DomainError<FileReason>) {
         let target = url
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = dateCoding.encoding
-        do { try target.writeAtomically(try encoder.encode(entries), permissions: permissions) } catch { throw DomainError<FileReason>(file: target, error) }
+        try DomainError<FileReason>.catching(subject: target.path(percentEncoded: false)) { try target.writeAtomically(encoder.encode(entries), permissions: permissions) }
     }
 
     package func remove() throws(DomainError<FileReason>) {

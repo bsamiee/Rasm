@@ -36,7 +36,7 @@ package struct ViewSnapshotEnvironment: Equatable, Sendable {
 
     package init(
         scale: CGFloat = defaultSnapshotScale, colorScheme: ColorScheme = .dark, layoutDirection: LayoutDirection = .leftToRight, dynamicTypeSize: DynamicTypeSize = .large,
-        locale: Locale = .testPOSIX, timeZone: TimeZone = .testGMT, renderer: Renderer = .hostingView
+        locale: Locale = .testPOSIX, timeZone: TimeZone = .gmt, renderer: Renderer = .hostingView
     ) {
         self.scale = scale.normalizedSnapshotScale
         self.colorScheme = colorScheme

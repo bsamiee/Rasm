@@ -1,4 +1,5 @@
 internal import Algorithms
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
 internal import Synchronization
@@ -108,7 +109,7 @@ public final class ResidencyLedger: Sendable {
     private let state: Mutex<State>
     private let hasPendingReleases = Atomic<Bool>(false)
 
-    public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = 64) throws(MetalPipelineError) {
+    public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = 64) throws(DomainError<MetalPipelineReason>) {
         let persistentSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.PersistentResidency", capacity: initialCapacity)
         let transientSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.TransientResidency", capacity: initialCapacity)
         queue.addResidencySets([persistentSet, transientSet])
@@ -128,13 +129,13 @@ public final class ResidencyLedger: Sendable {
 
     public var activeQueueSetCount: Int { state.withLock { held in Self.internalQueueSetCount + held.attachedSets.count } }
 
-    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(MetalPipelineError) {
+    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(DomainError<MetalPipelineReason>) {
         try attachSet(layer.residencySet, to: queue, owner: owner ?? layer, evictable: evictable)
     }
 
-    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(MetalPipelineError) {
+    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(DomainError<MetalPipelineReason>) {
         let identifier = ObjectIdentifier(residencySet)
-        try state.withLock { held throws(MetalPipelineError) in
+        try state.withLock { held throws(DomainError<MetalPipelineReason>) in
             let staleKeys: [ObjectIdentifier] = held.attachedSets.compactMap { key, entry in entry.hasOwner && entry.owner == nil ? key : nil }
             let staleSets: [any MTLResidencySet] = staleKeys.compactMap { key in held.attachedSets.removeValue(forKey: key)?.residencySet }
             if !staleSets.isEmpty { queue.removeResidencySets(staleSets) }
@@ -148,7 +149,7 @@ public final class ResidencyLedger: Sendable {
 
             if Self.internalQueueSetCount + held.attachedSets.count >= Self.maximumQueueResidencySets {
                 guard let victim = held.attachedSets.filter({ _, entry in entry.evictable }).min(by: { lhs, rhs in lhs.value.lastTouchSequence < rhs.value.lastTouchSequence }) else {
-                    throw MetalPipelineError(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (\(Self.maximumQueueResidencySets)) exceeded"))
+                    throw .init(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (\(Self.maximumQueueResidencySets)) exceeded"))
                 }
                 if let evicted = held.attachedSets.removeValue(forKey: victim.key) { queue.removeResidencySet(evicted.residencySet) }
             }
@@ -271,11 +272,11 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(MetalPipelineError) -> any MTLResidencySet {
+    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(DomainError<MetalPipelineReason>) -> any MTLResidencySet {
         let descriptor = MTLResidencySetDescriptor()
         descriptor.label = label
         descriptor.initialCapacity = max(capacity, 1)
-        let residencySet = try mapMetalError(subject: label, { error in .resourceCreationFailed("MTLResidencySet: \(error.localizedDescription)") }) {
+        let residencySet = try DomainError<MetalPipelineReason>.catching(subject: label, as: { (error: any Error) in .resourceCreationFailed("MTLResidencySet: \(error.localizedDescription)") }) {
             try device.makeResidencySet(descriptor: descriptor)
         }
         residencySet.commit()

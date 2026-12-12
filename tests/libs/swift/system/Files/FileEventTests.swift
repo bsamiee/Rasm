@@ -39,45 +39,41 @@ import Testing
         expectNoDifference(changed, [second, third])
     }
 
-    @Test func writesOnAHeldDescriptorArriveBeforeItCloses() async throws {
-        try await withTemporaryDirectory { folder in
-            let file = folder.appending(component: "server.log")
-            try Data().write(to: file)
-            let reader = try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec)
-            let writer = try FileDescriptor.open(file.filePath, .writeOnly, options: [.append, .closeOnExec])
-            var events = try FileEvent.events(of: reader, eventMask: [.write, .extend, .delete, .rename]).makeAsyncIterator()
-            let registered = await events.next(isolation: #isolation)
-            expectNoDifference(registered, .some(nil))
-            try reader.close()
-            _ = try writer.writeAll(Data("written while held\n".utf8))
-            let writtenMask = try #require(await events.next(isolation: #isolation).flatMap(\.self))
-            let written = DispatchSource.FileSystemEvent(rawValue: writtenMask)
-            try writer.close()
-            let touched: DispatchSource.FileSystemEvent = [.write, .extend]
-            let reported: Bool = !written.isDisjoint(with: touched)
-            #expect(reported)
-        }
+    @Test(.temporaryDirectory) func writesOnAHeldDescriptorArriveBeforeItCloses() async throws {
+        let folder = try #require(TemporaryDirectory.current)
+        let file = folder.appending(component: "server.log")
+        try Data().write(to: file)
+        let reader = try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec)
+        let writer = try FileDescriptor.open(file.filePath, .writeOnly, options: [.append, .closeOnExec])
+        var events = try FileEvent.events(of: reader, eventMask: [.write, .extend, .delete, .rename]).makeAsyncIterator()
+        let registered = await events.next(isolation: #isolation)
+        expectNoDifference(registered, .some(nil))
+        try reader.close()
+        _ = try writer.writeAll(Data("written while held\n".utf8))
+        let writtenMask = try #require(await events.next(isolation: #isolation).flatMap(\.self))
+        let written = DispatchSource.FileSystemEvent(rawValue: writtenMask)
+        try writer.close()
+        let touched: DispatchSource.FileSystemEvent = [.write, .extend]
+        let reported: Bool = !written.isDisjoint(with: touched)
+        #expect(reported)
     }
 
-    @Test func aDanglingSymlinkIsPresent() async throws {
-        try await withTemporaryDirectory { folder in
-            let lock = folder.appending(component: "file.lock")
-            try FileManager.default.createSymbolicLink(at: lock, withDestinationURL: folder.appending(component: "holder"))
-            var presence = FileEvent.presence(of: lock).makeAsyncIterator()
-            #expect(try #require(await presence.next(isolation: #isolation)).get())
-        }
+    @Test(.temporaryDirectory) func aDanglingSymlinkIsPresent() async throws {
+        let folder = try #require(TemporaryDirectory.current)
+        let lock = folder.appending(component: "file.lock")
+        try FileManager.default.createSymbolicLink(at: lock, withDestinationURL: folder.appending(component: "holder"))
+        var presence = FileEvent.presence(of: lock).makeAsyncIterator()
+        #expect(try #require(await presence.next(isolation: #isolation)).get())
     }
 
-    @Test func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {
-        try await withTemporaryDirectory { folder in
-            let package = folder.appending(component: "document.rtfd")
-            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
-            try Data("before".utf8).write(to: package.appending(component: "TXT.rtf"))
-            try FileManager.default.createSymbolicLink(at: package.appending(component: "attachment"), withDestinationURL: folder.appending(component: "missing"))
-            let (_, written) = await FileEvent.written([package]) { () async throws(Never) in
-                do { try Data("after".utf8).write(to: package.appending(component: "TXT.rtf")) } catch { Issue.record(error) }
-            }
-            expectNoDifference(try written.get(), [package])
+    @Test(.temporaryDirectory) func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {
+        let folder = try #require(TemporaryDirectory.current)
+        let package = folder.appending(component: "document.rtfd")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        try Data("before".utf8).write(to: package.appending(component: "TXT.rtf"))
+        try FileManager.default.createSymbolicLink(at: package.appending(component: "attachment"), withDestinationURL: folder.appending(component: "missing"))
+        let (_, written) = await FileEvent.written([package]) { () async throws(Never) in do { try Data("after".utf8).write(to: package.appending(component: "TXT.rtf")) } catch { Issue.record(error) }
         }
+        expectNoDifference(try written.get(), [package])
     }
 }

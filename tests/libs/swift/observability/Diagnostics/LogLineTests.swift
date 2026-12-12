@@ -4,17 +4,16 @@ internal import Files
 internal import Foundation
 internal import System
 internal import Testing
+internal import TestSupport
 
 @testable internal import Diagnostics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) final class LogLineTests {
-    let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
+@Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct LogLineTests {
+    let folder: URL
 
-    init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-
-    deinit { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+    init() throws { folder = try #require(TemporaryDirectory.current) }
 
     @Test func followReadsEachLineOnceAcrossARename() async throws {
         let (current, rotated) = (folder.appending(component: "server.log"), folder.appending(component: "server.log.1"))

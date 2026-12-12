@@ -2,6 +2,7 @@ public import AppKit
 internal import Appearance
 public import CoreGraphics
 public import Effects
+internal import Errors
 internal import Foundation
 internal import MetalPipeline
 internal import Motion
@@ -239,7 +240,7 @@ public struct RadialMenuOverlayView: View {
         let allowsSpatialMotion = motionPolicy.permitsSpatialMotion
         ZStack {
             if isDisplayed, let state {
-                HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
+                HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
                     let target = drawable.texture
                     let device = target.device
                     guard let pipeline = HUDPipelineRegistry.shared.cachedPipeline(for: .radialMenu, pixelFormat: target.pixelFormat, device: device) else { return }

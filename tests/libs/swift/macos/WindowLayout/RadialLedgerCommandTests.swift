@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import Search
+internal import Tagged
 internal import Testing
 internal import WindowLayout
 
@@ -209,10 +210,10 @@ internal import WindowLayout
 
     @Test func roundTripsTaggedWindowCommandJSONMatchesRulesAndRanksSwitcherCandidates() throws {
         let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
-        let json = try command.encodedJSON()
+        let json = try JSONEncoder().encode(command)
         let text = try #require(String(data: json, encoding: .utf8))
         #expect(text.contains("\"_tag\":\"paired\""))
-        expectNoDifference(try WindowCommand.decoded(from: json), command)
+        expectNoDifference(try JSONDecoder().decode(WindowCommand.self, from: json), command)
 
         let matcher = RuleMatcher(rules: [WindowRule(outcome: WindowRuleOutcome(zoneIndex: 2), appBundlePattern: "^com\\.example\\.")], excludedApps: ["com.example.ignored"])
         expectNoDifference(matcher.matchingOutcomes(for: RuleTarget(appBundleID: "com.example.editor", title: "Doc")).first?.zoneIndex, 2)

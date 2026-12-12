@@ -14,41 +14,11 @@ internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@CasePathable package enum LaunchEvent: Encodable, Sendable {
-    // --- [CASES]
-
+@CasePathable @TaggedEncodable package enum LaunchEvent: Sendable {
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
     case failed(failure: DomainError<AutomationReason>)
-
-    // --- [ENCODING]
-
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case instance, identifier, created, replacedOnDisk, state, reply, failure
-    }
-
-    package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-        case .launched(let instance, let identifier, let created, let replacedOnDisk):
-            try fields.encode("launched", forKey: .tag)
-            try fields.encode(instance, forKey: .instance)
-            try fields.encode(identifier, forKey: .identifier)
-            try fields.encode(created, forKey: .created)
-            try fields.encode(replacedOnDisk, forKey: .replacedOnDisk)
-        case .state(let state):
-            try fields.encode("state", forKey: .tag)
-            try fields.encode(state, forKey: .state)
-        case .opened(let reply):
-            try fields.encode("opened", forKey: .tag)
-            try fields.encode(reply, forKey: .reply)
-        case .failed(let failure):
-            try fields.encode("failed", forKey: .tag)
-            try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,28 +28,20 @@ extension NSWorkspace {
         _ installation: Installation, opening documents: [URL], arguments: [String], environment: [String: String], newInstance: Bool, sessions: SessionRegistry,
         reporting output: AsyncStream<LaunchEvent>.Continuation
     ) async throws(DomainError<AutomationReason>) -> (session: ApplicationSession, settled: InstanceState?) {
-        let running =
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try RunningApplication.all(matching: installation.runs) }) {
-            case .success(let applications): applications
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let running = try DomainError<AutomationReason>.catching { try RunningApplication.all(matching: installation.runs) }
         let before: Set<pid_t> = Set(running.map(\.process.pid))
         let creates: Bool = newInstance || running.isEmpty
         let hold = try await sessions.foregroundGrant.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
             { () async throws(DomainError<AutomationReason>) -> (session: ApplicationSession, settled: InstanceState?) in
-                let instance =
-                    switch await Result(catching: { () async throws(DomainError<ApplicationReason>) in
-                        try await ApplicationLaunch.open(installation, documents: documents) { configuration in
-                            configuration.hides = creates
-                            configuration.createsNewApplicationInstance = newInstance
-                            configuration.arguments = arguments
-                            configuration.environment = environment
-                        }
-                    }) {
-                    case .success(let application): application
-                    case .failure(let error): throw DomainError<AutomationReason>(error)
+                let instance = try await DomainError<AutomationReason>.catching {
+                    try await ApplicationLaunch.open(installation, documents: documents) { configuration in
+                        configuration.hides = creates
+                        configuration.createsNewApplicationInstance = newInstance
+                        configuration.arguments = arguments
+                        configuration.environment = environment
                     }
+                }
                 let created: Bool = !before.contains(instance.process.pid)
                 let session = try await sessions.session(for: instance)
                 let replacedOnDisk: Bool = !created && Result { () throws(DomainError<TrustReason>) in try instance.runsInstalledCode() } == .success(false)

@@ -142,17 +142,15 @@ extension Pasteboard {
         let server: ProcessInstance? = try Self.server(of: name)
         let board = NSPasteboard(name: name)
         let changeCount: Int = board.prepareForNewContents(with: .currentHostOnly)
-        guard board.setString(text, forType: .string) else { throw DomainError<AutomationReason>(subject: name.rawValue, reason: .refused) }
+        guard board.setString(text, forType: .string) else { throw .init(subject: name.rawValue, reason: .refused) }
         Self.writes.withLock { writes in writes[name] = server.map { server in (server, changeCount) } }
     }
 
     private static func server(of name: NSPasteboard.Name) throws(DomainError<AutomationReason>) -> ProcessInstance? {
         if let held = cachedServer.withLock({ server in server }), !held.hasExited { return held }
-        let resolved: ProcessInstance? =
-            switch Result(catching: { () throws(Errno) -> ProcessInstance? in try ProcessInstance.all { executable in executable == FilePath("/usr/libexec/pboard") }.first }) {
-            case .success(let instance): instance
-            case .failure(let error): throw DomainError<AutomationReason>(subject: "pasteboard \(name.rawValue)", reason: .system(error))
-            }
+        let resolved: ProcessInstance? = try DomainError<AutomationReason>.catching(subject: "pasteboard \(name.rawValue)") {
+            try ProcessInstance.all { executable in executable == FilePath("/usr/libexec/pboard") }.first
+        }
         cachedServer.withLock { server in server = resolved }
         return resolved
     }
@@ -189,14 +187,12 @@ extension Pasteboard {
         name: NSPasteboard.Name, types: [NSPasteboard.PasteboardType], concealed: Bool
     ) async throws(DomainError<AutomationReason>) -> (patterns: [String], contentType: UTType?) {
         guard !concealed else { return ([], nil) }
-        do {
+        return try await DomainError<AutomationReason>.catching(subject: name.rawValue) {
             let byKeyPath = Dictionary(uniqueKeysWithValues: DetectedPattern.allCases.map { pattern in (pattern.keyPath, pattern.rawValue) })
             let found = try await NSPasteboard(name: name).detectedPatterns(for: Set(byKeyPath.keys))
             let patterns = found.compactMap { keyPath in byKeyPath[keyPath] }.sorted()
             let file: UTType? = try await types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
             return (patterns, file)
-        } catch is CancellationError { throw DomainError<AutomationReason>(subject: name.rawValue, reason: .cancelled) } catch {
-            throw DomainError<AutomationReason>(subject: name.rawValue, cause: error)
         }
     }
 

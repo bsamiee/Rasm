@@ -32,11 +32,11 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let scene = topBand.composited(over: bottomBand)
 
         let handoff = try await queue.render(scene, to: privateTarget, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
-        _ = try await queue.submitMetal4(waitingFor: handoff, label: "CopyPrivateToShared") { graph throws(MetalPipelineError) in
-            try graph.computePass(label: "BlitCopy") { pass throws(MetalPipelineError) in pass.copy(from: privateTarget, to: sharedReadback) }
+        _ = try await queue.submitMetal4(waitingFor: handoff, label: "CopyPrivateToShared") { graph throws(DomainError<MetalPipelineReason>) in
+            try graph.computePass(label: "BlitCopy") { pass throws(DomainError<MetalPipelineReason>) in pass.copy(from: privateTarget, to: sharedReadback) }
         }
 
-        let readbackPixels = readRGBA16FloatTexels(from: sharedReadback)
+        let readbackPixels = MetalOracleHarness.readTexels(from: sharedReadback, as: Float16.self)
         let topTexelOffset = (2 * 16 + 2) * 4
         let bottomTexelOffset = (13 * 16 + 2) * 4
         let topRed = Float(readbackPixels[topTexelOffset])
@@ -67,7 +67,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let workingSpace = try #require(resolvedSpace)
         let uploaded = try #require(CIImage(mtlTexture: rgba8Target, options: [.colorSpace: workingSpace]))
         _ = try await queue.render(uploaded, to: roundTrip, role: .working, waitingFor: uploadTicket)
-        let roundTripPixels = readRGBA16FloatTexels(from: roundTrip)
+        let roundTripPixels = MetalOracleHarness.readTexels(from: roundTrip, as: Float16.self)
         let tolerance: Float = 0.01
         let rMatches = abs(Float(roundTripPixels[0]) - Float(0x11) / 255) < tolerance
         let gMatches = abs(Float(roundTripPixels[1]) - Float(0x88) / 255) < tolerance
@@ -85,7 +85,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         _ = try await queue.submitMetal4(waitingFor: CoreImageHandoff(event: relayEvent, signalValue: 2, waitValue: 1), label: "QueueEventRelay") { _ in }
         expectNoDifference(relayEvent.signaledValue, 2)
 
-        let readback = MetalOracleHarness.readRGBA8Texels(from: rgba8Target)
+        let readback = MetalOracleHarness.readTexels(from: rgba8Target)
         expectNoDifference(readback[0], 0x11)
         expectNoDifference(readback[1], 0x88)
         expectNoDifference(readback[2], 0xEE)
@@ -167,16 +167,5 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &pixelBuffer)
         expectNoDifference(status, kCVReturnSuccess)
         return try #require(pixelBuffer)
-    }
-
-    private func readRGBA16FloatTexels(from texture: any MTLTexture) -> [Float16] {
-        let width = texture.width
-        let height = texture.height
-        let bytesPerRow = width * 4 * MemoryLayout<Float16>.stride
-        var output = [Float16](repeating: 0, count: width * height * 4)
-        output.withUnsafeMutableBytes { destination in
-            if let base = destination.baseAddress { unsafe texture.getBytes(base, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0) }
-        }
-        return output
     }
 }

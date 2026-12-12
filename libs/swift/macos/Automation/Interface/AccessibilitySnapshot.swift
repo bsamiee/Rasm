@@ -1,27 +1,28 @@
 internal import AppKit
 internal import CoreGraphics
 internal import Foundation
+internal import Tagged
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct AccessibilitySnapshot: Sendable {
     struct Page: Sendable {
-        let collection: Int
-        let rows: [Int]
+        let collection: AccessibilityElement.ID
+        let rows: [AccessibilityElement.ID]
     }
 
     var elements: [AccessibilityElement]
-    var roots: [Int]
+    var roots: [AccessibilityElement.ID]
     let windows: [InstanceState.Window]
     let documents: [URL]
     let regular: Bool
-    let focused: Int?
-    var truncated: [Int]
-    let extras: Int?
-    var full: Set<Int> = []
+    let focused: AccessibilityElement.ID?
+    var truncated: [AccessibilityElement.ID]
+    let extras: AccessibilityElement.ID?
+    var full: Set<AccessibilityElement.ID> = []
     var recognized: [CGWindowID: [RecognizedText]] = [:]
-    var runs: [Int: [Control.Run]] = [:]
+    var runs: [AccessibilityElement.ID: [Control.Run]] = [:]
     var page: Page?
 
     var described: Set<CGWindowID> {
@@ -35,15 +36,15 @@ struct AccessibilitySnapshot: Sendable {
             })
     }
 
-    func opaqueContainers(excluding described: Set<CGWindowID>) -> [CGWindowID: Int] {
-        let pairs = elements.compactMap { element -> (CGWindowID, Int)? in
+    func opaqueContainers(excluding described: Set<CGWindowID>) -> [CGWindowID: AccessibilityElement.ID] {
+        let pairs = elements.compactMap { element -> (CGWindowID, AccessibilityElement.ID)? in
             guard let number = element.window, !described.contains(number), element.role == .window || element.role == .menu else { return nil }
             return (number, element.id)
         }
         return Dictionary(pairs) { first, _ in first }
     }
 
-    func undescribed(excluding described: Set<CGWindowID>, opaque: [CGWindowID: Int]) -> [InstanceState.Window] {
+    func undescribed(excluding described: Set<CGWindowID>, opaque: [CGWindowID: AccessibilityElement.ID]) -> [InstanceState.Window] {
         let mainMenuLevel: CGWindowLevel = CGWindowLevelForKey(.mainMenuWindow)
         let popUpMenuLevel: CGWindowLevel = CGWindowLevelForKey(.popUpMenuWindow)
         return windows.filter { row in

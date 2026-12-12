@@ -6,6 +6,7 @@ internal import KeyLayout
 internal import Synchronization
 internal import System
 internal import Testing
+internal import TestSupport
 
 @testable internal import WindowControl
 
@@ -92,11 +93,9 @@ internal import Testing
             ])
     }
 
-    @Test(.timeLimit(.minutes(1))) func cachesReservedShortcutsSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
+    @Test(.temporaryDirectory, .timeLimit(.minutes(1))) func cachesReservedShortcutsSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
         let double = TestHotKeyState()
-        let journalDir = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        try FileManager.default.createDirectory(at: journalDir, withIntermediateDirectories: true)
-        defer { do { try FileManager.default.removeItem(at: journalDir) } catch { Issue.record(error) } }
+        let journalDir = try #require(TemporaryDirectory.current)
         let stateDirectory = FilePath(journalDir.path(percentEncoded: false))
         let journalURL = journalDir.appending(component: "hotkeys-journal.json")
         let currentNow = Mutex<Duration>(.seconds(100))

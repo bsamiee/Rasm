@@ -1,12 +1,13 @@
 internal import AppKit
 internal import Concurrency
-public import CoreGraphics
+internal import CoreGraphics
 internal import Desktop
 public import Errors
 internal import Foundation
 public import KeyLayout
 public import Logging
 public import System
+public import Tagged
 public import WindowLayout
 public import WindowServer
 
@@ -15,9 +16,9 @@ public import WindowServer
 public struct CommandExecutionSummary: Equatable, Codable, Sendable {
     public let command: WindowCommand
     public let effectCount: Int
-    public let focusedWindowID: CGWindowID?
+    public let focusedWindowID: WindowSnapshot.ID?
 
-    public init(command: WindowCommand, effectCount: Int, focusedWindowID: CGWindowID?) {
+    public init(command: WindowCommand, effectCount: Int, focusedWindowID: WindowSnapshot.ID?) {
         self.command = command
         self.effectCount = effectCount
         self.focusedWindowID = focusedWindowID
@@ -27,12 +28,12 @@ public struct CommandExecutionSummary: Equatable, Codable, Sendable {
 public struct DesktopStateSummary: Equatable, Codable, Sendable {
     public let displayCount: Int
     public let windowCount: Int
-    public let focusedWindowID: CGWindowID?
-    public let activeDisplayID: UInt32?
-    public let activeSpaceID: UInt64?
+    public let focusedWindowID: WindowSnapshot.ID?
+    public let activeDisplayID: DisplayFrame.ID?
+    public let activeSpaceID: Tagged<Space, UInt64>?
     public let stashedWindowCount: Int
     public let workspaceLayoutCount: Int
-    public let activeVirtualWorkspace: Int
+    public let activeVirtualWorkspace: Tagged<VirtualWorkspace, Int>
     public let interactionMode: String
 
     public init(from state: DesktopState) {
@@ -89,7 +90,7 @@ public actor WindowController {
     private let layoutPersistence: LayoutPersistence?
     private let clock: any Clock<Duration>
     private let logger: Logger
-    private var stashRevealTasks: [CGWindowID: Task<Void, Never>] = [:]
+    private var stashRevealTasks: [WindowSnapshot.ID: Task<Void, Never>] = [:]
 
     // --- [DERIVED_PATHS]
 
@@ -123,16 +124,14 @@ public actor WindowController {
     // --- [LIFECYCLE]
 
     public func run() async throws(DomainError<ControlReason>) {
-        guard !running else { throw DomainError<ControlReason>(subject: "window controller", reason: .alreadyRunning) }
+        guard !running else { throw .init(subject: "window controller", reason: .alreadyRunning) }
         running = true
         defer { running = false }
         try await loadSavedLayouts()
         let session = try liveExecutor().session
         let policy = inputPolicy
         let hyperKey = policy.hyperKey.map { settings in HyperKeyRemapper(source: settings.source, destination: settings.destination) }
-        if let hyperKey, !hyperKey.enable() {
-            throw DomainError<ControlReason>(subject: "Hyper key", reason: .desktopInput(DomainError<DesktopInputReason>(subject: "Hyper key", reason: .keyMappingFailed)))
-        }
+        if let hyperKey, !hyperKey.enable() { throw .init(subject: "Hyper key", reason: .desktopInput(DomainError<DesktopInputReason>(subject: "Hyper key", reason: .keyMappingFailed))) }
         defer { if let hyperKey, !hyperKey.disable() { logger.error("Failed to remove Hyper key mapping") } }
         let dragState = dragState
         let drag = DragMonitor(
@@ -149,19 +148,16 @@ public actor WindowController {
                 return DragEnvironmentSnapshot(
                     displays: current.displays.map { display in .init(displayID: display.id, bounds: display.bounds, usableBounds: display.usableBounds) },
                     zonesByDisplay: Dictionary(uniqueKeysWithValues: current.displays.compactMap { display in current.zones.layout(for: current.surfaceKey(for: display)).map { (display.id, $0) } }),
-                    draggingWindowID: target?.id, draggingWindowFrame: target?.bounds, windows: windows, prefersDropZones: prefersDropZones,
+                    draggingWindowID: target.map { window in WindowSnapshot.ID(rawValue: window.id) }, draggingWindowFrame: target?.bounds, windows: windows, prefersDropZones: prefersDropZones,
                     missionControlActive: session.connection.isMissionControlActive)
             }, policy: policy.drag)
         let tap = EventTapRouter(policy: policy.eventTap, dragMonitor: drag, clock: clock)
         let multitouch = MultitouchRecognizer(connection: session.connection, policy: policy.multitouch)
         let registrar = await HotkeyRegistrar(stateDirectory: stateDirectory, policy: policy.hotkeys)
         let inputStreams = [tap.events(), await registrar.events(), multitouch.events(), drag.events()]
-        let registration = Result { () throws(DomainError<WindowServerReason>) in try session.connection.notifications(for: Set(WindowServerNotification.allCases)) }
-        let serverEvents =
-            switch registration {
-            case .success(let stream): stream
-            case .failure(let error): throw DomainError<ControlReason>(error)
-            }
+        let serverEvents = try DomainError<ControlReason>.catching(as: ControlReason.windowServer) { () throws(DomainError<WindowServerReason>) in
+            try session.connection.notifications(for: Set(WindowServerNotification.allCases))
+        }
         self.registrar = registrar
         let topology = DisplayTopologyMonitor(catalog: session.catalog, connection: session.connection).snapshots()
         let (events, continuation) = AsyncStream<Result<DesktopEvent, DomainError<ControlReason>>>.makeStream()
@@ -176,7 +172,7 @@ public actor WindowController {
             multitouch.stop()
             await registrar.unregisterAll()
             self.registrar = nil
-            throw DomainError<ControlReason>(subject: error.subject, reason: .desktopInput(error))
+            throw .init(subject: error.subject, reason: .desktopInput(error))
         }
         defer { continuation.finish() }
 
@@ -215,7 +211,10 @@ public actor WindowController {
                     for try await snapshot in topology {
                         guard !Task.isCancelled else { break }
                         continuation.yield(
-                            .success(.displaysChanged(displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID, spacesByDisplay: snapshot.spacesByDisplay)))
+                            .success(
+                                .displaysChanged(
+                                    displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID.map(DisplayFrame.ID.init(rawValue:)),
+                                    spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)))))
                     }
                     if !Task.isCancelled { continuation.finish() }
                 } catch { continuation.yield(.failure(DomainError<ControlReason>(eventSource: error))) }
@@ -276,12 +275,10 @@ public actor WindowController {
         let (hotkeyTeardown, parkTeardown) = await withTaskCancellationShield { () async -> (Result<Void, DomainError<ControlReason>>, Result<Void, DomainError<ControlReason>>) in
             _ = await shutdown()
             let hotkeys = await Result { () async throws(DomainError<ControlReason>) in
-                do throws(DomainError<DesktopInputReason>) { try await registrar.restoreSymbolicHotKeys() } catch {
-                    throw DomainError<ControlReason>(subject: error.subject, reason: .desktopInput(error))
-                }
+                try await DomainError<ControlReason>.catching(as: ControlReason.desktopInput) { () async throws(DomainError<DesktopInputReason>) in try await registrar.restoreSymbolicHotKeys() }
             }
             let parks = Result { () throws(DomainError<ControlReason>) in
-                do throws(DomainError<WindowServerReason>) { try session.parkRegistry.shutdown() } catch { throw DomainError<ControlReason>(error) }
+                try DomainError<ControlReason>.catching(as: ControlReason.windowServer) { () throws(DomainError<WindowServerReason>) in try session.parkRegistry.shutdown() }
             }
             return (hotkeys, parks)
         }
@@ -294,20 +291,21 @@ public actor WindowController {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let records = session.catalog.windows(matching: inputPolicy.windows).filter { window in window.ownerPID != ownPID }
         for (rank, record) in records.enumerated() { await observe(record, rank: rank) }
-        let activeSpaces = Set(state.activeSpaceByDisplay.values)
-        let focused = records.first { window in !window.isMinimized && !window.tags.contains(.hidden) && (window.spaceIDs.isEmpty || !activeSpaces.isDisjoint(with: window.spaceIDs)) }?.id
-        _ = await dispatch(.focusObserved(focused))
+        let activeSpaces = Set(state.activeSpaceByDisplay.values.map(\.rawValue))
+        let focused = records.first { window in !window.isMinimized && !window.tags.contains(.hidden) && (window.spaceIDs.isEmpty || !activeSpaces.isDisjoint(with: window.spaceIDs)) }
+        _ = await dispatch(.focusObserved(focused.map { window in WindowSnapshot.ID(rawValue: window.id) }))
     }
 
     private func observe(_ record: WindowRecord, rank: Int? = nil) async {
         guard record.ownerPID != ProcessInfo.processInfo.processIdentifier, inputPolicy.windows.matches(record),
             let display = DisplayFrame.greatestOverlap(for: record.bounds, in: state.displays) ?? state.activeDisplay
         else { return }
-        let prior = state.windows[record.id]
+        let id = WindowSnapshot.ID(rawValue: record.id)
+        let prior = state.windows[id]
         let application = NSRunningApplication(processIdentifier: record.ownerPID)
-        let spaceID = record.spaceIDs.first ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0
+        let spaceID = record.spaceIDs.first.map(Tagged<Space, UInt64>.init(rawValue:)) ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0
         let snapshot = WindowSnapshot(
-            id: record.id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? record.ownerName ?? prior?.appName ?? "",
+            id: id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? record.ownerName ?? prior?.appName ?? "",
             title: record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, role: prior?.role, subrole: prior?.subrole,
             cornerRadii: record.resolvedCornerRadii, isMinimized: record.isMinimized, isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.isFullscreen,
             isSticky: record.isSticky, opacity: record.alpha, mruRank: rank ?? prior?.mruRank ?? state.nextMRURank, creationRank: prior?.creationRank ?? state.nextCreationRank,
@@ -325,7 +323,7 @@ public actor WindowController {
     }
 
     public func execute(_ command: WindowCommand, target: WindowTarget = .focused, shiftHeld: Bool = false) async throws(DomainError<ControlReason>) -> CommandExecutionSummary {
-        if command.requiresTargetWindow(shiftHeld: shiftHeld), state.resolveWindow(for: target) == nil { throw DomainError<ControlReason>(subject: "window target", reason: .windowNotFound) }
+        if command.requiresTargetWindow(shiftHeld: shiftHeld), state.resolveWindow(for: target) == nil { throw .init(subject: "window target", reason: .windowNotFound) }
         let effects = await dispatch(.execute(command: command, target: target, shiftHeld: shiftHeld))
         return CommandExecutionSummary(command: command, effectCount: effects.count, focusedWindowID: state.focusedWindowID)
     }
@@ -345,7 +343,7 @@ public actor WindowController {
 
     public func applyWorkspaceLayout(named name: String) async throws(DomainError<ControlReason>) -> [DesktopEffect] {
         guard let matched = state.workspaceLayouts.values.first(where: { layout in layout.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw DomainError<ControlReason>(subject: name, reason: .layoutNotFound(name))
+            throw .init(subject: name, reason: .layoutNotFound(name))
         }
         return await dispatch(.workspaceLayoutApply(id: matched.id))
     }
@@ -364,10 +362,10 @@ public actor WindowController {
     }
 
     public func updateBindings(_ bindings: BindingStore<SystemShortcut>) async throws(DomainError<ControlReason>) {
-        do throws(DomainError<DesktopInputReason>) {
+        try await DomainError<ControlReason>.catching(as: ControlReason.desktopInput) { () async throws(DomainError<DesktopInputReason>) in
             try await registrar?.reconcile(bindings.bindings.map { link in .init(id: link.id.uuidString, shortcut: link.trigger) })
-            state.bindings = bindings
-        } catch { throw DomainError<ControlReason>(subject: error.subject, reason: .desktopInput(error)) }
+        }
+        state.bindings = bindings
     }
 
     @discardableResult public func shutdown() async -> [DesktopEffect] {
@@ -398,16 +396,17 @@ public actor WindowController {
 
     private func liveExecutor() throws(DomainError<ControlReason>) -> LiveEffectExecutor {
         if let executor { return executor }
-        do throws(DomainError<WindowServerReason>) {
+        let session = try DomainError<ControlReason>.catching(as: ControlReason.windowServer) { () throws(DomainError<WindowServerReason>) in
             let session = try WindowServerSession(stateDirectory: stateDirectory, clock: clock)
             _ = try session.parkRegistry.recoverPendingJournal()
-            let executor = LiveEffectExecutor(session: session, hud: hud, logger: logger, clock: clock)
-            self.executor = executor
-            return executor
-        } catch { throw DomainError<ControlReason>(subject: error.subject, reason: .windowServer(error)) }
+            return session
+        }
+        let executor = LiveEffectExecutor(session: session, hud: hud, logger: logger, clock: clock)
+        self.executor = executor
+        return executor
     }
 
-    private func scheduleStashRevealTask(windowID: CGWindowID, delay: Duration) {
+    private func scheduleStashRevealTask(windowID: WindowSnapshot.ID, delay: Duration) {
         stashRevealTasks.removeValue(forKey: windowID)?.cancel()
         let activeClock = clock
         stashRevealTasks[windowID] = Task { [weak self] in
@@ -417,7 +416,7 @@ public actor WindowController {
         }
     }
 
-    private func completeStashReveal(windowID: CGWindowID) async {
+    private func completeStashReveal(windowID: WindowSnapshot.ID) async {
         stashRevealTasks.removeValue(forKey: windowID)
         _ = await dispatch(.stashRevealDue(windowID: windowID))
     }

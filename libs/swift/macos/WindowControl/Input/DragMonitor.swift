@@ -4,6 +4,7 @@ package import Desktop
 internal import Foundation
 public import KeyLayout
 internal import Synchronization
+public import Tagged
 public import WindowLayout
 public import WindowServer
 
@@ -69,9 +70,9 @@ public struct DragMonitorPolicy: Equatable, Sendable {
 }
 
 public struct DragEnvironmentSnapshot: Equatable, Sendable {
-    public let displays: [EdgeSnapState<UInt32>.DisplayTarget]
-    public let zonesByDisplay: [UInt32: ZoneLayout]
-    public let draggingWindowID: CGWindowID?
+    public let displays: [EdgeSnapState<DisplayFrame.ID>.DisplayTarget]
+    public let zonesByDisplay: [DisplayFrame.ID: ZoneLayout]
+    public let draggingWindowID: WindowSnapshot.ID?
     public let draggingWindowFrame: CGRect?
     public let activeWindowFrame: CGRect?
     public let windows: [WindowRecord]
@@ -79,7 +80,7 @@ public struct DragEnvironmentSnapshot: Equatable, Sendable {
     public let missionControlActive: Bool
 
     public init(
-        displays: [EdgeSnapState<UInt32>.DisplayTarget], zonesByDisplay: [UInt32: ZoneLayout] = [:], draggingWindowID: CGWindowID? = nil, activeWindowFrame: CGRect? = nil,
+        displays: [EdgeSnapState<DisplayFrame.ID>.DisplayTarget], zonesByDisplay: [DisplayFrame.ID: ZoneLayout] = [:], draggingWindowID: WindowSnapshot.ID? = nil, activeWindowFrame: CGRect? = nil,
         draggingWindowFrame: CGRect? = nil, windows: [WindowRecord] = [], prefersDropZones: Bool = false, missionControlActive: Bool = false
     ) {
         self.displays = displays
@@ -92,11 +93,13 @@ public struct DragEnvironmentSnapshot: Equatable, Sendable {
         self.missionControlActive = missionControlActive
     }
 
-    fileprivate func window(at cursor: CGPoint, tolerance: CGFloat) -> (id: CGWindowID, frame: CGRect)? {
-        if let id = draggingWindowID, let frame = draggingWindowFrame ?? windows.first(where: { window in window.id == id })?.bounds, frame.insetBy(dx: -tolerance, dy: -tolerance).contains(cursor) {
+    fileprivate func window(at cursor: CGPoint, tolerance: CGFloat) -> (id: WindowSnapshot.ID, frame: CGRect)? {
+        if let id = draggingWindowID, let frame = draggingWindowFrame ?? windows.first(where: { window in window.id == id.rawValue })?.bounds,
+            frame.insetBy(dx: -tolerance, dy: -tolerance).contains(cursor)
+        {
             return (id, frame)
         }
-        return windows.first { window in window.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(cursor) }.map { window in (window.id, window.bounds) }
+        return windows.first { window in window.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(cursor) }.map { window in (WindowSnapshot.ID(rawValue: window.id), window.bounds) }
     }
 }
 
@@ -142,18 +145,18 @@ public struct DragSessionState: Equatable, Sendable {
     // --- [STATE]
 
     private struct Anchor: Equatable, Sendable {
-        let displayID: UInt32
+        let displayID: DisplayFrame.ID
         let index: Int
     }
 
     private struct Active: Equatable, Sendable {
-        let windowID: CGWindowID?
+        let windowID: WindowSnapshot.ID?
         let kind: DragKind
         let origin: CGPoint
         let isModifierDrag: Bool
         var cursor: CGPoint
         var timestamp: Double
-        var snap: EdgeSnapState<UInt32>?
+        var snap: EdgeSnapState<DisplayFrame.ID>?
         var anchor: Anchor?
         var dropZone: DropZone?
     }
@@ -182,7 +185,7 @@ public struct DragSessionState: Equatable, Sendable {
         let velocity = if elapsed > 0 { CGVector(dx: (sample.cursor.x - session.cursor.x) / elapsed, dy: (sample.cursor.y - session.cursor.y) / elapsed) } else { CGVector.zero }
         let spanning = policy.enableMultiZoneSpanning || sample.multiZoneSpanningRequested || !policy.spanModifiers.isDisjoint(with: sample.modifierMask)
         let targets =
-            if phase == .cancelled { (snap: nil as EdgeSnapState<UInt32>?, zone: nil as ZonePreview?, drop: nil as DropZone?, anchor: nil as Anchor?) } else {
+            if phase == .cancelled { (snap: nil as EdgeSnapState<DisplayFrame.ID>?, zone: nil as ZonePreview?, drop: nil as DropZone?, anchor: nil as Anchor?) } else {
                 evaluateTargets(for: sample, session: session, velocity: velocity, spanning: spanning, policy: policy)
             }
         session.cursor = sample.cursor
@@ -205,13 +208,13 @@ public struct DragSessionState: Equatable, Sendable {
 
     private func evaluateTargets(
         for sample: DragSample, session: Active, velocity: CGVector, spanning: Bool, policy: DragMonitorPolicy
-    ) -> (snap: EdgeSnapState<UInt32>?, zone: ZonePreview?, drop: DropZone?, anchor: Anchor?) {
+    ) -> (snap: EdgeSnapState<DisplayFrame.ID>?, zone: ZonePreview?, drop: DropZone?, anchor: Anchor?) {
         guard case .move = session.kind, let target = sample.environment.displays.first(where: { display in display.bounds.contains(sample.cursor) }) else { return (nil, nil, nil, session.anchor) }
 
-        let dropFrame = sample.environment.windows.first { window in window.id != session.windowID && window.bounds.contains(sample.cursor) }?.bounds ?? sample.environment.activeWindowFrame
+        let dropFrame = sample.environment.windows.first { window in window.id != session.windowID?.rawValue && window.bounds.contains(sample.cursor) }?.bounds ?? sample.environment.activeWindowFrame
         let dropZone =
             if sample.preferDropZones || sample.environment.prefersDropZones, let frame = dropFrame, frame.contains(sample.cursor) {
-                TilingWorkspace<CGWindowID>.dropZone(at: sample.cursor, in: frame)
+                TilingWorkspace<WindowSnapshot.ID>.dropZone(at: sample.cursor, in: frame)
             } else { nil as DropZone? }
         if sample.environment.prefersDropZones, dropZone != nil { return (nil, nil, dropZone, session.anchor) }
         let layout = policy.enableZoneSnap ? sample.environment.zonesByDisplay[target.displayID] : nil
@@ -225,11 +228,12 @@ public struct DragSessionState: Equatable, Sendable {
                 EdgeSnapState.resolve(
                     cursor: sample.cursor, on: target, velocity: velocity, otherDisplays: sample.environment.displays.filter { display in display.displayID != target.displayID },
                     compoundAreas: policy.compoundAreas, previous: session.snap, policy: policy.snapPolicy)
-            } else { nil as EdgeSnapState<UInt32>? }
+            } else { nil as EdgeSnapState<DisplayFrame.ID>? }
         return (snap, zone, dropZone, anchor)
     }
 
-    private func resolveZonePreview(layout: ZoneLayout, hoveredIndex: Int, target: EdgeSnapState<UInt32>.DisplayTarget, anchor: Anchor?, environment: DragEnvironmentSnapshot) -> ZonePreview? {
+    private func resolveZonePreview(layout: ZoneLayout, hoveredIndex: Int, target: EdgeSnapState<DisplayFrame.ID>.DisplayTarget, anchor: Anchor?, environment: DragEnvironmentSnapshot) -> ZonePreview?
+    {
         if let anchor, anchor.displayID != target.displayID, let anchorLayout = environment.zonesByDisplay[anchor.displayID],
             let anchorDisplay = environment.displays.first(where: { display in display.displayID == anchor.displayID }),
             let frame = ZoneLayout.combinedZonesRect(across: [
@@ -250,7 +254,7 @@ public final class DragMonitor: Sendable {
 
     private struct PointerDrag: Sendable {
         let origin: TapEventSample
-        let windowID: CGWindowID
+        let windowID: WindowSnapshot.ID
         let frame: CGRect
         let kind: DragKind
         let isModifierDrag: Bool
@@ -259,9 +263,8 @@ public final class DragMonitor: Sendable {
         var spanButtonHeld = false
 
         func sample(_ tap: TapEventSample, phase: InputTriggerPhase) -> DragSample {
-            let duration = tap.timestamp.components
-            return DragSample(
-                phase: phase, cursor: tap.location, timestampSeconds: Double(duration.seconds) + Double(duration.attoseconds) * 1e-18,
+            DragSample(
+                phase: phase, cursor: tap.location, timestampSeconds: tap.timestamp / .seconds(1),
                 environment: DragEnvironmentSnapshot(
                     displays: environment.displays, zonesByDisplay: environment.zonesByDisplay, draggingWindowID: windowID, activeWindowFrame: environment.activeWindowFrame,
                     draggingWindowFrame: frame, windows: environment.windows, prefersDropZones: environment.prefersDropZones, missionControlActive: environment.missionControlActive),
@@ -294,16 +297,18 @@ public final class DragMonitor: Sendable {
     }
 
     package static func liveEnvironment(
-        catalog: WindowCatalog, workAreasProvider: (@Sendable () -> [Display.WorkArea])? = nil, zonesProvider: @escaping @Sendable () -> [UInt32: ZoneLayout] = { [:] }
+        catalog: WindowCatalog, workAreasProvider: (@Sendable () -> [Display.WorkArea])? = nil, zonesProvider: @escaping @Sendable () -> [DisplayFrame.ID: ZoneLayout] = { [:] }
     ) -> @Sendable (CGPoint) -> DragEnvironmentSnapshot {
         { cursor in
-            let displayTargets: [EdgeSnapState<UInt32>.DisplayTarget] =
-                if let areas = workAreasProvider?(), !areas.isEmpty { areas.map { area in .init(displayID: area.id, bounds: area.bounds, usableBounds: area.usableBounds) } } else {
-                    ((try? Display.active()) ?? []).map { display in .init(displayID: display.id, bounds: display.bounds, usableBounds: display.bounds) }
+            let displayTargets: [EdgeSnapState<DisplayFrame.ID>.DisplayTarget] =
+                if let areas = workAreasProvider?(), !areas.isEmpty { areas.map { area in .init(area) } } else {
+                    ((try? Display.active()) ?? []).map { display in .init(displayID: DisplayFrame.ID(rawValue: display.id), bounds: display.bounds) }
                 }
             let windows = catalog.windows(matching: .standard)
             let dragging = windows.first { window in window.bounds.contains(cursor) }
-            return DragEnvironmentSnapshot(displays: displayTargets, zonesByDisplay: zonesProvider(), draggingWindowID: dragging?.id, draggingWindowFrame: dragging?.bounds, windows: windows)
+            return DragEnvironmentSnapshot(
+                displays: displayTargets, zonesByDisplay: zonesProvider(), draggingWindowID: dragging.map { window in WindowSnapshot.ID(rawValue: window.id) }, draggingWindowFrame: dragging?.bounds,
+                windows: windows)
         }
     }
 

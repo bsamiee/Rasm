@@ -1,8 +1,10 @@
+import Algorithms
+import Concurrency
 import CoreGraphics
 import Encoding
+import Errors
 import Foundation
 import OrderedCollections
-import Synchronization
 import Vision
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -90,13 +92,13 @@ struct RecognizedTextLine: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RecognizedDocument {
-    init(recognizing image: CGImage, options: Data) async throws(DarwinExportsError) {
+    init(recognizing image: CGImage, options: Data) async throws(DomainError<DarwinExportsReason>) {
         let decoded: Options = try decodeOptions(Options.self, from: options)
         let matched: [Locale.Language] = try validateLanguages(decoded.languages, against: RecognizeDocumentsRequest.supported)
         let size = CGSize(width: image.width, height: image.height)
-        let documents: [DocumentObservation] = try await performVision(on: image) {
-            try await RecognizeDocumentsRequest(languages: matched, words: decoded.words, candidates: 1, barcodes: false).perform(on: image)
-        }
+        let documents: [DocumentObservation] = try await DomainError<DarwinExportsReason>.catching(
+            subject: "\(image.width)x\(image.height) image", as: { (error: any Error) in .vision(error as NSError) }
+        ) { try await RecognizeDocumentsRequest(languages: matched, words: decoded.words, candidates: 1, barcodes: false).perform(on: image) }
         self.init(blocks: documents.flatMap { observation in Self.blocks(of: observation.document, in: size) })
     }
 
@@ -110,7 +112,7 @@ extension RecognizedDocument {
         let order: OrderedSet<Owner> = OrderedSet(
             document.paragraphs.indices.map { index in
                 let words: [RecognizedTextObservation] = document.paragraphs[index].words ?? []
-                return words.lazy.compactMap { word in owned[word] }.first ?? (document.title?.words == words ? .title(index) : .paragraph(index))
+                return words.firstNonNil { word in owned[word] } ?? (document.title?.words == words ? .title(index) : .paragraph(index))
             }
         ).union(document.lists.indices.map(Owner.list) + document.tables.indices.map(Owner.table))
         return order.map { owner in
@@ -136,7 +138,7 @@ extension RecognizedTextLine {
         self.init(text: candidate.string, confidence: candidate.confidence, quad: RecognizedDocument.Quad(observation, in: size), words: candidate.words(in: size))
     }
 
-    static func recognize(in image: CGImage, options: Data) throws(DarwinExportsError) -> [Self] {
+    static func recognize(in image: CGImage, options: Data) throws(DomainError<DarwinExportsReason>) -> [Self] {
         let decoded: Options = try decodeOptions(Options.self, from: options)
         let matched: [Locale.Language] = try validateLanguages(decoded.languages, against: RecognizeTextRequest.supported)
         let request = VNRecognizeTextRequest()
@@ -145,7 +147,7 @@ extension RecognizedTextLine {
         if !matched.isEmpty { request.recognitionLanguages = matched.map(\.minimalIdentifier) }
         request.customWords = decoded.words
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        do { try handler.perform([request]) } catch { throw DarwinExportsError(subject: "\(image.width)x\(image.height) image", reason: .vision(error as NSError)) }
+        try DomainError<DarwinExportsReason>.catching(subject: "\(image.width)x\(image.height) image", as: { (error: any Error) in .vision(error as NSError) }) { try handler.perform([request]) }
         let size = CGSize(width: image.width, height: image.height)
         return (request.results ?? []).compactMap { observation in Self(observation, in: size) }
     }
@@ -189,64 +191,49 @@ extension VNRecognizedText {
     }
 }
 
-private func decodeOptions<Options: Decodable>(_ type: Options.Type, from data: Data) throws(DarwinExportsError) -> Options {
-    do { return try JSONDecoder().decode(type, from: data) } catch { throw DarwinExportsError(subject: "recognition options", reason: .malformed(error as NSError)) }
+private func decodeOptions<Options: Decodable>(_ type: Options.Type, from data: Data) throws(DomainError<DarwinExportsReason>) -> Options {
+    try DomainError<DarwinExportsReason>.catching(subject: "recognition options", as: { (error: any Error) in .malformed(error as NSError) }) { try JSONDecoder().decode(type, from: data) }
 }
 
-private func validateLanguages(_ identifiers: [String], against supported: [Locale.Language]) throws(DarwinExportsError) -> [Locale.Language] {
+private func validateLanguages(_ identifiers: [String], against supported: [Locale.Language]) throws(DomainError<DarwinExportsReason>) -> [Locale.Language] {
     let languages = matchRecognitionLanguages(identifiers.map(Locale.Language.init(identifier:)), against: supported)
     guard languages.unmatched.isEmpty else {
         let unmatched: [String] = languages.unmatched.map(\.minimalIdentifier)
-        throw DarwinExportsError(subject: unmatched.formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
+        throw .init(subject: unmatched.formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
     }
     return languages.matched
 }
 
-private func performVision<Observation>(on image: CGImage, _ work: () async throws -> Observation) async throws(DarwinExportsError) -> Observation {
-    do { return try await work() } catch { throw DarwinExportsError(subject: "\(image.width)x\(image.height) image", reason: .vision(error as NSError)) }
-}
-
-private func encodeRecognition<Outcome: Encodable & Sendable>(_ outcome: Result<Outcome, DarwinExportsError>) -> UnsafeMutableRawPointer? {
+private func encodeRecognition<Outcome: Encodable & Sendable>(_ outcome: Result<Outcome, DomainError<DarwinExportsReason>>) -> UnsafeMutableRawPointer? {
     do {
         let json = String(decoding: try JSONEncoder().encode(FiniteFloatEncoder(EncodedResult(outcome))), as: UTF8.self)
         return unsafe Unmanaged.passRetained(json as CFString).toOpaque()
     } catch { return unsafe Unmanaged.passRetained(encodingFailureJSON as CFString).toOpaque() }
 }
 
-private func signalCondition(_ condition: NSCondition) { condition.withLock { condition.signal() } }
-
-private func captureOutcome<Value>(_ work: () async throws(DarwinExportsError) -> Value) async -> Result<Value, DarwinExportsError> {
-    do throws(DarwinExportsError) { return try .success(await work()) } catch { return .failure(error) }
+private func captureOutcome<Value>(_ work: () async throws(DomainError<DarwinExportsReason>) -> Value) async -> Result<Value, DomainError<DarwinExportsReason>> {
+    do throws(DomainError<DarwinExportsReason>) { return try .success(await work()) } catch { return .failure(error) }
 }
 
 private func runAsyncRecognition<Outcome: Encodable & Sendable>(
-    _ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>, perform: @Sendable @escaping (CGImage, Data) async throws(DarwinExportsError) -> Outcome
+    _ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>, perform: @Sendable @escaping (CGImage, Data) async throws(DomainError<DarwinExportsReason>) -> Outcome
 ) -> UnsafeMutableRawPointer? {
     let picture: CGImage = unsafe Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue()
     let request = unsafe Data(String(cString: options).utf8)
-    let answer = Mutex<Result<Outcome, DarwinExportsError>?>(nil)
-    let condition = NSCondition()
-    Thread.detachNewThread {
-        Task.detached {
-            let outcome = await captureOutcome { () async throws(DarwinExportsError) -> Outcome in try await perform(picture, request) }
-            answer.withLock { held in held = outcome }
-            signalCondition(condition)
-        }
-    }
-    condition.withLock { while answer.withLock({ held in held == nil }) { condition.wait() } }
-    let outcome = answer.withLock { held in held } ?? .failure(DarwinExportsError(subject: "DarwinExports", reason: .encoding))
-    return unsafe encodeRecognition(outcome)
+    let answer = BlockingSlot<Result<Outcome, DomainError<DarwinExportsReason>>>()
+    Thread.detachNewThread { Task.detached { answer.deliver(await captureOutcome { () async throws(DomainError<DarwinExportsReason>) -> Outcome in try await perform(picture, request) }) } }
+    return unsafe encodeRecognition(answer.wait())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @c(rasm_recognize_document) public func recognizeDocument(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    unsafe runAsyncRecognition(image, options) { picture, request throws(DarwinExportsError) in try await RecognizedDocument(recognizing: picture, options: request) }
+    unsafe runAsyncRecognition(image, options) { picture, request throws(DomainError<DarwinExportsReason>) in try await RecognizedDocument(recognizing: picture, options: request) }
 }
 
 @c(rasm_recognize_text) public func recognizeText(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
     let picture: CGImage = unsafe Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue()
     let request = unsafe Data(String(cString: options).utf8)
-    let outcome = Result { () throws(DarwinExportsError) -> [RecognizedTextLine] in try RecognizedTextLine.recognize(in: picture, options: request) }
+    let outcome = Result { () throws(DomainError<DarwinExportsReason>) -> [RecognizedTextLine] in try RecognizedTextLine.recognize(in: picture, options: request) }
     return unsafe encodeRecognition(outcome)
 }

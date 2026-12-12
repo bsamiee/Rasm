@@ -62,7 +62,7 @@ internal import Testing
 
     @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .testGMT
+        calendar.timeZone = .gmt
         calendar.locale = .testPOSIX
         calendar.firstWeekday = 2
 

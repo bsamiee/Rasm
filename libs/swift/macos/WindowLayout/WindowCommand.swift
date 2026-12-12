@@ -5,14 +5,14 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@TaggedEncodable @TaggedDecodable public enum DisplaySelector: Hashable, Sendable {
+@TaggedCodable public enum DisplaySelector: Hashable, Sendable {
     case next
     case previous
     case direction(direction: DisplayDirection)
     case index(slot: Int)
 }
 
-@TaggedEncodable @TaggedDecodable public enum SpaceSelector: Hashable, Sendable {
+@TaggedCodable public enum SpaceSelector: Hashable, Sendable {
     case next
     case previous
     case index(slot: Int)
@@ -29,7 +29,7 @@ public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterab
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@TaggedEncodable @TaggedDecodable public indirect enum WindowCommand: Hashable, Sendable {
+@TaggedCodable public indirect enum WindowCommand: Hashable, Sendable {
     // --- [CASES]
 
     case place(action: WindowAction)
@@ -107,16 +107,6 @@ public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterab
             nil
         }
     }
-
-    // --- [CODEC]
-
-    public func encodedJSON(prettyPrinted: Bool = false) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
-        return try encoder.encode(self)
-    }
-
-    public static func decoded(from data: Data) throws -> Self { try JSONDecoder().decode(Self.self, from: data) }
 }
 
 extension WindowAction {
@@ -218,14 +208,6 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
     public func link(for trigger: Trigger) -> BindingLink<Trigger>? { bindings.first { item in item.trigger == trigger } }
 
     public func command(for trigger: Trigger) -> WindowCommand? { link(for: trigger)?.command }
-
-    public func encodedJSON(prettyPrinted: Bool = false) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
-        return try encoder.encode(self)
-    }
-
-    public static func decoded(from data: Data) throws -> Self { try JSONDecoder().decode(Self.self, from: data) }
 }
 
 public struct WindowRuleOutcome: Hashable, Codable, Sendable {

@@ -9,7 +9,7 @@ internal import Testing
 
 @Suite struct ProcessErrorTests {
     @Test func bridgesAMachStatusAsItsUnderlyingError() {
-        let status = Processes.MachStatus(KERN_INVALID_ARGUMENT)
+        let status = MachStatus(KERN_INVALID_ARGUMENT)
         let bridged = DomainError<ProcessReason>(subject: "host_statistics64", reason: .mach(status)) as NSError
         let cause = bridged.underlyingErrors.first as NSError?
         expectNoDifference(cause.map { cause in [cause.domain, String(cause.code)] }, [NSMachErrorDomain, String(KERN_INVALID_ARGUMENT)])

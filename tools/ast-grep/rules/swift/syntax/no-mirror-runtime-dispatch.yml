@@ -12,4 +12,8 @@ rule:
                   has:
                       kind: value_argument
                       has: { field: name, regex: '^reflecting$' }
-message: '`Mirror(reflecting:)` performs runtime reflection dispatch and defeats compile-time type safety, use typed protocols, exhaustive switches, or SwiftSyntax macros instead'
+        - not:
+              inside:
+                  kind: switch_statement
+                  has: { kind: switch_entry, has: { stopBy: end, kind: equality_expression, regex: '\.displayStyle == \.tuple\b' } }
+message: '`Mirror(reflecting:)` performs runtime reflection dispatch and defeats compile-time type safety, use typed protocols, exhaustive switches, or SwiftSyntax macros instead, and `switch Mirror(reflecting:)` on a `.tuple` display style for tuples, which no protocol or macro opens'

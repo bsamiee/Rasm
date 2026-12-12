@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Appearance
 public import CoreGraphics
+internal import Errors
 internal import Foundation
 internal import Interaction
 public import SwiftUI
@@ -30,7 +31,7 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
         self.style = style
     }
 
-    public var isValid: Bool { start.x.isFinite && start.y.isFinite && end.x.isFinite && end.y.isFinite }
+    public var isValid: Bool { start.isFinite && end.isFinite }
 
     public var controlPoints: (c1: CGPoint, c2: CGPoint) {
         let distance = hypot(end.x - start.x, end.y - start.y)
@@ -94,11 +95,11 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
     private static func polylineMidpoint(_ vertices: [CGPoint]) -> CGPoint? {
         guard vertices.count >= 2 else { return nil }
         let segments: [(start: CGPoint, end: CGPoint, length: CGFloat)] = vertices.adjacentPairs().map { a, b in (a, b, hypot(b.x - a.x, b.y - a.y)) }
-        let totalLength = segments.reduce(CGFloat.zero) { sum, segment in sum + segment.length }
-        guard totalLength > 0 else { return vertices.first }
-        let half = totalLength * 0.5
         let cumulative = segments.reductions(CGFloat.zero) { sum, segment in sum + segment.length }
-        guard let (index, segment) = segments.enumerated().first(where: { idx, seg in cumulative[idx] + seg.length >= half }) else { return vertices.last }
+        guard let totalLength = cumulative.last, totalLength > 0 else { return vertices.first }
+        let half = totalLength * 0.5
+        let index = cumulative.dropFirst().partitioningIndex { distance in distance >= half } - 1
+        let segment = segments[index]
         let fraction = segment.length > 0 ? (half - cumulative[index]) / segment.length : 0
         return CGPoint(x: segment.start.x + (segment.end.x - segment.start.x) * fraction, y: segment.start.y + (segment.end.y - segment.start.y) * fraction)
     }

@@ -337,7 +337,7 @@ public struct FocusBorderShaderView: View {
         if let target {
             let outerFrame = FocusBorderGeometry.outerFrame(for: target.frame, thickness: configuration.thickness, alignment: configuration.alignment, glowRadius: configuration.glowRadius)
             let pass = HUDShaderPass.focusBorder(style: configuration.style, glowEnabled: configuration.glowRadius > 0)
-            HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
+            HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
                 let texture = drawable.texture
                 let device = texture.device
                 guard let pipeline = HUDPipelineRegistry.shared.cachedPipeline(for: pass, pixelFormat: texture.pixelFormat, device: device) else { return }

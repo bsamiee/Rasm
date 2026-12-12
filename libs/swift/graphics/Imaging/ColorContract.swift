@@ -131,13 +131,11 @@ enum ImagingContextCache {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGRect {
-    var isFiniteNonEmpty: Bool { !isNull && !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0 }
-
     func finitePixelExtent(subject: String) throws(DomainError<ImagingReason>) -> (integral: CGRect, width: Int, height: Int) {
         guard isFiniteNonEmpty else { throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("empty or non-finite pixel extent")) }
         let rounded = integral
         let maxDimension = CGFloat(Int.max)
-        guard rounded.width.isFinite, rounded.height.isFinite, rounded.width > 0, rounded.height > 0, rounded.width < maxDimension, rounded.height < maxDimension else {
+        guard rounded.size.isPositiveFinite, rounded.width < maxDimension, rounded.height < maxDimension else {
             throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("unrepresentable pixel extent \(rounded.width)x\(rounded.height)"))
         }
         return (rounded, Int(rounded.width), Int(rounded.height))

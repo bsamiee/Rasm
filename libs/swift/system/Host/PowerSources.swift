@@ -42,7 +42,7 @@ package struct PowerSources: Equatable, Sendable {
 extension PowerSources.Source {
     init?(description: [String: Any]) throws(DomainError<HostReason>) {
         func field<Value>(_ key: String) throws(DomainError<HostReason>) -> Value {
-            guard let value = description[key] as? Value else { throw DomainError<HostReason>(subject: key, reason: .absent) }
+            guard let value = description[key] as? Value else { throw .init(subject: key, reason: .absent) }
             return value
         }
         guard description[kIOPSIsPresentKey] as? Bool == true else { return nil }
@@ -51,7 +51,7 @@ extension PowerSources.Source {
             switch named {
             case kIOPSInternalBatteryType: .internalBattery
             case kIOPSUPSType: .ups
-            default: throw DomainError<HostReason>(subject: kIOPSTypeKey, reason: .malformed(named))
+            default: throw .init(subject: kIOPSTypeKey, reason: .malformed(named))
             }
         let reported: String = try field(kIOPSPowerSourceStateKey)
         let charging: Bool = description[kIOPSIsChargingKey] as? Bool ?? false
@@ -63,10 +63,10 @@ extension PowerSources.Source {
             case (_, true, _): .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description), finishing: description[kIOPSIsFinishingChargeKey] as? Bool)
             case (kIOPSACPowerValue, false, true): .charged
             case (kIOPSACPowerValue, false, false): .acPower
-            default: throw DomainError<HostReason>(subject: kIOPSPowerSourceStateKey, reason: .malformed(reported))
+            default: throw .init(subject: kIOPSPowerSourceStateKey, reason: .malformed(reported))
             }
         let maximum: Int = try field(kIOPSMaxCapacityKey)
-        guard maximum > 0 else { throw DomainError<HostReason>(subject: kIOPSMaxCapacityKey, reason: .malformed(String(maximum))) }
+        guard maximum > 0 else { throw .init(subject: kIOPSMaxCapacityKey, reason: .malformed(String(maximum))) }
         try self.init(id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), type: type, state: state, capacity: Double(field(kIOPSCurrentCapacityKey) as Int) / Double(maximum))
     }
 
@@ -77,11 +77,11 @@ extension PowerSources.Source {
 
 extension PowerSources {
     package init() throws(DomainError<HostReason>) {
-        guard let info: CFTypeRef = unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { throw DomainError<HostReason>(subject: "IOPSCopyPowerSourcesInfo", reason: .absent) }
-        guard let list = unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] else { throw DomainError<HostReason>(subject: "IOPSCopyPowerSourcesList", reason: .absent) }
+        guard let info: CFTypeRef = unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { throw .init(subject: "IOPSCopyPowerSourcesInfo", reason: .absent) }
+        guard let list = unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] else { throw .init(subject: "IOPSCopyPowerSourcesList", reason: .absent) }
         let descriptions: [[String: Any]] = try list.map { source throws(DomainError<HostReason>) in
             guard let description = unsafe IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] else {
-                throw DomainError<HostReason>(subject: "IOPSGetPowerSourceDescription", reason: .absent)
+                throw .init(subject: "IOPSGetPowerSourceDescription", reason: .absent)
             }
             return description
         }
@@ -102,21 +102,17 @@ extension PowerSources {
             case .some(kIOPMACPowerKey): .acPower
             case .some(kIOPMBatteryPowerKey): .batteryPower(timeRemaining: remaining)
             case .some(kIOPMUPSPowerKey): .upsPower(timeRemaining: remaining)
-            case let other?: throw DomainError<HostReason>(subject: "IOPSGetProvidingPowerSourceType", reason: .malformed(other))
-            case nil: throw DomainError<HostReason>(subject: "IOPSGetProvidingPowerSourceType", reason: .absent)
+            case let other?: throw .init(subject: "IOPSGetProvidingPowerSourceType", reason: .malformed(other))
+            case nil: throw .init(subject: "IOPSGetProvidingPowerSourceType", reason: .absent)
             }
         let sources: [Source] = try descriptions.map(Source.init(description:)).compactMap(\.self)
         self.init(sources: sources, provider: provider, batteryWarningLevel: batteryWarningLevel, powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
     }
 
     package static func changes() throws(DomainError<HostReason>) -> some AsyncSequence<Result<Self, DomainError<HostReason>>, Never> & Sendable {
-        let wakes: AsyncStream<Void> = try observeNotifications()
-        return chain([()].async, wakes).map { _ in Result { () throws(DomainError<HostReason>) in try Self() } }.removeDuplicates()
-    }
-
-    private static func observeNotifications() throws(DomainError<HostReason>) -> AsyncStream<Void> {
-        do throws(NotifyStatus) { return try DarwinNotification.observe([kIOPSNotifyAnyPowerSource, kIOPSNotifyAttach, kIOPSNotifyLowBattery]) } catch {
-            throw DomainError<HostReason>(subject: String(describing: Self.self), reason: .notify(error))
+        let wakes: AsyncStream<Void> = try DomainError<HostReason>.catching(subject: String(describing: Self.self), as: HostReason.notify) { () throws(NotifyStatus) in
+            try DarwinNotification.observe([kIOPSNotifyAnyPowerSource, kIOPSNotifyAttach, kIOPSNotifyLowBattery])
         }
+        return chain([()].async, wakes).map { _ in Result { () throws(DomainError<HostReason>) in try Self() } }.removeDuplicates()
     }
 }

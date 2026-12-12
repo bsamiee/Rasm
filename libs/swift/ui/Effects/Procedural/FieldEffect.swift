@@ -1,5 +1,6 @@
 internal import Appearance
 public import CoreGraphics
+public import Errors
 @unsafe @preconcurrency public import Metal
 public import MetalPipeline
 internal import Motion
@@ -106,7 +107,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
         switch self {
         case .plasma(let frequency, let speed, let intensity, _, _):
             let uniforms = rasm_plasma_uniforms(
@@ -115,19 +116,19 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             try EffectLibrary.dispatchCompute(functionName: "field_procedural_plasma", label: "Effects.PlasmaEnergyField", uniforms: uniforms, source: nil, destination: destination, into: &graph)
         case .reactionDiffusion:
             guard source.width == destination.width, source.height == destination.height, source !== destination else {
-                throw MetalPipelineError(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Reaction diffusion requires distinct, equal-sized state textures"))
+                throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Reaction diffusion requires distinct, equal-sized state textures"))
             }
             let uniforms = try reactionUniforms(budget: budget)
             try EffectLibrary.dispatchCompute(
                 functionName: "field_reaction_diffusion", label: "Effects.ReactionDiffusionSim", uniforms: uniforms, source: source, destination: destination, into: &graph)
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
-            throw MetalPipelineError(subject: "Effects.FieldEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+            throw .init(subject: "Effects.FieldEffect", reason: .invalidPassUsage("Effect case has no compute path"))
         }
     }
 
     public func encodeStep(
         session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
-    ) throws(MetalPipelineError) -> any MTLTexture {
+    ) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
         try session.bind(to: graph.commandQueue)
         let label = "Effects.ReactionDiffusionSim"
         let output = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
@@ -135,7 +136,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         case .plasma: try encode(source: output, destination: output, context: context, budget: budget, into: &graph)
         case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed):
             guard [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat) else {
-                throw MetalPipelineError(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
+                throw .init(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
             }
             let fieldScale = Float(max(1, scale))
             let field = try session.fieldTexture(width: width, height: height, pixelFormat: pixelFormat, scale: fieldScale, seed: seed)
@@ -175,14 +176,14 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
                 scope.copy(from: output, to: field.texture)
                 scope.fill(buffer: field.initialized, range: 0..<MemoryLayout<UInt32>.stride, value: 1)
             }
-        default: throw MetalPipelineError(subject: label, reason: .invalidPassUsage("Effect case has no evolving field"))
+        default: throw .init(subject: label, reason: .invalidPassUsage("Effect case has no evolving field"))
         }
         return output
     }
 
-    private func reactionUniforms(budget: EffectBudget) throws(MetalPipelineError) -> rasm_reaction_diffusion_uniforms {
+    private func reactionUniforms(budget: EffectBudget) throws(DomainError<MetalPipelineReason>) -> rasm_reaction_diffusion_uniforms {
         guard case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, _, _, _) = self else {
-            throw MetalPipelineError(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Effect case has no reaction state"))
+            throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Effect case has no reaction state"))
         }
         return rasm_reaction_diffusion_uniforms(
             feed_rate: Float(min(max(feedRate, 0.01), 0.12)), kill_rate: Float(min(max(killRate, 0.03), 0.08)), diffusion_a: Float(max(0, diffusionA)), diffusion_b: Float(max(0, diffusionB)),

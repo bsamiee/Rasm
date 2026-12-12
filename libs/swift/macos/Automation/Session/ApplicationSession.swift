@@ -5,6 +5,7 @@ package import Applications
 internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
+internal import ConcurrencyExtras
 internal import Diagnostics
 internal import Dispatch
 internal import Encoding
@@ -12,6 +13,7 @@ package import Foundation
 internal import OrderedCollections
 package import Processes
 internal import Synchronization
+internal import Tagged
 internal import WindowLayout
 internal import WindowServer
 
@@ -75,7 +77,7 @@ package actor ApplicationSession {
         case failure(DomainError<AutomationReason>)
     }
 
-    enum Processed: Sendable {
+    @CasePathable enum Processed: Sendable {
         case event(userData: Int64, stateID: Int64)
         case idle
 
@@ -115,7 +117,7 @@ package actor ApplicationSession {
         var windowsChanged = false
         var rows: [InstanceState.Window] = []
         var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
-        var scrolled: Set<Int> = []
+        var scrolled: Set<AccessibilityElement.ID> = []
         var unanswered: ContinuousClock.Instant?
     }
 
@@ -168,7 +170,7 @@ package actor ApplicationSession {
     var sent: [Int: InterfaceSnapshot] = [:]
     var openedBy: [Int: (control: Control, container: Int)] = [:]
     var bars: [Container] = []
-    var focused: Int?
+    var focused: AccessibilityElement.ID?
     var activation: (active: Bool, hidden: Bool)
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     var sequence = 0
@@ -236,7 +238,7 @@ package actor ApplicationSession {
             held?[name] = channel
             return channel
         }
-        return broadcast?.stream() ?? AsyncStream { continuation in continuation.finish() }
+        return broadcast?.stream() ?? .finished
     }
 
     func send(_ message: Message) { subscribers.yield(message) }

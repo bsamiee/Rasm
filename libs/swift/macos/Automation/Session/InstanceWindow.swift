@@ -53,9 +53,7 @@ extension InstanceState.Window {
         let candidates = listing.filter { row in row.owner != owner && ownedFrames.contains(row.frame) }
         let servedPIDs = Set(
             try Set(candidates.map(\.owner)).map { server throws(DomainError<AutomationReason>) -> pid_t? in
-                do throws(Errno) { return try ProcessResponsibility.responsible(for: server) == owner ? server : nil } catch {
-                    throw DomainError<AutomationReason>(subject: "owner of process \(server)", reason: .system(error))
-                }
+                try DomainError<AutomationReason>.catching(subject: "owner of process \(server)") { try ProcessResponsibility.responsible(for: server) == owner ? server : nil }
             }.compactMap(\.self))
         let served = Dictionary(grouping: candidates.filter { row in servedPIDs.contains(row.owner) }, by: \.frame)
         return rows.map { row in

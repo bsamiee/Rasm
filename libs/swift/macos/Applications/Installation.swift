@@ -11,16 +11,6 @@ internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct InfoKey: CodingKey, ExpressibleByStringLiteral {
-    let stringValue: String
-    var intValue: Int? { nil }
-
-    init(stringValue: String) { self.stringValue = stringValue }
-    init(stringLiteral key: String) { stringValue = key }
-    init(_ key: CFString) { stringValue = key as String }
-    init?(intValue _: Int) { nil }
-}
-
 private struct InfoFlag: Decodable {
     let value: Bool
 
@@ -63,11 +53,11 @@ private struct BundleInfo: Decodable {
         let extensions: [String]
 
         init(from decoder: any Decoder) throws {
-            let declaration = try decoder.container(keyedBy: InfoKey.self)
-            let specification: InfoKey = "UTTypeTagSpecification"
-            let tags: KeyedDecodingContainer<InfoKey>? = try declaration.contains(specification) ? declaration.nestedContainer(keyedBy: InfoKey.self, forKey: specification) : nil
+            let declaration = try decoder.container(keyedBy: StringCodingKey.self)
+            let specification: StringCodingKey = "UTTypeTagSpecification"
+            let tags: KeyedDecodingContainer<StringCodingKey>? = try declaration.contains(specification) ? declaration.nestedContainer(keyedBy: StringCodingKey.self, forKey: specification) : nil
             identifier = try declaration.decode(String.self, forKey: "UTTypeIdentifier")
-            let filenameExtension = InfoKey(stringValue: UTTagClass.filenameExtension.rawValue)
+            let filenameExtension = StringCodingKey(stringValue: UTTagClass.filenameExtension.rawValue)
             let list: InfoList? = try tags?.decodeIfPresent(InfoList.self, forKey: filenameExtension)
             extensions = list?.values ?? []
         }
@@ -88,19 +78,19 @@ private struct BundleInfo: Decodable {
     let multipleInstancesProhibited: InfoFlag?
 
     init(from decoder: any Decoder) throws {
-        let info = try decoder.container(keyedBy: InfoKey.self)
-        identifier = try info.decodeIfPresent(String.self, forKey: InfoKey(kCFBundleIdentifierKey))
-        executable = try info.decodeIfPresent(String.self, forKey: InfoKey(kCFBundleExecutableKey))
-        bundleName = try info.decodeIfPresent(String.self, forKey: InfoKey(kCFBundleNameKey))
+        let info = try decoder.container(keyedBy: StringCodingKey.self)
+        identifier = try info.decodeIfPresent(String.self, forKey: StringCodingKey(stringValue: kCFBundleIdentifierKey as String))
+        executable = try info.decodeIfPresent(String.self, forKey: StringCodingKey(stringValue: kCFBundleExecutableKey as String))
+        bundleName = try info.decodeIfPresent(String.self, forKey: StringCodingKey(stringValue: kCFBundleNameKey as String))
         version = try info.decodeIfPresent(String.self, forKey: "CFBundleShortVersionString")
-        build = try info.decodeIfPresent(String.self, forKey: InfoKey(kCFBundleVersionKey))
+        build = try info.decodeIfPresent(String.self, forKey: StringCodingKey(stringValue: kCFBundleVersionKey as String))
         scriptingDefinitionFile = try info.decodeIfPresent(String.self, forKey: "OSAScriptingDefinition")
         scriptingDefinitionIsDynamic = try info.decodeIfPresent(InfoFlag.self, forKey: "OSAScriptingDefinitionIsDynamic")
         agent = try info.decodeIfPresent(InfoFlag.self, forKey: "LSUIElement")
         backgroundOnly = try info.decodeIfPresent(InfoFlag.self, forKey: "LSBackgroundOnly")
         documentTypes = try info.decodeIfPresent([DocumentType].self, forKey: "CFBundleDocumentTypes")
         urlTypes = try info.decodeIfPresent([URLType].self, forKey: "CFBundleURLTypes")
-        let declarationKeys: [InfoKey] = ["UTExportedTypeDeclarations", "UTImportedTypeDeclarations"]
+        let declarationKeys: [StringCodingKey] = ["UTExportedTypeDeclarations", "UTImportedTypeDeclarations"]
         typeDeclarations = try declarationKeys.flatMap { key throws -> [TypeDeclaration] in try info.decodeIfPresent([TypeDeclaration].self, forKey: key) ?? [] }
         multipleInstancesProhibited = try info.decodeIfPresent(InfoFlag.self, forKey: "LSMultipleInstancesProhibited")
     }
@@ -113,18 +103,10 @@ package struct Installation: Encodable, Hashable, Sendable {
     }
 
     package struct Listing: Encodable, Equatable, Sendable {
-        private enum CodingKeys: CodingKey { case installations, unreadable }
-
         package let installations: [Installation]
         package let unreadable: [DomainError<ApplicationReason>]
 
         package init(installations: [Installation], unreadable: [DomainError<ApplicationReason>]) { (self.installations, self.unreadable) = (installations, unreadable) }
-
-        package func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(installations, forKey: .installations)
-            try fields.encode(unreadable.map { error in EncodedError(error: error, search: .nest) }, forKey: .unreadable)
-        }
     }
 
     private struct Resources: Hashable, Sendable {
@@ -173,16 +155,16 @@ package struct Installation: Encodable, Hashable, Sendable {
     }
 
     package func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(DomainError<ApplicationReason>) -> Value? {
-        do {
+        try DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) {
             guard let root = try unsafe PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any], let raw = root[key] else { return nil }
             let encoded = try PropertyListSerialization.data(fromPropertyList: raw, format: .binary, options: 0)
             return try PropertyListDecoder().decode(Value.self, from: encoded)
-        } catch { throw DomainError<ApplicationReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+        }
     }
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let unread: [EncodedError] = [resources[case: \.failure], intents[case: \.failure]].compactMap(\.self).map { error in EncodedError(error: error, search: .nest) }
+        let unread: [DomainError<ApplicationReason>] = [resources[case: \.failure], intents[case: \.failure]].compactMap(\.self)
         let read: Resources? = resources[case: \.success]
         let policy: String =
             switch activationPolicy {
@@ -220,7 +202,7 @@ extension Installation {
     init(resolvedDirectory bundle: URL) throws(DomainError<ApplicationReason>) {
         let path = bundle.path(percentEncoded: false)
         let (rawPlist, info) = try Self.loadBundleInfo(from: bundle, subject: path)
-        guard let rawPlist, let info, let identifier = info.identifier else { throw DomainError<ApplicationReason>(subject: "bundle identifier of \(path)", reason: .absent) }
+        guard let rawPlist, let info, let identifier = info.identifier else { throw .init(subject: "bundle identifier of \(path)", reason: .absent) }
         let declared: [String: [String]] = Dictionary(info.typeDeclarations.map { declaration in (declaration.identifier, declaration.extensions) }, uniquingKeysWith: { first, _ in first })
         let documentTypes: [DocumentType]? = info.documentTypes.map { types in
             OrderedDictionary<String?, [BundleInfo.DocumentType]>(grouping: types, by: \.role).map { role, entries in
@@ -248,7 +230,7 @@ extension Installation {
 
     package init(at url: URL, matching predicate: NSPredicate) throws(DomainError<ApplicationReason>) {
         try self.init(at: url)
-        guard Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: self.url) else { throw DomainError<ApplicationReason>(subject: name, reason: .outsideScope) }
+        guard Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: self.url) else { throw .init(subject: name, reason: .outsideScope) }
     }
 
     package func runs(_ instance: NSRunningApplication) -> Bool { instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
@@ -268,24 +250,24 @@ extension Installation {
     static func resolvedDirectory(_ url: URL) -> URL { URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory) }
 
     private static func loadBundleInfo(from bundle: URL, subject: String) throws(DomainError<ApplicationReason>) -> (Data?, BundleInfo?) {
-        do {
+        try DomainError<ApplicationReason>.catching(subject: subject) {
             let plist = try bundle.ifPresent { try Data(contentsOf: bundle.appending(components: "Contents", "Info.plist")) }
             let decoded = try plist.map { data in try PropertyListDecoder().decode(BundleInfo.self, from: data) }
             return (plist, decoded)
-        } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
+        }
     }
 
     private static func loadResources(from bundle: URL, subject: String) throws(DomainError<ApplicationReason>) -> Resources {
-        do {
+        try DomainError<ApplicationReason>.catching(subject: subject) {
             let values = try bundle.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey])
             return Resources(name: values.localizedName, scriptable: values.applicationIsScriptable == true, quarantine: values.quarantineProperties.map(Quarantine.init))
-        } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
+        }
     }
 
     private static func resolveAlias(at url: URL) throws(DomainError<ApplicationReason>) -> URL {
-        do {
+        try DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) {
             let isAlias = try url.ifPresent { try url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true } == true
             return isAlias ? try URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) : url
-        } catch { throw DomainError<ApplicationReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+        }
     }
 }

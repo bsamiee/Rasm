@@ -1,5 +1,7 @@
 public import CoreGraphics
+internal import Errors
 public import KeyLayout
+public import Tagged
 internal import WindowLayout
 internal import WindowServer
 
@@ -33,10 +35,10 @@ extension PlacementTransitions {
             }
         let restored = restoredFrame.map { frame in window.with { value in value.frame = frame } } ?? window
         state.windows[windowID] = restored
-        let restoreEffects: [DesktopEffect] = restoredFrame.map { frame in [.writeFrames([FrameWriteRequest(windowID: windowID, pid: window.pid, targetFrame: frame)])] } ?? []
+        let restoreEffects: [DesktopEffect] = restoredFrame.map { frame in [.writeFrames([FrameWriteRequest(windowID: windowID.rawValue, pid: window.pid, targetFrame: frame)])] } ?? []
         let cursorDisplay = state.display(containing: event.cursor)
         let zone = resolveDragZonePreview(event: event, spanning: spanning, anchor: nil, anchorDisplayID: nil, state: state)
-        let baseline: [CGWindowID: CGRect] =
+        let baseline: [WindowSnapshot.ID: CGRect] =
             switch event.dragKind {
             case .move: [:]
             case .resize: cooperativeFrames(around: window, state: state)
@@ -116,32 +118,32 @@ extension PlacementTransitions {
         session.originalOpacity.map { alpha in [.setWindowAlpha(windowID: session.windowID, alpha: alpha)] } ?? []
     }
 
-    private static func transitionStashHover(from previous: CGWindowID?, to next: CGWindowID?, state: inout DesktopState) -> [DesktopEffect] {
+    private static func transitionStashHover(from previous: WindowSnapshot.ID?, to next: WindowSnapshot.ID?, state: inout DesktopState) -> [DesktopEffect] {
         guard previous != next else { return [] }
         return (previous.map { StashTransitions.hideWindow($0, state: &state) } ?? []) + (next.map { StashTransitions.revealWindow($0, state: &state) } ?? [])
     }
 
     // --- [COOPERATIVE_RESIZE]
 
-    public static func applyCooperativeResize(windowID: CGWindowID, proposedFrame: CGRect, state: inout DesktopState) -> [DesktopEffect] {
+    public static func applyCooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect, state: inout DesktopState) -> [DesktopEffect] {
         guard let anchor = state.windows[windowID], let display = state.display(for: anchor) else { return [] }
         let origins = cooperativeFrames(around: anchor, state: state)
         let solved = resizeFrames(windowID: windowID, proposed: proposedFrame, origins: origins, display: display, policy: state.policy)
         return commitBatchFrames(solved.filter { id, frame in origins[id] != frame }, display: display, history: .record, state: &state)
     }
 
-    private static func cooperativeFrames(around anchor: WindowSnapshot, state: DesktopState) -> [CGWindowID: CGRect] {
+    private static func cooperativeFrames(around anchor: WindowSnapshot, state: DesktopState) -> [WindowSnapshot.ID: CGRect] {
         state.windows.filter { id, window in
             window.spaceID == anchor.spaceID && window.displayID == anchor.displayID && !window.isMinimized && !window.isHidden && !window.isFullscreen && state.stash.entries[id] == nil
         }.mapValues(\.frame)
     }
 
-    private static func resizeFrames(windowID: CGWindowID, proposed: CGRect, origins: [CGWindowID: CGRect], display: DisplayFrame, policy: DesktopPolicy) -> [CGWindowID: CGRect] {
+    private static func resizeFrames(windowID: WindowSnapshot.ID, proposed: CGRect, origins: [WindowSnapshot.ID: CGRect], display: DisplayFrame, policy: DesktopPolicy) -> [WindowSnapshot.ID: CGRect] {
         CooperativeResizeSolver.resize(
             anchorID: windowID, to: proposed, among: origins, in: display.paddedBounds(using: policy.padding), tolerance: policy.cooperativeResizeTolerance, minSize: policy.minimumWindowSize)
     }
 
-    private static func dragResizeFrames(_ session: DragSession, edges: Set<LayoutEdge>, cursor: CGPoint, on display: DisplayFrame, policy: DesktopPolicy) -> [CGWindowID: CGRect] {
+    private static func dragResizeFrames(_ session: DragSession, edges: Set<LayoutEdge>, cursor: CGPoint, on display: DisplayFrame, policy: DesktopPolicy) -> [WindowSnapshot.ID: CGRect] {
         let displacement = CGVector(dx: cursor.x - session.originCursor.x, dy: cursor.y - session.originCursor.y)
         guard
             let placement = WindowPlacement.resolve(
@@ -168,7 +170,7 @@ extension PlacementTransitions {
         }
     }
 
-    private static func changedDuringDrag(_ frames: [CGWindowID: CGRect], history: FrameHistoryPolicy, state: DesktopState) -> [CGWindowID: CGRect] {
+    private static func changedDuringDrag(_ frames: [WindowSnapshot.ID: CGRect], history: FrameHistoryPolicy, state: DesktopState) -> [WindowSnapshot.ID: CGRect] {
         switch history {
         case .skip: frames.filter { id, frame in state.windows[id]?.frame != frame }
         case .record, .recordFrom: frames
@@ -177,7 +179,7 @@ extension PlacementTransitions {
 
     private static func recordCancelledDrag(_ session: DragSession, state: inout DesktopState) {
         guard let anchor = state.windows[session.windowID], let display = state.display(for: anchor) else { return }
-        let previous: [CGWindowID: CGRect] =
+        let previous: [WindowSnapshot.ID: CGRect] =
             switch (session.dragKind, session.isModifierDrag) {
             case (.move, true): [anchor.id: session.originFrame]
             case (.move, false): [:]
@@ -189,14 +191,14 @@ extension PlacementTransitions {
         }
     }
 
-    private static func resizeOriginsChangedDuringDrag(_ session: DragSession, edges: Set<LayoutEdge>, on display: DisplayFrame, policy: DesktopPolicy) -> [CGWindowID: CGRect] {
+    private static func resizeOriginsChangedDuringDrag(_ session: DragSession, edges: Set<LayoutEdge>, on display: DisplayFrame, policy: DesktopPolicy) -> [WindowSnapshot.ID: CGRect] {
         let solved = dragResizeFrames(session, edges: edges, cursor: session.currentCursor, on: display, policy: policy)
         return session.cooperativeResizeFrames.filter { id, frame in solved[id].map { $0 != frame } ?? false }
     }
 
     // --- [PREVIEWS]
 
-    private static func resolveDragZonePreview(event: DragHoverEvent, spanning: Bool, anchor: Int?, anchorDisplayID: UInt32?, state: DesktopState) -> ZonePreview? {
+    private static func resolveDragZonePreview(event: DragHoverEvent, spanning: Bool, anchor: Int?, anchorDisplayID: DisplayFrame.ID?, state: DesktopState) -> ZonePreview? {
         guard event.dragKind == .move else { return nil }
         guard spanning else { return event.zonePreview }
         guard let display = state.display(containing: event.cursor), let layout = state.zones.layout(for: state.surfaceKey(for: display)),
@@ -238,7 +240,7 @@ extension PlacementTransitions {
         let spansMonitors = !display.bounds.contains(zone.frame)
         let rects =
             spansMonitors
-            ? state.displays.map { other in other.bounds.intersection(zone.frame) }.filter(DisplayFrame.isUsableRect)
+            ? state.displays.map { other in other.bounds.intersection(zone.frame) }.filter(\.isFiniteNonEmpty)
             : state.zones.layouts[zone.layoutID]?.resolvedZoneRects(in: display.usableBounds) ?? [zone.frame]
         let indices = spansMonitors ? Set(rects.indices) : Set(zone.zoneIndices)
         return ZonePreviewSnapshot(
@@ -253,7 +255,7 @@ extension PlacementTransitions {
             : commitWindowFrame(zone.frame, for: window, display: display, lane: .ordinary, state: &state, spaceID: state.activeSpaceByDisplay[display.uuid])
     }
 
-    private static func commitSnap(_ snap: EdgeSnapState<UInt32>, for window: WindowSnapshot, state: inout DesktopState) -> [DesktopEffect] {
+    private static func commitSnap(_ snap: EdgeSnapState<DisplayFrame.ID>, for window: WindowSnapshot, state: inout DesktopState) -> [DesktopEffect] {
         guard let display = state.display(id: snap.displayID) ?? state.display(for: window), let frame = resolveActionFrame(snap.action, for: window, on: display, in: state) else { return [] }
         return commitWindowFrame(frame, for: window, display: display, lane: .ordinary, state: &state, spaceID: state.activeSpaceByDisplay[display.uuid])
     }

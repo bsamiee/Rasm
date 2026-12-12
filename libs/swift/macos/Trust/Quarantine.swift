@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreServices.LaunchServices
 internal import DarwinC.Quarantine
 public import Encoding
@@ -14,7 +15,7 @@ public struct Quarantine: Encodable, Hashable, Sendable {
         case calendarEventAttachment
         case otherAttachment
 
-        private static let byRawValue: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { kind in (kind.rawValue, kind) })
+        private static let byRawValue: [String: Self] = allCases.keyed(by: \.rawValue)
 
         public init?(rawValue: String) {
             guard let kind = Self.byRawValue[rawValue] else { return nil }

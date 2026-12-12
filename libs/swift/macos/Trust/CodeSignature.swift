@@ -111,13 +111,13 @@ extension CodeSignature {
         var copied: CFDictionary?
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSContentInformation | kSecCSRequirementInformation)
         let status: OSStatus = unsafe SecCodeCopySigningInformation(code, flags, &copied)
-        guard status == errSecSuccess, let information = copied as? [String: Any] else { throw DomainError<TrustReason>(subject: executable.string, status: status) }
+        guard status == errSecSuccess, let information = copied as? [String: Any] else { throw .init(subject: executable.string, status: status) }
         guard let identifier = information[kSecCodeInfoIdentifier as String] as? String, let rawFlags = information[kSecCodeInfoFlags as String] as? UInt32,
             let cdHashes = information[kSecCodeInfoCdHashes as String] as? [Data], let unique = information[kSecCodeInfoUnique as String] as? Data
         else { return nil }
         var location: CFURL?
         let located: OSStatus = unsafe SecCodeCopyPath(code, [], &location)
-        guard located == errSecSuccess, let location else { throw DomainError<TrustReason>(subject: executable.string, status: located) }
+        guard located == errSecSuccess, let location else { throw .init(subject: executable.string, status: located) }
         var requirement: SecRequirement?
         var text: CFString?
         let requirementText: String? =
@@ -139,7 +139,7 @@ extension CodeSignature {
         var error: Unmanaged<CFError>?
         let status: OSStatus = unsafe SecStaticCodeCheckValidityWithErrors(code, options.secCSFlags, nil, &error)
         let failure: CFError? = unsafe error?.takeRetainedValue()
-        guard status == errSecSuccess else { throw DomainError<TrustReason>(subject: executable.string, status: status, error: failure) }
+        guard status == errSecSuccess else { throw .init(subject: executable.string, status: status, error: failure) }
     }
 
     package static func satisfies(at executable: FilePath, requirement: OnDiskCodeRequirement, options: VerificationOptions = .standard) throws(DomainError<TrustReason>) -> Bool {
@@ -151,18 +151,18 @@ extension CodeSignature {
     private static func staticCode(at executable: FilePath) throws(DomainError<TrustReason>) -> SecStaticCode {
         var code: SecStaticCode?
         let created: OSStatus = unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], &code)
-        guard created == errSecSuccess, let code else { throw DomainError<TrustReason>(subject: executable.string, status: created) }
+        guard created == errSecSuccess, let code else { throw .init(subject: executable.string, status: created) }
         return code
     }
 
     private static func evaluate(_ result: ValidationResult, subject: String) throws(DomainError<TrustReason>) -> Bool {
-        guard result.signatureIsValid else { throw DomainError<TrustReason>(subject: subject, status: result.failureReason) }
+        guard result.signatureIsValid else { throw .init(subject: subject, status: result.failureReason) }
         return result.requirementMatched
     }
 
     static func decodeEntitlements(_ entitlements: Any?, subject: String) throws(DomainError<TrustReason>) -> [String: JSONValue] {
         guard let entitlements else { return [:] }
-        guard let dictionary = entitlements as? [String: Any] else { throw DomainError<TrustReason>(subject: subject, reason: .invalidData) }
+        guard let dictionary = entitlements as? [String: Any] else { throw .init(subject: subject, reason: .invalidData) }
         let pairs: [(String, JSONValue)] = try dictionary.map { key, value throws(DomainError<TrustReason>) in (key, try decodePropertyListValue(value, subject: subject)) }
         return Dictionary(uniqueKeysWithValues: pairs)
     }
@@ -179,7 +179,7 @@ extension CodeSignature {
         case let data as Data: return .string(data.base64EncodedString())
         case let items as [Any]: return .array(try items.map { item throws(DomainError<TrustReason>) in try decodePropertyListValue(item, subject: subject) })
         case let dictionary as [String: Any]: return .object(try decodeEntitlements(dictionary, subject: subject))
-        default: throw DomainError<TrustReason>(subject: subject, reason: .invalidData)
+        default: throw .init(subject: subject, reason: .invalidData)
         }
     }
 
@@ -196,14 +196,14 @@ extension CodeSignature {
         return try withCode(of: process) { (running: SecCode) throws(DomainError<TrustReason>) -> Running in
             var copiedStatic: SecStaticCode?
             let staticStatus: OSStatus = unsafe SecCodeCopyStaticCode(running, [], &copiedStatic)
-            guard staticStatus == errSecSuccess, let code = copiedStatic else { throw DomainError<TrustReason>(subject: process.rawValue, status: staticStatus) }
+            guard staticStatus == errSecSuccess, let code = copiedStatic else { throw .init(subject: process.rawValue, status: staticStatus) }
             var copied: CFDictionary?
             let status: OSStatus = unsafe SecCodeCopySigningInformation(code, [], &copied)
-            guard status == errSecSuccess, let information = copied as? [String: Any] else { throw DomainError<TrustReason>(subject: process.rawValue, status: status) }
+            guard status == errSecSuccess, let information = copied as? [String: Any] else { throw .init(subject: process.rawValue, status: status) }
             let rawFlags = information[kSecCodeInfoFlags as String] as? UInt32 ?? 0
             var location: CFURL?
             let located: OSStatus = unsafe SecCodeCopyPath(code, [], &location)
-            guard located == errSecSuccess, let location else { throw DomainError<TrustReason>(subject: process.rawValue, status: located) }
+            guard located == errSecSuccess, let location else { throw .init(subject: process.rawValue, status: located) }
             return Running(identifier: identifier, flags: SecCodeSignatureFlags(rawValue: rawFlags), location: location as URL)
         }
     }
@@ -216,7 +216,7 @@ extension CodeSignature {
             return switch status {
             case errSecSuccess: true
             case errSecCSStaticCodeChanged: false
-            default: throw DomainError<TrustReason>(subject: process.rawValue, status: status, error: failure)
+            default: throw .init(subject: process.rawValue, status: status, error: failure)
             }
         }
     }
@@ -224,8 +224,8 @@ extension CodeSignature {
     package static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(DomainError<TrustReason>) -> Bool {
         let task: SecTask = try securityTask(of: process)
         do { return try SecTaskValidateForRequirement(task: task, requirement: requirement) } catch ConstraintError.taskIsNoLongerValid {
-            throw DomainError<TrustReason>(subject: process.rawValue, reason: .system(.noSuchProcess))
-        } catch { throw DomainError<TrustReason>(subject: process.rawValue, error) }
+            throw .init(subject: process.rawValue, reason: .system(.noSuchProcess))
+        } catch { throw .init(subject: process.rawValue, error) }
     }
 
     package static func satisfies(_ process: ProcessInstance, requirement: OnDiskCodeRequirement) throws(DomainError<TrustReason>) -> Bool {
@@ -247,13 +247,10 @@ extension CodeSignature {
     }
 
     package static func userProcesses(satisfying requirement: ProcessCodeRequirement) throws(DomainError<TrustReason>) -> [ProcessInstance] {
-        try currentUserProcesses().map { (instance: ProcessInstance) throws(DomainError<TrustReason>) -> ProcessInstance? in
+        try DomainError<TrustReason>.catching(subject: String(geteuid())) { try ProcessInstance.currentUser() }.map {
+            (instance: ProcessInstance) throws(DomainError<TrustReason>) -> ProcessInstance? in
             do throws(DomainError<TrustReason>) { return try satisfies(instance, requirement: requirement) ? instance : nil } catch  where error.reason == .system(.noSuchProcess) { return nil }
         }.compactMap(\.self)
-    }
-
-    private static func currentUserProcesses() throws(DomainError<TrustReason>) -> [ProcessInstance] {
-        do throws(Errno) { return try ProcessInstance.currentUser() } catch { throw DomainError<TrustReason>(subject: String(geteuid()), reason: .system(error)) }
     }
 
     private static func copyDynamicCode(of process: ProcessInstance) throws(DomainError<TrustReason>) -> (status: OSStatus, code: SecCode?) {
@@ -272,23 +269,23 @@ extension CodeSignature {
     }
 
     private static func withCode<Value>(of process: ProcessInstance, _ body: (SecCode) throws(DomainError<TrustReason>) -> Value) throws(DomainError<TrustReason>) -> Value {
-        guard !process.hasExited else { throw DomainError<TrustReason>(subject: process.rawValue, reason: .system(.noSuchProcess)) }
+        guard !process.hasExited else { throw .init(subject: process.rawValue, reason: .system(.noSuchProcess)) }
         let (found, code) = try copyDynamicCode(of: process)
         guard found == errSecSuccess, let code else {
             throw process.hasExited ? DomainError<TrustReason>(subject: process.rawValue, reason: .system(.noSuchProcess)) : DomainError<TrustReason>(subject: process.rawValue, status: found)
         }
-        do throws(DomainError<TrustReason>) { return try body(code) } catch  where process.hasExited { throw DomainError<TrustReason>(subject: process.rawValue, reason: .system(.noSuchProcess)) }
+        do throws(DomainError<TrustReason>) { return try body(code) } catch  where process.hasExited { throw .init(subject: process.rawValue, reason: .system(.noSuchProcess)) }
     }
 
     private static func auditToken(of process: ProcessInstance) throws(DomainError<TrustReason>) -> audit_token_t {
-        do throws(DomainError<ProcessReason>) { return try process.auditToken() } catch  where error.reason == .system(.noSuchProcess) {
-            throw DomainError<TrustReason>(subject: process.rawValue, reason: .system(.noSuchProcess))
-        } catch { throw DomainError<TrustReason>(subject: process.rawValue, reason: .process(error)) }
+        try DomainError<TrustReason>.catching(
+            subject: process.rawValue, as: { (error: DomainError<ProcessReason>) in error.reason == .system(.noSuchProcess) ? .system(.noSuchProcess) : .process(error) }
+        ) { () throws(DomainError<ProcessReason>) in try process.auditToken() }
     }
 
     private static func securityTask(of process: ProcessInstance) throws(DomainError<TrustReason>) -> SecTask {
         let token = try auditToken(of: process)
-        guard let task = SecTaskCreateWithAuditToken(nil, token) else { throw DomainError<TrustReason>(subject: process.rawValue, reason: .system(.noMemory)) }
+        guard let task = SecTaskCreateWithAuditToken(nil, token) else { throw .init(subject: process.rawValue, reason: .system(.noMemory)) }
         return task
     }
 }

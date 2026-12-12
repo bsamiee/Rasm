@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePaths
 internal import CasePathsCore
 internal import CoreGraphics
@@ -100,9 +101,7 @@ extension Input {
             case .text(let text): try textTimeline(text: text, presses: timing.presses, held: held)
             case .modifiers: []
             }
-        guard course.allSatisfy({ sample in sample.offset <= Self.replyLimit }) else {
-            throw DomainError<AutomationReason>(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit))
-        }
+        guard course.allSatisfy({ sample in sample.offset <= Self.replyLimit }) else { throw .init(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit)) }
         let (enter, leave) = try proximityEvents(pen: pen, held: held, endOffset: course.last?.offset ?? .zero)
         return try bracket(Modifier.allCases.filter(modifiers.contains), holding: [], around: enter + course + leave, edges: edges)
     }
@@ -115,7 +114,7 @@ extension Input {
     ) throws(DomainError<AutomationReason>) -> Timing {
         let distances: [Double] =
             if contact.is(\.button) || contact.is(\.hover) {
-                zip(path, path.dropFirst()).map { first, second in
+                path.adjacentPairs().map { first, second in
                     let step: SIMD2<Double> = second.at - first.at
                     return (step * step).sum().squareRoot()
                 }
@@ -143,7 +142,7 @@ extension Input {
         let step: Duration = span / max(paced, 1)
         let every: Duration = schedule.every ?? (contact.is(\.key) || contact.is(\.text) ? max(pressDuration, keyRepeat?.interval ?? .zero) : max(pressDuration, min(interval / 4, .milliseconds(80))))
         let least: Duration = max(every - schedule.jitter, pressDuration) * (schedule.count - 1) + pressDuration
-        guard least <= Self.replyLimit else { throw DomainError<AutomationReason>(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit)) }
+        guard least <= Self.replyLimit else { throw .init(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit)) }
         let initial: (start: Duration, clickState: Int64, edges: Set<Edge>) = (.zero, first, edges.union(schedule.count > 1 ? [Edge.up] : []))
         let deltas: [Duration] = (1..<schedule.count).map { _ in max(every + schedule.jitter * Double.random(in: -1...1, using: &generator), pressDuration) }
         let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] =
@@ -157,9 +156,7 @@ extension Input {
                     state.last = next
                     return next
                 })
-        guard (presses.last?.start ?? .zero) + pressDuration <= Self.replyLimit else {
-            throw DomainError<AutomationReason>(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit))
-        }
+        guard (presses.last?.start ?? .zero) + pressDuration <= Self.replyLimit else { throw .init(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit)) }
         return Timing(presses: presses, span: span, dragSettle: dragSettle, step: step, paced: paced, walked: walked, travel: travel, isDrag: isDrag)
     }
 
@@ -171,7 +168,7 @@ extension Input {
         }
         let points: [Sample] =
             Array(path.prefix(1))
-            + zip(zip(path, path.dropFirst()), zip([0] + ends, ends)).flatMap { pair, bounds -> [Sample] in
+            + zip(path.adjacentPairs(), ([0] + ends).adjacentPairs()).flatMap { pair, bounds -> [Sample] in
                 let steps = bounds.1 - bounds.0
                 return (1...steps).map { move in
                     let linear = Double(move) / Double(steps)
@@ -223,9 +220,8 @@ extension Input {
         let reached: [SIMD2<Double>] = (0...steps).map { index in (by * Double(index) / Double(steps)).rounded(.toNearestOrAwayFromZero) }
         let moments: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = timing.presses.flatMap { press -> [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] in
             let ended: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = unit == .pixel && press.edges.contains(.up) ? [(press.start + timing.span, .zero, .ended)] : []
-            return zip(reached.dropFirst(), reached).enumerated().map { index, pair in
-                (press.start + timing.step * index, pair.0 - pair.1, index == 0 && press.edges.contains(.down) ? .began : .changed)
-            } + ended
+            return reached.adjacentPairs().enumerated().map { index, pair in (press.start + timing.step * index, pair.1 - pair.0, index == 0 && press.edges.contains(.down) ? .began : .changed) }
+                + ended
         }
         return try moments.map { offset, share, phase throws(DomainError<AutomationReason>) -> (offset: Duration, event: CGEvent) in
             let made = CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 2, wheel1: Int32(share.y), wheel2: Int32(share.x), wheel3: 0)
@@ -240,11 +236,7 @@ extension Input {
         key: Key, presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)], keyRepeat: (delay: Duration, interval: Duration)?, layout: (Character, Set<Modifier>) -> [Stroke]?,
         held: CGEventFlags
     ) throws(DomainError<AutomationReason>) -> [(offset: Duration, event: CGEvent)] {
-        let strokes: [Stroke] =
-            switch Result(catching: { () throws(DomainError<KeyLayoutReason>) in try key.strokes(holding: modifiers, on: layout) }) {
-            case .success(let strokes): strokes
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
+        let strokes: [Stroke] = try DomainError<AutomationReason>.catching { try key.strokes(holding: modifiers, on: layout) }
         let repeats: [Duration] = keyRepeat.map { keyRepeat in Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold }) } ?? []
         let perPress: [[(offset: Duration, event: CGEvent)]] = try presses.map { press throws(DomainError<AutomationReason>) -> [(offset: Duration, event: CGEvent)] in
             let perStroke: [[(offset: Duration, event: CGEvent)]] = try strokes.enumerated().map { order, stroke throws(DomainError<AutomationReason>) -> [(offset: Duration, event: CGEvent)] in
@@ -330,7 +322,7 @@ extension Input {
     }
 
     private func event(from made: CGEvent?, at point: SIMD2<Double>?, flags: CGEventFlags, text: Stroke.Text? = nil) throws(DomainError<AutomationReason>) -> CGEvent {
-        guard let made else { throw DomainError<AutomationReason>(subject: "\(contact)", reason: .refused) }
+        guard let made else { throw .init(subject: "\(contact)", reason: .refused) }
         let own: CGEventFlags = made.type == .keyDown || made.type == .keyUp ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []
         made.flags = own.union(flags)
         if let point { made.location = CGPoint(x: point.x, y: point.y) }

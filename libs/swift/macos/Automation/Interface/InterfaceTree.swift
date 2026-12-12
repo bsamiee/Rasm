@@ -60,14 +60,17 @@ package struct InterfaceTree: Encodable, Sendable {
 
     let sequence: Int
     let containers: [Container]
-    let located: [Int: Int]
+    let located: [Int: AccessibilityElement.ID]
     let drawn: [Int: (window: CGWindowID, frame: CGRect)]
     let cursor: DesktopCursor.Shape?
     let draggingFrame: CGRect?
 
     // --- [INITIALIZATION]
 
-    init(sequence: Int, containers: [Container], located: [Int: Int], drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:], cursor: DesktopCursor.Shape? = nil, draggingFrame: CGRect? = nil) {
+    init(
+        sequence: Int, containers: [Container], located: [Int: AccessibilityElement.ID], drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:], cursor: DesktopCursor.Shape? = nil,
+        draggingFrame: CGRect? = nil
+    ) {
         self.sequence = sequence
         self.containers = containers
         self.located = located
@@ -77,19 +80,19 @@ package struct InterfaceTree: Encodable, Sendable {
     }
 
     init(
-        _ snapshot: AccessibilitySnapshot, sequence: Int, under: [Int: Locator] = [:], locale: Locale = .autoupdatingCurrent, cursor: DesktopCursor.Shape? = nil, draggingFrame: CGRect? = nil,
-        ref intern: (Locator) -> Int
+        _ snapshot: AccessibilitySnapshot, sequence: Int, under: [AccessibilityElement.ID: Locator] = [:], locale: Locale = .autoupdatingCurrent, cursor: DesktopCursor.Shape? = nil,
+        draggingFrame: CGRect? = nil, ref intern: (Locator) -> Int
     ) {
-        let read: [Int: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
+        let read: [AccessibilityElement.ID: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
         let (regions, held, roots, recognizedLabels) = InterfaceHierarchy.synthesizeDrawnElements(snapshot: snapshot, read: read)
         let withheld: (String) -> URL? = InterfaceHierarchy.buildRedactionMatcher(snapshot: snapshot, held: held)
         let hierarchy = InterfaceHierarchy.walk(roots: roots, held: held, snapshot: snapshot, recognizedLabels: recognizedLabels, under: under, withheld: withheld, intern: intern)
         let built = ControlBuilder(snapshot: snapshot, held: held, hierarchy: hierarchy, recognizedLabels: recognizedLabels, locale: locale).build(withheld: withheld, intern: intern)
-        let heads: Set<Int> = Set(regions.map(\.head.id))
+        let heads: Set<AccessibilityElement.ID> = Set(regions.map(\.head.id))
         let assembled: [Container] = InterfaceHierarchy.buildContainers(snapshot: snapshot, held: held, hierarchy: hierarchy, recognizedLabels: recognizedLabels, heads: heads, controls: built)
         let shownElements: [AccessibilityElement] = regions.flatMap { region in region.hosted ? region.members : [region.head] + region.members }
-        let shown: Set<Int> = Set(shownElements.map(\.id))
-        let locatedPairs: [(ref: Int, element: Int)] = hierarchy.scopes.map { scope in (ref: scope.ref, element: scope.element.id) } + built.located
+        let shown: Set<AccessibilityElement.ID> = Set(shownElements.map(\.id))
+        let locatedPairs: [(ref: Int, element: AccessibilityElement.ID)] = hierarchy.scopes.map { scope in (ref: scope.ref, element: scope.element.id) } + built.located
         self.sequence = sequence
         containers = assembled
         located = Dictionary(locatedPairs.compactMap { entry in shown.contains(entry.element) ? nil : (entry.ref, entry.element) }) { first, _ in first }

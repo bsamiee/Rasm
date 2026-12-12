@@ -24,9 +24,10 @@ package actor ForegroundGrant {
 
         init(path: FilePath, options: FileDescriptor.OpenOptions = []) throws(DomainError<AutomationReason>) {
             self.path = path
-            do { owner = OwnedFileDescriptor(try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite)) } catch {
-                throw DomainError<AutomationReason>(subject: path.string, cause: error)
-            }
+            owner = OwnedFileDescriptor(
+                try DomainError<AutomationReason>.catching(subject: path.string) {
+                    try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite)
+                })
         }
 
         consuming func close() -> Result<Void, DomainError<AutomationReason>> {
@@ -63,15 +64,11 @@ package actor ForegroundGrant {
         func append(_ serials: some Collection<ProcessSerial>) throws(DomainError<AutomationReason>) {
             guard !serials.isEmpty else { return }
             let journaled = serials.map(\.number.littleEndian).withUnsafeBytes { raw in unsafe Data(raw) }
-            do { _ = try descriptor.writeAll(journaled) } catch { throw DomainError<AutomationReason>(subject: path.string, cause: error) }
+            _ = try DomainError<AutomationReason>.catching(subject: path.string) { try descriptor.writeAll(journaled) }
         }
 
         func clear() throws(DomainError<AutomationReason>) {
-            let journaled =
-                switch Result(catching: { () throws(Errno) in try descriptor.readData(fromAbsoluteOffset: 0, length: Int(descriptor.stat().size)) }) {
-                case .success(let data): data
-                case .failure(let error): throw DomainError<AutomationReason>(subject: path.string, reason: .system(error))
-                }
+            let journaled = try DomainError<AutomationReason>.catching(subject: path.string) { try descriptor.readData(fromAbsoluteOffset: 0, length: Int(descriptor.stat().size)) }
             let stride = MemoryLayout<UInt64>.stride
             let bytes = journaled.bytes
             let recorded: [ProcessSerial] = (0..<(journaled.count / stride)).map { index in ProcessSerial(number: bytes.load(fromByteOffset: index * stride, as: UInt64.self, .littleEndian)) }
@@ -85,7 +82,7 @@ package actor ForegroundGrant {
             let ordered = serials.filter { $0 != last }.union(serials.filter { $0 == last })
             let removal = Self.remove(ordered)
             let rewritten = Result { () throws(DomainError<AutomationReason>) in
-                do { try descriptor.resize(to: 0) } catch { throw DomainError<AutomationReason>(subject: path.string, cause: error) }
+                try DomainError<AutomationReason>.catching(subject: path.string) { try descriptor.resize(to: 0) }
                 try append(removal.kept)
             }
             let failures: [DomainError<AutomationReason>] = [front.map { _ in () }.mapError(DomainError<AutomationReason>.init), removal.removed, rewritten].compactMap { outcome in
@@ -109,14 +106,8 @@ package actor ForegroundGrant {
         func permits(_ application: NSRunningApplication) -> Bool { !holds.values.contains { hold in hold.excludes(application) && !hold.permitted.contains(application.processIdentifier) } }
 
         mutating func sync() throws(DomainError<AutomationReason>) {
-            let holders = try DomainError<AutomationReason>.mapping([ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self))
-            let apps =
-                switch Result(catching: { () throws(DomainError<ApplicationReason>) in try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
-                    })
-                {
-                case .success(let applications): applications
-                case .failure(let error): throw DomainError<AutomationReason>(error)
-                }
+            let holders = try DomainError<AutomationReason>.catching { try [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self) }
+            let apps = try DomainError<AutomationReason>.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) } }
             let wanted = OrderedSet(holders + apps.compactMap { application in ProcessSerial(process: application.process.pid) })
             let removed = listed.subtracting(wanted)
             let added = journal.add(wanted.subtracting(listed))
@@ -159,7 +150,7 @@ package actor ForegroundGrant {
     nonisolated func holding<Value, Failure: Error>(
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, _ body: () async throws(Failure) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Result<Value, Failure>, released: DomainError<AutomationReason>?) {
-        let (front, keyFocus) = try DomainError<AutomationReason>.mapping((ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()))
+        let (front, keyFocus) = try DomainError<AutomationReason>.catching { try (ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()) }
         let holders = [front, keyFocus].compactMap { pid in pid.flatMap(NSRunningApplication.init(processIdentifier:)) }
         guard !holders.contains(where: target) else { return (await Result { () async throws(Failure) in try await body() }, nil) }
         let id = try await acquire(excluding: target)
@@ -185,7 +176,7 @@ package actor ForegroundGrant {
             let synced = Result { () throws(DomainError<AutomationReason>) in try acquiring.sync() }
             held = consume acquiring
             do throws(DomainError<AutomationReason>) { try synced.get() } catch {
-                if case .failure(let unreleased) = release(id) { throw DomainError<AutomationReason>(subject: "permitted front list", reason: .attempts([error, unreleased])) }
+                if case .failure(let unreleased) = release(id) { throw .init(subject: "permitted front list", reason: .attempts([error, unreleased])) }
                 throw error
             }
             return id
@@ -200,10 +191,10 @@ package actor ForegroundGrant {
             }
             guard !Task.isCancelled else { throw cancelled }
             try journal.clear()
-            let listed = try DomainError<AutomationReason>.mapping(ProcessSerial.permittedFrontCount())
-            guard listed == 0 else { throw DomainError<AutomationReason>(subject: "permitted front list", reason: .frontListHeld(entries: listed)) }
+            let listed = try DomainError<AutomationReason>.catching { try ProcessSerial.permittedFrontCount() }
+            guard listed == 0 else { throw .init(subject: "permitted front list", reason: .frontListHeld(entries: listed)) }
         } catch {
-            if case .failure(let unclosed) = journal.close() { throw DomainError<AutomationReason>(subject: "permitted front list", reason: .attempts([error, unclosed])) }
+            if case .failure(let unclosed) = journal.close() { throw .init(subject: "permitted front list", reason: .attempts([error, unclosed])) }
             throw error
         }
         let id = UUID()

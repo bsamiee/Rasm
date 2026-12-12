@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import Encoding
 package import Errors
 internal import Files
 package import Foundation
@@ -102,11 +104,7 @@ package struct CrashReport: Encodable, Hashable, Sendable {
     }
 
     private static let analyticsReport = UTType("com.apple.ips")
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in try Self.date(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) }
-        return decoder
-    }()
+    private static let decoder = JSONLines.decoder(dates: .custom { decoder in try Self.date(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) })
     private static let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isHiddenKey]
     private static let dateTimes: [Date.ParseStrategy] = [
         Date.ParseStrategy(
@@ -160,7 +158,7 @@ extension CrashReport {
                     url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch, name: body.procName, executable: body.procPath, coalition: body.coalitionName,
                     bundleIdentifier: body.bundleInfo?[kCFBundleIdentifierKey as String], event: nil, exception: body.exception, termination: body.termination,
                     applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
-                    faultingThread: body.threads?.lazy.compactMap(\.frames).first?.map { frame in
+                    faultingThread: body.threads?.firstNonNil(\.frames)?.map { frame in
                         Frame(
                             image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil, imageOffset: frame.imageOffset, symbol: frame.symbol,
                             symbolLocation: frame.symbolLocation)
@@ -186,7 +184,7 @@ extension CrashReport {
 
     private static func date(_ text: String, at path: [any CodingKey]) throws(DecodingError) -> Date {
         let parsed: [Result<Date, any Error>] = dateTimes.map { strategy in Result { try strategy.parse(text) } }
-        guard let date = parsed.lazy.compactMap({ read in read[case: \.success] }).first else {
+        guard let date = parsed.firstNonNil({ read in read[case: \.success] }) else {
             throw .dataCorrupted(DecodingError.Context(codingPath: path, debugDescription: "", underlyingError: parsed.last?[case: \.failure]))
         }
         return date
@@ -213,7 +211,7 @@ extension CrashReport {
     ) -> (reports: [Self], failures: [DomainError<DiagnosticReason>]) {
         let listed = directories.map { directory in list(directory, since: earliest) }
         let reads = listed.flatMap(\.files).compactMap { file in read(file, since: earliest) }
-        let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).top(limit: limit, by: \.date)
+        let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).min(count: max(limit, 0)) { first, second in first.date > second.date }
         let failures = listed.flatMap(\.failures) + reads.compactMap { result in result[case: \.failure] }
         return (reports, failures)
     }

@@ -23,7 +23,7 @@ internal import Testing
 
     @Test("ActivityCalendar computes deterministic week slices from testEpoch") func activityCalendarProjection() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .testGMT
+        calendar.timeZone = .gmt
         calendar.locale = .testPOSIX
 
         let start = Date.testEpoch

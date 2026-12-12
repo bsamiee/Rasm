@@ -1,5 +1,6 @@
 public import Appearance
 public import CasePaths
+internal import Errors
 public import Foundation
 public import Interaction
 public import Motion
@@ -348,7 +349,7 @@ public struct OverlayLayout: Equatable, Hashable, Sendable {
         self.placement = placement
         self.maxWidth = maxWidth.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.maxHeight = maxHeight.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.panelSize = panelSize.flatMap { size in size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 ? size : nil }
+        self.panelSize = panelSize.flatMap { size in size.isPositiveFinite ? size : nil }
     }
 }
 

@@ -1,5 +1,7 @@
+internal import Algorithms
 public import CoreGraphics
 internal import Encoding
+internal import Errors
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,13 +91,13 @@ public struct ReasonableSizePolicy: Hashable, Codable, Sendable {
     }
 }
 
-@TaggedEncodable @TaggedDecodable public enum CustomSizeMode: Hashable, Sendable {
+@TaggedCodable public enum CustomSizeMode: Hashable, Sendable {
     case fixed(size: CGSize)
     case preserve
     case initial
 }
 
-@TaggedEncodable @TaggedDecodable public enum CustomPositionMode: Hashable, Sendable {
+@TaggedCodable public enum CustomPositionMode: Hashable, Sendable {
     case anchor(anchor: CustomAnchor)
     case coordinates(point: CGPoint)
 }
@@ -112,7 +114,7 @@ public struct CustomPlacement: Hashable, Codable, Sendable {
     }
 }
 
-@TaggedEncodable @TaggedDecodable public enum WindowAction: Hashable, Sendable {
+@TaggedCodable public enum WindowAction: Hashable, Sendable {
     // --- [CASES]
 
     case region(rect: CGRect)
@@ -437,8 +439,8 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
             default: bounds
             }
         let usable = padding.outer.insetting(targetBounds)
-        guard DisplayFrame.isUsableRect(usable) else { return nil }
-        let anchor = (lastAppliedFrame ?? currentFrame).flatMap { rect in DisplayFrame.isUsableRect(rect) ? rect : nil }
+        guard usable.isFiniteNonEmpty else { return nil }
+        let anchor = (lastAppliedFrame ?? currentFrame).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil }
         let centerGap = padding.skipInnerGapForCentering ? 0 : padding.windowGap
         let resolution: (frame: CGRect, preserveOrigin: Bool)? =
             switch action {
@@ -468,13 +470,13 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
             case .proportional(let source, _):
                 currentFrame.flatMap { current in
                     let insetSource = padding.outer.insetting(source)
-                    guard DisplayFrame.isUsableRect(insetSource) else { return nil }
+                    guard insetSource.isFiniteNonEmpty else { return nil }
                     let normalized = DisplayFrame.normalizedRect(current, within: insetSource)
                     return (DisplayFrame.clampedRect(DisplayFrame.denormalizedRect(normalized, within: usable), to: usable), false)
                 }
             case .fill(let obstacles): largestEmptyRect(in: usable, avoiding: obstacles, gap: padding.windowGap, minSize: minimumSize).map { rect in (rect, false) }
             }
-        guard let resolution, DisplayFrame.isUsableRect(resolution.frame) else { return nil }
+        guard let resolution, resolution.frame.isFiniteNonEmpty else { return nil }
         let normalized = DisplayFrame.normalizedRect(resolution.frame, within: targetBounds)
         return Self(action: action, frame: resolution.frame, normalizedFrame: normalized, bounds: targetBounds, preservesOriginOnAccept: resolution.preserveOrigin)
     }
@@ -641,7 +643,7 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
 
     private static func largestEmptyRect(in bounds: CGRect, avoiding obstacles: [CGRect], gap: Double, minSize: CGSize) -> CGRect? {
         guard bounds.width >= minSize.width, bounds.height >= minSize.height else { return nil }
-        let clipped = obstacles.filter(DisplayFrame.isUsableRect).map { obstacle in obstacle.insetBy(dx: -max(0, gap), dy: -max(0, gap)).intersection(bounds) }.filter(DisplayFrame.isUsableRect)
+        let clipped = obstacles.filter(\.isFiniteNonEmpty).map { obstacle in obstacle.insetBy(dx: -max(0, gap), dy: -max(0, gap)).intersection(bounds) }.filter(\.isFiniteNonEmpty)
         guard !clipped.isEmpty else { return bounds }
         let xs = Array(Set([bounds.minX, bounds.maxX] + clipped.flatMap { rect in [rect.minX, rect.maxX] })).sorted()
         let ys = Array(Set([bounds.minY, bounds.maxY] + clipped.flatMap { rect in [rect.minY, rect.maxY] })).sorted()
@@ -651,7 +653,7 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
             return (start: start, end: end, top: rect.minY, bottom: rect.maxY)
         }
         let initial = (tops: Array(repeating: bounds.minY, count: xs.count - 1), best: CGRect?.none)
-        return zip(ys, ys.dropFirst()).reduce(into: initial) { state, row in
+        return ys.adjacentPairs().reduce(into: initial) { state, row in
             let (top, bottom) = row
             let changes = indexed.lazy.filter { obstacle in obstacle.top < bottom && obstacle.bottom > top }.reduce(into: Array(repeating: 0, count: xs.count)) { changes, obstacle in
                 changes[obstacle.start] += 1

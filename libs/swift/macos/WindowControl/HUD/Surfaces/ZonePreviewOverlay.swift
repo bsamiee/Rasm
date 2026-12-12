@@ -1,13 +1,14 @@
 public import AppKit
 internal import Appearance
-public import CoreGraphics
 public import Effects
+internal import Errors
 internal import Foundation
 public import Interaction
 internal import MetalPipeline
 public import Motion
 internal import QuartzCore
 public import SwiftUI
+public import Tagged
 public import WindowLayout
 public import Windowing
 
@@ -88,14 +89,14 @@ public struct ZonePreviewConfiguration: Equatable, Sendable {
 }
 
 public struct ZonePreviewSnapshot: Equatable, Sendable {
-    public let displayID: UInt32
+    public let displayID: DisplayFrame.ID
     public let canvasBounds: CGRect
     public let zoneRects: [CGRect]
     public let activeIndices: Set<Int>
     public let spannedIndices: Set<Int>
     public let guide: TilingGuideInstanceInput?
 
-    public init(displayID: UInt32, canvasBounds: CGRect, zoneRects: [CGRect], activeIndices: Set<Int> = [], spannedIndices: Set<Int> = [], guide: TilingGuideInstanceInput? = nil) {
+    public init(displayID: DisplayFrame.ID, canvasBounds: CGRect, zoneRects: [CGRect], activeIndices: Set<Int> = [], spannedIndices: Set<Int> = [], guide: TilingGuideInstanceInput? = nil) {
         self.displayID = displayID
         self.canvasBounds = canvasBounds
         self.zoneRects = zoneRects
@@ -108,12 +109,12 @@ public struct ZonePreviewSnapshot: Equatable, Sendable {
 }
 
 public struct ZonePreviewTransitionState: Equatable, Sendable {
-    public let displayID: UInt32
+    public let displayID: DisplayFrame.ID
     public let sourceRect: CGRect
     public let targetRect: CGRect
     public let snapImmediately: Bool
 
-    public init(displayID: UInt32, sourceRect: CGRect, targetRect: CGRect, snapImmediately: Bool) {
+    public init(displayID: DisplayFrame.ID, sourceRect: CGRect, targetRect: CGRect, snapImmediately: Bool) {
         self.displayID = displayID
         self.sourceRect = sourceRect
         self.targetRect = targetRect
@@ -147,9 +148,8 @@ public struct ZonePreviewTransitionState: Equatable, Sendable {
         }
     }
 
-    public func makeSnapPresenter(
-        cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    ) -> @MainActor @Sendable (CGRect, EdgeSnapState<CGDirectDisplayID>) -> ZonePreviewHandle? {
+    public func makeSnapPresenter(cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) -> @MainActor @Sendable (CGRect, EdgeSnapState<DisplayFrame.ID>) -> ZonePreviewHandle?
+    {
         { [weak self] appKitFrame, snap in
             guard let self else { return nil }
             presentSnap(frame: appKitFrame, snap: snap, cursorLocation: cursorLocation())
@@ -158,7 +158,7 @@ public struct ZonePreviewTransitionState: Equatable, Sendable {
         }
     }
 
-    public func presentSnap(frame appKitFrame: CGRect, snap: EdgeSnapState<CGDirectDisplayID>, cursorLocation: CGPoint? = nil, referenceScreen: NSScreen? = nil) {
+    public func presentSnap(frame appKitFrame: CGRect, snap: EdgeSnapState<DisplayFrame.ID>, cursorLocation: CGPoint? = nil, referenceScreen: NSScreen? = nil) {
         let nextTransition = ZonePreviewGeometry.transition(previous: transition, nextDisplayID: snap.displayID, targetRect: appKitFrame, origin: configuration.origin, cursorLocation: cursorLocation)
         let paddedBounds = appKitFrame.insetBy(dx: -configuration.padding, dy: -configuration.padding)
         let nextSnapshot = ZonePreviewSnapshot(displayID: snap.displayID, canvasBounds: paddedBounds, zoneRects: [appKitFrame], activeIndices: [0], spannedIndices: [])
@@ -166,7 +166,7 @@ public struct ZonePreviewTransitionState: Equatable, Sendable {
     }
 
     public func presentZones(
-        layout: ZoneLayout, displayBounds: CGRect, displayID: UInt32, activeIndices: Set<Int> = [], spannedIndices: Set<Int> = [], guide: TilingGuideInstanceInput? = nil,
+        layout: ZoneLayout, displayBounds: CGRect, displayID: DisplayFrame.ID, activeIndices: Set<Int> = [], spannedIndices: Set<Int> = [], guide: TilingGuideInstanceInput? = nil,
         cursorLocation: CGPoint? = nil, referenceScreen: NSScreen? = nil
     ) {
         let zoneRects = layout.resolvedZoneRects(in: displayBounds)
@@ -206,7 +206,7 @@ public enum ZonePreviewGeometry: Sendable {
     }
 
     public static func transition(
-        previous: ZonePreviewTransitionState?, nextDisplayID: UInt32, targetRect: CGRect, origin: ZonePreviewOrigin, cursorLocation: CGPoint? = nil
+        previous: ZonePreviewTransitionState?, nextDisplayID: DisplayFrame.ID, targetRect: CGRect, origin: ZonePreviewOrigin, cursorLocation: CGPoint? = nil
     ) -> ZonePreviewTransitionState {
         guard let previous else {
             return ZonePreviewTransitionState(
@@ -275,7 +275,7 @@ public struct ZonePreviewOverlayView: View {
 
     public var body: some View {
         if let snapshot {
-            HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
+            HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
                 let target = drawable.texture
                 let device = target.device
                 let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: snapshot.canvasBounds.size)

@@ -1,5 +1,7 @@
-public import CoreGraphics
+internal import Algorithms
+internal import CoreGraphics
 public import Foundation
+public import Tagged
 public import WindowLayout
 internal import WindowServer
 
@@ -38,7 +40,7 @@ public enum ZoneTransitions: Sendable {
         return [.flashToast(title: layout.name, subtitle: "Zone layout applied", displayID: displayID, duration: state.policy.flashDuration)]
     }
 
-    public static func quickSwitchLayout(hotkey: Int, displayID: UInt32?, state: inout DesktopState) -> [DesktopEffect] {
+    public static func quickSwitchLayout(hotkey: Int, displayID: DisplayFrame.ID?, state: inout DesktopState) -> [DesktopEffect] {
         guard (0...9).contains(hotkey), let layout = state.zones.layout(forQuickHotkey: hotkey), let display = displayID.flatMap({ id in state.display(id: id) }) ?? state.activeDisplay else {
             return []
         }
@@ -49,7 +51,7 @@ public enum ZoneTransitions: Sendable {
 
     // --- [NEW_WINDOW_AND_DISPLAY_CHANGE]
 
-    public static func applyNewWindowPolicies(for windowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] {
+    public static func applyNewWindowPolicies(for windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
         guard let window = state.windows[windowID], let display = (state.policy.openWindowOnActiveMonitor ? state.activeDisplay : nil) ?? state.display(for: window) else { return [] }
         let surface = state.surfaceKey(for: display)
         let targetSpaceID = state.activeSpaceByDisplay[display.uuid]
@@ -69,9 +71,10 @@ public enum ZoneTransitions: Sendable {
         return []
     }
 
-    public static func handleDisplaysChanged(displays: [DisplayFrame], activeDisplayID: UInt32?, spacesByDisplay: [UUID: UInt64], state: inout DesktopState) -> [DesktopEffect] {
-        let previousByID = Dictionary(uniqueKeysWithValues: state.displays.map { display in (display.id, display) })
-        let previousByUUID = Dictionary(uniqueKeysWithValues: state.displays.map { display in (display.uuid, display) })
+    public static func handleDisplaysChanged(displays: [DisplayFrame], activeDisplayID: DisplayFrame.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], state: inout DesktopState) -> [DesktopEffect]
+    {
+        let previousByID = state.displays.keyed(by: \.id)
+        let previousByUUID = state.displays.keyed(by: \.uuid)
         state.displays = displays
         state.activeDisplayID = activeDisplayID ?? displays.first(where: \.isMain)?.id ?? displays.first?.id
         state.activeSpaceByDisplay = spacesByDisplay
@@ -85,7 +88,7 @@ public enum ZoneTransitions: Sendable {
         let managedSpaceEffects = Set(spacesByDisplay.values).sorted().flatMap { spaceID -> [DesktopEffect] in
             state.layoutMode(for: spaceID) == .float ? [] : TilingTransitions.reconcileSpace(spaceID, state: &state)
         }
-        let borderEffect = state.focusBorderEffects(affecting: Set(requests.map(\.windowID)))
+        let borderEffect = state.focusBorderEffects(affecting: Set(requests.map { request in WindowSnapshot.ID(rawValue: request.windowID) }))
         return (requests.isEmpty ? [] : [.writeFrames(requests)]) + borderEffect + managedSpaceEffects
     }
 
@@ -150,7 +153,7 @@ public enum ZoneTransitions: Sendable {
     }
 
     private static func repositionWindowOnDisplayChange(
-        _ windowID: CGWindowID, previousByID: [UInt32: DisplayFrame], previousByUUID: [UUID: DisplayFrame], fallbackDisplay: DisplayFrame, state: inout DesktopState
+        _ windowID: WindowSnapshot.ID, previousByID: [DisplayFrame.ID: DisplayFrame], previousByUUID: [UUID: DisplayFrame], fallbackDisplay: DisplayFrame, state: inout DesktopState
     ) -> FrameWriteRequest? {
         guard let window = state.windows[windowID], !window.isMinimized, !window.isHidden else { return nil }
         if let stashEntry = state.stash.entries[windowID] { return reanchorStashedWindow(window, entry: stashEntry, previousByID: previousByID, fallbackDisplay: fallbackDisplay, state: &state) }
@@ -178,7 +181,7 @@ public enum ZoneTransitions: Sendable {
             next.displayID = targetDisplay.id
             next.spaceID = targetSpaceID ?? next.spaceID
         }
-        return frame == window.frame ? nil : FrameWriteRequest(windowID: windowID, pid: window.pid, targetFrame: frame, lane: .ordinary)
+        return frame == window.frame ? nil : FrameWriteRequest(windowID: windowID.rawValue, pid: window.pid, targetFrame: frame, lane: .ordinary)
     }
 
     private static func commitZoneSnap(frame: CGRect, zoneIndices: [Int], for window: WindowSnapshot, display: DisplayFrame, surface: ZoneSurfaceKey, state: inout DesktopState) -> [DesktopEffect] {
@@ -195,7 +198,7 @@ public enum ZoneTransitions: Sendable {
     }
 
     private static func reanchorStashedWindow(
-        _ window: WindowSnapshot, entry: StashEntry<CGWindowID>, previousByID: [UInt32: DisplayFrame], fallbackDisplay: DisplayFrame, state: inout DesktopState
+        _ window: WindowSnapshot, entry: StashEntry<WindowSnapshot.ID>, previousByID: [DisplayFrame.ID: DisplayFrame], fallbackDisplay: DisplayFrame, state: inout DesktopState
     ) -> FrameWriteRequest? {
         let source = previousByID[entry.displayID].flatMap { prior in state.display(uuid: prior.uuid) } ?? state.display(id: entry.displayID) ?? fallbackDisplay
         let targetDisplay = DisplayFrame.outerEdgeDisplay(for: entry.edge.rectEdge, from: source.id, in: state.displays) ?? source
@@ -206,6 +209,6 @@ public enum ZoneTransitions: Sendable {
             next.frame = stashedFrame
             next.displayID = targetDisplay.id
         }
-        return stashedFrame == window.frame ? nil : FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: stashedFrame, lane: .park)
+        return stashedFrame == window.frame ? nil : FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: stashedFrame, lane: .park)
     }
 }

@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Errors
 public import Foundation
 internal import Observation
 public import SwiftUI
@@ -101,8 +102,9 @@ public struct SurfaceInteraction: Equatable, Sendable {
 
     public init(phase: Phase = .idle, normalizedLocation: CGPoint = CGPoint(x: 0.5, y: 0.5), velocity: CGVector = .zero) {
         self.phase = phase
-        self.normalizedLocation = CGPoint(x: normalizedLocation.x.isFinite ? min(max(normalizedLocation.x, 0), 1) : 0.5, y: normalizedLocation.y.isFinite ? min(max(normalizedLocation.y, 0), 1) : 0.5)
-        self.velocity = CGVector(dx: velocity.dx.isFinite ? velocity.dx : 0, dy: velocity.dy.isFinite ? velocity.dy : 0)
+        self.normalizedLocation = CGPoint(
+            x: normalizedLocation.x.isFinite ? normalizedLocation.x.clamped(to: 0...1) : 0.5, y: normalizedLocation.y.isFinite ? normalizedLocation.y.clamped(to: 0...1) : 0.5)
+        self.velocity = velocity.finiteOrZero
     }
 
     public var isActive: Bool { phase != .idle }

@@ -1,8 +1,10 @@
+internal import Algorithms
 internal import AppKit
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Foundation
 internal import OrderedCollections
+internal import Tagged
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -14,41 +16,42 @@ struct InterfaceHierarchy: Sendable {
         let head: AccessibilityElement
         let members: [AccessibilityElement]
         let hosted: Bool
-        let recognizedLabels: [Int: RecognizedText]
+        let recognizedLabels: [AccessibilityElement.ID: RecognizedText]
     }
 
     private enum ElementID {
         case region(window: CGWindowID)
         case member(window: CGWindowID, offset: Int)
 
-        var index: Int {
+        var index: AccessibilityElement.ID {
             let (window, slot): (CGWindowID, Int) =
                 switch self {
                 case .region(let window): (window, 0)
                 case .member(let window, let offset): (window, offset + 1)
                 }
             let memberBits = Int.bitWidth - CGWindowID.bitWidth - 1
-            return ~((Int(window) << memberBits) + slot)
+            return AccessibilityElement.ID(rawValue: ~((Int(window) << memberBits) + slot))
         }
     }
 
     // --- [PROPERTIES]
 
-    let parents: [Int: Int]
-    let lineage: [Int: (owner: Int?, inner: [Int])]
-    let owners: [Int: Int]
+    let parents: [AccessibilityElement.ID: AccessibilityElement.ID]
+    let lineage: [AccessibilityElement.ID: (owner: AccessibilityElement.ID?, inner: [AccessibilityElement.ID])]
+    let owners: [AccessibilityElement.ID: AccessibilityElement.ID]
     let contents: [AccessibilityElement]
-    let members: [Int: [AccessibilityElement]]
+    let members: [AccessibilityElement.ID: [AccessibilityElement]]
     let scopes: [(element: AccessibilityElement, kind: Container.Kind, locator: Locator, ref: Int)]
-    let locators: [Int: Locator]
+    let locators: [AccessibilityElement.ID: Locator]
 
     // --- [OPERATIONS]
 
     static func synthesizeDrawnElements(
-        snapshot: AccessibilitySnapshot, read: [Int: AccessibilityElement]
-    ) -> (regions: [SynthesizedRegion], held: [Int: AccessibilityElement], roots: OrderedSet<Int>, recognizedLabels: [Int: RecognizedText]) {
+        snapshot: AccessibilitySnapshot, read: [AccessibilityElement.ID: AccessibilityElement]
+    ) -> (regions: [SynthesizedRegion], held: [AccessibilityElement.ID: AccessibilityElement], roots: OrderedSet<AccessibilityElement.ID>, recognizedLabels: [AccessibilityElement.ID: RecognizedText])
+    {
         let described: Set<CGWindowID> = snapshot.described
-        let opaque: [CGWindowID: Int] = snapshot.opaqueContainers(excluding: described)
+        let opaque: [CGWindowID: AccessibilityElement.ID] = snapshot.opaqueContainers(excluding: described)
         let undescribed: [InstanceState.Window] = snapshot.undescribed(excluding: described, opaque: opaque)
         let popUps: Set<CGWindowID> = Set(undescribed.filter { row in AccessibilitySnapshot.isPopUpLevel(row.layer) }.map(\.number))
         let geometry: (CGRect) -> [NSAccessibility.Attribute: AttributeValue] = { frame in [.position: .point(value: frame.origin), .size: .size(value: frame.size)] }
@@ -84,14 +87,14 @@ struct InterfaceHierarchy: Sendable {
             return SynthesizedRegion(head: head, members: shown, hosted: host != nil, recognizedLabels: recognizedLabels)
         }
         let drawnElements: [AccessibilityElement] = regions.flatMap { region in [region.head] + region.members }
-        let held: [Int: AccessibilityElement] = read.merging(drawnElements.map { element in (element.id, element) }) { _, drawn in drawn }
+        let held: [AccessibilityElement.ID: AccessibilityElement] = read.merging(drawnElements.map { element in (element.id, element) }) { _, drawn in drawn }
         let roots = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
-        let labelPairs: [(Int, RecognizedText)] = regions.flatMap { region in region.recognizedLabels.map { entry in (entry.key, entry.value) } }
-        let recognizedLabels: [Int: RecognizedText] = Dictionary(labelPairs) { first, _ in first }
+        let labelPairs: [(AccessibilityElement.ID, RecognizedText)] = regions.flatMap { region in region.recognizedLabels.map { entry in (entry.key, entry.value) } }
+        let recognizedLabels: [AccessibilityElement.ID: RecognizedText] = Dictionary(labelPairs) { first, _ in first }
         return (regions, held, roots, recognizedLabels)
     }
 
-    static func buildRedactionMatcher(snapshot: AccessibilitySnapshot, held: [Int: AccessibilityElement]) -> (String) -> URL? {
+    static func buildRedactionMatcher(snapshot: AccessibilitySnapshot, held: [AccessibilityElement.ID: AccessibilityElement]) -> (String) -> URL? {
         func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
 
         let home: URL = .homeDirectory
@@ -117,11 +120,12 @@ struct InterfaceHierarchy: Sendable {
     }
 
     static func walk(
-        roots: OrderedSet<Int>, held: [Int: AccessibilityElement], snapshot: AccessibilitySnapshot, recognizedLabels: [Int: RecognizedText], under: [Int: Locator], withheld: (String) -> URL?,
-        intern: (Locator) -> Int
+        roots: OrderedSet<AccessibilityElement.ID>, held: [AccessibilityElement.ID: AccessibilityElement], snapshot: AccessibilitySnapshot, recognizedLabels: [AccessibilityElement.ID: RecognizedText],
+        under: [AccessibilityElement.ID: Locator], withheld: (String) -> URL?, intern: (Locator) -> Int
     ) -> Self {
         let traversed = Array(
-            sequence(state: (pending: roots.reversed().map { root in (id: root, via: Optional<Int>.none) }, seen: Set<Int>())) { state -> (id: Int, via: Int?)? in
+            sequence(state: (pending: roots.reversed().map { root in (id: root, via: Optional<AccessibilityElement.ID>.none) }, seen: Set<AccessibilityElement.ID>())) {
+                state -> (id: AccessibilityElement.ID, via: AccessibilityElement.ID?)? in
                 while let next = state.pending.popLast() {
                     guard state.seen.insert(next.id).inserted, let element = held[next.id] else { continue }
                     let children = element.children(paging: snapshot.page).filter { child in held[child] != nil && !state.seen.contains(child) && !roots.contains(child) }
@@ -131,48 +135,51 @@ struct InterfaceHierarchy: Sendable {
                 return nil
             })
         let order = OrderedSet(traversed.map(\.id))
-        let walked: [Int: Int] = Dictionary(uniqueKeysWithValues: traversed.compactMap { entry in entry.via.map { via in (entry.id, via) } })
-        let parents: [Int: Int] = held.compactMapValues { element in element.values[.parent]?.element.flatMap { parent in held[parent]?.id } }.merging(walked) { stated, _ in stated }
-        let kinds: [Int: Container.Kind] = held.compactMapValues { element in Container.Kind(element, root: roots.contains(element.id), in: snapshot) }
-        let lineage: [Int: (owner: Int?, inner: [Int])] = held.mapValues { element in
-            let inner: [Int] = Array(sequence(first: element.id) { child in parents[child] }.dropFirst().prefix(held.count).prefix(while: { scope in kinds[scope] == nil }))
-            let ancestor: Int? = inner.last ?? element.id
+        let walked: [AccessibilityElement.ID: AccessibilityElement.ID] = Dictionary(uniqueKeysWithValues: traversed.compactMap { entry in entry.via.map { via in (entry.id, via) } })
+        let parents: [AccessibilityElement.ID: AccessibilityElement.ID] = held.compactMapValues { element in element.values[.parent]?.element.flatMap { parent in held[parent]?.id } }.merging(walked) {
+            stated, _ in stated
+        }
+        let kinds: [AccessibilityElement.ID: Container.Kind] = held.compactMapValues { element in Container.Kind(element, root: roots.contains(element.id), in: snapshot) }
+        let lineage: [AccessibilityElement.ID: (owner: AccessibilityElement.ID?, inner: [AccessibilityElement.ID])] = held.mapValues { element in
+            let inner: [AccessibilityElement.ID] = Array(sequence(first: element.id) { child in parents[child] }.dropFirst().prefix(held.count).prefix(while: { scope in kinds[scope] == nil }))
+            let ancestor: AccessibilityElement.ID? = inner.last ?? element.id
             return (owner: ancestor.flatMap { bottom in parents[bottom] }.flatMap { scope in kinds[scope] == nil ? nil : scope }, inner: inner)
         }
-        let owners: [Int: Int] = lineage.compactMapValues(\.owner)
+        let owners: [AccessibilityElement.ID: AccessibilityElement.ID] = lineage.compactMapValues(\.owner)
         let contents: [AccessibilityElement] = order.compactMap { id in kinds[id] == nil ? held[id] : nil }
-        let members: [Int: [AccessibilityElement]] = Dictionary(grouping: contents) { element in owners[element.id] ?? element.id }
+        let members: [AccessibilityElement.ID: [AccessibilityElement]] = Dictionary(grouping: contents) { element in owners[element.id] ?? element.id }
         let containers: [(element: AccessibilityElement, kind: Container.Kind)] = order.compactMap { id in
             guard let element = held[id], let kind = kinds[id] else { return nil }
             return (element, kind)
         }
         let siblingContainers: [[AccessibilityElement]] = Array(Dictionary(grouping: containers.map(\.element)) { element in owners[element.id] }.values)
-        let placed: [Int: Locator.Step] = Dictionary(
+        let placed: [AccessibilityElement.ID: Locator.Step] = Dictionary(
             uniqueKeysWithValues: siblingContainers.flatMap { siblings in
                 zip(siblings.map(\.id), Locator.Step.distinguish(siblings.map { element in element.identify(by: element.label(recognized: recognizedLabels[element.id]), withholding: withheld) }))
             })
         let scopes: [(element: AccessibilityElement, kind: Container.Kind, locator: Locator, ref: Int)] = containers.map { element, kind in
-            let chain: [Int] = sequence(first: element.id) { scope in owners[scope] }.prefix(held.count).reversed()
+            let chain: [AccessibilityElement.ID] = sequence(first: element.id) { scope in owners[scope] }.prefix(held.count).reversed()
             let named: Locator? = chain.first.flatMap { root in under[root] }
             let locator: Locator = chain.dropFirst(named == nil ? 0 : 1).compactMap { scope in placed[scope] }.reduce(named ?? Locator(steps: [])) { locator, step in locator.appending(step) }
             return (element, kind, locator, intern(locator))
         }
-        let locators: [Int: Locator] = Dictionary(uniqueKeysWithValues: scopes.map { scope in (scope.element.id, scope.locator) })
+        let locators: [AccessibilityElement.ID: Locator] = Dictionary(uniqueKeysWithValues: scopes.map { scope in (scope.element.id, scope.locator) })
         return Self(parents: parents, lineage: lineage, owners: owners, contents: contents, members: members, scopes: scopes, locators: locators)
     }
 
     static func buildContainers(
-        snapshot: AccessibilitySnapshot, held: [Int: AccessibilityElement], hierarchy: Self, recognizedLabels: [Int: RecognizedText], heads: Set<Int>, controls: ControlBuilder.Built
+        snapshot: AccessibilitySnapshot, held: [AccessibilityElement.ID: AccessibilityElement], hierarchy: Self, recognizedLabels: [AccessibilityElement.ID: RecognizedText],
+        heads: Set<AccessibilityElement.ID>, controls: ControlBuilder.Built
     ) -> [Container] {
-        let truncated: Set<Int> = Set(snapshot.truncated)
+        let truncated: Set<AccessibilityElement.ID> = Set(snapshot.truncated)
         let windowRows: [CGWindowID: InstanceState.Window] = Dictionary(snapshot.windows.map { row in (row.number, row) }) { first, _ in first }
         let popUpLevel: CGWindowLevel = CGWindowLevelForKey(.popUpMenuWindow)
         return hierarchy.scopes.map { element, kind, locator, ref in
             let inner: [AccessibilityElement] = hierarchy.members[element.id] ?? []
             let frame: CGRect? = element.frame.flatMap { frame in frame.isEmpty ? nil : frame }
             let closed: Bool = kind == .menu && frame == nil
-            let chain: [Int] = Array(sequence(first: element.id) { scope in hierarchy.owners[scope] }.prefix(held.count))
-            let owned: CGWindowID? = chain.lazy.compactMap { scope in held[scope]?.window }.first
+            let chain: [AccessibilityElement.ID] = Array(sequence(first: element.id) { scope in hierarchy.owners[scope] }.prefix(held.count))
+            let owned: CGWindowID? = chain.firstNonNil { scope in held[scope]?.window }
             let menuRows: [InstanceState.Window] =
                 frame.map { rect in snapshot.windows.filter { row in row.onScreen && row.layer >= popUpLevel && abs(row.frame.width - rect.width) <= 2 && abs(row.frame.height - rect.height) <= 2 } }
                 ?? []

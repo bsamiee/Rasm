@@ -30,35 +30,32 @@ internal import Testing
         expectNoDifference(ends, [.statusWithheld(detail: [.memory]), .statusWithheld(detail: [.memory])])
     }
 
-    @Test func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
+    @Test(.temporaryDirectory) func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
         let polls = Mutex(0)
-        try await withTemporaryDirectory { directory in
-            let reportURL = directory.appending(component: "crash.ips")
-            let body = #"{"pid":501,"captureTime":"2026-11-30 16:55:31.5000 -0600","procPath":"/Applications/Worker.app/Contents/MacOS/Worker"}"#
-            let written = #"{"bug_type":"309"}"# + "\n" + body
-            try Data(written.utf8).write(to: reportURL)
-            let report: CrashReport = try #require(try CrashReport(reportURL))
-            let lifetime = InstanceState.lifetime(
-                exits: exits, terminated: terminated, subject: "worker",
-                reportLookup: {
-                    let attempt = polls.withLock { count -> Int in
-                        count += 1
-                        return count
-                    }
-                    return attempt >= 2 ? .success(report) : nil
-                }, clock: clock)
-            let collected = Task { await Array(lifetime) }
-            exitSink.yield(.success(.statusWithheld(detail: [])))
-            exitSink.finish()
-            await clock.advance(by: .milliseconds(300))
-            let states = await collected.value
-            let reports: [Result<CrashReport, DomainError<DiagnosticReason>>] = states.compactMap { state in state[case: \.exited]?.report }
-            let matched = try #require(reports.first)
-            expectNoDifference(try matched.get(), report)
-        }
+        let directory = try #require(TemporaryDirectory.current)
+        let reportURL = directory.appending(component: "crash.ips")
+        try CrashReportFixture(pid: 501, executable: "/Applications/Worker.app/Contents/MacOS/Worker").write(to: reportURL)
+        let report: CrashReport = try #require(try CrashReport(reportURL))
+        let lifetime = InstanceState.lifetime(
+            exits: exits, terminated: terminated, subject: "worker",
+            reportLookup: {
+                let attempt = polls.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                return attempt >= 2 ? .success(report) : nil
+            }, clock: clock)
+        let collected = Task { await Array(lifetime) }
+        exitSink.yield(.success(.statusWithheld(detail: [])))
+        exitSink.finish()
+        await clock.advance(by: .milliseconds(300))
+        let states = await collected.value
+        let reports: [Result<CrashReport, DomainError<DiagnosticReason>>] = states.compactMap { state in state[case: \.exited]?.report }
+        let matched = try #require(reports.first)
+        expectNoDifference(try matched.get(), report)
     }
 
     @Test func emitsFailedStateWhenExitWaitFails() async {

@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Errors
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -89,8 +90,8 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     public func clamp(_ value: Double) -> Double {
         switch bounds {
-        case .bounded(let range): value.isNaN ? range.lowerBound : min(max(value, range.lowerBound), range.upperBound)
-        case .unbounded: value.isNaN ? 0 : min(max(value, -.greatestFiniteMagnitude), .greatestFiniteMagnitude)
+        case .bounded(let range): value.isNaN ? range.lowerBound : value.clamped(to: range)
+        case .unbounded: value.isNaN ? 0 : value.clamped(to: -Double.greatestFiniteMagnitude...Double.greatestFiniteMagnitude)
         }
     }
 

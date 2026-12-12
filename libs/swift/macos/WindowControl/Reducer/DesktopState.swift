@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import Encoding
 public import Foundation
 public import KeyLayout
+public import Tagged
 public import WindowLayout
 public import WindowServer
 
@@ -16,9 +17,11 @@ public enum LayoutMode: String, Hashable, Codable, Sendable, CaseIterable {
     case strip
 }
 
-@TaggedEncodable @TaggedDecodable public enum WindowTarget: Equatable, Hashable, Sendable {
+public enum VirtualWorkspace: Sendable {}
+
+@TaggedCodable public enum WindowTarget: Equatable, Hashable, Sendable {
     case focused
-    case window(id: CGWindowID)
+    case window(id: WindowSnapshot.ID)
     case frontmost
     case underCursor(point: CGPoint)
     case application(bundleID: String)
@@ -28,7 +31,7 @@ public enum LayoutMode: String, Hashable, Codable, Sendable, CaseIterable {
     case idle
     case radial(RadialState)
     case dragging(DragSession)
-    case switcher(SwitcherState<CGWindowID>)
+    case switcher(SwitcherState<WindowSnapshot.ID>)
     case zoneEditing(ZoneEditState)
 
     public var wireName: String {
@@ -78,22 +81,22 @@ public enum GestureBinding: Hashable, Codable, Sendable {
     case input(InputEvent)
     case windowServer(WindowServerEvent)
     case windowObserved(WindowSnapshot)
-    case focusObserved(CGWindowID?)
-    case displaysChanged(displays: [DisplayFrame], activeDisplayID: UInt32?, spacesByDisplay: [UUID: UInt64])
+    case focusObserved(WindowSnapshot.ID?)
+    case displaysChanged(displays: [DisplayFrame], activeDisplayID: DisplayFrame.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>])
     case radialMoved(pointer: CGPoint)
     case radialMultitouch(delta: CGVector, magnification: Double)
     case radialCycleAdvance
     case radialCommit
     case radialCancel
     case dragUpdated(event: DragHoverEvent, modifiers: Set<Modifier>)
-    case cooperativeResize(windowID: CGWindowID, proposedFrame: CGRect)
+    case cooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect)
     case switcherOpen(slot: Int)
     case switcherQueryChanged(String)
-    case switcherSelect(CGWindowID)
+    case switcherSelect(WindowSnapshot.ID)
     case switcherCommit
     case switcherCancel
     case stripCentered(columnID: UUID)
-    case zoneQuickSwitch(hotkey: Int, displayID: UInt32?)
+    case zoneQuickSwitch(hotkey: Int, displayID: DisplayFrame.ID?)
     case zoneAssignLayout(layout: ZoneLayout, surface: ZoneSurfaceKey)
     case zoneEditBegin(surface: ZoneSurfaceKey)
     case zoneEditUpdate(layout: ZoneLayout, selectedIndices: Set<Int>)
@@ -101,28 +104,28 @@ public enum GestureBinding: Hashable, Codable, Sendable {
     case zoneEditCancel
     case zoneCycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, forward: Bool)
     case stashHover(cursor: CGPoint, at: Duration)
-    case stashRevealDue(windowID: CGWindowID)
-    case stashDrop(windowID: CGWindowID, ontoWindowID: CGWindowID)
+    case stashRevealDue(windowID: WindowSnapshot.ID)
+    case stashDrop(windowID: WindowSnapshot.ID, ontoWindowID: WindowSnapshot.ID)
     case applicationActivated(pid: pid_t, bundleID: String?)
     case workspaceLayoutCapture(name: String, id: UUID = UUID())
     case workspaceLayoutApply(id: UUID)
     case workspaceLayoutSave(WorkspaceLayoutSnapshot)
     case workspaceLayoutDelete(id: UUID)
-    case virtualWorkspaceSwitch(slot: Int)
+    case virtualWorkspaceSwitch(slot: Tagged<VirtualWorkspace, Int>)
     case toggleScratchpad(name: String)
-    case setSpaceLayoutMode(spaceID: UInt64, mode: LayoutMode)
+    case setSpaceLayoutMode(spaceID: Tagged<Space, UInt64>, mode: LayoutMode)
     case shutdown
 }
 
 @CasePathable public enum DesktopEffect: Equatable, Sendable {
     case writeFrames([FrameWriteRequest])
-    case focusWindow(windowID: CGWindowID, pid: pid_t, sameAppHandoff: Bool)
+    case focusWindow(windowID: WindowSnapshot.ID, pid: pid_t, sameAppHandoff: Bool)
     case warpCursor(CGPoint)
-    case setWindowAlpha(windowID: CGWindowID, alpha: Float)
-    case setWindowTransform(windowID: CGWindowID, transform: CGAffineTransform)
-    case performSystemCommand(windowID: CGWindowID, pid: pid_t, bundleID: String, command: SystemWindowCommand)
-    case parkWindow(windowID: CGWindowID, pid: pid_t, originalFrame: CGRect, displayBounds: CGRect, currentSpaceID: UInt64?)
-    case unparkWindow(windowID: CGWindowID, pid: pid_t, targetSpaceID: UInt64?)
+    case setWindowAlpha(windowID: WindowSnapshot.ID, alpha: Float)
+    case setWindowTransform(windowID: WindowSnapshot.ID, transform: CGAffineTransform)
+    case performSystemCommand(windowID: WindowSnapshot.ID, pid: pid_t, bundleID: String, command: SystemWindowCommand)
+    case parkWindow(windowID: WindowSnapshot.ID, pid: pid_t, originalFrame: CGRect, displayBounds: CGRect, currentSpaceID: Tagged<Space, UInt64>?)
+    case unparkWindow(windowID: WindowSnapshot.ID, pid: pid_t, targetSpaceID: Tagged<Space, UInt64>?)
     case switchNativeSpace(NativeSpaceTarget)
     case presentRadialMenu(state: RadialState, pointer: CGPoint, displayBounds: CGRect, isCenterSelected: Bool)
     case hideRadialMenu
@@ -130,27 +133,27 @@ public enum GestureBinding: Hashable, Codable, Sendable {
     case hideZonePreview
     case presentFocusBorder(FocusBorderTarget)
     case hideFocusBorder
-    case presentStripEdgePeeks(workspace: StripWorkspace<CGWindowID>, displayBounds: CGRect, otherDisplayBounds: [CGRect], gap: Double)
+    case presentStripEdgePeeks(workspace: StripWorkspace<WindowSnapshot.ID>, displayBounds: CGRect, otherDisplayBounds: [CGRect], gap: Double)
     case hideStripEdgePeeks
-    case presentSwitcher(SwitcherState<CGWindowID>)
+    case presentSwitcher(SwitcherState<WindowSnapshot.ID>)
     case hideSwitcher
     case presentZoneEditor(ZoneEditState)
     case hideZoneEditor
-    case flashToast(title: String, subtitle: String?, displayID: UInt32?, duration: Duration)
+    case flashToast(title: String, subtitle: String?, displayID: DisplayFrame.ID?, duration: Duration)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
     case persistWorkspaceLayout(WorkspaceLayoutSnapshot)
     case deleteWorkspaceLayout(id: UUID)
-    case syncWindowNotifications([CGWindowID])
-    case scheduleStashReveal(windowID: CGWindowID, delay: Duration)
-    case cancelStashReveal(windowID: CGWindowID)
+    case syncWindowNotifications([WindowSnapshot.ID])
+    case scheduleStashReveal(windowID: WindowSnapshot.ID, delay: Duration)
+    case cancelStashReveal(windowID: WindowSnapshot.ID)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
+public struct WindowSnapshot: Identifiable, Equatable, Hashable, Codable, Sendable {
     // --- [PROPERTIES]
 
-    public let id: CGWindowID
+    public let id: Tagged<Self, CGWindowID>
     public let pid: pid_t
     public let bundleID: String
     public let appName: String
@@ -158,8 +161,8 @@ public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
     public var role: String?
     public var subrole: String?
     public var frame: CGRect
-    public var displayID: UInt32
-    public var spaceID: UInt64
+    public var displayID: DisplayFrame.ID
+    public var spaceID: Tagged<Space, UInt64>
     public var cornerRadii: BezelRadii
     public var isMinimized: Bool
     public var isHidden: Bool
@@ -173,7 +176,7 @@ public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        id: CGWindowID, pid: pid_t, bundleID: String, appName: String, title: String, frame: CGRect, displayID: UInt32, spaceID: UInt64, role: String? = nil, subrole: String? = nil,
+        id: ID, pid: pid_t, bundleID: String, appName: String, title: String, frame: CGRect, displayID: DisplayFrame.ID, spaceID: Tagged<Space, UInt64>, role: String? = nil, subrole: String? = nil,
         cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), isMinimized: Bool = false, isHidden: Bool = false, isFullscreen: Bool = false, isSticky: Bool = false, opacity: Float = 1,
         mruRank: Int = 0, creationRank: Int = 0, tabGroupID: String? = nil
     ) {
@@ -202,7 +205,7 @@ public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
 
     public var ruleTarget: RuleTarget { RuleTarget(appBundleID: bundleID, title: title, role: role, subrole: subrole) }
 
-    public var switcherCandidate: SwitcherCandidate<CGWindowID> {
+    public var switcherCandidate: SwitcherCandidate<ID> {
         SwitcherCandidate(
             id: id, appBundleID: bundleID, appName: appName, title: title, tabGroupID: tabGroupID, spaceID: spaceID, displayID: displayID, mruRank: mruRank, creationRank: creationRank,
             isMinimized: isMinimized, isHidden: isHidden, isFullscreen: isFullscreen, isWindowless: false)
@@ -215,28 +218,29 @@ public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
 }
 
 public struct DragSession: Equatable, Hashable, Sendable {
-    public let windowID: CGWindowID
+    public let windowID: WindowSnapshot.ID
     public let originFrame: CGRect
     public let originCursor: CGPoint
-    public let cooperativeResizeFrames: [CGWindowID: CGRect]
+    public let cooperativeResizeFrames: [WindowSnapshot.ID: CGRect]
     public let isModifierDrag: Bool
     public var currentCursor: CGPoint
     public var velocity: CGVector
     public var dragKind: DragKind
-    public var activeDisplayID: UInt32?
-    public var snapPreview: EdgeSnapState<UInt32>?
+    public var activeDisplayID: DisplayFrame.ID?
+    public var snapPreview: EdgeSnapState<DisplayFrame.ID>?
     public var zonePreview: ZonePreview?
     public var anchorZoneIndex: Int?
-    public var anchorDisplayID: UInt32?
+    public var anchorDisplayID: DisplayFrame.ID?
     public var dropZone: DropZone?
     public let originalOpacity: Float?
     public var restoredOnDragStart: Bool
-    public var hoveredStashWindowID: CGWindowID?
+    public var hoveredStashWindowID: WindowSnapshot.ID?
 
     public init(
-        windowID: CGWindowID, originFrame: CGRect, currentCursor: CGPoint, originCursor: CGPoint? = nil, cooperativeResizeFrames: [CGWindowID: CGRect] = [:], isModifierDrag: Bool = false,
-        velocity: CGVector = .zero, dragKind: DragKind = .move, activeDisplayID: UInt32? = nil, snapPreview: EdgeSnapState<UInt32>? = nil, zonePreview: ZonePreview? = nil, anchorZoneIndex: Int? = nil,
-        anchorDisplayID: UInt32? = nil, dropZone: DropZone? = nil, originalOpacity: Float? = nil, restoredOnDragStart: Bool = false, hoveredStashWindowID: CGWindowID? = nil
+        windowID: WindowSnapshot.ID, originFrame: CGRect, currentCursor: CGPoint, originCursor: CGPoint? = nil, cooperativeResizeFrames: [WindowSnapshot.ID: CGRect] = [:],
+        isModifierDrag: Bool = false, velocity: CGVector = .zero, dragKind: DragKind = .move, activeDisplayID: DisplayFrame.ID? = nil, snapPreview: EdgeSnapState<DisplayFrame.ID>? = nil,
+        zonePreview: ZonePreview? = nil, anchorZoneIndex: Int? = nil, anchorDisplayID: DisplayFrame.ID? = nil, dropZone: DropZone? = nil, originalOpacity: Float? = nil,
+        restoredOnDragStart: Bool = false, hoveredStashWindowID: WindowSnapshot.ID? = nil
     ) {
         self.windowID = windowID
         self.originFrame = originFrame
@@ -265,12 +269,12 @@ public struct DragSession: Equatable, Hashable, Sendable {
 
 public struct ZoneEditState: Equatable, Hashable, Sendable {
     public let surface: ZoneSurfaceKey
-    public let displayID: UInt32
+    public let displayID: DisplayFrame.ID
     public let displayBounds: CGRect
     public let layout: ZoneLayout
     public let selectedZoneIndices: Set<Int>
 
-    public init(surface: ZoneSurfaceKey, displayID: UInt32, displayBounds: CGRect, layout: ZoneLayout, selectedZoneIndices: Set<Int> = []) {
+    public init(surface: ZoneSurfaceKey, displayID: DisplayFrame.ID, displayBounds: CGRect, layout: ZoneLayout, selectedZoneIndices: Set<Int> = []) {
         self.surface = surface
         self.displayID = displayID
         self.displayBounds = displayBounds
@@ -281,7 +285,7 @@ public struct ZoneEditState: Equatable, Hashable, Sendable {
 
 struct StripSwipeState: Equatable, Sendable {
     let deviceID: UInt64
-    let spaceID: UInt64
+    let spaceID: Tagged<Space, UInt64>
     let initialViewport: ViewportState
     let originCentroid: CGPoint
     var latestCentroid: CGPoint
@@ -299,26 +303,26 @@ public struct ZoneSlotKey: Hashable, Codable, Sendable {
 }
 
 public struct InZoneTabGroup: Equatable, Hashable, Codable, Sendable {
-    public let windowIDs: [CGWindowID]
+    public let windowIDs: [WindowSnapshot.ID]
     public let activeIndex: Int
 
-    public init(windowIDs: [CGWindowID], activeIndex: Int = 0) {
+    public init(windowIDs: [WindowSnapshot.ID], activeIndex: Int = 0) {
         self.windowIDs = windowIDs
         self.activeIndex = windowIDs.isEmpty ? 0 : min(max(0, activeIndex), windowIDs.count - 1)
     }
 
-    public func adding(_ windowID: CGWindowID) -> Self {
+    public func adding(_ windowID: WindowSnapshot.ID) -> Self {
         if let existingIndex = windowIDs.firstIndex(of: windowID) { return Self(windowIDs: windowIDs, activeIndex: existingIndex) }
         return Self(windowIDs: windowIDs + [windowID], activeIndex: windowIDs.count)
     }
 
-    public func removing(_ windowID: CGWindowID) -> Self? {
+    public func removing(_ windowID: WindowSnapshot.ID) -> Self? {
         let remaining = windowIDs.filter { id in id != windowID }
         guard !remaining.isEmpty else { return nil }
         return Self(windowIDs: remaining, activeIndex: min(activeIndex, remaining.count - 1))
     }
 
-    public func cycling(forward: Bool) -> (group: Self, activeWindowID: CGWindowID?) {
+    public func cycling(forward: Bool) -> (group: Self, activeWindowID: WindowSnapshot.ID?) {
         guard !windowIDs.isEmpty else { return (self, nil) }
         let step = forward ? 1 : -1
         let nextIndex = (activeIndex + step + windowIDs.count) % windowIDs.count
@@ -448,27 +452,27 @@ public struct DesktopState: Equatable, Sendable {
     // --- [PROPERTIES]
 
     public var displays: [DisplayFrame]
-    public var activeDisplayID: UInt32?
-    public var activeSpaceByDisplay: [UUID: UInt64]
-    public var windows: [CGWindowID: WindowSnapshot]
-    public var focusedWindowID: CGWindowID?
-    public var layoutModes: [UInt64: LayoutMode]
-    public var tilingWorkspaces: [UInt64: TilingWorkspace<CGWindowID>]
-    public var stripWorkspaces: [UInt64: StripWorkspace<CGWindowID>]
-    public var ledger: WindowLedger<CGWindowID>
-    public var cycles: CycleProgressStore<CGWindowID, String, String>
-    public var stash: StashLedger<CGWindowID>
-    public var pendingStashReveals: Set<CGWindowID>
-    public var deferredUnstashFrames: [CGWindowID: CGRect]
+    public var activeDisplayID: DisplayFrame.ID?
+    public var activeSpaceByDisplay: [UUID: Tagged<Space, UInt64>]
+    public var windows: [WindowSnapshot.ID: WindowSnapshot]
+    public var focusedWindowID: WindowSnapshot.ID?
+    public var layoutModes: [Tagged<Space, UInt64>: LayoutMode]
+    public var tilingWorkspaces: [Tagged<Space, UInt64>: TilingWorkspace<WindowSnapshot.ID>]
+    public var stripWorkspaces: [Tagged<Space, UInt64>: StripWorkspace<WindowSnapshot.ID>]
+    public var ledger: WindowLedger<WindowSnapshot.ID>
+    public var cycles: CycleProgressStore<WindowSnapshot.ID, String, String>
+    public var stash: StashLedger<WindowSnapshot.ID>
+    public var pendingStashReveals: Set<WindowSnapshot.ID>
+    public var deferredUnstashFrames: [WindowSnapshot.ID: CGRect]
     public var lastStashHoverTimestamp: Duration?
     public var zones: ZoneStore
     public var zoneTabs: [ZoneSlotKey: InZoneTabGroup]
     public var rules: RuleMatcher
     public var consumedOneShotRuleIDs: Set<UUID>
-    public var scratchpads: [String: CGWindowID]
+    public var scratchpads: [String: WindowSnapshot.ID]
     public var workspaceLayouts: [UUID: WorkspaceLayoutSnapshot]
-    public var virtualWorkspaces: [Int: Set<CGWindowID>]
-    public var activeVirtualWorkspace: Int
+    public var virtualWorkspaces: [Tagged<VirtualWorkspace, Int>: Set<WindowSnapshot.ID>]
+    public var activeVirtualWorkspace: Tagged<VirtualWorkspace, Int>
     public var bindings: BindingStore<SystemShortcut>
     public var interactionMode: InteractionMode
     public var policy: DesktopPolicy
@@ -479,12 +483,13 @@ public struct DesktopState: Equatable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        displays: [DisplayFrame] = [], activeDisplayID: UInt32? = nil, activeSpaceByDisplay: [UUID: UInt64] = [:], windows: [CGWindowID: WindowSnapshot] = [:], focusedWindowID: CGWindowID? = nil,
-        layoutModes: [UInt64: LayoutMode] = [:], tilingWorkspaces: [UInt64: TilingWorkspace<CGWindowID>] = [:], stripWorkspaces: [UInt64: StripWorkspace<CGWindowID>] = [:],
-        ledger: WindowLedger<CGWindowID> = WindowLedger(), cycles: CycleProgressStore<CGWindowID, String, String> = CycleProgressStore(), stash: StashLedger<CGWindowID> = StashLedger(),
-        pendingStashReveals: Set<CGWindowID> = [], deferredUnstashFrames: [CGWindowID: CGRect] = [:], lastStashHoverTimestamp: Duration? = nil, zones: ZoneStore = ZoneStore(),
-        zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:], rules: RuleMatcher = RuleMatcher(), consumedOneShotRuleIDs: Set<UUID> = [], scratchpads: [String: CGWindowID] = [:],
-        workspaceLayouts: [UUID: WorkspaceLayoutSnapshot] = [:], virtualWorkspaces: [Int: Set<CGWindowID>] = [:], activeVirtualWorkspace: Int = 1,
+        displays: [DisplayFrame] = [], activeDisplayID: DisplayFrame.ID? = nil, activeSpaceByDisplay: [UUID: Tagged<Space, UInt64>] = [:], windows: [WindowSnapshot.ID: WindowSnapshot] = [:],
+        focusedWindowID: WindowSnapshot.ID? = nil, layoutModes: [Tagged<Space, UInt64>: LayoutMode] = [:], tilingWorkspaces: [Tagged<Space, UInt64>: TilingWorkspace<WindowSnapshot.ID>] = [:],
+        stripWorkspaces: [Tagged<Space, UInt64>: StripWorkspace<WindowSnapshot.ID>] = [:], ledger: WindowLedger<WindowSnapshot.ID> = WindowLedger(),
+        cycles: CycleProgressStore<WindowSnapshot.ID, String, String> = CycleProgressStore(), stash: StashLedger<WindowSnapshot.ID> = StashLedger(), pendingStashReveals: Set<WindowSnapshot.ID> = [],
+        deferredUnstashFrames: [WindowSnapshot.ID: CGRect] = [:], lastStashHoverTimestamp: Duration? = nil, zones: ZoneStore = ZoneStore(), zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:],
+        rules: RuleMatcher = RuleMatcher(), consumedOneShotRuleIDs: Set<UUID> = [], scratchpads: [String: WindowSnapshot.ID] = [:], workspaceLayouts: [UUID: WorkspaceLayoutSnapshot] = [:],
+        virtualWorkspaces: [Tagged<VirtualWorkspace, Int>: Set<WindowSnapshot.ID>] = [:], activeVirtualWorkspace: Tagged<VirtualWorkspace, Int> = 1,
         bindings: BindingStore<SystemShortcut> = BindingStore(), interactionMode: InteractionMode = .idle, policy: DesktopPolicy = .standard, nextMRURank: Int = 1, nextCreationRank: Int = 1
     ) {
         self.displays = displays
@@ -520,13 +525,13 @@ public struct DesktopState: Equatable, Sendable {
 
     public var activeDisplay: DisplayFrame? { activeDisplayID.flatMap { id in displays.first { display in display.id == id } } ?? displays.first(where: \.isMain) ?? displays.first }
 
-    public var activeSpaceID: UInt64? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } ?? activeSpaceByDisplay.values.first }
+    public var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } ?? activeSpaceByDisplay.values.first }
 
     public var placementPadding: PlacementPadding {
         PlacementPadding(outer: policy.padding.outer, windowGap: policy.padding.windowGap, skipInnerGapForCentering: policy.padding.skipInnerGapForCentering)
     }
 
-    public func display(id: UInt32) -> DisplayFrame? { displays.first { display in display.id == id } }
+    public func display(id: DisplayFrame.ID) -> DisplayFrame? { displays.first { display in display.id == id } }
 
     public func display(uuid: UUID) -> DisplayFrame? { displays.first { display in display.uuid == uuid } }
 
@@ -539,7 +544,7 @@ public struct DesktopState: Equatable, Sendable {
 
     public func surfaceKey(for display: DisplayFrame) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 
-    public func layoutMode(for spaceID: UInt64) -> LayoutMode { layoutModes[spaceID] ?? policy.defaultLayoutMode }
+    public func layoutMode(for spaceID: Tagged<Space, UInt64>) -> LayoutMode { layoutModes[spaceID] ?? policy.defaultLayoutMode }
 
     public func resolveWindow(for target: WindowTarget) -> WindowSnapshot? {
         switch target {
@@ -555,18 +560,18 @@ public struct DesktopState: Equatable, Sendable {
 
     public var frontmostWindow: WindowSnapshot? { orderedWindows.first { window in !window.isMinimized && !window.isHidden } }
 
-    public var switcherCandidates: [SwitcherCandidate<CGWindowID>] { orderedWindows.map(\.switcherCandidate) }
+    public var switcherCandidates: [SwitcherCandidate<WindowSnapshot.ID>] { orderedWindows.map(\.switcherCandidate) }
 
-    public func focusBorderTarget(for windowID: CGWindowID?) -> FocusBorderTarget? {
+    public func focusBorderTarget(for windowID: WindowSnapshot.ID?) -> FocusBorderTarget? {
         guard let windowID, let window = windows[windowID], !window.isMinimized, !window.isHidden else { return nil }
-        return FocusBorderTarget(frame: window.frame, relativeWindowID: window.id, cornerRadii: window.cornerRadii)
+        return FocusBorderTarget(frame: window.frame, relativeWindowID: window.id.rawValue, cornerRadii: window.cornerRadii)
     }
 
     var focusedBorderEffects: [DesktopEffect] { focusBorderTarget(for: focusedWindowID).map { target in [.presentFocusBorder(target)] } ?? [] }
 
     var focusedBorderOrHideEffect: DesktopEffect { focusBorderTarget(for: focusedWindowID).map(DesktopEffect.presentFocusBorder) ?? .hideFocusBorder }
 
-    func focusBorderEffects(affecting windowIDs: Set<CGWindowID>) -> [DesktopEffect] {
+    func focusBorderEffects(affecting windowIDs: Set<WindowSnapshot.ID>) -> [DesktopEffect] {
         guard let focusedWindowID, windowIDs.contains(focusedWindowID) else { return [] }
         return focusedBorderEffects
     }

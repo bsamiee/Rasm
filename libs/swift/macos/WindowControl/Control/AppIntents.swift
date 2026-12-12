@@ -1,7 +1,7 @@
 public import AppIntents
-internal import CoreGraphics
 internal import Errors
 internal import Foundation
+internal import Tagged
 public import WindowLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -76,7 +76,7 @@ public struct PlaceWindowIntent: AppIntent {
             switch windowID {
             case nil: .focused
             case let identifier?:
-                switch CGWindowID(exactly: identifier) {
+                switch WindowSnapshot.ID(exactly: identifier) {
                 case let id?: .window(id: id)
                 case nil: throw DomainError<ControlReason>(subject: "window target", reason: .unknownTarget("window:\(identifier)"))
                 }
@@ -119,7 +119,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
     public func perform() async throws -> some IntentResult {
-        _ = await controller.dispatch(.virtualWorkspaceSwitch(slot: workspaceSlot))
+        _ = await controller.dispatch(.virtualWorkspaceSwitch(slot: .init(rawValue: workspaceSlot)))
         return .result()
     }
 }

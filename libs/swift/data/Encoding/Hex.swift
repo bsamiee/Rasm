@@ -21,8 +21,6 @@ public enum Hex: Sendable {
         return bytes.withContiguousStorageIfAvailable { buffer in unsafe encodeSpan(Span(_unsafeElements: buffer), digits: digits) } ?? encodeSpan(Array(bytes).span, digits: digits)
     }
 
-    public static func encode(_ bytes: some Sequence<UInt8>, uppercase: Bool) -> String { encode(bytes, letterCase: uppercase ? .upper : .lower) }
-
     private static func encodeSpan(_ source: Span<UInt8>, digits: InlineArray<16, UInt8>) -> String {
         guard !source.isEmpty else { return "" }
         return String(unsafeUninitializedCapacity: source.count * 2) { buffer in

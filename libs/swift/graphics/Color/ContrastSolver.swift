@@ -1,4 +1,5 @@
 internal import Algorithms
+public import Errors
 internal import Foundation
 internal import simd
 
@@ -247,7 +248,9 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     public static func derive(
         seeds: SchemeSeeds = SchemeSeeds(), variant: SchemeVariant = .fidelity, contrast: SchemeContrast = .standard, distinction: Double = PerceptualColor.jnd, gamut: ColorGamut = .sRGB,
         viewing: (light: ViewingConditions, dark: ViewingConditions)? = nil
-    ) throws(ColorError) -> Self { try candidate(seeds: seeds, variant: variant, contrast: contrast, distinction: max(distinction, PerceptualColor.jnd), gamut: gamut, viewing: viewing).validated() }
+    ) throws(DomainError<ColorReason>) -> Self {
+        try candidate(seeds: seeds, variant: variant, contrast: contrast, distinction: max(distinction, PerceptualColor.jnd), gamut: gamut, viewing: viewing).validated()
+    }
 
     private static func candidate(
         seeds: SchemeSeeds, variant: SchemeVariant, contrast: SchemeContrast, distinction: Double, gamut: ColorGamut, viewing: (light: ViewingConditions, dark: ViewingConditions)?
@@ -284,7 +287,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     public static func solve(
         mode: SchemeMode? = nil, seeds: SchemeSeeds = SchemeSeeds(), variant: SchemeVariant = .fidelity, contrast: SchemeContrast = .standard, distinction: Double = PerceptualColor.jnd,
         gamut: ColorGamut = .sRGB, viewing: (light: ViewingConditions, dark: ViewingConditions)? = nil
-    ) throws(ColorError) -> Self {
+    ) throws(DomainError<ColorReason>) -> Self {
         let requiredDistinction = max(distinction, PerceptualColor.jnd)
         func scheme(_ seeds: SchemeSeeds) -> Self { candidate(seeds: seeds, variant: variant, contrast: contrast, distinction: requiredDistinction, gamut: gamut, viewing: viewing) }
         let initial = scheme(seeds)
@@ -334,9 +337,9 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         return try scheme(adjusted).validated()
     }
 
-    private func validated() throws(ColorError) -> Self {
+    private func validated() throws(DomainError<ColorReason>) -> Self {
         switch verify().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
-        case let worst?: throw ColorError(subject: worst.descriptionSubject, reason: .unsolvedContrast(residual: worst.residual))
+        case let worst?: throw .init(subject: worst.descriptionSubject, reason: .unsolvedContrast(residual: worst.residual))
         case nil: self
         }
     }

@@ -69,9 +69,9 @@ package struct LaunchdService: Sendable {
 
     private init(_ plistURL: URL, in bundle: URL, kind: PropertyListKind) throws(DomainError<ApplicationReason>) {
         let path = plistURL.path(percentEncoded: false)
-        let data = try Self.readData(at: plistURL, subject: path)
+        let data = try DomainError<ApplicationReason>.catching(subject: path) { try Data(contentsOf: plistURL) }
         let parsed = try LaunchdPlist(data: data, subject: path)
-        guard let executable = parsed.resolveExecutable(in: bundle) else { throw DomainError<ApplicationReason>(subject: path, reason: .noExecutable) }
+        guard let executable = parsed.resolveExecutable(in: bundle) else { throw .init(subject: path, reason: .noExecutable) }
         let timeout: Duration? =
             switch parsed.exitTimeOut {
             case .bounded(let duration): duration
@@ -92,7 +92,9 @@ extension LaunchdService {
         let bundleURL = bundle.bundleURL
         let perKind: [[Self]] = try PropertyListKind.allCases.map { kind throws(DomainError<ApplicationReason>) -> [Self] in
             let folder = bundleURL.appending(components: "Contents", "Library", kind.folder, directoryHint: .isDirectory)
-            let files: [URL] = try readDirectory(at: folder)
+            let files: [URL] = try DomainError<ApplicationReason>.catching(subject: folder.path(percentEncoded: false)) {
+                try folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) } ?? []
+            }
             let plists: [URL] = files.filter { file in UTType(filenameExtension: file.pathExtension) == .propertyList }.sorted { first, second in first.lastPathComponent < second.lastPathComponent }
             return try plists.map { file throws(DomainError<ApplicationReason>) in try Self(file, in: bundleURL, kind: kind) }
         }
@@ -108,8 +110,8 @@ extension LaunchdService {
         @unknown default: throw registrationError(status: initial)
         }
         let fingerprint: (plistKey: ConfigKey, programKey: ConfigKey, plistData: Data, cdHash: Data?)? = try payload.map { payload throws(DomainError<ApplicationReason>) in
-            let installed = try canonicalPath(of: payload.executable)
-            let cdHash = try codeSignatureHash(at: installed)
+            let installed = try DomainError<ApplicationReason>.catching(subject: payload.executable.string) { try payload.executable.url.canonical().filePath }
+            let cdHash = try DomainError<ApplicationReason>.catching(subject: label) { try CodeSignature(at: installed)?.uniqueHash }
             return (plistKey: ConfigKey("agents.registered.\(label).plist"), programKey: ConfigKey("agents.registered.\(label).program"), plistData: payload.data, cdHash: cdHash)
         }
         let identity = AppIdentity.current
@@ -148,23 +150,5 @@ extension LaunchdService {
 
     private func registrationError(status: SMAppService.Status, underlying: NSError? = nil) -> DomainError<ApplicationReason> {
         DomainError<ApplicationReason>(subject: label, reason: status == .requiresApproval ? .requiresApproval(underlying) : .registrationStatus(status, underlying: underlying))
-    }
-
-    private func canonicalPath(of executable: FilePath) throws(DomainError<ApplicationReason>) -> FilePath {
-        do throws(Errno) { return try executable.url.canonical().filePath } catch { throw DomainError<ApplicationReason>(subject: executable.string, reason: .system(error)) }
-    }
-
-    private func codeSignatureHash(at path: FilePath) throws(DomainError<ApplicationReason>) -> Data? {
-        do throws(DomainError<TrustReason>) { return try CodeSignature(at: path)?.uniqueHash } catch { throw DomainError<ApplicationReason>(subject: label, reason: .trust(error)) }
-    }
-
-    private static func readData(at url: URL, subject: String) throws(DomainError<ApplicationReason>) -> Data {
-        do { return try Data(contentsOf: url) } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
-    }
-
-    private static func readDirectory(at folder: URL) throws(DomainError<ApplicationReason>) -> [URL] {
-        do { return try folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) } ?? [] } catch {
-            throw DomainError<ApplicationReason>(subject: folder.path(percentEncoded: false), reason: .foundation(error as NSError))
-        }
     }
 }

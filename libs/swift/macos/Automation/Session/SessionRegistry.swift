@@ -86,8 +86,8 @@ package actor SessionRegistry {
         self.policy = policy
         serverConnection = Result { () throws(DomainError<AutomationReason>) in
             let timed: AXError = AXUIElementCreateSystemWide().setMessagingTimeout(Float(policy.messagingTimeout / .seconds(1)))
-            guard timed == .success else { throw DomainError<AutomationReason>(timed, subject: "system-wide AX messaging timeout", process: nil) }
-            return try DomainError<AutomationReason>.mapping(ServerConnection())
+            guard timed == .success else { throw .init(timed, subject: "system-wide AX messaging timeout", process: nil) }
+            return try DomainError<AutomationReason>.catching { try ServerConnection() }
         }
         let tables = stateDirectory.appending(component: "locators", directoryHint: .isDirectory)
         self.tables = tables
@@ -97,7 +97,7 @@ package actor SessionRegistry {
                 for table in entries where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false { try FileManager.default.removeItem(at: table) }
             }) {
             case .success: nil
-            case .failure(let error): DomainError<AutomationReason>(subject: tables.path(percentEncoded: false), cause: error)
+            case .failure(let error): DomainError<AutomationReason>(subject: tables.path(percentEncoded: false), error)
             }
     }
 
@@ -146,7 +146,7 @@ package actor SessionRegistry {
                     case (nil, nil, _): continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: nil)))
                     }
                 }
-            } catch is CancellationError { return } catch { continuation.yield(.failure(DomainError<AutomationReason>(subject: "WindowServer notifications", cause: error))) }
+            } catch is CancellationError { return } catch { continuation.yield(.failure(DomainError<AutomationReason>(subject: "WindowServer notifications", error))) }
         }
         continuation.onTermination = { _ in watcher.cancel() }
         return stream
@@ -166,13 +166,13 @@ package actor SessionRegistry {
             case .failure(let error) where error.reason == .system(.noSuchProcess): nil
             case .failure(let error): throw error
             }
-        guard let found = running, found.process == process, !found.isTerminated else { throw DomainError<AutomationReason>(subject: "process \(process.pid)", reason: .absent) }
-        guard matching().evaluate(with: found.application) else { throw DomainError<AutomationReason>(subject: found.displayName, reason: .outsideClaim) }
+        guard let found = running, found.process == process, !found.isTerminated else { throw .init(subject: "process \(process.pid)", reason: .absent) }
+        guard matching().evaluate(with: found.application) else { throw .init(subject: found.displayName, reason: .outsideClaim) }
         return found
     }
 
     func session(for instance: RunningApplication) async throws(DomainError<AutomationReason>) -> ApplicationSession {
-        guard !finished else { throw DomainError<AutomationReason>(subject: instance.displayName, reason: .cancelled) }
+        guard !finished else { throw .init(subject: instance.displayName, reason: .cancelled) }
         let entry: HeldSession
         if let active = held[instance.process] {
             entry = active
@@ -191,7 +191,7 @@ package actor SessionRegistry {
             entry = created
         }
         await entry.startup.value
-        guard !finished, held[instance.process]?.session === entry.session else { throw DomainError<AutomationReason>(subject: instance.displayName, reason: .cancelled) }
+        guard !finished, held[instance.process]?.session === entry.session else { throw .init(subject: instance.displayName, reason: .cancelled) }
         return entry.session
     }
 
@@ -242,11 +242,7 @@ package actor SessionRegistry {
         let running: RunningApplication? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
         let bundle: Bundle? =
             switch (running, application) {
-            case (nil, let app?):
-                switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Installation(at: app.url, matching: predicate).url }) {
-                case .success(let url): Bundle(url: url)
-                case .failure(let error): throw DomainError<AutomationReason>(error)
-                }
+            case (nil, let app?): Bundle(url: try DomainError<AutomationReason>.catching { try Installation(at: app.url, matching: predicate).url })
             case (nil, nil): Bundle.main
             case (.some, _): nil
             }
@@ -367,14 +363,14 @@ package actor SessionRegistry {
         }
         let hosts: [Result<AXObserverSession, DomainError<AutomationReason>>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
             Result { () throws(DomainError<AutomationReason>) in
-                let observer = try DomainError<AutomationReason>.mapping(AXObserverSession(pid: host) { _, _, _ in recount.yield() })
+                let observer = try DomainError<AutomationReason>.catching { try AXObserverSession(pid: host) { _, _, _ in recount.yield() } }
                 let application = AXUIElement.application(for: host)
                 let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { name in observer.addNotification(name, for: application) }.first { answer in
                     answer != .success
                 }
                 if let refused {
                     let hostName = ServerConnection.processDisplayName(of: host) ?? "menu bar"
-                    throw DomainError<AutomationReason>(refused, subject: "status item notifications of \(hostName)", process: host)
+                    throw .init(refused, subject: "status item notifications of \(hostName)", process: host)
                 }
                 return observer
             }
@@ -396,13 +392,9 @@ package actor SessionRegistry {
             if case .recount = event { held.counts = Result { () throws(DomainError<AutomationReason>) in try InstanceState.Activity.statusItems(hostedIn: listing.get()) } }
             let counts: Result<[pid_t: Int], DomainError<AutomationReason>> = held.counts
             let running: Result<(instances: [RunningApplication], windows: [pid_t: [InstanceState.Window]]), DomainError<AutomationReason>> = Result { () throws(DomainError<AutomationReason>) in
-                let instances: [RunningApplication] =
-                    switch Result(catching: { () throws(DomainError<ApplicationReason>) in
-                        try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
-                    }) {
-                    case .success(let apps): apps
-                    case .failure(let error): throw DomainError<AutomationReason>(error)
-                    }
+                let instances: [RunningApplication] = try DomainError<AutomationReason>.catching {
+                    try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
+                }
                 let windows: [InstanceState.Window] = try listing.get()
                 return (instances, Dictionary(grouping: windows, by: \.owner))
             }
@@ -412,14 +404,10 @@ package actor SessionRegistry {
                         uniqueKeysWithValues: listed.instances.map { instance in
                             let read = Result { () throws(DomainError<AutomationReason>) -> InstanceState.Activity in
                                 let serial: ProcessSerial? = ProcessSerial(process: instance.process.pid)
-                                let pending: Duration? = try DomainError<AutomationReason>.mapping(serial?.pendingEventAge())
-                                let thread: MainThread.Status? =
-                                    switch Result(catching: { () throws(Errno) -> MainThread.Status? in
-                                        try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state }
-                                    }) {
-                                    case .success(let status): status
-                                    case .failure(let error): throw DomainError<AutomationReason>(subject: instance.displayName, reason: .system(error))
-                                    }
+                                let pending: Duration? = try DomainError<AutomationReason>.catching { try serial?.pendingEventAge() }
+                                let thread: MainThread.Status? = try DomainError<AutomationReason>.catching(subject: instance.displayName) {
+                                    try pending.map { _ in try MainThread(of: instance.process).state }
+                                }
                                 let status: InstanceState.Activity.Status =
                                     switch (thread, instance.isFinishedLaunching) {
                                     case (let thread?, _): .unresponsive(thread: thread)
@@ -534,6 +522,6 @@ extension LoginSession {
             case .displayAsleep: .displayAsleep
             case .available: nil
             }
-        if let reason { throw DomainError<AutomationReason>(subject: subject, reason: reason) }
+        if let reason { throw .init(subject: subject, reason: reason) }
     }
 }

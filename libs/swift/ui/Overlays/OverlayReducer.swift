@@ -1,5 +1,7 @@
+internal import Algorithms
 internal import CasePaths
 public import Foundation
+public import IdentifiedCollections
 public import Motion
 public import OrderedCollections
 
@@ -63,7 +65,7 @@ public enum OverlayEffect: Equatable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct OverlayRequestState: Equatable, Sendable {
+public struct OverlayRequestState: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let lane: OverlayLane
     public let band: OverlayBand
@@ -145,7 +147,7 @@ public struct OverlaySlotEntry: Equatable, Sendable {
     }
 }
 
-public struct OverlayLeaseRecord: Equatable, Hashable, Sendable {
+public struct OverlayLeaseRecord: Identifiable, Equatable, Hashable, Sendable {
     public let id: UUID
     public let lane: OverlayLane
     public let priority: Int
@@ -153,20 +155,20 @@ public struct OverlayLeaseRecord: Equatable, Hashable, Sendable {
 
 public struct OverlayLaneState: Equatable, Sendable {
     public var slots: OrderedDictionary<UUID, [OverlaySlotEntry]> = [:]
-    public var waiting: OrderedDictionary<UUID, OverlayRequestState> = [:]
+    public var waiting: IdentifiedArrayOf<OverlayRequestState> = []
     public var replacements: [UUID: UUID] = [:]
     public var refillUntil: OverlayInstant?
 
     public init() {}
 
-    public func activeQueuePolicy(fallback: OverlayQueue) -> OverlayQueue { slots.values.joined().first?.request.queue ?? waiting.values.first?.queue ?? fallback }
+    public func activeQueuePolicy(fallback: OverlayQueue) -> OverlayQueue { slots.values.joined().first?.request.queue ?? waiting.first?.queue ?? fallback }
 
     public func occupiedSlotCount(policy: OverlayQueue) -> Int { policy.waitsForDepartureFinish ? slots.count : slots.values.count { entries in entries.contains(where: \.phase.isLive) } }
 
     public var isEmpty: Bool { slots.isEmpty && waiting.isEmpty && refillUntil == nil }
 
     fileprivate func slotLocation(for id: UUID) -> (slotID: UUID, index: Int)? {
-        slots.lazy.compactMap { slotID, entries -> (slotID: UUID, index: Int)? in entries.firstIndex { entry in entry.id == id }.map { index in (slotID, index) } }.first
+        slots.firstNonNil { slotID, entries -> (slotID: UUID, index: Int)? in entries.firstIndex { entry in entry.id == id }.map { index in (slotID, index) } }
     }
 }
 
@@ -223,7 +225,7 @@ public struct OverlayReducerState: Equatable, Sendable {
     public var nextPosition: UInt64 = 0
     public var nextActivation: UInt64 = 0
     public var lanes: [OverlayLane: OverlayLaneState] = [:]
-    public var leases: OrderedDictionary<UUID, OverlayLeaseRecord> = [:]
+    public var leases: IdentifiedArrayOf<OverlayLeaseRecord> = []
     public var backdropDisablesAnimations = false
     public var lastScheduledWakeup: OverlayInstant?
 
@@ -259,7 +261,7 @@ public struct OverlayReducerState: Equatable, Sendable {
             inWindowIDs: orderedEntries.filter { entry in entry.request.backend == .inWindow }.map(\.id))
     }
 
-    public func highestLeasePriority(in lane: OverlayLane) -> Int? { leases.values.lazy.filter { lease in lease.lane == lane }.map(\.priority).max() }
+    public func highestLeasePriority(in lane: OverlayLane) -> Int? { leases.lazy.filter { lease in lease.lane == lane }.map(\.priority).max() }
 
     public func laneSnapshot(for lane: OverlayLane) -> OverlaySnapshot.LaneSnapshot {
         let state = lanes[lane] ?? OverlayLaneState()
@@ -268,11 +270,11 @@ public struct OverlayReducerState: Equatable, Sendable {
                 id: entry.id, lane: lane, band: entry.request.band, phase: entry.phase, priority: entry.request.priority, isEscapeArmed: entry.isEscapeArmed, isHovered: entry.isHovered,
                 isReadingHeld: entry.isReadingHeld, remainingTimeout: entry.remainingTimeout)
         }
-        return OverlaySnapshot.LaneSnapshot(active: active, queued: Array(state.waiting.keys), leases: leases.values.filter { lease in lease.lane == lane })
+        return OverlaySnapshot.LaneSnapshot(active: active, queued: Array(state.waiting.ids), leases: leases.filter { lease in lease.lane == lane })
     }
 
     public func snapshot() -> OverlaySnapshot {
-        let activeLanes = Set(lanes.keys).union(leases.values.map(\.lane))
+        let activeLanes = Set(lanes.keys).union(leases.map(\.lane))
         let mapped = Dictionary(uniqueKeysWithValues: activeLanes.map { lane in (lane, laneSnapshot(for: lane)) })
         return OverlaySnapshot(
             mountID: mountID, activationID: activationID, isWindowActive: acceptsInput, clickThrough: clickThrough, isSuspended: isSuspended, renderActivity: renderActivity,
@@ -281,17 +283,17 @@ public struct OverlayReducerState: Equatable, Sendable {
 
     public func entry(id: UUID) -> OverlaySlotEntry? { slotLocation(for: id).flatMap { location in lanes[location.lane]?.slots[location.slotID]?[location.index] } }
 
-    public func waitingRequest(id: UUID) -> OverlayRequestState? { laneContainingWaiting(id).flatMap { lane in lanes[lane]?.waiting[id] } }
+    public func waitingRequest(id: UUID) -> OverlayRequestState? { laneContainingWaiting(id).flatMap { lane in lanes[lane]?.waiting[id: id] } }
 
     fileprivate mutating func allocateActivationID() -> UInt64 {
         nextActivation &+= 1
         return nextActivation
     }
 
-    fileprivate func laneContainingWaiting(_ id: UUID) -> OverlayLane? { lanes.first { pair in pair.value.waiting[id] != nil }?.key }
+    fileprivate func laneContainingWaiting(_ id: UUID) -> OverlayLane? { lanes.first { pair in pair.value.waiting[id: id] != nil }?.key }
 
     fileprivate func slotLocation(for id: UUID) -> (lane: OverlayLane, slotID: UUID, index: Int)? {
-        lanes.lazy.compactMap { lane, laneState -> (lane: OverlayLane, slotID: UUID, index: Int)? in laneState.slotLocation(for: id).map { match in (lane, match.slotID, match.index) } }.first
+        lanes.firstNonNil { lane, laneState -> (lane: OverlayLane, slotID: UUID, index: Int)? in laneState.slotLocation(for: id).map { match in (lane, match.slotID, match.index) } }
     }
 
     @discardableResult fileprivate mutating func modifyEntry(id: UUID, _ mutate: (OverlayLane, UUID, Int, [OverlaySlotEntry], inout OverlaySlotEntry) -> Bool) -> OverlayLane? {
@@ -384,11 +386,11 @@ public enum OverlayReducer: Sendable {
                 refreshAllLanes(now: now)
             case .acquireLease(let id, let lane, let priority, let now):
                 guard !state.isInvalidated else { return }
-                state.leases[id] = OverlayLeaseRecord(id: id, lane: lane, priority: priority)
+                state.leases.updateOrAppend(OverlayLeaseRecord(id: id, lane: lane, priority: priority))
                 preemptLowerPriorityForLease(lane: lane, priority: priority, now: now)
                 markLane(lane)
             case .releaseLease(let id, let now):
-                guard let lease = state.leases.removeValue(forKey: id) else { return }
+                guard let lease = state.leases.remove(id: id) else { return }
                 promoteLane(lease.lane, now: now)
                 markLane(lease.lane)
             case .invalidate(let now):
@@ -414,8 +416,8 @@ public enum OverlayReducer: Sendable {
             let lane = submitted.lane
             var laneState = state.lanes[lane] ?? OverlayLaneState()
             let applicable: OverlayReplacementMode? = submitted.replacement.flatMap { mode in canReplace(mode.targetID) ? mode : nil }
-            let supersededReplacement: OverlayRequestState? = applicable.flatMap { mode in laneState.replacements[mode.targetID] }.flatMap { waitingID in laneState.waiting[waitingID] }
-            let debouncedTarget = submitted.debounce > .zero ? laneState.waiting.values.first { candidate in candidate.debounce > .zero && candidate.debounceKey == submitted.debounceKey } : nil
+            let supersededReplacement: OverlayRequestState? = applicable.flatMap { mode in laneState.replacements[mode.targetID] }.flatMap { waitingID in laneState.waiting[id: waitingID] }
+            let debouncedTarget = submitted.debounce > .zero ? laneState.waiting.first { candidate in candidate.debounce > .zero && candidate.debounceKey == submitted.debounceKey } : nil
             let superseded = supersededReplacement ?? debouncedTarget
             let pendingReplacement = applicable.map { mode in supersededReplacement?.replacement.map { prior in mode.retargeted(to: prior.targetID) } ?? mode }
 
@@ -432,7 +434,7 @@ public enum OverlayReducer: Sendable {
                 request.eligibleAt = now.advanced(by: request.debounce > .zero ? request.debounce : request.delay)
             }
 
-            laneState.waiting[request.id] = request
+            laneState.waiting.updateOrAppend(request)
             if let replacementTarget = pendingReplacement?.targetID { laneState.replacements[replacementTarget] = request.id }
             state.lanes[lane] = laneState
             markLane(lane)
@@ -517,7 +519,7 @@ public enum OverlayReducer: Sendable {
             let targets = targetLane.map { single in [single] } ?? Array(state.lanes.keys)
             for lane in targets {
                 guard var laneState = state.lanes[lane] else { continue }
-                for id in Array(laneState.waiting.keys) { _ = dequeue(id, from: &laneState, finishing: .dismissed) }
+                for id in laneState.waiting.ids { _ = dequeue(id, from: &laneState, finishing: .dismissed) }
                 state.lanes[lane] = laneState.isEmpty ? nil : laneState
                 let liveIDs = laneState.slots.values.joined().filter(\.phase.isLive).map(\.id)
                 for id in liveIDs { beginDeparture(id: id, lane: lane, reason: .dismissed, disablesAnimations: false, now: now) }
@@ -647,7 +649,7 @@ public enum OverlayReducer: Sendable {
                 let hasCapacity = laneState.occupiedSlotCount(policy: policy) < policy.capacity && laneState.refillUntil == nil
                 let candidates: [OverlayRequestState] =
                     hasCapacity || (policy.preemptsLowerPriority && laneState.refillUntil == nil)
-                    ? Array(laneState.waiting.values) : laneState.replacements.values.compactMap { waitingID in laneState.waiting[waitingID] }
+                    ? laneState.waiting.elements : laneState.replacements.values.compactMap { waitingID in laneState.waiting[id: waitingID] }
 
                 let next = candidates.filter { request in request.eligibleAt <= now && (leaseFloor.map { floor in request.priority >= floor } ?? true) }.min { lhs, rhs in
                     lhs.isOrderedBefore(rhs, order: policy.displayOrder)
@@ -718,11 +720,11 @@ public enum OverlayReducer: Sendable {
             var entry = entries[match.index]
             guard entry.phase.isLive else { return }
 
-            if let successorID = laneState.replacements[id], let replacement = laneState.waiting[successorID]?.replacement {
+            if let successorID = laneState.replacements[id], let replacement = laneState.waiting[id: successorID]?.replacement {
                 switch replacement {
                 case .preferred:
                     let predecessorID = entries.prefix(match.index).last { candidate in candidate.phase.isLive }?.id
-                    laneState.waiting[successorID]?.replacement = predecessorID.map { replacement.retargeted(to: $0) }
+                    laneState.waiting[id: successorID]?.replacement = predecessorID.map { replacement.retargeted(to: $0) }
                     laneState.replacements[id] = nil
                     if let predecessorID { laneState.replacements[predecessorID] = successorID }
                 case .required: _ = dequeue(successorID, from: &laneState, finishing: .replacementUnavailable)
@@ -785,7 +787,7 @@ public enum OverlayReducer: Sendable {
             state.leases.removeAll()
             for lane in Array(state.lanes.keys) {
                 guard var laneState = state.lanes[lane] else { continue }
-                for request in laneState.waiting.values.sorted(by: { lhs, rhs in lhs.position < rhs.position }) { _ = dequeue(request.id, from: &laneState, finishing: reason) }
+                for request in laneState.waiting.sorted(by: { lhs, rhs in lhs.position < rhs.position }) { _ = dequeue(request.id, from: &laneState, finishing: reason) }
                 let slottedEntries = Array(laneState.slots.values.joined())
                 laneState.slots.removeAll()
                 laneState.refillUntil = nil
@@ -857,7 +859,7 @@ public enum OverlayReducer: Sendable {
         }
 
         @discardableResult private mutating func dequeue(_ id: UUID, from laneState: inout OverlayLaneState, finishing reason: OverlayEndReason?) -> OverlayRequestState? {
-            guard let request = laneState.waiting.removeValue(forKey: id) else { return nil }
+            guard let request = laneState.waiting.remove(id: id) else { return nil }
             if let targetID = request.replacement?.targetID, laneState.replacements[targetID] == id { laneState.replacements[targetID] = nil }
             if let reason {
                 effects.append(.publishPhase(id: id, phase: .finished(reason)))
@@ -870,7 +872,7 @@ public enum OverlayReducer: Sendable {
             let timeoutDeadlines = state.lanes.values.flatMap { lane in lane.slots.values.joined() }.compactMap(\.timeoutDeadline)
             guard state.isEffectivelyActive else { return timeoutDeadlines.min() }
             let waitingDeadlines = state.lanes.values.flatMap { laneState in
-                laneState.waiting.values.compactMap { request -> OverlayInstant? in
+                laneState.waiting.compactMap { request -> OverlayInstant? in
                     let effectiveEligible: OverlayInstant =
                         request.replacement == nil ? laneState.refillUntil.map { refill in max(request.eligibleAt, refill) } ?? request.eligibleAt : request.eligibleAt
                     return effectiveEligible > now ? effectiveEligible : nil

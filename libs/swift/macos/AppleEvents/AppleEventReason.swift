@@ -6,14 +6,12 @@ public import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct AppleEventStatus: Error, Equatable, Hashable, Sendable, StatusCode, CustomNSError, LocalizedError {
+public struct AppleEventStatus: StatusCode {
     public let code: OSStatus
 
     public init(_ code: OSStatus) { self.code = code }
 
     public static var errorDomain: String { NSOSStatusErrorDomain }
-
-    public var errorCode: Int { Int(code) }
 
     public var name: String {
         switch code {

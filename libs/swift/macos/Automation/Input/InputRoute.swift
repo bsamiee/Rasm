@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import Applications
 internal import Concurrency
@@ -96,7 +97,7 @@ private final class SessionEventTap: Sendable {
             }
         } catch {
             continuation.finish()
-            throw DomainError<AutomationReason>(subject: Self.subject, reason: .refused)
+            throw .init(subject: Self.subject, reason: .refused)
         }
         self.events = events
         self.continuation = continuation
@@ -143,7 +144,7 @@ extension InputRoute {
         if tapped { try await validateSystemDelivery(timeline: timeline, process: process, pointing: pointing, connection: connection, subject: subject) }
         let target = try resolveTarget(process: process, connection: connection, authenticated: keyed && !tapped)
         let pointer: CGPoint? = pointing && cursorRestore ? CursorController(connection: connection).cursorLocation() : nil
-        guard let source = CGEventSource(stateID: .privateState) else { throw DomainError<AutomationReason>(subject: subject, reason: .refused) }
+        guard let source = CGEventSource(stateID: .privateState) else { throw .init(subject: subject, reason: .refused) }
         let stateID = Int64(source.sourceStateID.rawValue)
         let eventCount = Int64(timeline.count)
         let reserved = Self.lastEventID.withLock { last -> Int64? in
@@ -152,7 +153,7 @@ extension InputRoute {
             last = next
             return next - eventCount
         }
-        guard let previousID = reserved else { throw DomainError<AutomationReason>(subject: subject, reason: .refused) }
+        guard let previousID = reserved else { throw .init(subject: subject, reason: .refused) }
         let releases: [Int64: CGEventType] =
             tapped
             ? Dictionary(
@@ -163,7 +164,7 @@ extension InputRoute {
         let sessionTap: SessionEventTap? = releases.isEmpty ? nil : try SessionEventTap(releases: releases, stateID: stateID)
         defer { sessionTap?.close() }
         if let activation = target.activation, try !Self.receivingIsActive(target.receiver) {
-            try DomainError<AutomationReason>.mapping(activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: true))
+            try DomainError<AutomationReason>.catching { try activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: true) }
         }
         let dispatched = await dispatchTimeline(timeline, source: source, stateID: stateID, previousID: previousID, target: target, connection: connection, cancelled: cancelled, onPosted: onPosted)
         let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = target.receiver == process ? dispatched.proving.map { range in (userData: range, stateID: stateID) } : nil
@@ -183,33 +184,27 @@ extension InputRoute {
     private func validateSystemDelivery(
         timeline: [(offset: Duration, event: CGEvent)], process: pid_t, pointing: Bool, connection: ServerConnection, subject: String
     ) async throws(DomainError<AutomationReason>) {
-        let reserved: Set<SystemShortcut> =
-            switch await MainActor.run(body: { Result { () throws(DomainError<KeyLayoutReason>) in try KeyboardLayout.reservedShortcuts } }) {
-            case .success(let shortcuts): shortcuts
-            case .failure(let error): throw DomainError<AutomationReason>(error)
-            }
-        let claimed: String? = timeline.lazy.compactMap { _, event -> String? in
+        let reserved: Set<SystemShortcut> = try await DomainError<AutomationReason>.catching { try await MainActor.run { try KeyboardLayout.reservedShortcuts } }
+        let claimed: String? = timeline.firstNonNil { _, event -> String? in
             guard let chord = SystemShortcut(event: event), reserved.contains(chord) else { return nil }
             let modifiers = Modifier.allCases.filter(chord.modifiers.contains).map(\.rawValue)
             let keyName = Key.Special.allCases.first { special in special.codes.key == chord.keyCode }?.rawValue ?? String(chord.keyCode)
             return (modifiers + [keyName]).joined(separator: "+")
-        }.first
-        if let first = claimed { throw DomainError<AutomationReason>(subject: "\(subject) \(first)", reason: .systemShortcut) }
-        let front: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
-        if let front, front != process { throw DomainError<AutomationReason>(subject: subject, reason: .frontElsewhere(connection.processDisplayName(of: front))) }
+        }
+        if let first = claimed { throw .init(subject: "\(subject) \(first)", reason: .systemShortcut) }
+        let front: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
+        if let front, front != process { throw .init(subject: subject, reason: .frontElsewhere(connection.processDisplayName(of: front))) }
         if !pointing {
-            let keyFocus: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.keyFocusProcess())
-            if let keyFocus, keyFocus != process { throw DomainError<AutomationReason>(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: keyFocus))) }
+            let keyFocus: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.keyFocusProcess() }
+            if let keyFocus, keyFocus != process { throw .init(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: keyFocus))) }
         }
         let catalog = WindowCatalog(connection: connection)
         let pressPoints: Set<CGPoint> = Set(timeline.filter { _, event in Self.pressTypes.contains(event.type) }.map { _, event in event.location })
         for point in pressPoints {
-            guard point.x.isFinite, point.y.isFinite else { throw DomainError<AutomationReason>(subject: subject, reason: .outsideWindow) }
+            guard point.isFinite else { throw .init(subject: subject, reason: .outsideWindow) }
             let hit = catalog.window(at: point)
             let owner = hit?.ownerPID
-            guard owner == process else {
-                throw DomainError<AutomationReason>(subject: "\(subject) \(point.x),\(point.y)", reason: .covered(by: owner.flatMap { pid in connection.processDisplayName(of: pid) }))
-            }
+            guard owner == process else { throw .init(subject: "\(subject) \(point.x),\(point.y)", reason: .covered(by: owner.flatMap { pid in connection.processDisplayName(of: pid) })) }
         }
     }
 
@@ -223,11 +218,11 @@ extension InputRoute {
             }
         let catalog = WindowCatalog(connection: connection)
         let target: InstanceState.Window? = try number.map { number throws(DomainError<AutomationReason>) in
-            guard let described = try InstanceState.Window.described(number, catalog: catalog) else { throw DomainError<AutomationReason>(subject: "window \(number)", reason: .absent) }
+            guard let described = try InstanceState.Window.described(number, catalog: catalog) else { throw .init(subject: "window \(number)", reason: .absent) }
             return described
         }
         let receiver: pid_t = target?.owner ?? serving ?? process
-        guard let windowNumberField = WindowServerEventConstants.windowNumberField else { throw DomainError<AutomationReason>(subject: "window server event fields", reason: .absent) }
+        guard let windowNumberField = WindowServerEventConstants.windowNumberField else { throw .init(subject: "window server event fields", reason: .absent) }
         let stamps: [(field: CGEventField, value: Int64)] =
             number.map { number in
                 [
@@ -237,7 +232,7 @@ extension InputRoute {
             } ?? []
         let serial: ProcessSerial? = ProcessSerial(process: receiver)
         let unserved = DomainError<AutomationReason>(subject: "window server serial of pid \(receiver)", reason: .absent)
-        let version: UInt32? = try authenticated ? DomainError<AutomationReason>.mapping(serial?.owner()?.version) : nil
+        let version: UInt32? = try authenticated ? DomainError<AutomationReason>.catching { try serial?.owner()?.version } : nil
         guard version != nil || !authenticated else { throw unserved }
         let activation: (serial: ProcessSerial, windowID: CGWindowID)? = try focused.map { number throws(DomainError<AutomationReason>) -> (serial: ProcessSerial, windowID: CGWindowID) in
             guard let serial else { throw unserved }
@@ -340,7 +335,7 @@ extension InputRoute {
     ) async -> DomainError<AutomationReason>? {
         let closed: Result<Void, DomainError<AutomationReason>> = Result { () throws(DomainError<AutomationReason>) in
             guard let activation = target.activation else { return }
-            try DomainError<AutomationReason>.mapping(activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: false))
+            try DomainError<AutomationReason>.catching { try activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: false) }
         }
         let released: Result<Int64, DomainError<AutomationReason>>? = await withTaskCancellationShield { () async -> Result<Int64, DomainError<AutomationReason>>? in
             guard tapped, let sessionReleases = sessionTap?.events, let postedRelease, releases[postedRelease] != nil else { return nil }
@@ -386,9 +381,12 @@ extension InputRoute {
     }
 
     private static func receivingIsActive(_ receiver: pid_t) throws(DomainError<AutomationReason>) -> Bool {
-        if let front = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess()) { return front == receiver }
-        do throws(DomainError<ApplicationReason>) { return try RunningApplication.all { application in application.processIdentifier == receiver }.first?.isActive == true } catch {
-            throw DomainError<AutomationReason>(error)
+        try DomainError<AutomationReason>.catching {
+            if let front = try ProcessSerial.frontProcess() {
+                front == receiver
+            } else {
+                try RunningApplication.all { application in application.processIdentifier == receiver }.first?.isActive == true
+            }
         }
     }
 }

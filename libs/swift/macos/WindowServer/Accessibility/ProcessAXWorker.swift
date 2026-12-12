@@ -3,6 +3,7 @@ public import Errors
 public import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
 internal import CasePathsCore
+internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Darwin
@@ -144,27 +145,6 @@ package final class ProcessAXWorker<ClockType: Clock & Sendable>: Sendable where
         var retryBudget: DroppedAttributeRetryBudget
     }
 
-    private final class SyncOutcomeLatch<Value: Sendable>: Sendable {
-        private let condition = NSCondition()
-        private let result = Mutex<AXReadOutcome<Value>?>(nil)
-
-        func deliver(_ outcome: AXReadOutcome<Value>) {
-            condition.lock()
-            result.withLock { slot in slot = outcome }
-            condition.signal()
-            condition.unlock()
-        }
-
-        func wait() -> AXReadOutcome<Value> {
-            condition.lock()
-            defer { condition.unlock() }
-            while true {
-                if let outcome = result.withLock({ $0 }) { return outcome }
-                condition.wait()
-            }
-        }
-    }
-
     // --- [LIVE_WITNESSES]
 
     package static var skyLightResponsivenessProbe: @Sendable (pid_t, Int32) -> Double? {
@@ -271,11 +251,11 @@ package final class ProcessAXWorker<ClockType: Clock & Sendable>: Sendable where
         guard !Task.isCancelled else { return .failed(cancellation) }
         if pid == getpid() {
             guard !Thread.isMainThread else { return execute(operation) }
-            let latch = SyncOutcomeLatch<Value>()
+            let outcome = BlockingSlot<AXReadOutcome<Value>>()
             let runLoop: CFRunLoop = CFRunLoopGetMain()
-            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { latch.deliver(self.execute(operation)) }
+            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { outcome.deliver(self.execute(operation)) }
             CFRunLoopWakeUp(runLoop)
-            return latch.wait()
+            return outcome.wait()
         }
         switch state.withLock(\.lane) {
         case .immediate: return execute(operation)
@@ -285,10 +265,10 @@ package final class ProcessAXWorker<ClockType: Clock & Sendable>: Sendable where
             case .failure(let error): .failed(error)
             }
         case .idle, .starting, .running, .stopped:
-            let latch = SyncOutcomeLatch<Value>()
+            let outcome = BlockingSlot<AXReadOutcome<Value>>()
             let failure: AXReadOutcome<Value> = .failed(cancellation)
-            enqueue(priority: priority, job: QueuedJob(id: UUID(), run: { latch.deliver(self.execute(operation)) }, cancel: { latch.deliver(failure) }))
-            return latch.wait()
+            enqueue(priority: priority, job: QueuedJob(id: UUID(), run: { outcome.deliver(self.execute(operation)) }, cancel: { outcome.deliver(failure) }))
+            return outcome.wait()
         }
     }
 

@@ -4,7 +4,7 @@ public import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@TaggedEncodable @TaggedDecodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
+@TaggedCodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
     case appBundle(bundleID: String)
     case file(path: String)
     case url(urlString: String)

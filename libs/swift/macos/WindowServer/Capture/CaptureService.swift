@@ -109,16 +109,12 @@ public struct CapturedWindowFrame: Sendable {
     // --- [TEXTURES]
 
     public func makeTexture(using queue: ImagingQueue, pixelFormat: MTLPixelFormat? = nil) async throws(DomainError<WindowServerReason>) -> any MTLTexture {
-        if let surface {
-            do throws(DomainError<ImagingReason>) { return try queue.makeTexture(from: surface, pixelFormat: pixelFormat) } catch {
-                throw DomainError<WindowServerReason>(subject: "window \(windowID) texture", reason: .imaging(error))
-            }
-        }
-        do throws(DomainError<ImagingReason>) {
+        try await DomainError<WindowServerReason>.catching(subject: "window \(windowID) texture") {
+            if let surface { return try queue.makeTexture(from: surface, pixelFormat: pixelFormat) }
             let texture = try queue.makeTexture(width: max(1, image.width), height: max(1, image.height), usage: [.shaderRead, .shaderWrite], storageMode: .shared)
             _ = try await queue.render(CIImage(cgImage: image), to: texture)
             return texture
-        } catch { throw DomainError<WindowServerReason>(subject: "window \(windowID) texture", reason: .imaging(error)) }
+        }
     }
 }
 
@@ -162,7 +158,7 @@ public struct StreamedWindowFrame: Sendable {
 
     public func makeTexture(using queue: ImagingQueue, pixelFormat: MTLPixelFormat? = nil) async throws(DomainError<WindowServerReason>) -> any MTLTexture {
         defer { withExtendedLifetime(retainedUse) {} }
-        do throws(DomainError<ImagingReason>) {
+        return try await DomainError<WindowServerReason>.catching(subject: "window \(windowID) stream texture") {
             let borrowed = try queue.makeTexture(from: surface, pixelFormat: pixelFormat)
             guard retainedUse != nil else { return borrowed }
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: borrowed.pixelFormat, width: borrowed.width, height: borrowed.height, mipmapped: false)
@@ -183,7 +179,7 @@ public struct StreamedWindowFrame: Sendable {
                 command.commit()
             }
             return owned
-        } catch { throw DomainError<WindowServerReason>(subject: "window \(windowID) stream texture", reason: .imaging(error)) }
+        }
     }
 
     public func makeCGImage(using queue: ImagingQueue) throws(DomainError<ImagingReason>) -> CGImage {
@@ -208,7 +204,7 @@ package struct WindowCaptureSource: Sendable {
     package init(
         captureBackingStore: @escaping @Sendable ([CGWindowID], WindowCaptureOptions, Int32) -> [CGImage] = { _, _, _ in [] },
         captureViaScreenCaptureKit: (@Sendable ([CGWindowID], CGRect?, Double, CaptureRequestOptions) async throws(DomainError<WindowServerReason>) -> CGImage)? = {
-            windowIDs, _, _, _ throws(DomainError<WindowServerReason>) in throw DomainError<WindowServerReason>(subject: "windows \(windowIDs)", reason: .absent)
+            windowIDs, _, _, _ throws(DomainError<WindowServerReason>) in throw .init(subject: "windows \(windowIDs)", reason: .absent)
         }, markTransient: @escaping @Sendable (CGImage) -> Void = { _ in }
     ) {
         self.captureBackingStore = captureBackingStore
@@ -230,15 +226,9 @@ package struct WindowCaptureSource: Sendable {
     fileprivate static func liveCaptureScreenshot(
         contentFilter filter: SCContentFilter, configuration: SCScreenshotConfiguration, subject: String
     ) async throws(DomainError<WindowServerReason>) -> CGImage {
-        let output = try await runScreenCaptureKit(subject: subject) { try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) }
-        guard let image = output.sdrImage ?? output.hdrImage else { throw DomainError<WindowServerReason>(subject: subject, reason: .absent) }
+        let output = try await DomainError<WindowServerReason>.catching(subject: subject) { try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) }
+        guard let image = output.sdrImage ?? output.hdrImage else { throw .init(subject: subject, reason: .absent) }
         return image
-    }
-
-    fileprivate static func runScreenCaptureKit<Value>(subject: String, _ work: () async throws -> Value) async throws(DomainError<WindowServerReason>) -> Value {
-        do { return try await work() } catch is CancellationError { throw DomainError<WindowServerReason>(subject: subject, reason: .cancelled) } catch {
-            throw DomainError<WindowServerReason>(subject: subject, reason: .foundation(error as NSError))
-        }
     }
 
     fileprivate static func makeScreenshotConfiguration(
@@ -273,7 +263,7 @@ public final class CaptureService: Sendable {
     // --- [PROPERTIES]
 
     private static let sharedImagingQueue = Result { () throws(DomainError<ImagingReason>) -> ImagingQueue in
-        guard let device = MTLCreateSystemDefaultDevice() else { throw DomainError<ImagingReason>(subject: "Window capture", reason: .allocationFailed("Metal device")) }
+        guard let device = MTLCreateSystemDefaultDevice() else { throw .init(subject: "Window capture", reason: .allocationFailed("Metal device")) }
         return try ImagingQueue(device: device)
     }
 
@@ -317,9 +307,9 @@ public final class CaptureService: Sendable {
             do throws(DomainError<WindowServerReason>) {
                 return try await captureFromScreenCaptureKit(windowID: windowID, childIDs: childIDs, bounds: targetBounds, scale: scale, options: options)
             } catch let scError where !scError.reason.is(\.cancelled) {
-                do throws(DomainError<WindowServerReason>) {
-                    return try captureFromBackingStore(windowID: windowID, childIDs: childIDs, bounds: targetBounds, windows: windows, options: options)
-                } catch { throw DomainError<WindowServerReason>(subject: "window \(windowID)", reason: .attempts([scError, error])) }
+                return try DomainError<WindowServerReason>.catching(subject: "window \(windowID)", as: { (error: DomainError<WindowServerReason>) in .attempts([scError, error]) }) {
+                    () throws(DomainError<WindowServerReason>) in try captureFromBackingStore(windowID: windowID, childIDs: childIDs, bounds: targetBounds, windows: windows, options: options)
+                }
             }
         }
     }
@@ -343,7 +333,7 @@ public final class CaptureService: Sendable {
             guard !regions.isEmpty else { throw firstError }
             do throws(DomainError<WindowServerReason>) { return try await captureRegions(regions, in: targetFrame, options: options, subject: subject) } catch let secondError
                 where !secondError.reason.is(\.cancelled)
-            { throw DomainError<WindowServerReason>(subject: subject, reason: .attempts([firstError, secondError])) }
+            { throw .init(subject: subject, reason: .attempts([firstError, secondError])) }
         }
     }
 
@@ -361,7 +351,7 @@ public final class CaptureService: Sendable {
         _ parts: [(filter: SCContentFilter, frame: CGRect)], in totalFrame: CGRect, density: CGFloat, options: CaptureRequestOptions, subject: String,
         capture: @escaping @Sendable (SCContentFilter, SCScreenshotConfiguration, String) async throws(DomainError<WindowServerReason>) -> CGImage
     ) async throws(DomainError<WindowServerReason>) -> CGImage {
-        guard !parts.isEmpty, totalFrame.width > 0, totalFrame.height > 0 else { throw DomainError<WindowServerReason>(subject: subject, reason: .absent) }
+        guard !parts.isEmpty, totalFrame.width > 0, totalFrame.height > 0 else { throw .init(subject: subject, reason: .absent) }
         let size = fittedPixelSize(for: totalFrame, at: density, longestSide: options.longestSide)
         let across = CGFloat(size.width) / totalFrame.width
         let down = CGFloat(size.height) / totalFrame.height
@@ -370,7 +360,7 @@ public final class CaptureService: Sendable {
 
         if shots.count == 1, let only = shots.first, only.frame == totalFrame { return only.image }
         guard let composed = Self.compositeRegionImages(shots, in: totalFrame, size: size, ciContext: try renderQueue().ciContext) else {
-            throw DomainError<WindowServerReason>(subject: subject, reason: .imaging(DomainError<ImagingReason>(subject: subject, reason: .renderFailed(nil))))
+            throw .init(subject: subject, reason: .imaging(DomainError<ImagingReason>(subject: subject, reason: .renderFailed(nil))))
         }
         return composed
     }
@@ -471,15 +461,9 @@ public final class CaptureService: Sendable {
         filter.inputImage = ciImage
         filter.extent = ciImage.extent
         guard let output = filter.outputImage else {
-            throw DomainError<WindowServerReason>(subject: "Backing store alpha", reason: .imaging(DomainError<ImagingReason>(subject: "Area maximum alpha", reason: .renderFailed(nil))))
+            throw .init(subject: "Backing store alpha", reason: .imaging(DomainError<ImagingReason>(subject: "Area maximum alpha", reason: .renderFailed(nil))))
         }
-        let activeContext =
-            if let context { context } else {
-                switch sharedImagingQueue {
-                case .success(let queue): queue.ciContext
-                case .failure(let error): throw DomainError<WindowServerReason>(subject: "Backing store alpha", reason: .imaging(error))
-                }
-            }
+        let activeContext = if let context { context } else { try DomainError<WindowServerReason>.catching(subject: "Backing store alpha") { try sharedImagingQueue.get().ciContext } }
         var pixel: SIMD4<Float> = .zero
         unsafe activeContext.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
         return pixel.w > 0
@@ -500,16 +484,14 @@ public final class CaptureService: Sendable {
                 }
             }
         }
-        guard captured.first?.0 == windowID else { throw DomainError<WindowServerReason>(subject: "window \(windowID) backing store", reason: .noBackingStore) }
+        guard captured.first?.0 == windowID else { throw .init(subject: "window \(windowID) backing store", reason: .noBackingStore) }
         let renderedIDs = captured.map(\.0)
         let images = captured.map(\.1)
         guard let composed = Self.compositeWindowImages(images, windowIDs: renderedIDs, windows: windows, targetBounds: bounds, ciContext: try renderQueue().ciContext) else {
             let subject = "window \(windowID) backing store"
-            throw DomainError<WindowServerReason>(subject: subject, reason: .imaging(DomainError<ImagingReason>(subject: subject, reason: .renderFailed(nil))))
+            throw .init(subject: subject, reason: .imaging(DomainError<ImagingReason>(subject: subject, reason: .renderFailed(nil))))
         }
-        if policy.rejectZeroAlphaBackingStore, try !Self.hasVisibleAlpha(composed, using: renderQueue().ciContext) {
-            throw DomainError<WindowServerReason>(subject: "window \(windowID) backing store", reason: .noBackingStore)
-        }
+        if policy.rejectZeroAlphaBackingStore, try !Self.hasVisibleAlpha(composed, using: renderQueue().ciContext) { throw .init(subject: "window \(windowID) backing store", reason: .noBackingStore) }
         let adjusted = try applyCropAndScale(to: composed, sourceBounds: bounds, options: options, subject: "window \(windowID) backing store")
         return finalizeFrame(windowID: windowID, image: adjusted, bounds: options.sourceRect ?? bounds, childIDs: Array(renderedIDs.dropFirst()))
     }
@@ -532,8 +514,8 @@ public final class CaptureService: Sendable {
         windowID: CGWindowID, childIDs: [CGWindowID], captureRect: CGRect?, scale: Double, options: CaptureRequestOptions
     ) async throws(DomainError<WindowServerReason>) -> CGImage {
         let subject = "SCScreenshotManager(\(windowID))"
-        let shareable = try await WindowCaptureSource.runScreenCaptureKit(subject: subject) { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
-        guard let target = shareable.windows.first(where: { window in window.windowID == windowID }) else { throw DomainError<WindowServerReason>(subject: subject, reason: .absent) }
+        let shareable = try await DomainError<WindowServerReason>.catching(subject: subject) { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
+        guard let target = shareable.windows.first(where: { window in window.windowID == windowID }) else { throw .init(subject: subject, reason: .absent) }
         guard !childIDs.isEmpty else {
             let filter = SCContentFilter(desktopIndependentWindow: target)
             let frame = captureRect ?? target.frame
@@ -545,7 +527,7 @@ public final class CaptureService: Sendable {
         }
         let requestedIDs = Set([windowID] + childIDs)
         let included = shareable.windows.filter { window in requestedIDs.contains(window.windowID) && window.isOnScreen }
-        guard included.count == requestedIDs.count else { throw DomainError<WindowServerReason>(subject: subject, reason: .absent) }
+        guard included.count == requestedIDs.count else { throw .init(subject: subject, reason: .absent) }
         let frame = captureRect ?? included.map(\.frame).reduce(target.frame) { accumulated, frame in accumulated.union(frame) }
         let parts: [(filter: SCContentFilter, frame: CGRect)] = shareable.displays.compactMap { display in
             let intersection = frame.intersection(display.frame)
@@ -567,9 +549,7 @@ public final class CaptureService: Sendable {
             } else { image }
         guard let longestSide = options.longestSide, longestSide > 0 else { return cropped }
         let queue = try renderQueue()
-        do throws(DomainError<ImagingReason>) { return try cropped.scaled(longestSide: longestSide, using: queue.ciContext) } catch {
-            throw DomainError<WindowServerReason>(subject: subject, reason: .imaging(error))
-        }
+        return try DomainError<WindowServerReason>.catching(subject: subject) { try cropped.scaled(longestSide: longestSide, using: queue.ciContext) }
     }
 
     private static func crop(_ image: CGImage, to targetRect: CGRect, within sourceBounds: CGRect, subject: String) throws(DomainError<WindowServerReason>) -> CGImage {
@@ -578,7 +558,7 @@ public final class CaptureService: Sendable {
         let pixelCrop = CGRect(
             x: (targetRect.minX - sourceBounds.minX) * scaleX, y: (targetRect.minY - sourceBounds.minY) * scaleY, width: targetRect.width * scaleX, height: targetRect.height * scaleY
         ).integral
-        guard !pixelCrop.isEmpty, let clipped = image.cropping(to: pixelCrop) else { throw DomainError<WindowServerReason>(subject: subject, reason: .absent) }
+        guard !pixelCrop.isEmpty, let clipped = image.cropping(to: pixelCrop) else { throw .init(subject: subject, reason: .absent) }
         return clipped
     }
 
@@ -595,7 +575,7 @@ public final class CaptureService: Sendable {
 
     private func renderQueue() throws(DomainError<WindowServerReason>) -> ImagingQueue {
         if let imagingQueue { return imagingQueue }
-        do throws(DomainError<ImagingReason>) { return try Self.sharedImagingQueue.get() } catch { throw DomainError<WindowServerReason>(subject: "Window capture", reason: .imaging(error)) }
+        return try DomainError<WindowServerReason>.catching(subject: "Window capture") { try Self.sharedImagingQueue.get() }
     }
 
     // --- [REGION_CAPTURE]

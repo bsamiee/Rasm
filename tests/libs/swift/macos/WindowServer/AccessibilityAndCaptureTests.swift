@@ -94,18 +94,6 @@ private final class TestCaptureState: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func makeSolidImage(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat, width: Int = 16, height: Int = 16) throws -> CGImage {
-    let space = CGColorSpaceCreateDeviceRGB()
-    let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-    let rawContext = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: bitmapInfo)
-    let context = try #require(rawContext)
-    context.setFillColor(red: red * alpha, green: green * alpha, blue: blue * alpha, alpha: alpha)
-    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    return try #require(context.makeImage())
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite struct AccessibilityAndCaptureTests {
@@ -232,8 +220,8 @@ private func makeSolidImage(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: 
     }
 
     @Test func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
-        let transparent = try makeSolidImage(red: 0, green: 0, blue: 0, alpha: 0)
-        let visible = try makeSolidImage(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)
+        let transparent = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 16, height: 16, gamut: .sRGB), red: 0, green: 0, blue: 0, alpha: 0)
+        let visible = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 16, height: 16, gamut: .sRGB), red: 0.2, green: 0.6, blue: 0.9)
 
         let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }))
         let windows = [
@@ -277,7 +265,7 @@ private func makeSolidImage(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: 
     }
 
     @Test func wallpaperPaletteServiceThrottlesExtractionsWithTestClock() async throws {
-        let wallpaper = try makeSolidImage(red: 0.1, green: 0.4, blue: 0.9, alpha: 1.0, width: 32, height: 32)
+        let wallpaper = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 32, height: 32, gamut: .sRGB), red: 0.1, green: 0.4, blue: 0.9)
         let captureCount = Mutex(0)
         let clock = TestClock()
         let service = WallpaperPaletteService(
@@ -345,8 +333,8 @@ private func makeSolidImage(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: 
     }
 
     @Test func captureServiceCompositesChildSheetsOntoRootCanvas() async throws {
-        let rootImage = try makeSolidImage(red: 1, green: 0, blue: 0, alpha: 1, width: 200, height: 100)
-        let childImage = try makeSolidImage(red: 0, green: 0, blue: 1, alpha: 1, width: 50, height: 40)
+        let rootImage = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 200, height: 100, gamut: .sRGB), red: 1, green: 0, blue: 0)
+        let childImage = try OffscreenCanvas.makeSolidImage(OffscreenCanvas.Spec(width: 50, height: 40, gamut: .sRGB), red: 0, green: 0, blue: 1)
 
         let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }))
         let windows = [

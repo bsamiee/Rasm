@@ -1,5 +1,6 @@
 public import AppKit
 public import SwiftUI
+internal import Tagged
 internal import Windowing
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -10,7 +11,7 @@ internal import Windowing
     public var inventory: CommandInventory<ID> { didSet { if oldValue.hasPhysicalShortcuts, !inventory.hasPhysicalShortcuts { reset() } } }
 
     private weak var window: NSWindow?
-    private var observerToken: WindowObservationToken?
+    private var observerToken: Tagged<WindowObserver, UUID>?
     private var keys = PhysicalKeys()
     private var consumedKeys: Set<UInt16> = []
 

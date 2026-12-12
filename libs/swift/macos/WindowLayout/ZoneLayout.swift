@@ -1,6 +1,8 @@
+internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 public import Foundation
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,6 +12,8 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
     case positional
     case closestCenter
 }
+
+public enum Space: Sendable {}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -99,9 +103,9 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
         let positions: [(row: Int, column: Int)] = cells.enumerated().flatMap { row, values in
             values.indices.compactMap { column in selected.contains(values[column]) ? (row: row, column: column) : nil }
         }
-        guard let firstRow = positions.map(\.row).min(), let lastRow = positions.map(\.row).max(), let firstColumn = positions.map(\.column).min(), let lastColumn = positions.map(\.column).max(),
-            positions.count == (lastRow - firstRow + 1) * (lastColumn - firstColumn + 1)
-        else { return self }
+        guard let rows = positions.map(\.row).minAndMax(), let columns = positions.map(\.column).minAndMax(), positions.count == (rows.max - rows.min + 1) * (columns.max - columns.min + 1) else {
+            return self
+        }
         return replacingTracks(along: .vertical, with: rowWeights, cells: cells.map { row in row.map { selected.contains($0) ? target : $0 } })
     }
 
@@ -180,7 +184,7 @@ public struct CanvasZoneModel: Hashable, Codable, Sendable {
     }
 }
 
-@TaggedEncodable @TaggedDecodable public enum ZoneLayoutKind: Hashable, Sendable {
+@TaggedCodable public enum ZoneLayoutKind: Hashable, Sendable {
     case blank
     case focus
     case columns(count: Int, spacing: Double)
@@ -351,16 +355,14 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         let cellEntries: [(id: Int, row: Int, col: Int)] = model.cells.enumerated().flatMap { row, values in values.enumerated().compactMap { col, id in id < 0 ? nil : (id: id, row: row, col: col) } }
         let grouped = Dictionary(grouping: cellEntries, by: \.id)
         let regions = grouped.keys.sorted().compactMap { id -> (rect: CGRect, insets: PaddingInsets)? in
-            guard let entries = grouped[id], let firstRow = entries.map(\.row).min(), let lastRow = entries.map(\.row).max(), let firstColumn = entries.map(\.col).min(),
-                let lastColumn = entries.map(\.col).max()
-            else { return nil }
-            let left = colOrigins[firstColumn]
-            let right = colOrigins[lastColumn] + colSpans[lastColumn]
-            let top = rowOrigins[firstRow]
-            let bottom = rowOrigins[lastRow] + rowSpans[lastRow]
+            guard let entries = grouped[id], let rows = entries.map(\.row).minAndMax(), let columns = entries.map(\.col).minAndMax() else { return nil }
+            let left = colOrigins[columns.min]
+            let right = colOrigins[columns.max] + colSpans[columns.max]
+            let top = rowOrigins[rows.min]
+            let bottom = rowOrigins[rows.max] + rowSpans[rows.max]
             return (
                 CGRect(x: left, y: top, width: right - left, height: bottom - top),
-                PaddingInsets(top: firstRow == 0 ? 1 : 0.5, bottom: lastRow == rowSpans.count - 1 ? 1 : 0.5, left: firstColumn == 0 ? 1 : 0.5, right: lastColumn == colSpans.count - 1 ? 1 : 0.5)
+                PaddingInsets(top: rows.min == 0 ? 1 : 0.5, bottom: rows.max == rowSpans.count - 1 ? 1 : 0.5, left: columns.min == 0 ? 1 : 0.5, right: columns.max == colSpans.count - 1 ? 1 : 0.5)
             )
         }
         let gaps: [Double] = regions.map { rect, insets in
@@ -393,9 +395,9 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
 
 public struct ZoneSurfaceKey: Hashable, Codable, Sendable {
     public let displayUUID: UUID
-    public let spaceID: UInt64
+    public let spaceID: Tagged<Space, UInt64>
 
-    public init(displayUUID: UUID, spaceID: UInt64) {
+    public init(displayUUID: UUID, spaceID: Tagged<Space, UInt64>) {
         self.displayUUID = displayUUID
         self.spaceID = spaceID
     }

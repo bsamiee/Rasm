@@ -36,20 +36,19 @@ public struct RichTextFormattingDefinition: AttributedTextFormattingDefinition, 
 
     public init(font: Font = .body) { self.font = font }
 
-    public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> { RichTextFontConstraint(font: font) }
+    public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> {
+        RichTextFontConstraint<AttributeScopes.SwiftUIAttributes, AttributeScopes.SwiftUIAttributes.FontAttribute>(font: font)
+    }
 }
 
-private struct RichTextFontConstraint: AttributedTextValueConstraint {
-    typealias Scope = AttributeScopes.SwiftUIAttributes
-    typealias AttributeKey = Scope.FontAttribute
-
+private struct RichTextFontConstraint<Scope: AttributeScope, AttributeKey: AttributedStringKey>: AttributedTextValueConstraint where AttributeKey.Value == Font {
     let font: Font
 
     func constrain(_ container: inout Attributes) {
         guard let intent = container.foundation.inlinePresentationIntent, !intent.isDisjoint(with: [.stronglyEmphasized, .emphasized, .code]) else { return }
         let base = intent.contains(.code) ? font.monospaced() : font
         let weight = intent.contains(.stronglyEmphasized) ? base.bold() : base
-        container.font = intent.contains(.emphasized) ? weight.italic() : weight
+        container[AttributeKey.self] = intent.contains(.emphasized) ? weight.italic() : weight
     }
 }
 

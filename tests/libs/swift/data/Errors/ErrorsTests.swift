@@ -4,6 +4,7 @@ public import Errors
 internal import Foundation
 internal import Synchronization
 internal import Testing
+internal import TestSupport
 internal import notify
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +14,7 @@ private final class PhantomMarker {}
 // --- [ERRORS] --------------------------------------------------------------------------
 
 private struct SampleError: ModuleError, Equatable {
-    @ErrorReason enum Reason: Equatable, Sendable {
+    @ErrorReason enum Reason {
         case notOnConsole
         case missingASCII
         case httpServerError
@@ -43,7 +44,7 @@ private struct SampleError: ModuleError, Equatable {
 }
 
 private struct CustomOverrideError: ModuleError, Equatable {
-    @ErrorReason enum Reason: Equatable, Sendable { case denied(Int) }
+    @ErrorReason enum Reason { case denied(Int) }
 
     let subject: String
     let reason: Reason
@@ -52,7 +53,7 @@ private struct CustomOverrideError: ModuleError, Equatable {
     var customMessage: String? { overrideText }
 }
 
-@ErrorReason private enum TuplePayloadReason: Equatable, Sendable {
+@ErrorReason private enum TuplePayloadReason: Equatable {
     case grouped((String, PlainLocalizedFailure))
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -92,7 +93,7 @@ package extension PackageExtensionReasonHost { @ErrorReason enum Nested { case p
 @MainActor @ErrorReason private enum TopLevelIsolatedReason { case denied(String) }
 
 @MainActor private struct IsolatedError: ModuleError, Equatable {
-    @ErrorReason enum Reason: Equatable, Sendable { case denied(String) }
+    @ErrorReason enum Reason { case denied(String) }
 
     let subject: String
     let reason: Reason
@@ -115,7 +116,7 @@ private final class CountingFact: ErrorFactFormattable, Equatable, Sendable {
 }
 
 private struct CountingError: ModuleError, Equatable {
-    @ErrorReason enum Reason: Equatable, Sendable {
+    @ErrorReason enum Reason {
         case sampled(CountingFact)
 
         static var errorTag: String { "CounterError" }
@@ -152,15 +153,6 @@ private final class CyclicClassError: CustomNSError, Sendable {
     func setUnderlying(_ error: CyclicClassError?) { underlying.withLock { held in held = error } }
 
     var errorUserInfo: [String: Any] { underlying.withLock { held in held.map { error in [NSUnderlyingErrorKey: error] } ?? [:] } }
-}
-
-private struct MultiCauseError: CustomNSError, Sendable {
-    let tag: Int
-    let causes: [any Error & Sendable]
-
-    var errorCode: Int { tag }
-
-    var errorUserInfo: [String: Any] { [NSMultipleUnderlyingErrorsKey: causes] }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -267,7 +259,8 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
         expectNoDifference(formatErrorFact(error), "session refused localized failure")
         expectNoDifference(
             String(decoding: try encoder.encode(error), as: UTF8.self),
-            #"{"_tag":"RecoveryError","message":"session refused localized failure","reason":"refused","recoverySuggestion":"Retry session","subject":"session","values":["localized failure"]}"#)
+            #"{"_tag":"RecoveryError","cause":{"message":"localized failure","name":"\#((cause as NSError).domain)"},"message":"session refused localized failure","reason":"refused","recoverySuggestion":"Retry session","subject":"session","values":["localized failure"]}"#
+        )
         expectNoDifference(DomainError(subject: "account", reason: RecoveryReason.refused(cause)).recoverySuggestion, "Retry account")
         let missing = DomainError(subject: "session", reason: RecoveryReason.missing)
         expectNoDifference(String(decoding: try encoder.encode(missing), as: UTF8.self), #"{"_tag":"RecoveryError","message":"session missing","reason":"missing","subject":"session","values":[]}"#)
@@ -328,9 +321,9 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
         expectNoDifference(walked.nodes.map(\.depth), [0, 1, 2])
 
         let shared = NSError(domain: "Test", code: 99)
-        let left = MultiCauseError(tag: 10, causes: [shared])
-        let right = MultiCauseError(tag: 20, causes: [shared])
-        let diamond = MultiCauseError(tag: 0, causes: [left, right])
+        let left = MultiCauseError(causes: [shared], code: 10)
+        let right = MultiCauseError(causes: [shared], code: 20)
+        let diamond = MultiCauseError(causes: [left, right], code: 0)
         let diamondWalk = ErrorCauseWalker(diamond)
         expectNoDifference(diamondWalk.nodes.map(\.bridged.code), [0, 10, 20, 99, 99])
         expectNoDifference(diamondWalk.nodes.map(\.parent), [nil, 0, 0, 1, 2])
@@ -344,14 +337,14 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
 
         let shallowMiss = SearchError(subject: "window", reason: .missing)
         let deepMiss = SearchError(subject: "button", reason: .missing)
-        let competing = MultiCauseError(tag: 0, causes: [MultiCauseError(tag: 1, causes: [deepMiss]), shallowMiss])
+        let competing = MultiCauseError(causes: [MultiCauseError(causes: [deepMiss], code: 1), shallowMiss], code: 0)
         let stopped = ErrorCauseWalker(competing, stoppingAt: { cause in cause is SearchError })
         expectNoDifference(stopped.nodes.last?.original as? SearchError, shallowMiss)
         expectNoDifference(stopped.nodes.last?.depth, 1)
 
         let depth2Target = SearchError(subject: "deep", reason: .missing, query: "item")
-        let wideDepth1 = (0..<65).map { index in index == 64 ? MultiCauseError(tag: index, causes: [depth2Target]) : MultiCauseError(tag: index, causes: []) }
-        let wideRoot = MultiCauseError(tag: 999, causes: wideDepth1)
+        let wideDepth1 = (0..<65).map { index in index == 64 ? MultiCauseError(causes: [depth2Target], code: index) : MultiCauseError(causes: [], code: index) }
+        let wideRoot = MultiCauseError(causes: wideDepth1, code: 999)
         let wideWalk = ErrorCauseWalker(wideRoot, stoppingAt: { cause in cause is SearchError })
         expectNoDifference(wideWalk.nodes.last?.original as? SearchError, depth2Target)
         expectNoDifference(wideWalk.nodes.last?.depth, 2)
@@ -360,8 +353,8 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
 
     @Test func stopsAtFirstMatchWithoutVisitingLaterSiblingsOrDeeperCauses() {
         let root = MultiCauseError(
-            tag: 0, causes: [MultiCauseError(tag: 1, causes: [NSError(domain: "Test", code: 3), NSError(domain: "Test", code: 4)]), MultiCauseError(tag: 2, causes: [NSError(domain: "Test", code: 5)])]
-        )
+            causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), NSError(domain: "Test", code: 4)], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)],
+            code: 0)
         var visited: [Int] = []
         let walked = ErrorCauseWalker(root) { error in
             let code = (error as NSError).code
@@ -391,7 +384,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
     @Test func encodesSearchReasonsWithPascalCaseTags() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let error: any HoistableError = SearchError(subject: "window", reason: .ambiguous, candidates: ["one", "two"])
+        let error = SearchError(subject: "window", reason: .ambiguous, candidates: ["one", "two"])
         expectNoDifference(
             String(decoding: try encoder.encode(error), as: UTF8.self),
             #"{"_tag":"SearchError","candidates":["one","two"],"message":"Multiple window, candidates: one and two","reason":{"_tag":"Ambiguous"},"subject":"window"}"#)

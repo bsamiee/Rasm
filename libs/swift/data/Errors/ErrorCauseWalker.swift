@@ -2,7 +2,11 @@ public import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct ErrorCauseWalker: Sendable {
+public struct ErrorCauseWalker: Encodable, Sendable {
+    // --- [TYPES]
+
+    private enum CodingKeys: CodingKey { case name, message, recoverySuggestion, cause }
+
     // --- [CONSTANTS]
 
     public static let maxDepth = 2
@@ -58,6 +62,24 @@ public struct ErrorCauseWalker: Sendable {
     }
 
     public func firstChild(of index: Int) -> Int? { nodes.indices.dropFirst(index + 1).first { candidate in nodes[candidate].parent == index } }
+
+    // --- [ENCODING]
+
+    public func encode(to encoder: any Encoder) throws { try encodeNode(at: nodes.startIndex, to: encoder) }
+
+    private func encodeNode(at index: Int, to encoder: any Encoder) throws {
+        let node = nodes[index]
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch node.original {
+        case let miss as SearchError: try miss.encode(to: encoder)
+        case let failure as any ModuleError: try failure.encodeFields(to: encoder)
+        default:
+            try fields.encode(node.bridged.domain, forKey: .name)
+            try fields.encode(node.bridged.localizedDescription, forKey: .message)
+            try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
+        }
+        if let child = firstChild(of: index) { try encodeNode(at: child, to: fields.superEncoder(forKey: .cause)) }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

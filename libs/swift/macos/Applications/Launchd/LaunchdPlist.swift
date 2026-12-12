@@ -1,3 +1,4 @@
+internal import Algorithms
 package import CasePaths
 internal import Darwin
 package import Encoding
@@ -157,7 +158,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         private enum CodingKeys: CaseIterable, CodingKey {
             case type, passive, pathName, pathMode, nodeName, service, family, `protocol`, secureWithKey
 
-            private static let named: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { key in (key.stringValue, key) })
+            private static let named: [String: Self] = allCases.keyed(by: \.stringValue)
 
             init?(stringValue: String) {
                 guard let key = Self.named[stringValue] else { return nil }
@@ -243,7 +244,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         case enablePressuredExit
         case associatedBundleIdentifiers
 
-        private static let named: [String: Self] = Dictionary(uniqueKeysWithValues: allCases.map { key in (key.stringValue, key) })
+        private static let named: [String: Self] = allCases.keyed(by: \.stringValue)
 
         init?(stringValue: String) {
             guard let key = Self.named[stringValue] else { return nil }
@@ -413,19 +414,19 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 
 extension LaunchdPlist {
     package init(data: Data, subject: String = "launchd plist") throws(DomainError<ApplicationReason>) {
-        do { self = try PropertyListDecoder().decode(Self.self, from: data) } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
+        self = try DomainError<ApplicationReason>.catching(subject: subject) { try PropertyListDecoder().decode(Self.self, from: data) }
     }
 
     package init(contentsOf url: URL) throws(DomainError<ApplicationReason>) {
         let path = url.path(percentEncoded: false)
-        let data = try Self.readData(at: url, subject: path)
+        let data = try DomainError<ApplicationReason>.catching(subject: path) { try Data(contentsOf: url) }
         try self.init(data: data, subject: path)
     }
 
     package func encodePropertyList() throws(DomainError<ApplicationReason>) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
-        do { return try encoder.encode(self) } catch { throw DomainError<ApplicationReason>(subject: label, reason: .foundation(error as NSError)) }
+        return try DomainError<ApplicationReason>.catching(subject: label) { try encoder.encode(self) }
     }
 
     package func resolveExecutable(
@@ -442,9 +443,5 @@ extension LaunchdPlist {
             return _PATH_STDPATH.split(separator: ":").lazy.map { directory in FilePath(String(directory)).appending(component) }.first(where: isExecutable)
         }
         return FilePath("/").pushing(FilePath(workingDirectory ?? "/")).pushing(path)
-    }
-
-    private static func readData(at url: URL, subject: String) throws(DomainError<ApplicationReason>) -> Data {
-        do { return try Data(contentsOf: url) } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
     }
 }

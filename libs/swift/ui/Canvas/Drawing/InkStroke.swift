@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Errors
 public import Foundation
 public import PaperKit
 public import PencilKit
@@ -43,8 +44,8 @@ public struct ValidatedStrokePoint: Sendable {
         let offset = point.timeOffset
         let location = point.location
         let size = point.size
-        guard offset.isFinite, offset >= 0, location.x.isFinite, location.y.isFinite, size.width.isFinite, size.height.isFinite, size.width >= 0, size.height >= 0, point.opacity.isFinite,
-            point.force.isFinite, point.azimuth.isFinite, point.altitude.isFinite, point.secondaryScale.isFinite, point.threshold.isFinite, point.lateralJitter.isFinite
+        guard offset.isFinite, offset >= 0, location.isFinite, size.isFinite, size.width >= 0, size.height >= 0, point.opacity.isFinite, point.force.isFinite, point.azimuth.isFinite,
+            point.altitude.isFinite, point.secondaryScale.isFinite, point.threshold.isFinite, point.lateralJitter.isFinite
         else { return nil }
         strokePoint = point
     }

@@ -50,12 +50,12 @@ private struct ClaimedInstallation: Encodable, Sendable {
 
 private struct ClaimedListing: Encodable, Sendable {
     let installations: [ClaimedInstallation]
-    let unreadable: [EncodedError]
+    let unreadable: [DomainError<ApplicationReason>]
 
     init(_ listing: Installation.Listing) {
         let reads = listing.installations.map { installation in Result { () throws(DomainError<ApplicationReason>) in try ClaimedInstallation(installation) } }
         installations = reads.compactMap { $0[case: \.success] }
-        unreadable = (listing.unreadable + reads.compactMap { $0[case: \.failure] }).map { EncodedError(error: $0, search: .nest) }
+        unreadable = listing.unreadable + reads.compactMap { $0[case: \.failure] }
     }
 }
 
@@ -116,17 +116,17 @@ struct RequestPolicy: Sendable { var portCacheTTL: Duration = .seconds(2) }
 private struct ExecuteResult: Encodable, Sendable {
     let reply: AppleEventValue
     let written: EncodedResult<[URL]>
-    let released: EncodedError?
+    let released: DomainError<AutomationReason>?
 }
 
 private struct QuitResult: Encodable, Sendable {
     let state: InstanceState
-    let released: EncodedError?
+    let released: DomainError<AutomationReason>?
 }
 
 private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
     let frames: [EncodedResult<Frame>]
-    let restored: EncodedError?
+    let restored: DomainError<AutomationReason>?
 }
 
 private struct Scaled: Encodable, Sendable {
@@ -191,30 +191,26 @@ extension AutomationRequest {
         case .activate(let process): return try await .value(sessions.resolve(process, matching: matching).activate())
         case .quit(let process, let mode):
             let result = try await sessions.resolve(process, matching: matching).quit(mode, dictionaries: dictionaries)
-            return .value(QuitResult(state: result.state, released: result.released.map { EncodedError(error: $0, search: .nest) }))
+            return .value(QuitResult(state: result.state, released: result.released))
         case .dictionary(let url): return try await .value(dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
         case .execute(let process, let arguments):
             let result = try await sessions.resolve(process, matching: matching).execute(arguments: arguments, dictionaries: dictionaries)
-            return .value(ExecuteResult(reply: result.reply, written: EncodedResult(result.written), released: result.released.map { EncodedError(error: $0, search: .nest) }))
+            return .value(ExecuteResult(reply: result.reply, written: EncodedResult(result.written), released: result.released))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
             let session = try await sessions.resolve(process, matching: matching)
             try LoginSession.require("capture")
-            let captured = try await session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text)
-            return .value(CaptureResult(frames: captured.frames.map(EncodedResult.init), restored: captured.restored.map { EncodedError(error: $0, search: .nest) }))
+            let captured = try await session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)
+            return .value(CaptureResult(frames: captured.frames.map(EncodedResult.init), restored: captured.restored))
         case .capture(let process, let source, let longestSide, .recording(let keyFrameLimit, let duration, let movie)):
             let session = try await sessions.resolve(process, matching: matching)
             try LoginSession.require("recording")
             let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
                 (_: @escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) in
-                do { try await clock.sleep(for: duration) } catch is CancellationError { throw DomainError<AutomationReason>(subject: "recording", reason: .cancelled) } catch {
-                    throw DomainError<AutomationReason>(subject: "recording", reason: .foundation(error as NSError))
-                }
+                try await DomainError<AutomationReason>.catching(subject: "recording") { try await clock.sleep(for: duration.duration) }
             }
             try recorded.value.get()
             return try .value(
-                CaptureResult<Recording.KeyFrame>(
-                    frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) },
-                    restored: recorded.restored.map { EncodedError(error: $0, search: .nest) }))
+                CaptureResult<Recording.KeyFrame>(frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
         case .screen(let longestSide):
             try LoginSession.require("capture")
             return try await .value(CaptureResult(frames: Capture.screen(longestSide: longestSide).map(EncodedResult.init), restored: nil))
@@ -286,8 +282,8 @@ extension AutomationRequest {
     private static func requireLive(_ process: ProcessInstance) throws(DomainError<AutomationReason>) {
         switch Result(catching: { () throws(Errno) in try ProcessInstance(of: process.pid) }) {
         case .success(let current) where current == process: break
-        case .success, .failure(.noSuchProcess): throw DomainError<AutomationReason>(subject: process.rawValue, reason: .absent)
-        case .failure(let error): throw DomainError<AutomationReason>(subject: process.rawValue, reason: .system(error))
+        case .success, .failure(.noSuchProcess): throw .init(subject: process.rawValue, reason: .absent)
+        case .failure(let error): throw .init(subject: process.rawValue, reason: .system(error))
         }
     }
 }

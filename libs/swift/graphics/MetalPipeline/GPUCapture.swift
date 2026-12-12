@@ -1,3 +1,4 @@
+public import Errors
 public import Foundation
 public import Metal
 
@@ -12,14 +13,16 @@ public enum GPUCapture: Sendable {
         return scope
     }
 
-    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(MetalPipelineError) {
+    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(DomainError<MetalPipelineReason>) {
         let manager = MTLCaptureManager.shared()
-        guard manager.supportsDestination(.gpuTraceDocument) else { throw MetalPipelineError(subject: outputURL.lastPathComponent, reason: .captureFailed("GPU trace destination unsupported", nil)) }
+        guard manager.supportsDestination(.gpuTraceDocument) else { throw .init(subject: outputURL.lastPathComponent, reason: .captureFailed("GPU trace destination unsupported", nil)) }
         let descriptor = MTLCaptureDescriptor()
         descriptor.captureObject = scope
         descriptor.destination = .gpuTraceDocument
         descriptor.outputURL = outputURL
-        try mapMetalError(subject: outputURL.lastPathComponent, { error in .captureFailed(outputURL.lastPathComponent, error as NSError) }) { try manager.startCapture(with: descriptor) }
+        try DomainError<MetalPipelineReason>.catching(subject: outputURL.lastPathComponent, as: { (error: any Error) in .captureFailed(outputURL.lastPathComponent, error as NSError) }) {
+            try manager.startCapture(with: descriptor)
+        }
     }
 
     public static func stopTrace() {

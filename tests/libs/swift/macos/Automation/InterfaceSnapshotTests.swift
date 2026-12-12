@@ -2,6 +2,7 @@ internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
+internal import Tagged
 internal import Testing
 internal import WindowServer
 

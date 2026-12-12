@@ -49,15 +49,4 @@ extension DomainError where Reason == TrustReason {
             }
         self.init(subject: subject, reason: reason)
     }
-
-    package init(subject: String, _ error: any Error) {
-        self =
-            switch error {
-            case let error as Self: error
-            case let error as DomainError<ProcessReason>: Self(subject: subject, reason: .process(error))
-            case let error as ConstraintError: Self(subject: subject, reason: .constraint(error))
-            case let error as Errno: Self(subject: subject, reason: .system(error))
-            default: Self(subject: subject, reason: .foundation(error as NSError))
-            }
-    }
 }

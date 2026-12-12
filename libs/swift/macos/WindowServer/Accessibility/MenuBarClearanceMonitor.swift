@@ -3,6 +3,7 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import ConcurrencyExtras
 internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
@@ -80,7 +81,7 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
 
     package init(
         sampler: @escaping @Sendable (UInt32, CGRect, Double, pid_t?) async -> MenuBarClearance, clock: ClockType, policy: MenuBarClearancePolicy = .init(),
-        triggers: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> AsyncThrowingStream<Void, any Error> = { AsyncThrowingStream { continuation in continuation.finish() } }
+        triggers: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> AsyncThrowingStream<Void, any Error> = { .finished() }
     ) {
         self.sampler = sampler
         self.clock = clock
@@ -142,7 +143,7 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
     // --- [TRIGGERS]
 
     private static func openDisplayChanges() throws(DomainError<WindowServerReason>) -> AsyncStream<Void> {
-        do { return try Display.changes() } catch { throw DomainError<WindowServerReason>(subject: "display changes", reason: .foundation(error as NSError)) }
+        try DomainError<WindowServerReason>.catching(subject: "display changes") { try Display.changes() }
     }
 
     private static func liveTriggers(connection: ServerConnection) -> @Sendable () throws(DomainError<WindowServerReason>) -> AsyncThrowingStream<Void, any Error> {

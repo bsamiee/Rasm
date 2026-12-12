@@ -5,6 +5,7 @@ internal import Errors
 internal import Foundation
 internal import Logging
 internal import System
+internal import Tagged
 internal import WindowLayout
 internal import WindowServer
 
@@ -46,17 +47,17 @@ struct LiveEffectExecutor: Sendable {
             switch effect {
             case .writeFrames(let requests): await writeFrames(requests)
             case .focusWindow(let windowID, let pid, let sameAppHandoff):
-                try await FrameWriter.focusWindow(windowID: windowID, pid: pid, accessor: session.accessor, sameAppHandoff: sameAppHandoff, clock: clock)
+                try await FrameWriter.focusWindow(windowID: windowID.rawValue, pid: pid, accessor: session.accessor, sameAppHandoff: sameAppHandoff, clock: clock)
             case .warpCursor(let point): try session.cursor.warp(to: point)
-            case .setWindowAlpha(let windowID, let alpha): try session.connection.setWindowAlpha(windowID, alpha: alpha)
-            case .setWindowTransform(let windowID, let transform): try session.connection.setWindowTransform(windowID, transform: transform)
+            case .setWindowAlpha(let windowID, let alpha): try session.connection.setWindowAlpha(windowID.rawValue, alpha: alpha)
+            case .setWindowTransform(let windowID, let transform): try session.connection.setWindowTransform(windowID.rawValue, transform: transform)
             case .performSystemCommand(let windowID, let pid, _, let command): try performSystemCommand(command, windowID: windowID, pid: pid)
             case .parkWindow(let windowID, let pid, let originalFrame, let displayBounds, let currentSpaceID):
-                let parked = try session.parkRegistry.park(windowID: windowID, originalFrame: originalFrame, displayBounds: displayBounds, currentSpaceID: currentSpaceID)
+                let parked = try session.parkRegistry.park(windowID: windowID.rawValue, originalFrame: originalFrame, displayBounds: displayBounds, currentSpaceID: currentSpaceID?.rawValue)
                 if case .offscreenCorner(let origin) = parked.destination {
-                    await writeFrames([FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: CGRect(origin: origin, size: originalFrame.size), lane: .park)])
+                    await writeFrames([FrameWriteRequest(windowID: windowID.rawValue, pid: pid, targetFrame: CGRect(origin: origin, size: originalFrame.size), lane: .park)])
                 }
-            case .unparkWindow(let windowID, _, let targetSpaceID): _ = try session.parkRegistry.unpark(windowID: windowID, targetSpaceID: targetSpaceID)
+            case .unparkWindow(let windowID, _, let targetSpaceID): _ = try session.parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: targetSpaceID?.rawValue)
             case .switchNativeSpace(let target): try await session.spaceSwitcher.switchToNativeSpace(target)
             case .presentRadialMenu(let state, let pointer, let bounds, let isCenterSelected):
                 await hud.presentRadialMenu(state: state, pointer: pointer, displayBounds: bounds, isCenterSelected: isCenterSelected, policy: policy)
@@ -74,7 +75,7 @@ struct LiveEffectExecutor: Sendable {
             case .hideZoneEditor: await hud.hideZoneEditor()
             case .flashToast(let title, let subtitle, let displayID, let duration): await hud.presentFlashToast(title: title, subtitle: subtitle, displayID: displayID, duration: duration)
             case .launchTarget(let target, let bundleID): await Self.launch(target, fallbackBundleID: bundleID, logger: logger)
-            case .syncWindowNotifications(let windowIDs): session.connection.setObservedWindows(windowIDs)
+            case .syncWindowNotifications(let windowIDs): session.connection.setObservedWindows(windowIDs.map(\.rawValue))
             case .persistWorkspaceLayout, .deleteWorkspaceLayout, .scheduleStashReveal, .cancelStashReveal: break
             }
         } catch { logger.error("Desktop effect failed: \(error)") }
@@ -87,7 +88,7 @@ struct LiveEffectExecutor: Sendable {
         for (windowID, error) in report.failures { logger.error("Frame write failed for window \(windowID): \(error)") }
     }
 
-    private func performSystemCommand(_ command: SystemWindowCommand, windowID: CGWindowID, pid: pid_t) throws(DomainError<WindowServerReason>) {
+    private func performSystemCommand(_ command: SystemWindowCommand, windowID: WindowSnapshot.ID, pid: pid_t) throws(DomainError<WindowServerReason>) {
         let action: SystemWindowAction? =
             switch command {
             case .hide, .quit: nil
@@ -99,7 +100,7 @@ struct LiveEffectExecutor: Sendable {
         switch (command, action) {
         case (.hide, _): _ = NSRunningApplication(processIdentifier: pid)?.hide()
         case (.quit, _): _ = NSRunningApplication(processIdentifier: pid)?.terminate()
-        case (_, let action?): try FrameWriter.invokeSystemTilingMenu(action, windowID: windowID, pid: pid, accessor: session.accessor)
+        case (_, let action?): try FrameWriter.invokeSystemTilingMenu(action, windowID: windowID.rawValue, pid: pid, accessor: session.accessor)
         case (_, nil): break
         }
     }

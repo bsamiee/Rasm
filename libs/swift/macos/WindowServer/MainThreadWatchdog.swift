@@ -184,12 +184,10 @@ public final class MainThreadWatchdog: Sendable {
             let heartbeat = Heartbeat()
             if Thread.isMainThread { heartbeat.mainThreadPort.store(unsafe pthread_mach_thread_np(pthread_self()), ordering: .relaxed) }
             let worker = Thread { [policy, sampler] in
-                let interval = policy.checkInterval.components
-                let seconds = Double(interval.seconds) + Double(interval.attoseconds) * 1e-18
                 var sent = DispatchTime.now().uptimeNanoseconds
                 heartbeat.ping()
                 while !heartbeat.stopped.load(ordering: .acquiring) {
-                    Thread.sleep(forTimeInterval: seconds)
+                    Thread.sleep(forTimeInterval: policy.checkInterval / .seconds(1))
                     guard !heartbeat.stopped.load(ordering: .acquiring) else { break }
                     let completed = heartbeat.completed.load(ordering: .acquiring)
                     let now = DispatchTime.now().uptimeNanoseconds

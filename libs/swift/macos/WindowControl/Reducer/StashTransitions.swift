@@ -1,4 +1,5 @@
 public import CoreGraphics
+public import Tagged
 public import WindowLayout
 internal import WindowServer
 
@@ -33,7 +34,7 @@ public enum StashTransitions: Sendable {
                     next.frame = frame
                     next.displayID = display.id
                 }
-                return [FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: frame, lane: .park)]
+                return [FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: frame, lane: .park)]
             } ?? []
 
         let allRequests = evictedRequests + stashedRequest
@@ -46,7 +47,7 @@ public enum StashTransitions: Sendable {
         let steps = matchingIDs.map { windowID in unstashEntry(windowID, activeSpace: activeSpace, state: &state) }
         let cancels = steps.compactMap(\.cancel)
         let requests = steps.compactMap(\.request)
-        let borderEffect = state.focusBorderEffects(affecting: Set(requests.map(\.windowID)))
+        let borderEffect = state.focusBorderEffects(affecting: Set(requests.map { request in WindowSnapshot.ID(rawValue: request.windowID) }))
         return cancels + (requests.isEmpty ? [] : [.writeFrames(requests)]) + borderEffect
     }
 
@@ -63,12 +64,12 @@ public enum StashTransitions: Sendable {
         return (requests.isEmpty ? [] : [.writeFrames(requests)]) + timers
     }
 
-    public static func revealDue(windowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] {
+    public static func revealDue(windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
         guard state.pendingStashReveals.remove(windowID) != nil else { return [] }
         return revealWindow(windowID, state: &state)
     }
 
-    public static func hoveredStashedWindow(at cursor: CGPoint, state: DesktopState) -> CGWindowID? {
+    public static func hoveredStashedWindow(at cursor: CGPoint, state: DesktopState) -> WindowSnapshot.ID? {
         state.stash.entries.keys.sorted().first { windowID in
             guard let entry = state.stash.entries[windowID], let display = state.display(id: entry.displayID) ?? state.activeDisplay,
                 let rect = state.stash.stashedFrame(for: windowID, in: display.usableBounds, policy: state.policy.stash.geometry)
@@ -78,11 +79,11 @@ public enum StashTransitions: Sendable {
         }
     }
 
-    public static func revealWindow(_ windowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] { transitionReveal(true, for: windowID, state: &state) }
+    public static func revealWindow(_ windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] { transitionReveal(true, for: windowID, state: &state) }
 
-    public static func hideWindow(_ windowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] { transitionReveal(false, for: windowID, state: &state) }
+    public static func hideWindow(_ windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] { transitionReveal(false, for: windowID, state: &state) }
 
-    public static func handleDrop(windowID _: CGWindowID, ontoWindowID stashedWindowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] {
+    public static func handleDrop(windowID _: WindowSnapshot.ID, ontoWindowID stashedWindowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
         let revealEffects = revealWindow(stashedWindowID, state: &state)
         let focusEffects: [DesktopEffect] = state.windows[stashedWindowID].map { target in PlacementTransitions.focusWindow(target, state: &state) } ?? []
         return revealEffects + focusEffects
@@ -137,7 +138,7 @@ public enum StashTransitions: Sendable {
 
     // --- [REVEAL_AND_RESTORE]
 
-    private static func unstashEntry(_ windowID: CGWindowID, activeSpace: UInt64?, state: inout DesktopState) -> (request: FrameWriteRequest?, cancel: DesktopEffect?) {
+    private static func unstashEntry(_ windowID: WindowSnapshot.ID, activeSpace: Tagged<Space, UInt64>?, state: inout DesktopState) -> (request: FrameWriteRequest?, cancel: DesktopEffect?) {
         let cancel: DesktopEffect? = state.pendingStashReveals.remove(windowID) != nil ? .cancelStashReveal(windowID: windowID) : nil
         let result = state.stash.unstashing(windowID)
         state.stash = result.ledger.clearingPersistedCommand(for: windowID)
@@ -150,7 +151,7 @@ public enum StashTransitions: Sendable {
         return (restoreFrame(frame, for: window, lane: .ordinary, state: &state), cancel)
     }
 
-    private static func stepHover(for windowID: CGWindowID, cursor: CGPoint, hasDebounce: Bool, state: inout DesktopState) -> (request: FrameWriteRequest?, timer: DesktopEffect?) {
+    private static func stepHover(for windowID: WindowSnapshot.ID, cursor: CGPoint, hasDebounce: Bool, state: inout DesktopState) -> (request: FrameWriteRequest?, timer: DesktopEffect?) {
         guard let before = state.stash.entries[windowID], let window = state.windows[windowID], let display = state.display(id: before.displayID) ?? state.display(for: window),
             let currentFrame = state.stash.stashedFrame(for: windowID, in: display.usableBounds, policy: state.policy.stash.geometry)
         else { return (nil, nil) }
@@ -176,7 +177,7 @@ public enum StashTransitions: Sendable {
         }
     }
 
-    private static func drainDeferredFrames(matching predicate: (CGWindowID) -> Bool, lane: WriteLane, state: inout DesktopState) -> [FrameWriteRequest] {
+    private static func drainDeferredFrames(matching predicate: (WindowSnapshot.ID) -> Bool, lane: WriteLane, state: inout DesktopState) -> [FrameWriteRequest] {
         state.deferredUnstashFrames.keys.sorted().filter(predicate).compactMap { windowID in
             guard let frame = state.deferredUnstashFrames.removeValue(forKey: windowID), let window = state.windows[windowID] else { return nil }
             return restoreFrame(frame, for: window, lane: lane, state: &state)
@@ -189,10 +190,10 @@ public enum StashTransitions: Sendable {
             next.frame = frame
             next.displayID = display?.id ?? next.displayID
         }
-        return FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: frame, lane: lane)
+        return FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: frame, lane: lane)
     }
 
-    private static func transitionReveal(_ revealed: Bool, for windowID: CGWindowID, state: inout DesktopState) -> [DesktopEffect] {
+    private static func transitionReveal(_ revealed: Bool, for windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
         let cancelPending: [DesktopEffect] = state.pendingStashReveals.remove(windowID) != nil ? [.cancelStashReveal(windowID: windowID)] : []
         guard let entry = state.stash.entries[windowID], entry.isRevealed != revealed, let window = state.windows[windowID],
             let display = state.display(id: entry.displayID) ?? state.display(for: window), let request = setRevealState(revealed, for: windowID, window: window, display: display, state: &state)
@@ -200,13 +201,13 @@ public enum StashTransitions: Sendable {
         return cancelPending + [.writeFrames([request])]
     }
 
-    private static func setRevealState(_ revealed: Bool, for windowID: CGWindowID, window: WindowSnapshot, display: DisplayFrame, state: inout DesktopState) -> FrameWriteRequest? {
+    private static func setRevealState(_ revealed: Bool, for windowID: WindowSnapshot.ID, window: WindowSnapshot, display: DisplayFrame, state: inout DesktopState) -> FrameWriteRequest? {
         state.stash = state.stash.settingRevealed(revealed, for: windowID)
         guard let frame = state.stash.stashedFrame(for: windowID, in: display.usableBounds, policy: state.policy.stash.geometry) else { return nil }
         state.windows[windowID] = window.with { next in
             next.frame = frame
             next.displayID = display.id
         }
-        return FrameWriteRequest(windowID: windowID, pid: window.pid, targetFrame: frame, lane: .ordinary)
+        return FrameWriteRequest(windowID: windowID.rawValue, pid: window.pid, targetFrame: frame, lane: .ordinary)
     }
 }

@@ -1,4 +1,5 @@
 public import AppKit
+internal import Errors
 public import Foundation
 public import QuartzCore
 public import SwiftUI
@@ -38,10 +39,9 @@ public struct RubberBand: Equatable, Hashable, Sendable {
     }
 
     public func clampedPoint(_ proposed: CGPoint, within limits: CGRect) -> CGPoint {
-        guard proposed.x.isFinite, proposed.y.isFinite, !limits.isNull else { return proposed }
-        let x = min(max(proposed.x, limits.minX), limits.maxX)
-        let y = min(max(proposed.y, limits.minY), limits.maxY)
-        return CGPoint(x: x + offset(for: proposed.x - x, dimension: limits.width), y: y + offset(for: proposed.y - y, dimension: limits.height))
+        guard proposed.isFinite, !limits.isNull else { return proposed }
+        let inside = proposed.clamped(to: limits)
+        return CGPoint(x: inside.x + offset(for: proposed.x - inside.x, dimension: limits.width), y: inside.y + offset(for: proposed.y - inside.y, dimension: limits.height))
     }
 }
 

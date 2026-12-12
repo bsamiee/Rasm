@@ -1,6 +1,6 @@
 public import AppKit
 private import AVFoundation
-public import OrderedCollections
+public import Errors
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -72,17 +72,13 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
 @MainActor public final class StatusItemGlyphRenderer {
     public static let maximumCacheCount = 64
 
-    public private(set) var cache: OrderedDictionary<StatusItemGlyphSpec, NSImage> = [:]
+    public private(set) var cache = BoundedCache<StatusItemGlyphSpec, NSImage>(capacity: StatusItemGlyphRenderer.maximumCacheCount)
 
     public init() {}
 
     public func image(for spec: StatusItemGlyphSpec) -> NSImage {
-        if let existing = cache.removeValue(forKey: spec) {
-            cache[spec] = existing
-            return existing
-        }
+        if let existing = cache.touch(spec) { return existing }
         let rendered = render(spec)
-        if cache.count >= Self.maximumCacheCount { cache.removeFirst() }
         cache[spec] = rendered
         return rendered
     }
@@ -204,5 +200,5 @@ public enum StatusItemPixelGrid: Sendable {
         }
     }
 
-    fileprivate static func normalizedSample(_ sample: Double) -> Double { sample.isFinite ? min(max(sample, 0), 1) : 0 }
+    fileprivate static func normalizedSample(_ sample: Double) -> Double { sample.isFinite ? sample.clamped(to: 0...1) : 0 }
 }

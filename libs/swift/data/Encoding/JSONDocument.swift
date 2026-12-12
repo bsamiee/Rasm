@@ -36,25 +36,16 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, Sendable {
     }
 }
 
-private struct LookupKey: CodingKey {
-    let stringValue: String
-    var intValue: Int? { nil }
-
-    init(_ stringValue: String) { self.stringValue = stringValue }
-    init?(stringValue: String) { self.stringValue = stringValue }
-    init?(intValue _: Int) { nil }
-}
-
 private final class SourceKeySink {
     let sourceKeys: Set<String>
     var map: [String: String] = [:]
 
     init(sourceKeys: Set<String>) { self.sourceKeys = sourceKeys }
 
-    func record<Key: CodingKey>(_ key: Key, in base: KeyedDecodingContainer<Key>, lookup: KeyedDecodingContainer<LookupKey>) {
+    func record<Key: CodingKey>(_ key: Key, in base: KeyedDecodingContainer<Key>, lookup: KeyedDecodingContainer<StringCodingKey>) {
         let keyName = key.stringValue
         guard map[keyName] == nil, !sourceKeys.contains(keyName), base.contains(key) else { return }
-        map[keyName] = sourceKeys.first { candidate in !lookup.contains(LookupKey(candidate)) && fromSnakeCase(candidate) == keyName }
+        map[keyName] = sourceKeys.first { candidate in !lookup.contains(StringCodingKey(stringValue: candidate)) && fromSnakeCase(candidate) == keyName }
     }
 }
 
@@ -75,7 +66,7 @@ private struct TrackedDecoder: Decoder {
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-        KeyedDecodingContainer(TrackedKeyedDecodingContainer(base: try base.container(keyedBy: type), lookup: try base.container(keyedBy: LookupKey.self), sink: sink))
+        KeyedDecodingContainer(TrackedKeyedDecodingContainer(base: try base.container(keyedBy: type), lookup: try base.container(keyedBy: StringCodingKey.self), sink: sink))
     }
 
     func unkeyedContainer() throws -> any UnkeyedDecodingContainer { try base.unkeyedContainer() }
@@ -85,7 +76,7 @@ private struct TrackedDecoder: Decoder {
 
 private struct TrackedKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingProxy {
     let base: KeyedDecodingContainer<Key>
-    let lookup: KeyedDecodingContainer<LookupKey>
+    let lookup: KeyedDecodingContainer<StringCodingKey>
     let sink: SourceKeySink
 
     func prepareKey(_ key: Key) -> Key {

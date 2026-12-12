@@ -14,7 +14,7 @@ internal import PrivateSPI.SkyLightCursor
 public struct DesktopCursor: Equatable, Hashable, Sendable {
     // --- [SHAPE]
 
-    @CasePathable @TaggedEncodable @TaggedDecodable public enum Shape: Equatable, Hashable, Sendable {
+    @CasePathable @TaggedCodable public enum Shape: Equatable, Hashable, Sendable {
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
     }

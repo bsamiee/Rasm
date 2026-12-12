@@ -1,5 +1,6 @@
 public import AppKit
 public import CoreGraphics
+internal import Errors
 public import Foundation
 public import Motion
 public import SwiftUI

@@ -4,37 +4,11 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import KeyLayout
+internal import Tagged
 internal import Testing
 internal import WindowControl
 internal import WindowLayout
 internal import WindowServer
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-private enum ReducerFixtures {
-    static let primaryUUID = UUID(uuidString: "11111111-1111-1111-1111-111111111111") ?? UUID()
-    static let secondaryUUID = UUID(uuidString: "22222222-2222-2222-2222-222222222222") ?? UUID()
-
-    static let primaryDisplay = DisplayFrame(
-        id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: primaryUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040), diagonalInches: 27, scale: 2, isMain: true)
-
-    static let secondaryDisplay = DisplayFrame(
-        id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_440, height: 900), uuid: secondaryUUID, usableBounds: CGRect(x: 1_920, y: 40, width: 1_440, height: 860), diagonalInches: 24, scale: 2,
-        isMain: false)
-
-    static func makeWindow(
-        id: CGWindowID, pid: pid_t = 100, bundleID: String = "com.example.Editor", appName: String = "Editor", title: String = "Document",
-        frame: CGRect = CGRect(x: 100, y: 100, width: 800, height: 600), displayID: UInt32 = 1, spaceID: UInt64 = 10, opacity: Float = 1, mruRank: Int = 1
-    ) -> WindowSnapshot {
-        WindowSnapshot(id: id, pid: pid, bundleID: bundleID, appName: appName, title: title, frame: frame, displayID: displayID, spaceID: spaceID, opacity: opacity, mruRank: mruRank)
-    }
-
-    static func makeState(windows: [WindowSnapshot] = [], focusedWindowID: CGWindowID? = nil, policy: DesktopPolicy = .standard) -> DesktopState {
-        DesktopState(
-            displays: [primaryDisplay, secondaryDisplay], activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
-            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: focusedWindowID ?? windows.first?.id, policy: policy)
-    }
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -43,7 +17,7 @@ private enum ReducerFixtures {
 
     @Test func placesWindowInLeftHalfRecordsUndoUpdatesFocusBorderAndRestoresInitial() {
         let initialFrame = CGRect(x: 200, y: 180, width: 700, height: 500)
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 1, frame: initialFrame)])
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: initialFrame)])
 
         let snapEffects = WindowControlReducer.reduce(state: &state, event: .execute(command: .place(action: .region(rect: WindowPlacement.leftHalf)), target: .focused))
         let expectedLeft = CGRect(x: 0, y: 40, width: 960, height: 1_040)
@@ -62,7 +36,7 @@ private enum ReducerFixtures {
     }
 
     @Test func cyclesForwardReversesWithShiftAndRecordsBindingSequenceOrigin() {
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 7)])
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 7)])
         let originID = UUID(uuidString: "55555555-5555-5555-5555-555555555555") ?? UUID()
         let cycle: WindowCommand = .cycle(
             id: "halves",
@@ -83,20 +57,20 @@ private enum ReducerFixtures {
     }
 
     @Test func fillActionWithEmptyObstaclesAvoidsVisibleSiblingWindows() {
-        let obstacle = ReducerFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        let target = ReducerFixtures.makeWindow(id: 2, frame: CGRect(x: 100, y: 100, width: 400, height: 300))
-        var state = ReducerFixtures.makeState(windows: [obstacle, target], focusedWindowID: 2)
+        let obstacle = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
+        let target = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 100, y: 100, width: 400, height: 300))
+        var state = DesktopFixtures.makeState(windows: [obstacle, target], focusedWindowID: 2)
 
         _ = WindowControlReducer.reduce(state: &state, event: .execute(command: .place(action: .fill(avoiding: [])), target: .focused))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
     }
 
     @Test func minimizeOthersTargetsEveryOtherVisibleWindowOnSameSpace() {
-        let focused = ReducerFixtures.makeWindow(id: 1, pid: 101, spaceID: 10)
-        let siblingA = ReducerFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.B", spaceID: 10, mruRank: 2)
-        let siblingB = ReducerFixtures.makeWindow(id: 3, pid: 103, bundleID: "com.example.C", spaceID: 10, mruRank: 3)
-        let otherSpace = ReducerFixtures.makeWindow(id: 4, pid: 104, bundleID: "com.example.D", spaceID: 20, mruRank: 4)
-        var state = ReducerFixtures.makeState(windows: [focused, siblingA, siblingB, otherSpace], focusedWindowID: 1)
+        let focused = DesktopFixtures.makeWindow(id: 1, pid: 101, spaceID: 10)
+        let siblingA = DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.B", spaceID: 10, mruRank: 2)
+        let siblingB = DesktopFixtures.makeWindow(id: 3, pid: 103, bundleID: "com.example.C", spaceID: 10, mruRank: 3)
+        let otherSpace = DesktopFixtures.makeWindow(id: 4, pid: 104, bundleID: "com.example.D", spaceID: 20, mruRank: 4)
+        var state = DesktopFixtures.makeState(windows: [focused, siblingA, siblingB, otherSpace], focusedWindowID: 1)
 
         let effects = WindowControlReducer.reduce(state: &state, event: .execute(command: .system(command: .minimizeOthers), target: .focused))
         expectNoDifference(
@@ -105,7 +79,7 @@ private enum ReducerFixtures {
     }
 
     @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 3)])
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
         let paired: WindowCommand = .paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
 
         _ = WindowControlReducer.reduce(state: &state, event: .execute(command: paired, shiftHeld: true))
@@ -114,7 +88,7 @@ private enum ReducerFixtures {
 
     @Test func movesWindowToNextDisplayProportionallyAndUpdatesSpaceID() {
         let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 5, frame: leftHalf)])
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: leftHalf)])
 
         _ = WindowControlReducer.reduce(state: &state, event: .execute(command: .display(selector: .next)))
         expectNoDifference(state.windows[5]?.displayID, 2)
@@ -123,20 +97,20 @@ private enum ReducerFixtures {
     }
 
     @Test func cooperativeResizeAdjustsAdjacentSibling() {
-        let left = ReducerFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
-        let right = ReducerFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 1_040))
-        var state = ReducerFixtures.makeState(windows: [left, right])
+        let left = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
+        let right = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 1_040))
+        var state = DesktopFixtures.makeState(windows: [left, right])
 
         let effects = WindowControlReducer.reduce(state: &state, event: .cooperativeResize(windowID: 1, proposedFrame: CGRect(x: 0, y: 40, width: 1_200, height: 1_040)))
         expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_200, height: 1_040))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_200, y: 40, width: 720, height: 1_040))
         #expect(!effects.isEmpty)
 
-        let upperLeft = ReducerFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520))
-        let upperRight = ReducerFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520))
-        let lowerLeft = ReducerFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520))
-        let lowerRight = ReducerFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
-        state = ReducerFixtures.makeState(windows: [upperLeft, upperRight, lowerLeft, lowerRight])
+        let upperLeft = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520))
+        let upperRight = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520))
+        let lowerLeft = DesktopFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520))
+        let lowerRight = DesktopFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
+        state = DesktopFixtures.makeState(windows: [upperLeft, upperRight, lowerLeft, lowerRight])
         let edges: DragKind = .resize(edges: [.maxX, .maxY])
         _ = WindowControlReducer.reduce(state: &state, event: .input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 960, y: 560), phase: .began, dragKind: edges))))
         _ = WindowControlReducer.reduce(state: &state, event: .input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_100, y: 650), phase: .changed, dragKind: edges))))
@@ -164,7 +138,7 @@ private enum ReducerFixtures {
         var slotCommands = DesktopPolicy.standardRadialSlotCommands
         slotCommands[2] = cycleCommand
         let policy = DesktopPolicy(radialSlotCommands: slotCommands)
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 11)], policy: policy)
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)], policy: policy)
         let origin = CGPoint(x: 600, y: 500)
 
         let openEffects = WindowControlReducer.reduce(state: &state, event: .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: origin))))
@@ -188,12 +162,12 @@ private enum ReducerFixtures {
     }
 
     @Test func dragSessionPreservesRuleOpacityAndSpansMultipleZonesWithShift() {
-        let surface = ZoneSurfaceKey(displayUUID: ReducerFixtures.primaryUUID, spaceID: 10)
+        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
         let threeCols = ZoneLayout(name: "Three Columns", kind: .columns(count: 3, spacing: 0))
         let policy = DesktopPolicy(dragOpacity: 0.6, makeDraggedWindowTransparent: true, restoreWindowFrameOnDrag: true)
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 15, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040), opacity: 0.85)], policy: policy)
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040), opacity: 0.85)], policy: policy)
         state.ledger = state.ledger.recording(
-            CGRect(x: 0, y: 40, width: 960, height: 1_040), previousFrame: CGRect(x: 100, y: 120, width: 600, height: 500), for: 15, in: ReducerFixtures.primaryDisplay)
+            CGRect(x: 0, y: 40, width: 960, height: 1_040), previousFrame: CGRect(x: 100, y: 120, width: 600, height: 500), for: 15, in: DesktopFixtures.primaryDisplay)
         state.zones = state.zones.registering(threeCols).assigning(threeCols.id, to: surface)
 
         let beginEffects = WindowControlReducer.reduce(state: &state, event: .input(.dragHover(DragHoverEvent(windowID: 15, cursor: CGPoint(x: 200, y: 300), phase: .began, modifiers: [.shift]))))
@@ -212,9 +186,9 @@ private enum ReducerFixtures {
     }
 
     @Test func switcherSwitchesProfilesWithoutFlickerFiltersPerformsInlineActionAndFocuses() throws {
-        let first = ReducerFixtures.makeWindow(id: 1, pid: 101, bundleID: "com.example.Alpha", appName: "Alpha", title: "Notes", mruRank: 1)
-        let second = ReducerFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.Beta", appName: "Beta", title: "Terminal", mruRank: 2)
-        var state = ReducerFixtures.makeState(windows: [first, second], focusedWindowID: 1)
+        let first = DesktopFixtures.makeWindow(id: 1, pid: 101, bundleID: "com.example.Alpha", appName: "Alpha", title: "Notes", mruRank: 1)
+        let second = DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.Beta", appName: "Beta", title: "Terminal", mruRank: 2)
+        var state = DesktopFixtures.makeState(windows: [first, second], focusedWindowID: 1)
 
         _ = WindowControlReducer.reduce(state: &state, event: .switcherOpen(slot: 1))
         #expect(state.interactionMode.is(\.switcher))
@@ -244,8 +218,8 @@ private enum ReducerFixtures {
     }
 
     @Test func interactionModesEnforceMutualExclusionAcrossAllFiveModes() {
-        var state = ReducerFixtures.makeState(windows: [ReducerFixtures.makeWindow(id: 21)])
-        let surface = ZoneSurfaceKey(displayUUID: ReducerFixtures.primaryUUID, spaceID: 10)
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 21)])
+        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
 
         _ = WindowControlReducer.reduce(state: &state, event: .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: .began, cursorLocation: CGPoint(x: 500, y: 500)))))
         #expect(state.interactionMode.is(\.radial))

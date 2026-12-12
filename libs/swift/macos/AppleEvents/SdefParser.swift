@@ -7,10 +7,7 @@ internal import OrderedCollections
 
 extension ScriptingDictionary {
     static func parseSdef(data: Data) throws(DomainError<AppleEventReason>) -> Declarations {
-        do {
-            let document = try XMLDocument(data: data, options: .documentXInclude)
-            return parseSdef(document)
-        } catch { throw DomainError<AppleEventReason>(subject: "scripting definition XML", reason: .foundation(error as NSError)) }
+        try DomainError<AppleEventReason>.catching(subject: "scripting definition XML") { parseSdef(try XMLDocument(data: data, options: .documentXInclude)) }
     }
 
     private static func parseSdef(_ document: XMLDocument) -> Declarations {

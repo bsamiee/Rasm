@@ -29,16 +29,12 @@ public import WindowServer
 }
 
 extension DomainError where Reason == ControlReason {
-    public init(_ error: DomainError<WindowServerReason>, subject: String? = nil) { self.init(subject: subject ?? error.subject, reason: .windowServer(error)) }
-
     init(eventSource error: any Error) {
         self =
             switch error {
-            case let server as DomainError<WindowServerReason>: Self(server)
+            case let server as DomainError<WindowServerReason>: Self(subject: server.subject, reason: .windowServer(server))
             case let desktop as DomainError<DesktopReason>: Self(subject: desktop.subject, reason: .desktop(desktop))
             default: Self(subject: "desktop event stream", reason: .eventSource(error as NSError))
             }
     }
-
-    init(_ error: DomainError<RPCReason>) { self.init(subject: error.subject, reason: .rpc(error)) }
 }

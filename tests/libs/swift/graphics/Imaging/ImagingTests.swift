@@ -111,7 +111,7 @@ internal import UniformTypeIdentifiers
         }
     }
 
-    @Test func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
+    @Test(.temporaryDirectory) func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
         let spec = OffscreenCanvas.Spec(preset: .tile256, gamut: .displayP3, layout: .bgra32Little)
         let sourceImage = try OffscreenCanvas.makeBandsImage(spec, bands: 8)
         let pngData = try sourceImage.encodedData(as: .png)
@@ -124,13 +124,12 @@ internal import UniformTypeIdentifiers
         let thumbnail = try await dataSource.decode(maximumPixelDimension: 64)
         expectNoDifference(max(thumbnail.width, thumbnail.height), 64)
 
-        try await withTemporaryDirectory { directory in
-            let url = directory.appending(path: "bands.png")
-            try pngData.write(to: url)
-            let fileSource = ImageThumbnail.file(url)
-            let fileThumb = try await fileSource.decode(maximumPixelDimension: 32)
-            expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
-        }
+        let directory = try #require(TemporaryDirectory.current)
+        let url = directory.appending(path: "bands.png")
+        try pngData.write(to: url)
+        let fileSource = ImageThumbnail.file(url)
+        let fileThumb = try await fileSource.decode(maximumPixelDimension: 32)
+        expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
 
         await #expect(throws: DomainError<ImagingReason>.self) { _ = try await dataSource.decode(maximumPixelDimension: 0) }
         await #expect(throws: DomainError<ImagingReason>.self) { _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
@@ -205,53 +204,52 @@ internal import UniformTypeIdentifiers
         #expect(brightSwatch.cgColor != nil)
     }
 
-    @Test func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
+    @Test(.temporaryDirectory) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
         let width = 64
         let height = 513
         let topHalf = CIImage(color: CIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 256, width: width, height: 257))
         let bottomHalf = CIImage(color: CIColor(red: 0.1, green: 0.2, blue: 0.85, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: width, height: 256))
         let multiStripImage = topHalf.composited(over: bottomHalf)
 
-        try await withTemporaryDirectory { directory in
-            let pngURL = directory.appending(path: "streamed.png")
-            try ImageStreamExporter.export(multiStripImage, to: pngURL, layout: .rgba8)
-            let pngProps = try ImageThumbnail.file(pngURL).properties()
-            expectNoDifference(pngProps.pixelWidth, width)
-            expectNoDifference(pngProps.pixelHeight, height)
+        let directory = try #require(TemporaryDirectory.current)
+        let pngURL = directory.appending(path: "streamed.png")
+        try ImageStreamExporter.export(multiStripImage, to: pngURL, layout: .rgba8)
+        let pngProps = try ImageThumbnail.file(pngURL).properties()
+        expectNoDifference(pngProps.pixelWidth, width)
+        expectNoDifference(pngProps.pixelHeight, height)
 
-            let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
-            let pixels = try OffscreenCanvas.rgba8Pixels(from: decodedPNG, gamut: .displayP3)
-            let topOffset = (10 * decodedPNG.width + 10) * 4
-            let bottomOffset = ((decodedPNG.height - 10) * decodedPNG.width + 10) * 4
-            #expect(pixels[topOffset] > pixels[topOffset + 2])
-            #expect(pixels[bottomOffset + 2] > pixels[bottomOffset])
+        let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
+        let pixels = try OffscreenCanvas.rgba8Pixels(from: decodedPNG, gamut: .displayP3)
+        let topOffset = (10 * decodedPNG.width + 10) * 4
+        let bottomOffset = ((decodedPNG.height - 10) * decodedPNG.width + 10) * 4
+        #expect(pixels[topOffset] > pixels[topOffset + 2])
+        #expect(pixels[bottomOffset + 2] > pixels[bottomOffset])
 
-            let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
-            let defaultURL = directory.appending(path: "premultiplied.png")
-            let customURL = directory.appending(path: "unpremultiplied-context.png")
-            let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-            let unpremultipliedContext = CIContext(options: [.workingColorSpace: linearP3, .outputPremultiplied: false])
-            try ImageStreamExporter.export(translucent, to: defaultURL)
-            try ImageStreamExporter.export(translucent, to: customURL, context: unpremultipliedContext)
-            let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
-            let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
-            let defaultPixels = try OffscreenCanvas.rgba8Pixels(from: defaultImage)
-            let customPixels = try OffscreenCanvas.rgba8Pixels(from: customImage)
-            let pixelsMatch = zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 }
-            #expect(pixelsMatch)
+        let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
+        let defaultURL = directory.appending(path: "premultiplied.png")
+        let customURL = directory.appending(path: "unpremultiplied-context.png")
+        let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let unpremultipliedContext = CIContext(options: [.workingColorSpace: linearP3, .outputPremultiplied: false])
+        try ImageStreamExporter.export(translucent, to: defaultURL)
+        try ImageStreamExporter.export(translucent, to: customURL, context: unpremultipliedContext)
+        let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
+        let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
+        let defaultPixels = try OffscreenCanvas.rgba8Pixels(from: defaultImage)
+        let customPixels = try OffscreenCanvas.rgba8Pixels(from: customImage)
+        let pixelsMatch = zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 }
+        #expect(pixelsMatch)
 
-            let tiffURL = directory.appending(path: "streamed-hdr.tiff")
-            try ImageStreamExporter.export(multiStripImage.cropped(to: CGRect(x: 0, y: 0, width: 32, height: 300)), to: tiffURL, layout: .rgba16Float)
-            let tiffProps = try ImageThumbnail.file(tiffURL).properties()
-            expectNoDifference(tiffProps.pixelWidth, 32)
-            expectNoDifference(tiffProps.pixelHeight, 300)
+        let tiffURL = directory.appending(path: "streamed-hdr.tiff")
+        try ImageStreamExporter.export(multiStripImage.cropped(to: CGRect(x: 0, y: 0, width: 32, height: 300)), to: tiffURL, layout: .rgba16Float)
+        let tiffProps = try ImageThumbnail.file(tiffURL).properties()
+        expectNoDifference(tiffProps.pixelWidth, 32)
+        expectNoDifference(tiffProps.pixelHeight, 300)
 
-            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(CIImage.empty(), to: directory.appending(path: "empty.png")) }
-            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(CIImage(color: CIColor.red), to: directory.appending(path: "infinite.png")) }
-            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "missing-dir/out.png")) }
-            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "bad.txt")) }
-            #expect(throws: DomainError<ImagingReason>.self) { _ = try decodedPNG.encodedData(as: .plainText) }
-        }
+        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(CIImage.empty(), to: directory.appending(path: "empty.png")) }
+        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(CIImage(color: CIColor.red), to: directory.appending(path: "infinite.png")) }
+        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "missing-dir/out.png")) }
+        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "bad.txt")) }
+        #expect(throws: DomainError<ImagingReason>.self) { _ = try decodedPNG.encodedData(as: .plainText) }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
         #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: remoteURL) }

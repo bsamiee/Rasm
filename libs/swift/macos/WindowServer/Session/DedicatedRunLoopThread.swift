@@ -1,3 +1,4 @@
+internal import Concurrency
 @unsafe @preconcurrency public import CoreFoundation
 public import Foundation
 internal import Synchronization
@@ -5,36 +6,6 @@ internal import Synchronization
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class DedicatedRunLoopThread: Sendable {
-    // --- [STARTUP]
-
-    private final class StartupLatch: Sendable {
-        private struct State: Sendable {
-            var ready = false
-            var loop: CFRunLoop?
-        }
-
-        private let condition = NSCondition()
-        private let state = Mutex(State())
-
-        func publish(_ runLoop: CFRunLoop?) {
-            condition.lock()
-            state.withLock { current in
-                current.loop = runLoop
-                current.ready = true
-            }
-            condition.signal()
-            condition.unlock()
-        }
-
-        func wait() -> CFRunLoop? {
-            condition.lock()
-            while !state.withLock(\.ready) { condition.wait() }
-            let resolved = state.withLock(\.loop)
-            condition.unlock()
-            return resolved
-        }
-    }
-
     // --- [PROPERTIES]
 
     public let runLoop: CFRunLoop
@@ -43,21 +14,21 @@ public final class DedicatedRunLoopThread: Sendable {
     // --- [INITIALIZATION]
 
     public init?(name: String, qualityOfService: QualityOfService = .userInitiated) {
-        let latch = StartupLatch()
+        let started = BlockingSlot<CFRunLoop?>()
         let thread = Thread {
             guard let currentLoop = CFRunLoopGetCurrent() else {
-                latch.publish(nil)
+                started.deliver(nil)
                 return
             }
             var sourceContext = unsafe CFRunLoopSourceContext()
             let keepAlive = unsafe CFRunLoopSourceCreate(nil, 0, &sourceContext).map { source in RunLoopSource(source: source, runLoop: currentLoop) }
-            latch.publish(currentLoop)
+            started.deliver(currentLoop)
             withExtendedLifetime(keepAlive) { CFRunLoopRun() }
         }
         thread.name = name
         thread.qualityOfService = qualityOfService
         thread.start()
-        guard let startedLoop = latch.wait() else { return nil }
+        guard let startedLoop = started.wait() else { return nil }
         runLoop = startedLoop
     }
 

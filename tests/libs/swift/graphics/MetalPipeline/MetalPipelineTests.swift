@@ -1,10 +1,13 @@
 import CustomDump
+import Errors
 import Foundation
 import Metal
 import MetalFX
 @testable import MetalPipeline
 import QuartzCore
 internal import ShaderLayout
+import Synchronization
+import Tagged
 import TestSupport
 import Testing
 import simd
@@ -12,6 +15,36 @@ import simd
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) ?? false
+
+// --- [DOUBLES] -------------------------------------------------------------------------
+
+private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
+    // --- [STATE]
+
+    private let jobs = Mutex<[UnownedJob]>([])
+
+    // --- [EXECUTION]
+
+    var pendingCount: Int { jobs.withLock { queue in queue.count } }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let unowned = UnownedJob(job)
+        jobs.withLock { queue in queue.append(unowned) }
+    }
+
+    func asUnownedSerialExecutor() -> UnownedSerialExecutor { unsafe UnownedSerialExecutor(ordinary: self) }
+
+    func asUnownedTaskExecutor() -> UnownedTaskExecutor { unsafe UnownedTaskExecutor(ordinary: self) }
+
+    func runNext() -> Bool {
+        let next: UnownedJob? = jobs.withLock { queue in queue.isEmpty ? nil : queue.removeFirst() }
+        guard let next else { return false }
+        unsafe next.runSynchronously(isolatedTo: asUnownedSerialExecutor(), taskExecutor: asUnownedTaskExecutor())
+        return true
+    }
+
+    func drain() { while runNext() {} }
+}
 
 // --- [SUITES] --------------------------------------------------------------------------
 
@@ -124,35 +157,28 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
         let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
 
-        func bufferBinding(in bindings: [any MTLBinding], index: Int) throws -> (size: Int, offsets: [String: Int]) {
-            let binding = try #require(bindings.first { entry in entry.type == .buffer && entry.index == index } as? any MTLBufferBinding)
-            let structType = binding.bufferStructType ?? binding.bufferPointerType?.elementStructType()
-            let offsets = structType.map { reflected in Dictionary(uniqueKeysWithValues: reflected.members.map { member in (member.name, member.offset) }) } ?? [:]
-            return (binding.bufferPointerType?.dataSize ?? binding.bufferDataSize, offsets)
-        }
-
         let clearGlass = try await pipelineLibrary.reflectComputeBindings(functionName: "clear_glass_effect")
-        let clearUniforms = try bufferBinding(in: clearGlass, index: 0)
-        expectNoDifference(clearUniforms.size, 96)
-        expectNoDifference(clearUniforms.offsets["feather"], 64)
+        let clearUniforms = try BufferBindingContract(in: clearGlass, index: 0)
+        expectNoDifference(clearUniforms.dataSize, 96)
+        expectNoDifference(clearUniforms.memberOffsets["feather"], 64)
 
         let liquidLens = try await pipelineLibrary.reflectComputeBindings(functionName: "liquid_lens_effect")
-        let lensUniforms = try bufferBinding(in: liquidLens, index: 0)
-        expectNoDifference(lensUniforms.size, 96)
-        expectNoDifference(lensUniforms.offsets["corner_radius"], 64)
+        let lensUniforms = try BufferBindingContract(in: liquidLens, index: 0)
+        expectNoDifference(lensUniforms.dataSize, 96)
+        expectNoDifference(lensUniforms.memberOffsets["corner_radius"], 64)
 
         let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
-        let tileUniforms = try bufferBinding(in: vectorResolve, index: 0)
-        let primitiveStruct = try bufferBinding(in: vectorResolve, index: 1)
-        expectNoDifference(tileUniforms.size, 32)
-        expectNoDifference(primitiveStruct.size, 64)
-        let clipSpan = try bufferBinding(in: vectorResolve, index: 5)
-        let clipGeometry = try bufferBinding(in: vectorResolve, index: 6)
-        expectNoDifference(clipSpan.size, 8)
-        expectNoDifference(clipSpan.offsets, ["offset": 0, "count": 4])
-        expectNoDifference(clipGeometry.size, 32)
-        expectNoDifference(clipGeometry.offsets["molecule_offset"], 16)
-        expectNoDifference(clipGeometry.offsets["opacity"], 28)
+        let tileUniforms = try BufferBindingContract(in: vectorResolve, index: 0)
+        let primitiveStruct = try BufferBindingContract(in: vectorResolve, index: 1)
+        expectNoDifference(tileUniforms.dataSize, 32)
+        expectNoDifference(primitiveStruct.dataSize, 64)
+        let clipSpan = try BufferBindingContract(in: vectorResolve, index: 5)
+        let clipGeometry = try BufferBindingContract(in: vectorResolve, index: 6)
+        expectNoDifference(clipSpan.dataSize, 8)
+        expectNoDifference(clipSpan.memberOffsets, ["offset": 0, "count": 4])
+        expectNoDifference(clipGeometry.dataSize, 32)
+        expectNoDifference(clipGeometry.memberOffsets["molecule_offset"], 16)
+        expectNoDifference(clipGeometry.memberOffsets["opacity"], 28)
     }
 
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
@@ -263,7 +289,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let overflowLayer = CAMetalLayer()
         overflowLayer.device = oracle.device
-        #expect(throws: MetalPipelineError(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (32) exceeded"))) {
+        #expect(throws: DomainError<MetalPipelineReason>(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (32) exceeded"))) {
             try ring.residency.attachLayer(overflowLayer, to: ring.commandQueue)
         }
         for set in pinnedSets { ring.residency.detachSet(set, from: ring.commandQueue) }
@@ -282,8 +308,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let executor = ManualTaskExecutor()
         let (grants, grantContinuation) = AsyncStream<Int>.makeStream()
         let waiters = (0..<3).map { marker in
-            let waiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
-                do throws(MetalPipelineError) {
+            let waiter = Task<Result<Int, DomainError<MetalPipelineReason>>, Never>(executorPreference: executor) {
+                do throws(DomainError<MetalPipelineReason>) {
                     let slot = try await ring.acquireSlot()
                     let index = slot.index
                     grantContinuation.yield(marker)
@@ -300,7 +326,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         waiters[0].cancel()
         executor.drain()
         let cancelledOutcome = await waiters[0].value
-        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .cancelled)) { _ = try cancelledOutcome.get() }
+        #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .cancelled)) { _ = try cancelledOutcome.get() }
         let firstGrant = try await waiters[1].value.get()
         let secondGrant = try await waiters[2].value.get()
         expectNoDifference([firstGrant, secondGrant], [0, 0])
@@ -323,12 +349,12 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let preFaultSlot = try await ring.acquireSlot()
         let secondTicket = try ring.submit(preFaultSlot, label: "FaultQuarantineCheck") { _ in }
         let syntheticError = NSError(domain: "MetalPipelineTest", code: 42)
-        ring.recordFeedback(ticket: secondTicket.rawValue, gpuStartTime: 1, gpuEndTime: 2, error: syntheticError)
-        ring.recordEventSignal(ticket: secondTicket.rawValue)
+        ring.recordFeedback(ticket: secondTicket, gpuStartTime: 1, gpuEndTime: 2, error: syntheticError)
+        ring.recordEventSignal(ticket: secondTicket)
 
-        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .submissionFailed(secondTicket.rawValue, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
+        await #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .submissionFailed(secondTicket, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
         expectNoDifference(ring.faultedSubmissionID, secondTicket)
-        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .ringFaulted(secondTicket.rawValue))) { _ = try ring.tryAcquireSlot() }
+        #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .ringFaulted(secondTicket))) { _ = try ring.tryAcquireSlot() }
 
         try await ring.recoverFromFault()
         expectNoDifference(ring.faultedSubmissionID, nil)
@@ -338,10 +364,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let recoveredMetrics = try await ring.awaitCompletion(recoveredTicket)
         expectNoDifference(recoveredMetrics.error, nil)
 
-        let unknownID = recoveredTicket.rawValue + 99
-        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .invalidPassUsage("Unknown submission \(unknownID)"))) {
-            _ = try await ring.awaitCompletion(FrameSubmissionID(unknownID))
-        }
+        let unknownID = recoveredTicket + 99
+        await #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .invalidPassUsage("Unknown submission \(unknownID)"))) { _ = try await ring.awaitCompletion(unknownID) }
     }
 
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
@@ -355,8 +379,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let handoff = CoreImageHandoff(event: event, signalValue: 2, waitValue: 1)
 
         let waitingSlot = try await ring.acquireSlot()
-        let ticket = try ring.submit(waitingSlot, waitingFor: handoff.queueWait.map { [$0] } ?? [], signaling: handoff.queueSignal.map { [$0] } ?? []) { graph throws(MetalPipelineError) in
-            try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4) }
+        let ticket = try ring.submit(waitingSlot, waitingFor: handoff.queueWait.map { [$0] } ?? [], signaling: handoff.queueSignal.map { [$0] } ?? []) {
+            graph throws(DomainError<MetalPipelineReason>) in try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4) }
         }
 
         let producer = try #require(producerQueue.makeCommandBuffer())
@@ -410,7 +434,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
 
         let slot = try await ring.acquireSlot()
-        let submissionID = try ring.submit(slot, label: "VectorComputeTest") { graph throws(MetalPipelineError) in
+        let submissionID = try ring.submit(slot, label: "VectorComputeTest") { graph throws(DomainError<MetalPipelineReason>) in
             let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
             try graph.computePass(label: "WarmReadPass", usages: [PassResourceUsage(resource: ResourceID(1), access: .read(stages: .dispatch))]) { pass in
                 primer.prime(pass.encoder)
@@ -432,7 +456,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let ticks = TimestampPrimer.deduplicatedTicks(from: resolved)
         #expect(!ticks.isEmpty)
 
-        let texels = MetalOracleHarness.readRGBA8Texels(from: targetTexture)
+        let texels = MetalOracleHarness.readTexels(from: targetTexture)
         let centerIndex = (32 * 64 + 16) * 4
         let gapIndex = (10 * 64 + 32) * 4
         let secondIndex = (32 * 64 + 48) * 4
@@ -450,10 +474,10 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         descriptor.colorAttachments[0].texture = renderTargetTexture
         descriptor.colorAttachments[0].loadAction = .dontCare
         descriptor.colorAttachments[0].storeAction = .dontCare
-        await #expect(throws: MetalPipelineError(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))) {
+        await #expect(throws: DomainError<MetalPipelineReason>(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))) {
             let tbdrSlot = try await ring.acquireSlot()
-            _ = try ring.submit(tbdrSlot) { graph throws(MetalPipelineError) in
-                try graph.renderPass(descriptor: descriptor) { pass throws(MetalPipelineError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
+            _ = try ring.submit(tbdrSlot) { graph throws(DomainError<MetalPipelineReason>) in
+                try graph.renderPass(descriptor: descriptor) { pass throws(DomainError<MetalPipelineReason>) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
             }
         }
         expectNoDifference(ring.inFlightCount, 0)
@@ -480,7 +504,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
         let texture = try oracle.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
         let slot = try await ring.acquireSlot()
-        let ticket = try ring.submit(slot) { graph throws(MetalPipelineError) in
+        let ticket = try ring.submit(slot) { graph throws(DomainError<MetalPipelineReason>) in
             let table = try buffers.bindResolve(output: texture, into: &graph)
             try graph.computePass { pass in
                 pass.setComputePipelineState(pipeline)
@@ -489,7 +513,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             }
         }
         _ = try await ring.awaitCompletion(ticket)
-        let actual = MetalOracleHarness.readRGBA8Texels(from: texture)
+        let actual = MetalOracleHarness.readTexels(from: texture)
         let expected: [UInt8] = (0..<(width * height)).flatMap { index -> [UInt8] in
             let x = index % width
             let y = index / width
@@ -502,7 +526,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         #expect(maxError <= 2, "Nested 50% clips multiply to 25% coverage; source-over multiply changes only the clipped non-hole pixels")
     }
 
-    @Test func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
+    @Test(.temporaryDirectory) func pipelineLibraryCoalescesConcurrentCompilationsSeparatesIndirectKeyAndSerializesArchive() async throws {
         let oracle = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
         let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library, captureBinariesForArchive: true)
@@ -561,21 +585,21 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             vertexFunction: "radial_menu_vertex", fragmentFunction: "radial_menu_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
         #expect(additiveRender !== maxBlendRender)
 
-        await #expect(throws: MetalPipelineError(subject: "missing_kernel", reason: .functionNotFound("missing_kernel"))) {
+        await #expect(throws: DomainError<MetalPipelineReason>(subject: "missing_kernel", reason: .functionNotFound("missing_kernel"))) {
             _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel")
         }
-        await #expect(throws: MetalPipelineError(subject: "missing_ml", reason: .functionNotFound("missing_ml"))) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
+        await #expect(throws: DomainError<MetalPipelineReason>(subject: "missing_ml", reason: .functionNotFound("missing_ml"))) {
+            _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml")
+        }
 
-        try await withTemporaryDirectory { directory in
-            let archiveURL = directory.appending(path: "captured.metallib")
-            try await pipelineLibrary.serializeArchive(to: archiveURL)
-            #expect(FileManager.default.fileExists(atPath: archiveURL.path(percentEncoded: false)))
-            if ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1" {
-                let archiveReader = try PipelineLibrary(device: oracle.device, library: library)
-                try await archiveReader.loadArchive(at: archiveURL)
-                let reloadedCompute = try await archiveReader.computePipeline(functionName: "clear_glass_effect")
-                #expect(reloadedCompute.device === oracle.device)
-            }
+        let archiveURL = try #require(TemporaryDirectory.current).appending(path: "captured.metallib")
+        try await pipelineLibrary.serializeArchive(to: archiveURL)
+        #expect(FileManager.default.fileExists(atPath: archiveURL.path(percentEncoded: false)))
+        if ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1" {
+            let archiveReader = try PipelineLibrary(device: oracle.device, library: library)
+            try await archiveReader.loadArchive(at: archiveURL)
+            let reloadedCompute = try await archiveReader.computePipeline(functionName: "clear_glass_effect")
+            #expect(reloadedCompute.device === oracle.device)
         }
     }
 
@@ -585,14 +609,14 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         var acquired: [any MTL4CounterHeap] = []
         for _ in 0..<CounterHeapPool.maxLiveHeaps { acquired.append(try pool.acquire()) }
         expectNoDifference(pool.liveCount, CounterHeapPool.maxLiveHeaps)
-        #expect(throws: MetalPipelineError.self) { _ = try pool.acquire() }
+        #expect(throws: DomainError<MetalPipelineReason>.self) { _ = try pool.acquire() }
         let popped = acquired.popLast()
         let first = try #require(popped)
         pool.release(first)
         pool.release(first)
         let recycled = try pool.acquire()
         #expect(recycled === first)
-        #expect(throws: MetalPipelineError.self) { _ = try pool.acquire() }
+        #expect(throws: DomainError<MetalPipelineReason>.self) { _ = try pool.acquire() }
         pool.release(recycled)
         for heap in acquired { pool.release(heap) }
     }
@@ -611,7 +635,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let compiler = try oracle.device.makeCompiler(descriptor: MTL4CompilerDescriptor())
         let scaler = try #require(descriptor.makeSpatialScaler(device: oracle.device, compiler: compiler))
 
-        let source = try makeSolidTexture(device: oracle.device, width: 32, height: 32, rgba: (51, 153, 204, 255))
+        let source = try oracle.makeTexture(width: 32, height: 32, usage: .shaderRead) { _, _ in SIMD4<UInt8>(51, 153, 204, 255) }
         let inputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 32, height: 32, mipmapped: false)
         inputDescriptor.storageMode = .private
         inputDescriptor.usage = scaler.colorTextureUsage
@@ -630,7 +654,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let outputID = ResourceID(2)
 
         let slot = try await ring.acquireSlot()
-        let ticket = try ring.submit(slot) { graph throws(MetalPipelineError) in
+        let ticket = try ring.submit(slot) { graph throws(DomainError<MetalPipelineReason>) in
             graph.residency.retain(input)
             graph.residency.retain(output)
             try graph.computePass(usages: [PassResourceUsage(resource: inputID, access: .write(stages: .blit))]) { pass in pass.copy(from: source, to: input) }
@@ -640,7 +664,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             try graph.computePass(usages: [PassResourceUsage(resource: outputID, access: .read(stages: .blit))]) { pass in pass.copy(from: output, to: readback) }
         }
         _ = try await ring.awaitCompletion(ticket)
-        let pixels = MetalOracleHarness.readRGBA8Texels(from: readback)
+        let pixels = MetalOracleHarness.readTexels(from: readback)
         let expected: [UInt8] = [51, 153, 204, 255]
         let channelError = pixels.enumerated().map { index, value in abs(Int(value) - Int(expected[index % 4])) }.max() ?? Int.max
         #expect(channelError <= 3, "A uniform input is invariant under linear spatial upscaling")
@@ -656,7 +680,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let width = 64
         let height = 64
-        let sourceTexture = try makeSolidTexture(device: oracle.device, width: width, height: height, rgba: (255, 128, 64, 255))
+        let sourceTexture = try oracle.makeTexture(width: width, height: height, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 128, 64, 255) }
         let uniforms = rasm_window_proxy_uniforms(
             viewport: makeOverlayViewport(width: width, height: height), rim_color: SIMD4<Float>(1, 1, 1, 1), shadow_color: SIMD4<Float>(0, 0, 0, 1), burn_color: SIMD4<Float>(1, 0.5, 0, 1),
             shadow_feather: 6, rim_width: 2, hdr_boost: 0, burn_ember_width: 1.5, shadow_offset: SIMD2<Float>(0, 2), mode: .dissolve, flags: [])
@@ -666,7 +690,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             bounds: SIMD4<Float>(8, 8, 48, 48), target_bounds: SIMD4<Float>(8, 8, 48, 48), uv_bounds: SIMD4<Float>(0, 0, 1, 1), corner_radii: SIMD4<Float>(4, 4, 4, 4), progress: 0, opacity: 1,
             pixel_block_size: 4, edge_peek_extent: 12, feather: 0.2, shadow_pad: 8, edge: .bottom, flags: rasm_window_proxy_flags(rawValue: 3))
         try await renderOverlay(ring: ring, pipeline: pipeline, target: visibleTarget, uniforms: uniforms, instances: [startInstance], texture: sourceTexture, vertexCount: 4, instanceCount: 1)
-        let visibleTexels = MetalOracleHarness.readRGBA8Texels(from: visibleTarget)
+        let visibleTexels = MetalOracleHarness.readTexels(from: visibleTarget)
         let centerOffset = (32 * width + 32) * 4
         #expect(visibleTexels[centerOffset] >= 245)
         #expect(visibleTexels[centerOffset + 3] >= 250)
@@ -678,7 +702,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             var endInstance = startInstance
             endInstance.progress = 1
             try await renderOverlay(ring: ring, pipeline: pipeline, target: dissolvedTarget, uniforms: modeUniforms, instances: [endInstance], texture: sourceTexture, vertexCount: 4, instanceCount: 1)
-            let dissolvedTexels = MetalOracleHarness.readRGBA8Texels(from: dissolvedTarget)
+            let dissolvedTexels = MetalOracleHarness.readTexels(from: dissolvedTarget)
             let hasGhost: Bool = dissolvedTexels.contains { channel in channel != 0 }
             #expect(!hasGhost, "Expected zero ghost tail at progress == 1.0 for mode \(mode)")
         }
@@ -691,8 +715,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         midBurnInstance.progress = 0.5
         try await renderOverlay(
             ring: ring, pipeline: pipeline, target: midBurnTarget, uniforms: burnUniforms, instances: [midBurnInstance],
-            texture: try makeSolidTexture(device: oracle.device, width: width, height: height, rgba: (0, 0, 0, 255)), vertexCount: 4, instanceCount: 1)
-        let burnTexels = MetalOracleHarness.readRGBA8Texels(from: midBurnTarget)
+            texture: try oracle.makeTexture(width: width, height: height, usage: .shaderRead) { _, _ in SIMD4<UInt8>(0, 0, 0, 255) }, vertexCount: 4, instanceCount: 1)
+        let burnTexels = MetalOracleHarness.readTexels(from: midBurnTarget)
         let hasGreenEmber: Bool = stride(from: 0, to: burnTexels.count, by: 4).contains { base in burnTexels[base + 1] > 20 && burnTexels[base + 3] > 20 }
         #expect(hasGreenEmber, "Expected burn ember band to render burnColor with hdrBoost == 0")
     }
@@ -726,7 +750,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
             let target = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             try await renderOverlay(ring: ring, pipeline: pipeline, target: target, uniforms: uniforms, instances: [UInt32](), texture: nil, vertexCount: vertexCount, instanceCount: 1)
-            let texels = MetalOracleHarness.readRGBA8Texels(from: target)
+            let texels = MetalOracleHarness.readTexels(from: target)
             for sample in directions {
                 let idx = (Int(sample.pointer.y) * width + Int(sample.pointer.x)) * 4
                 let green = texels[idx + 1]
@@ -773,7 +797,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let noGlowTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(ring: ring, pipeline: noGlowA, target: noGlowTarget, uniforms: uniforms, instances: [instance], texture: nil, vertexCount: 10, instanceCount: 1)
-        let noGlowTexels = MetalOracleHarness.readRGBA8Texels(from: noGlowTarget)
+        let noGlowTexels = MetalOracleHarness.readTexels(from: noGlowTarget)
         let centerIdx = (32 * width + 32) * 4
         let outerGlowProbeIdx = (8 * width + 32) * 4
         let topBorderIdx = (12 * width + 32) * 4
@@ -785,7 +809,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let glowTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(ring: ring, pipeline: glowPipeline, target: glowTarget, uniforms: uniforms, instances: [instance], texture: nil, vertexCount: 10, instanceCount: 1)
-        let glowTexels = MetalOracleHarness.readRGBA8Texels(from: glowTarget)
+        let glowTexels = MetalOracleHarness.readTexels(from: glowTarget)
         expectNoDifference(glowTexels[centerIdx + 3], 0)
         #expect(glowTexels[outerGlowProbeIdx + 1] > 0 && glowTexels[outerGlowProbeIdx + 3] > 0)
     }
@@ -820,7 +844,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let quadTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(ring: ring, pipeline: zoneOverlayPipeline, target: quadTarget, uniforms: baseUniforms, instances: quadZones, texture: nil, vertexCount: 4, instanceCount: 2)
-        let quadTexels = MetalOracleHarness.readRGBA8Texels(from: quadTarget)
+        let quadTexels = MetalOracleHarness.readTexels(from: quadTarget)
         #expect(quadTexels[(14 * width + 14) * 4] >= 245)
         #expect(quadTexels[(50 * width + 50) * 4 + 1] >= 245)
         expectNoDifference(quadTexels[(32 * width + 32) * 4 + 3], 0)
@@ -845,7 +869,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let fieldTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(ring: ring, pipeline: zoneFieldPipeline, target: fieldTarget, uniforms: fieldUniforms, instances: fieldZones, texture: nil, vertexCount: 4, instanceCount: 1)
-        let fieldTexels = MetalOracleHarness.readRGBA8Texels(from: fieldTarget)
+        let fieldTexels = MetalOracleHarness.readTexels(from: fieldTarget)
         expectNoDifference(fieldTexels[(8 * width + 8) * 4 + 3], 0)
         expectNoDifference(fieldTexels[(56 * width + 56) * 4 + 3], 0)
         #expect(fieldTexels[(32 * width + 23) * 4 + 3] >= 245)
@@ -857,7 +881,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             corner_radius: 4, progress: 1, kind: .drop_zone, active_sector: 2)
         let guideTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(ring: ring, pipeline: guidePipeline, target: guideTarget, uniforms: baseUniforms, instances: [guide], texture: nil, vertexCount: 4, instanceCount: 1)
-        let guideTexels = MetalOracleHarness.readRGBA8Texels(from: guideTarget)
+        let guideTexels = MetalOracleHarness.readTexels(from: guideTarget)
         #expect(guideTexels[(32 * width + 48) * 4 + 1] >= 90)
         #expect(guideTexels[(32 * width + 48) * 4 + 3] >= 90)
         expectNoDifference(guideTexels[(32 * width + 16) * 4 + 3], 0)
@@ -874,7 +898,14 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
         let width = 64
         let height = 64
-        let quadrantTexture = try makeQuadrantTexture(device: oracle.device, width: 64, height: 64)
+        let quadrantTexture = try oracle.makeTexture(width: 64, height: 64, usage: .shaderRead) { x, y -> SIMD4<UInt8> in
+            switch (x < 32, y < 32) {
+            case (true, true): SIMD4(255, 0, 0, 255)
+            case (false, true): SIMD4(0, 255, 0, 255)
+            case (true, false): SIMD4(0, 0, 255, 255)
+            case (false, false): SIMD4(255, 255, 255, 255)
+            }
+        }
         let uniforms = rasm_window_proxy_uniforms(
             viewport: makeOverlayViewport(width: width, height: height), rim_color: SIMD4<Float>(0, 0, 0, 0), shadow_color: SIMD4<Float>(0, 0, 0, 0), burn_color: SIMD4<Float>(0, 0, 0, 0),
             shadow_feather: 0, rim_width: 0, hdr_boost: 0, burn_ember_width: 1.5, shadow_offset: .zero, mode: .genie, flags: [])
@@ -890,7 +921,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                 pixel_block_size: 2, edge_peek_extent: 6, feather: 0.2, shadow_pad: 0, edge: edgeCase.edge, flags: [])
             let midTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             try await renderOverlay(ring: ring, pipeline: pipeline, target: midTarget, uniforms: uniforms, instances: [midInstance], texture: quadrantTexture, vertexCount: 4, instanceCount: 1)
-            let midTexels = MetalOracleHarness.readRGBA8Texels(from: midTarget)
+            let midTexels = MetalOracleHarness.readTexels(from: midTarget)
             let probeIdx = (edgeCase.funnelProbe.y * width + edgeCase.funnelProbe.x) * 4
             #expect(midTexels[probeIdx + 3] >= 240)
             let expected = [edgeCase.expectedRGB.0, edgeCase.expectedRGB.1, edgeCase.expectedRGB.2]
@@ -901,7 +932,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             endInstance.progress = 1
             let endTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             try await renderOverlay(ring: ring, pipeline: pipeline, target: endTarget, uniforms: uniforms, instances: [endInstance], texture: quadrantTexture, vertexCount: 4, instanceCount: 1)
-            let endTexels = MetalOracleHarness.readRGBA8Texels(from: endTarget)
+            let endTexels = MetalOracleHarness.readTexels(from: endTarget)
             #expect(!endTexels.contains { channel in channel != 0 })
         }
     }
@@ -929,8 +960,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             secondary_color: SIMD4<Float>(0.8, 0.3, 1.0, 1.0), glow_color: SIMD4<Float>(0.3, 0.9, 1.0, 0.8), thickness: 120, glow_radius: 0.02, progress: 1, animation_speed: 1, rail_offset: 0,
             rail_span: 0, alignment: .outside, flags: [])
         try await renderOverlay(ring: ring, pipeline: focusPipeline, target: focusTarget, uniforms: focusUniforms, instances: [focusInstance], texture: nil, vertexCount: 10, instanceCount: 1)
-        let focusSample = readRGBA16FloatTexel(from: focusTarget, x: 41, y: 50)
-        let focusFar = readRGBA16FloatTexel(from: focusTarget, x: 4, y: 4)
+        let focusSample = MetalOracleHarness.readTexels(from: focusTarget, region: MTLRegionMake2D(41, 50, 1, 1), as: Float16.self)
+        let focusFar = MetalOracleHarness.readTexels(from: focusTarget, region: MTLRegionMake2D(4, 4, 1, 1), as: Float16.self)
         let focusFinite = focusSample.allSatisfy(\.isFinite) && focusFar.allSatisfy(\.isFinite)
         #expect(focusFinite)
         #expect(focusSample[3] > 0.5)
@@ -945,8 +976,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             border_color: SIMD4<Float>(1, 1, 1, 0.9), border_width: 2, glow_radius: 0.02, sensitivity_halo: 6, halo_width: 1, progress: 1, state_flags: rasm_zone_flags(rawValue: (1 << 1) | (1 << 6)),
             shadow_offset: SIMD2<Float>(0, 4))
         try await renderOverlay(ring: ring, pipeline: zonePipeline, target: zoneTarget, uniforms: zoneUniforms, instances: [zoneInstance], texture: nil, vertexCount: 4, instanceCount: 1)
-        let zoneCorner = readRGBA16FloatTexel(from: zoneTarget, x: 42, y: 38)
-        let zoneInside = readRGBA16FloatTexel(from: zoneTarget, x: 52, y: 50)
+        let zoneCorner = MetalOracleHarness.readTexels(from: zoneTarget, region: MTLRegionMake2D(42, 38, 1, 1), as: Float16.self)
+        let zoneInside = MetalOracleHarness.readTexels(from: zoneTarget, region: MTLRegionMake2D(52, 50, 1, 1), as: Float16.self)
         let cornerFinite = zoneCorner.allSatisfy(\.isFinite)
         let insideFinite = zoneInside.allSatisfy(\.isFinite)
         #expect(cornerFinite)
@@ -1026,7 +1057,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             let hole = (12..<16).contains(x) && (9..<13).contains(y)
             return body && !notch && !hole
         }
-        let source = try makeMaskTexture(device: oracle.device, width: width, height: height, foreground: foreground)
+        let source = try oracle.makeTexture(width: width, height: height, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
         let seeds = try oracle.makeTexture(width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
         let horizontal = try oracle.makeTexture(width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
         let field = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
@@ -1044,7 +1075,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             stroke_width: 4, bevel_depth: 0, stroke_position: .outside, flags: rasm_layer_effect_flags(rawValue: 1 << 4))
 
         let slot = try await ring.acquireSlot()
-        let ticket = try ring.submit(slot, label: "LayerEffectsEDT") { graph throws(MetalPipelineError) in
+        let ticket = try ring.submit(slot, label: "LayerEffectsEDT") { graph throws(DomainError<MetalPipelineReason>) in
             let edtSlice = try graph.scratch.allocate(edtUniforms)
             let layerSlice = try graph.scratch.allocate(layerUniforms)
 
@@ -1101,8 +1132,9 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         }
         let edtMetrics = try await ring.awaitCompletion(ticket)
         expectNoDifference(edtMetrics.error, nil)
-        let edtTexels = MetalOracleHarness.readRGBA8Texels(from: output)
-        let fieldValues = readRGBA32FloatTexels(from: field)
+        let edtTexels = MetalOracleHarness.readTexels(from: output)
+        let fieldComponents = MetalOracleHarness.readTexels(from: field, as: Float.self)
+        let fieldValues = foreground.indices.map { index in SIMD4(fieldComponents[(index * 4)..<(index * 4 + 4)]) }
         let expectedDistances = foreground.indices.map { index in
             let x = index % width
             let y = index / width
@@ -1148,7 +1180,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             progress: 1, inner_radius: 10, outer_radius: 28, corner_radius: 28, border_width: 0, deadzone_radius: 5, ring_step_width: 8, rim_intensity: 0, ripple_amplitude: 0, hdr_boost: 0,
             entry_scale: 0.84, ring_index: 1, max_visited_ring: 2, segment_count: 32, flags: rasm_radial_menu_flags(rawValue: 1 << 2))
         try await renderOverlay(ring: ring, pipeline: radialPipeline, target: radialTarget, uniforms: radialUniforms, instances: [UInt32](), texture: nil, vertexCount: 66, instanceCount: 1)
-        let radialTexels = MetalOracleHarness.readRGBA8Texels(from: radialTarget)
+        let radialTexels = MetalOracleHarness.readTexels(from: radialTarget)
         let activeRingIdx = (12 * 64 + 32) * 4
         let inactiveRingIdx = (19 * 64 + 32) * 4
         #expect(radialTexels[activeRingIdx + 1] > radialTexels[inactiveRingIdx + 1])
@@ -1166,72 +1198,6 @@ private func makeOverlayViewport(width: Int, height: Int, pixelScale: Float = 1)
     rasm_overlay_viewport(inv_size: SIMD2<Float>(1 / Float(width), 1 / Float(height)), pixel_scale: pixelScale, inv_pixel_scale: 1 / pixelScale)
 }
 
-private func makeMaskTexture(device: any MTLDevice, width: Int, height: Int, foreground: [Bool]) throws(MetalOracleError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
-    descriptor.storageMode = .shared
-    descriptor.usage = .shaderRead
-    guard let texture = device.makeTexture(descriptor: descriptor) else { throw .resourceCreationFailed("MTLTexture (\(width)x\(height))") }
-    let bytes: [UInt8] = foreground.flatMap { inside in inside ? [0, 0, 255, 255] : [0, 0, 0, 0] }
-    bytes.withUnsafeBytes { raw in if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: width * 4) } }
-    return texture
-}
-
-private func makeQuadrantTexture(device: any MTLDevice, width: Int, height: Int) throws(MetalOracleError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
-    descriptor.storageMode = .shared
-    descriptor.usage = .shaderRead
-    guard let texture = device.makeTexture(descriptor: descriptor) else { throw .resourceCreationFailed("MTLTexture (\(width)x\(height))") }
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    let halfX = width / 2
-    let halfY = height / 2
-    for y in 0..<height {
-        for x in 0..<width {
-            let base = (y * width + x) * 4
-            switch (x < halfX, y < halfY) {
-            case (true, true): (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]) = (255, 0, 0, 255)
-            case (false, true): (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]) = (0, 255, 0, 255)
-            case (true, false): (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]) = (0, 0, 255, 255)
-            case (false, false): (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]) = (255, 255, 255, 255)
-            }
-        }
-    }
-    bytes.withUnsafeBytes { raw in if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: width * 4) } }
-    return texture
-}
-
-private func readRGBA32FloatTexels(from texture: any MTLTexture) -> [SIMD4<Float>] {
-    var result = [SIMD4<Float>](repeating: .zero, count: texture.width * texture.height)
-    result.withUnsafeMutableBytes { raw in
-        if let base = raw.baseAddress {
-            unsafe texture.getBytes(base, bytesPerRow: texture.width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
-        }
-    }
-    return result
-}
-
-private func readRGBA16FloatTexel(from texture: any MTLTexture, x: Int, y: Int) -> [Float] {
-    var raw = [UInt16](repeating: 0, count: 4)
-    raw.withUnsafeMutableBytes { destination in if let base = destination.baseAddress { unsafe texture.getBytes(base, bytesPerRow: 8, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0) } }
-    return raw.map { bits in Float(Float16(bitPattern: bits)) }
-}
-
-private func makeSolidTexture(device: any MTLDevice, width: Int, height: Int, rgba: (UInt8, UInt8, UInt8, UInt8)) throws(MetalOracleError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
-    descriptor.storageMode = .shared
-    descriptor.usage = .shaderRead
-    guard let texture = device.makeTexture(descriptor: descriptor) else { throw .resourceCreationFailed("MTLTexture (\(width)x\(height))") }
-    var bytes = [UInt8](repeating: 0, count: width * height * 4)
-    for pixel in 0..<(width * height) {
-        let base = pixel * 4
-        bytes[base] = rgba.0
-        bytes[base + 1] = rgba.1
-        bytes[base + 2] = rgba.2
-        bytes[base + 3] = rgba.3
-    }
-    bytes.withUnsafeBytes { raw in if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: width * 4) } }
-    return texture
-}
-
 private struct OverlayBindingLayout: ShaderBindingLayout {
     struct Parameters: BitwiseCopyable {
         let uniformAddress: MTLGPUAddress
@@ -1241,7 +1207,9 @@ private struct OverlayBindingLayout: ShaderBindingLayout {
 
     static let tableSizes = ArgumentTableSizes(buffers: 2, textures: 1)
 
-    static func bind(_ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena, residency _: inout RecordingResidency) throws(MetalPipelineError) {
+    static func bind(
+        _ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena, residency _: inout RecordingResidency
+    ) throws(DomainError<MetalPipelineReason>) {
         table.setAddress(parameters.uniformAddress, at: 0)
         if parameters.instanceAddress != 0 { table.setAddress(parameters.instanceAddress, at: 1) }
         if let textureID = parameters.textureID { table.setTexture(textureID, at: 0) }
@@ -1250,7 +1218,7 @@ private struct OverlayBindingLayout: ShaderBindingLayout {
 
 private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(
     ring: FrameRing, pipeline: any MTLRenderPipelineState, target: any MTLTexture, uniforms: Uniforms, instances: [Instance], texture: (any MTLTexture)?, vertexCount: Int, instanceCount: Int
-) async throws(MetalPipelineError) {
+) async throws(DomainError<MetalPipelineReason>) {
     let descriptor = MTL4RenderPassDescriptor()
     descriptor.colorAttachments[0].texture = target
     descriptor.colorAttachments[0].loadAction = .clear
@@ -1258,7 +1226,7 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
     descriptor.colorAttachments[0].storeAction = .store
 
     let slot = try await ring.acquireSlot()
-    let submissionID = try ring.submit(slot, label: "OverlayOracleRender") { graph throws(MetalPipelineError) in
+    let submissionID = try ring.submit(slot, label: "OverlayOracleRender") { graph throws(DomainError<MetalPipelineReason>) in
         let uniformSlice = try graph.scratch.allocate(uniforms)
         let instanceAddress: MTLGPUAddress = if instances.isEmpty { 0 } else { try graph.scratch.allocate(instances.span).gpuAddress }
         graph.residency.retain(target)
@@ -1274,5 +1242,5 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
         }
     }
     let metrics = try await ring.awaitCompletion(submissionID)
-    if let gpuError = metrics.error { throw MetalPipelineError(subject: "OverlayOracleRender", reason: .submissionFailed(submissionID.rawValue, gpuError)) }
+    if let gpuError = metrics.error { throw .init(subject: "OverlayOracleRender", reason: .submissionFailed(submissionID, gpuError)) }
 }

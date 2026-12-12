@@ -1,6 +1,7 @@
 public import AppKit
+internal import Concurrency
 public import SwiftUI
-private import Synchronization
+public import Tagged
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -32,31 +33,7 @@ public enum WindowEvent: Equatable, Sendable {
     case activeSpaceChanged
 }
 
-public struct WindowObservationToken: Hashable, Sendable { fileprivate let id: UUID }
-
 // --- [SERVICES] ------------------------------------------------------------------------
-
-internal final class EventBroadcast<Element: Sendable>: Sendable {
-    private let storage = Mutex<[UUID: AsyncStream<Element>.Continuation]>([:])
-
-    func stream() -> AsyncStream<Element> {
-        AsyncStream { continuation in
-            let id = UUID()
-            storage.withLock { entries in entries[id] = continuation }
-            continuation.onTermination = { @Sendable _ in self.storage.withLock { entries in _ = entries.removeValue(forKey: id) } }
-        }
-    }
-
-    func yield(_ value: Element) {
-        let active = storage.withLock { entries in Array(entries.values) }
-        for continuation in active { continuation.yield(value) }
-    }
-
-    func finishAll() {
-        let active = storage.withLock { entries in exchange(&entries, with: [:]) }
-        for continuation in active.values { continuation.finish() }
-    }
-}
 
 @MainActor @Observable public final class WindowObserver {
     private static let registry = NSMapTable<NSWindow, WindowObserver>.weakToStrongObjects()
@@ -68,8 +45,8 @@ internal final class EventBroadcast<Element: Sendable>: Sendable {
     private let workspaceCenter: NotificationCenter
     private var observationTokens: [NotificationCenter.ObservationToken] = []
     private var workspaceObservationToken: NotificationCenter.ObservationToken?
-    private let broadcast = EventBroadcast<WindowEvent>()
-    private var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
+    @ObservationIgnored private var broadcast = Broadcast<WindowEvent>()
+    private var handlers: [Tagged<WindowObserver, UUID>: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
     package init(window: NSWindow, center: NotificationCenter = .default, workspace: NSWorkspace = .shared, workspaceCenter: NotificationCenter? = nil) {
         self.window = window
@@ -81,7 +58,6 @@ internal final class EventBroadcast<Element: Sendable>: Sendable {
 
     isolated deinit {
         tearDownObservers()
-        broadcast.finishAll()
         handlers.removeAll()
     }
 
@@ -96,13 +72,13 @@ internal final class EventBroadcast<Element: Sendable>: Sendable {
 
     public func events() -> AsyncStream<WindowEvent> { broadcast.stream() }
 
-    @discardableResult public func addHandler(_ handler: @escaping @MainActor (WindowEvent, WindowState) -> Void) -> WindowObservationToken {
-        let token = WindowObservationToken(id: UUID())
-        handlers[token.id] = handler
+    @discardableResult public func addHandler(_ handler: @escaping @MainActor (WindowEvent, WindowState) -> Void) -> Tagged<WindowObserver, UUID> {
+        let token = Tagged<WindowObserver, UUID>(rawValue: UUID())
+        handlers[token] = handler
         return token
     }
 
-    public func removeHandler(_ token: WindowObservationToken) { handlers.removeValue(forKey: token.id) }
+    public func removeHandler(_ token: Tagged<WindowObserver, UUID>) { handlers.removeValue(forKey: token) }
 
     public func synchronize() { refreshState(emitting: nil) }
 
@@ -153,7 +129,7 @@ internal final class EventBroadcast<Element: Sendable>: Sendable {
         guard event == .willClose else { return }
         if let window { Self.registry.removeObject(forKey: window) }
         tearDownObservers()
-        broadcast.finishAll()
+        broadcast = Broadcast()
     }
 
     private func refreshState(emitting event: WindowEvent?) {
@@ -221,7 +197,7 @@ private struct WindowAttachmentProbeView: NSViewRepresentable {
     var observer: WindowObserver?
     @ObservationIgnored var onWindowChange: (@MainActor (NSWindow?) -> Void)?
     @ObservationIgnored var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
-    @ObservationIgnored var handlerToken: WindowObservationToken?
+    @ObservationIgnored var handlerToken: Tagged<WindowObserver, UUID>?
 
     isolated deinit { if let observer, let handlerToken { observer.removeHandler(handlerToken) } }
 

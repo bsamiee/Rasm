@@ -6,7 +6,6 @@ internal import Observation
 internal import SwiftUI
 internal import Synchronization
 internal import Testing
-internal import TestSupport
 internal import Windowing
 
 @testable import Overlays
@@ -103,7 +102,7 @@ internal import Windowing
 }
 
 @MainActor @Test func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
     controller.attach(mountID, active: true)
@@ -159,7 +158,7 @@ internal import Windowing
 }
 
 @MainActor @Test func headlessPanelHostRoutesPanelAndNotchBackendsAndRePresentsOnVetoRefusal() async {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let presented = Mutex<[(UUID, PanelArchetype)]>([])
     let dismissed = Mutex<[(UUID, Bool)]>([])
     let controller = OverlayController(
@@ -215,7 +214,7 @@ internal import Windowing
 }
 
 @MainActor @Test func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
     controller.attach(mountID, active: true)
@@ -297,7 +296,7 @@ internal import Windowing
 }
 
 @MainActor @Test func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
     controller.attach(mountID, active: true)
@@ -356,7 +355,7 @@ internal import Windowing
 }
 
 @MainActor @Test func observeSleepGatePausesAndResumesTimeoutsDeterministically() async throws {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let gate = SurfaceSleepGate(initialState: .awake)
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
@@ -404,7 +403,7 @@ internal import Windowing
 }
 
 @MainActor @Test func presentResultCompletesWithTypedOutputAndPublishesSnapshot() async throws {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     controller.attach(UUID(), active: true)
 
@@ -447,7 +446,7 @@ internal import Windowing
 }
 
 @MainActor @Test func priorityClaimsRespectsRefillDelayBeforePreemption() async {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     controller.attach(UUID(), active: true)
     let queue: OverlayQueue = .priorityClaims(capacity: 2)
@@ -475,7 +474,7 @@ internal import Windowing
 }
 
 @MainActor @Test func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async throws {
-    let clock = makeTestClock()
+    let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let collected = Mutex<[OverlayControllerEvent]>([])
     let stream = controller.events()

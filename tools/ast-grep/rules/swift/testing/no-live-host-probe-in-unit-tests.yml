@@ -16,6 +16,11 @@ utils:
               has: { field: expr, matches: continuous-clock-receiver }
 rule:
     pattern: $PROBE
+    not:
+        inside:
+            kind: call_expression
+            stopBy: end
+            has: { nthChild: 1, regex: '^\.(enabled|disabled)$' }
     any:
         - kind: call_expression
           has:

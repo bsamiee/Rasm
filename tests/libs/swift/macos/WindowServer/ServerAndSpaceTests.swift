@@ -224,59 +224,57 @@ private final class TestSpaceState: Sendable {
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)
     }
 
-    @Test func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() async throws {
-        try await withTemporaryDirectory { dir in
-            let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
-            let spaceDouble = TestSpaceState()
-            let journalURL = dir.appending(component: "spaces-journal.json")
-            let stateDirectory = FilePath(dir.path(percentEncoded: false))
-            let clock = DeterministicClock()
+    @Test(.temporaryDirectory) func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() async throws {
+        let dir = try #require(TemporaryDirectory.current)
+        let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
+        let spaceDouble = TestSpaceState()
+        let journalURL = dir.appending(component: "spaces-journal.json")
+        let stateDirectory = FilePath(dir.path(percentEncoded: false))
 
-            let registry = UnmanagedSpaceRegistry(
-                connection: connection, client: spaceDouble.makeUnmanagedClient(), policy: ParkPolicy(strategy: .automatic(level: 400)), stateDirectory: stateDirectory, now: { clock.now })
-            let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
-            let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-            let parked = try registry.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
-            expectNoDifference(parked.destination, .unmanagedSpace(spaceID: 900))
-            expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
+        let registry = UnmanagedSpaceRegistry(
+            connection: connection, client: spaceDouble.makeUnmanagedClient(), policy: ParkPolicy(strategy: .automatic(level: 400)), stateDirectory: stateDirectory, now: { .testEpoch })
+        let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
+        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let parked = try registry.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
+        expectNoDifference(parked.destination, .unmanagedSpace(spaceID: 900))
+        expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
-            spaceDouble.state.withLock { current in current.failMoveWindows = true }
-            let failingRelaunch = UnmanagedSpaceRegistry(connection: connection, client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
-            let failedRecovery = try failingRelaunch.recoverPendingJournal()
-            expectNoDifference(failedRecovery.isEmpty, true)
-            expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
+        spaceDouble.state.withLock { current in current.failMoveWindows = true }
+        let failingRelaunch = UnmanagedSpaceRegistry(connection: connection, client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
+        let failedRecovery = try failingRelaunch.recoverPendingJournal()
+        expectNoDifference(failedRecovery.isEmpty, true)
+        expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
-            spaceDouble.state.withLock { current in current.failMoveWindows = false }
-            let relaunched = UnmanagedSpaceRegistry(connection: connection, client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
-            let recovered = try relaunched.recoverPendingJournal()
-            expectNoDifference(recovered.map(\.windowID), [77])
-            expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
-            expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.options), [0x7, 0x7])
-            expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
+        spaceDouble.state.withLock { current in current.failMoveWindows = false }
+        let relaunched = UnmanagedSpaceRegistry(connection: connection, client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
+        let recovered = try relaunched.recoverPendingJournal()
+        expectNoDifference(recovered.map(\.windowID), [77])
+        expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
+        expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.options), [0x7, 0x7])
+        expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
-            spaceDouble.state.withLock { current in current.spacesAvailable = false }
-            let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
-            expectNoDifference(fallback.destination, .offscreenCorner(CGPoint(x: 1919, y: 1079)))
-            try relaunched.shutdown()
-            expectNoDifference(spaceDouble.state.withLock(\.restoredFrames)[88], frame)
+        spaceDouble.state.withLock { current in current.spacesAvailable = false }
+        let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
+        expectNoDifference(fallback.destination, .offscreenCorner(CGPoint(x: 1919, y: 1079)))
+        try relaunched.shutdown()
+        expectNoDifference(spaceDouble.state.withLock(\.restoredFrames)[88], frame)
 
-            let displayUUID = UUID()
-            let switcher = SpaceSwitcher(
-                connection: connection,
-                client: spaceDouble.makeSwitchClient(displays: [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201, attributes: [.orderedIn]), SpaceRecord(id: 202)])]),
-                policy: SpaceSwitchPolicy(settleDuration: .zero))
-            try await switcher.switchToNativeSpace(.space(2))
-            let switched = spaceDouble.state.withLock(\.switchedSpaces)
-            expectNoDifference(switched.count, 1)
-            expectNoDifference(switched.first?.displayUUID, displayUUID.uuidString)
-            expectNoDifference(switched.first?.spaceID, 202)
+        let displayUUID = UUID()
+        let switcher = SpaceSwitcher(
+            connection: connection,
+            client: spaceDouble.makeSwitchClient(displays: [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201, attributes: [.orderedIn]), SpaceRecord(id: 202)])]),
+            policy: SpaceSwitchPolicy(settleDuration: .zero))
+        try await switcher.switchToNativeSpace(.space(2))
+        let switched = spaceDouble.state.withLock(\.switchedSpaces)
+        expectNoDifference(switched.count, 1)
+        expectNoDifference(switched.first?.displayUUID, displayUUID.uuidString)
+        expectNoDifference(switched.first?.spaceID, 202)
 
-            try switcher.setSpacesVisible(true, spaceIDs: [201, 202])
-            let visibility = spaceDouble.state.withLock(\.visibilityUpdates)
-            expectNoDifference(visibility.count, 1)
-            expectNoDifference(visibility.first?.spaceIDs, [201, 202])
-            expectNoDifference(visibility.first?.visible, true)
-        }
+        try switcher.setSpacesVisible(true, spaceIDs: [201, 202])
+        let visibility = spaceDouble.state.withLock(\.visibilityUpdates)
+        expectNoDifference(visibility.count, 1)
+        expectNoDifference(visibility.first?.spaceIDs, [201, 202])
+        expectNoDifference(visibility.first?.visible, true)
     }
 
     @Test func performsBatchedWindowTransactionsAndAppliesStrictCatalogFiltering() throws {

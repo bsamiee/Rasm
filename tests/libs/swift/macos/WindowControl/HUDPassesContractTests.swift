@@ -1,10 +1,12 @@
 import CustomDump
 import Effects
+import Errors
 import Foundation
 import Metal
 import MetalPipeline
 import QuartzCore
 internal import ShaderLayout
+import Tagged
 import TestSupport
 import Testing
 @testable internal import WindowControl
@@ -31,7 +33,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
             switch pass {
             case .radialMenu:
-                let uniforms = try requireBufferContract(in: fragmentBindings, index: 0)
+                let uniforms = try BufferBindingContract(in: fragmentBindings, index: 0)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_radial_menu_uniforms.self, against: uniforms,
                     expectedOffsets: [
@@ -41,7 +43,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "flags": try #require(MemoryLayout<rasm_radial_menu_uniforms>.offset(of: \.flags))
                     ])
             case .zoneQuad, .zoneField:
-                let uniforms = try requireBufferContract(in: fragmentBindings, index: 0)
+                let uniforms = try BufferBindingContract(in: fragmentBindings, index: 0)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_zone_pass_uniforms.self, against: uniforms,
                     expectedOffsets: [
@@ -51,7 +53,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "morph_k": try #require(MemoryLayout<rasm_zone_pass_uniforms>.offset(of: \.morph_k)),
                         "appearance": try #require(MemoryLayout<rasm_zone_pass_uniforms>.offset(of: \.appearance)), "flags": try #require(MemoryLayout<rasm_zone_pass_uniforms>.offset(of: \.flags))
                     ])
-                let instance = try requireBufferContract(in: fragmentBindings, index: 1, requirePointerElement: true)
+                let instance = try BufferBindingContract(in: fragmentBindings, index: 1)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_zone_instance.self, against: instance,
                     expectedOffsets: [
@@ -61,13 +63,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "state_flags": try #require(MemoryLayout<rasm_zone_instance>.offset(of: \.state_flags))
                     ])
             case .tilingGuide:
-                let uniforms = try requireBufferContract(in: vertexBindings, index: 0)
+                let uniforms = try BufferBindingContract(in: vertexBindings, index: 0)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_zone_pass_uniforms.self, against: uniforms,
                     expectedOffsets: [
                         "viewport": try #require(MemoryLayout<rasm_zone_pass_uniforms>.offset(of: \.viewport)), "flags": try #require(MemoryLayout<rasm_zone_pass_uniforms>.offset(of: \.flags))
                     ])
-                let guide = try requireBufferContract(in: fragmentBindings, index: 1, requirePointerElement: true)
+                let guide = try BufferBindingContract(in: fragmentBindings, index: 1)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_tiling_guide_instance.self, against: guide,
                     expectedOffsets: [
@@ -78,7 +80,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "active_sector": try #require(MemoryLayout<rasm_tiling_guide_instance>.offset(of: \.active_sector))
                     ])
             case .focusBorder:
-                let uniforms = try requireBufferContract(in: fragmentBindings, index: 0)
+                let uniforms = try BufferBindingContract(in: fragmentBindings, index: 0)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_focus_border_uniforms.self, against: uniforms,
                     expectedOffsets: [
@@ -86,7 +88,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "hdr_boost": try #require(MemoryLayout<rasm_focus_border_uniforms>.offset(of: \.hdr_boost)),
                         "style": try #require(MemoryLayout<rasm_focus_border_uniforms>.offset(of: \.style)), "flags": try #require(MemoryLayout<rasm_focus_border_uniforms>.offset(of: \.flags))
                     ])
-                let instance = try requireBufferContract(in: fragmentBindings, index: 1, requirePointerElement: true)
+                let instance = try BufferBindingContract(in: fragmentBindings, index: 1)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_focus_border_instance.self, against: instance,
                     expectedOffsets: [
@@ -98,7 +100,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "alignment": try #require(MemoryLayout<rasm_focus_border_instance>.offset(of: \.alignment)), "flags": try #require(MemoryLayout<rasm_focus_border_instance>.offset(of: \.flags))
                     ])
             case .windowProxy:
-                let uniforms = try requireBufferContract(in: fragmentBindings, index: 0)
+                let uniforms = try BufferBindingContract(in: fragmentBindings, index: 0)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_window_proxy_uniforms.self, against: uniforms,
                     expectedOffsets: [
@@ -110,7 +112,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                         "shadow_offset": try #require(MemoryLayout<rasm_window_proxy_uniforms>.offset(of: \.shadow_offset)),
                         "mode": try #require(MemoryLayout<rasm_window_proxy_uniforms>.offset(of: \.mode)), "flags": try #require(MemoryLayout<rasm_window_proxy_uniforms>.offset(of: \.flags))
                     ])
-                let instance = try requireBufferContract(in: fragmentBindings, index: 1, requirePointerElement: true)
+                let instance = try BufferBindingContract(in: fragmentBindings, index: 1)
                 try MetalOracleHarness.verifyStructLayout(
                     rasm_window_proxy_instance.self, against: instance,
                     expectedOffsets: [
@@ -143,7 +145,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let ring = try FrameRing(device: harness.device)
         let width = 64
         let height = 64
-        let sourceTexture = try makeSolidTexture(device: harness.device, width: width, height: height, rgba: (255, 255, 255, 255))
+        let sourceTexture = try harness.makeTexture(width: width, height: height, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 255, 255, 255) }
         let viewport = HUDOverlayViewport(size: CGSize(width: width, height: height), pixelScale: 1)
 
         for mode in [WindowProxyMode.dissolve, WindowProxyMode.genie] {
@@ -154,13 +156,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                 viewport: viewport, rimColor: SIMD4(1, 1, 1, 0.5), shadowColor: SIMD4(0, 0, 0, 0.5), burnColor: SIMD4(1, 0.4, 0.1, 1), mode: mode,
                 instances: [WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: 1.0, opacity: 1.0)])
             let slotA = try await ring.acquireSlot()
-            let subA = try ring.submit(slotA) { graph throws(MetalPipelineError) in
+            let subA = try ring.submit(slotA) { graph throws(DomainError<MetalPipelineReason>) in
                 try HUDPasses.encodeWindowProxies(completedInput, texture: sourceTexture, pipeline: pipeline, target: completedTarget, into: &graph)
             }
             let metricsA = try await ring.awaitCompletion(subA)
             let succeededA = metricsA.error == nil
             #expect(succeededA)
-            let completedPixels = MetalOracleHarness.readRGBA8Texels(from: completedTarget)
+            let completedPixels = MetalOracleHarness.readTexels(from: completedTarget)
             let isZeroTail = completedPixels.allSatisfy { component in component == 0 }
             #expect(isZeroTail, "Mode \(mode) left non-zero ghost tail at progress == 1.0")
 
@@ -169,13 +171,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                 viewport: viewport, rimColor: .zero, shadowColor: .zero, burnColor: .zero, mode: mode,
                 instances: [WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: 0.0, opacity: 1.0)])
             let slotB = try await ring.acquireSlot()
-            let subB = try ring.submit(slotB) { graph throws(MetalPipelineError) in
+            let subB = try ring.submit(slotB) { graph throws(DomainError<MetalPipelineReason>) in
                 try HUDPasses.encodeWindowProxies(startInput, texture: sourceTexture, pipeline: pipeline, target: startTarget, into: &graph)
             }
             let metricsB = try await ring.awaitCompletion(subB)
             let succeededB = metricsB.error == nil
             #expect(succeededB)
-            let startPixels = MetalOracleHarness.readRGBA8Texels(from: startTarget)
+            let startPixels = MetalOracleHarness.readTexels(from: startTarget)
             let hasVisiblePixels = startPixels.contains { component in component > 0 }
             #expect(hasVisiblePixels, "Mode \(mode) should render visible proxy pixels at progress == 0.0")
         }
@@ -196,12 +198,14 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             cornerRadii: BezelRadii(topLeading: 0, topTrailing: 0, bottomLeading: 28, bottomTrailing: 0), borderWidth: 0, glowRadius: 0, progress: 1)
         let passInput = ZonePassInput(viewport: viewport, glowColor: .zero, shadowColor: .zero, instances: [gpuInstance], shadowFeather: 0, hdrBoost: 0, glassRimIntensity: 0, appearance: .custom)
         let slot = try await ring.acquireSlot()
-        let sub = try ring.submit(slot) { graph throws(MetalPipelineError) in try HUDPasses.encodeZoneOverlay(passInput, spannedField: false, pipeline: pipeline, target: target, into: &graph) }
+        let sub = try ring.submit(slot) { graph throws(DomainError<MetalPipelineReason>) in
+            try HUDPasses.encodeZoneOverlay(passInput, spannedField: false, pipeline: pipeline, target: target, into: &graph)
+        }
         let metrics = try await ring.awaitCompletion(sub)
         let succeeded = metrics.error == nil
         #expect(succeeded)
 
-        let pixels = MetalOracleHarness.readRGBA8Texels(from: target)
+        let pixels = MetalOracleHarness.readTexels(from: target)
         let bottomLeftAlpha = rgba8Alpha(in: pixels, x: 2, y: 61, width: 64)
         let bottomRightAlpha = rgba8Alpha(in: pixels, x: 61, y: 61, width: 64)
         expectNoDifference(bottomLeftAlpha, 0)
@@ -227,12 +231,14 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let target = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm)
         let ring = try FrameRing(device: harness.device)
         let slot = try await ring.acquireSlot()
-        let sub = try ring.submit(slot) { graph throws(MetalPipelineError) in try HUDPasses.encodeZoneOverlay(sliceInput, spannedField: true, pipeline: pipeline, target: target, into: &graph) }
+        let sub = try ring.submit(slot) { graph throws(DomainError<MetalPipelineReason>) in
+            try HUDPasses.encodeZoneOverlay(sliceInput, spannedField: true, pipeline: pipeline, target: target, into: &graph)
+        }
         let metrics = try await ring.awaitCompletion(sub)
         let succeeded = metrics.error == nil
         #expect(succeeded)
 
-        let pixels = MetalOracleHarness.readRGBA8Texels(from: target)
+        let pixels = MetalOracleHarness.readTexels(from: target)
         let leftSampleAlpha = rgba8Alpha(in: pixels, x: 14, y: 32, width: 64)
         let rightSampleAlpha = rgba8Alpha(in: pixels, x: 50, y: 32, width: 64)
         expectNoDifference(leftSampleAlpha, 0)
@@ -251,11 +257,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             center: SIMD2(32, 32), pointer: SIMD2(32, 10), sectorAxis: SIMD2(0, -1), sectorArc: SIMD2(0.7, 0.8), innerRadius: 12, outerRadius: 28, cornerRadius: 28, borderWidth: 1, deadzoneRadius: 6,
             ringStepWidth: 4, rimIntensity: 0.4, rippleAmplitude: 0.1, segmentCount: 4, flags: [.hasSelection])
         let radialSlot = try await ring.acquireSlot()
-        let radialSub = try ring.submit(radialSlot) { graph throws(MetalPipelineError) in try HUDPasses.encodeRadialMenu(radialInput, pipeline: radialPipeline, target: radialTarget, into: &graph) }
+        let radialSub = try ring.submit(radialSlot) { graph throws(DomainError<MetalPipelineReason>) in
+            try HUDPasses.encodeRadialMenu(radialInput, pipeline: radialPipeline, target: radialTarget, into: &graph)
+        }
         let radialMetrics = try await ring.awaitCompletion(radialSub)
         let radialSucceeded = radialMetrics.error == nil
         #expect(radialSucceeded)
-        let radialPixels = MetalOracleHarness.readRGBA8Texels(from: radialTarget)
+        let radialPixels = MetalOracleHarness.readTexels(from: radialTarget)
         let radialSampleAlpha = rgba8Alpha(in: radialPixels, x: 32, y: 12, width: 64)
         #expect(radialSampleAlpha > 0)
 
@@ -264,13 +272,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let guideInstance = TilingGuideInstanceInput(
             bounds: CGRect(x: 8, y: 8, width: 48, height: 48), primaryColor: SIMD4(0.2, 0.8, 0.4, 0.9), secondaryColor: SIMD4(1, 1, 1, 0.9), pointer: SIMD2(32, 32), kind: .dropZone)
         let guideSlot = try await ring.acquireSlot()
-        let guideSub = try ring.submit(guideSlot) { graph throws(MetalPipelineError) in
+        let guideSub = try ring.submit(guideSlot) { graph throws(DomainError<MetalPipelineReason>) in
             try HUDPasses.encodeTilingGuides(viewport: viewport, guides: [guideInstance], pipeline: guidePipeline, target: guideTarget, into: &graph)
         }
         let guideMetrics = try await ring.awaitCompletion(guideSub)
         let guideSucceeded = guideMetrics.error == nil
         #expect(guideSucceeded)
-        let guidePixels = MetalOracleHarness.readRGBA8Texels(from: guideTarget)
+        let guidePixels = MetalOracleHarness.readTexels(from: guideTarget)
         #expect(guidePixels.contains { component in component > 0 })
 
         let zonePipeline = try await HUDPipelineRegistry.shared.prewarm(.zoneQuad(appearance: .custom), pixelFormat: .rgba8Unorm, device: harness.device)
@@ -281,13 +289,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let zonePassInput = ZonePreviewGeometry.makeZonePassInput(
             snapshot: snapshot, interpolatedSingleZoneRect: nil, viewport: viewport, context: EffectContext(), configuration: previewConfig, reduceMotion: true, progress: 1)
         let zoneSlot = try await ring.acquireSlot()
-        let zoneSub = try ring.submit(zoneSlot) { graph throws(MetalPipelineError) in
+        let zoneSub = try ring.submit(zoneSlot) { graph throws(DomainError<MetalPipelineReason>) in
             try HUDPasses.encodeZoneOverlay(zonePassInput, spannedField: false, pipeline: zonePipeline, target: zoneTarget, into: &graph)
         }
         let zoneMetrics = try await ring.awaitCompletion(zoneSub)
         let zoneSucceeded = zoneMetrics.error == nil
         #expect(zoneSucceeded)
-        let zonePixels = MetalOracleHarness.readRGBA8Texels(from: zoneTarget)
+        let zonePixels = MetalOracleHarness.readTexels(from: zoneTarget)
         let topBandAlpha = rgba8Alpha(in: zonePixels, x: 32, y: 14, width: 64)
         let bottomBandAlpha = rgba8Alpha(in: zonePixels, x: 32, y: 50, width: 64)
         #expect(topBandAlpha > 0)
@@ -297,14 +305,14 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let lowerGuide = TilingGuideInstanceInput(
             bounds: CGRect(x: 8, y: 40, width: 48, height: 20), primaryColor: SIMD4(0.2, 0.9, 0.4, 1), secondaryColor: SIMD4(0.2, 0.9, 0.4, 0.8), pointer: SIMD2(32, 50), kind: .dropZone)
         let composedSlot = try await ring.acquireSlot()
-        let composedSub = try ring.submit(composedSlot) { graph throws(MetalPipelineError) in
+        let composedSub = try ring.submit(composedSlot) { graph throws(DomainError<MetalPipelineReason>) in
             try HUDPasses.encodeZoneOverlay(zonePassInput, spannedField: false, pipeline: zonePipeline, target: composedTarget, into: &graph)
             try HUDPasses.encodeTilingGuides(viewport: viewport, guides: [lowerGuide], pipeline: guidePipeline, target: composedTarget, into: &graph, loadAction: .load)
         }
         let composedMetrics = try await ring.awaitCompletion(composedSub)
         let composedSucceeded = composedMetrics.error == nil
         #expect(composedSucceeded)
-        let composedPixels = MetalOracleHarness.readRGBA8Texels(from: composedTarget)
+        let composedPixels = MetalOracleHarness.readTexels(from: composedTarget)
         #expect(rgba8Alpha(in: composedPixels, x: 32, y: 14, width: 64) > 0)
         #expect(rgba8Alpha(in: composedPixels, x: 32, y: 50, width: 64) > 0)
 
@@ -318,11 +326,13 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                     glowColor: SIMD4(0.2, 0.7, 1, 0.6), thickness: 4, alignment: .outside)
             ], style: .rotatingGradient)
         let borderSlot = try await ring.acquireSlot()
-        let borderSub = try ring.submit(borderSlot) { graph throws(MetalPipelineError) in try HUDPasses.encodeFocusBorders(borderInput, pipeline: borderPipeline, target: borderTarget, into: &graph) }
+        let borderSub = try ring.submit(borderSlot) { graph throws(DomainError<MetalPipelineReason>) in
+            try HUDPasses.encodeFocusBorders(borderInput, pipeline: borderPipeline, target: borderTarget, into: &graph)
+        }
         let borderMetrics = try await ring.awaitCompletion(borderSub)
         let borderSucceeded = borderMetrics.error == nil
         #expect(borderSucceeded)
-        let borderPixels = MetalOracleHarness.readRGBA8Texels(from: borderTarget)
+        let borderPixels = MetalOracleHarness.readTexels(from: borderTarget)
         #expect(rgba8Alpha(in: borderPixels, x: 32, y: 10, width: 64) > 0)
         expectNoDifference(rgba8Alpha(in: borderPixels, x: 32, y: 32, width: 64), 0)
     }
@@ -333,27 +343,4 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 private func rgba8Alpha(in pixels: [UInt8], x: Int, y: Int, width: Int) -> UInt8 {
     let pixelOffset = (y * width + x) * 4
     return pixels[pixelOffset + 3]
-}
-
-private func requireBufferContract(in bindings: [any MTLBinding], index: Int, requirePointerElement: Bool = false) throws -> BufferBindingContract {
-    guard let bufferBinding = bindings.first(where: { binding in binding.type == .buffer && binding.index == index }) as? any MTLBufferBinding else {
-        throw MetalOracleError.reflectionUnavailable("Missing buffer binding at index \(index)")
-    }
-    let structType: MTLStructType? =
-        if requirePointerElement { bufferBinding.bufferPointerType?.elementStructType() } else { bufferBinding.bufferStructType ?? bufferBinding.bufferPointerType?.elementStructType() }
-    if requirePointerElement, structType == nil { throw MetalOracleError.reflectionUnavailable("Missing pointer element struct at index \(index)") }
-    let dataSize = bufferBinding.bufferPointerType?.dataSize ?? bufferBinding.bufferDataSize
-    let offsets = structType.map { reflected in Dictionary(uniqueKeysWithValues: reflected.members.map { member in (member.name, member.offset) }) } ?? [:]
-    return BufferBindingContract(name: bufferBinding.name, index: bufferBinding.index, dataSize: dataSize, memberOffsets: offsets)
-}
-
-private func makeSolidTexture(device: any MTLDevice, width: Int, height: Int, rgba: (UInt8, UInt8, UInt8, UInt8)) throws -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
-    descriptor.storageMode = .shared
-    descriptor.usage = .shaderRead
-    guard let texture = device.makeTexture(descriptor: descriptor) else { throw MetalOracleError.resourceCreationFailed("MTLTexture") }
-    let texel = [rgba.0, rgba.1, rgba.2, rgba.3]
-    let bytes = Array(repeatElement(texel, count: width * height).joined())
-    bytes.withUnsafeBytes { raw in if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: width * 4) } }
-    return texture
 }

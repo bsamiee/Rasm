@@ -31,9 +31,7 @@ extension ActionStep {
             let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog)
             let served: [InstanceState.Window] = try rows.filter { (row: InstanceState.Window) throws(DomainError<AutomationReason>) -> Bool in
                 guard row.owner != process else { return true }
-                do throws(Errno) { return try ProcessResponsibility.responsible(for: row.owner) == process } catch {
-                    throw DomainError<AutomationReason>(subject: "responsible process of \(row.owner)", reason: .system(error))
-                }
+                return try DomainError<AutomationReason>.catching(subject: "responsible process of \(row.owner)") { try ProcessResponsibility.responsible(for: row.owner) == process }
             }
             return Set(served.map(\.number))
         }
@@ -78,7 +76,7 @@ extension ActionStep {
                 case .failure(let error): throw error
                 }
             }
-            throw DomainError<AutomationReason>(subject: step.description, reason: .undelivered(routes: undelivered))
+            throw .init(subject: step.description, reason: .undelivered(routes: undelivered))
         }
 
         private func attempt(
@@ -89,7 +87,7 @@ extension ActionStep {
         ) {
             let combined = try environment.timeline(for: inputs, clickState: lifted?.clickState ?? 1, using: &generator)
             let listed: Set<CGWindowID> = try hosted()
-            let fronted: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
+            let fronted: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }
             let ahead: Bool = summoning && fronted == process
             if summoning { try await session.foregroundGrant.permit(process).get() }
             let fronts: AsyncStream<ApplicationSession.Message>? = if ahead { await session.messages() } else { nil }
@@ -104,9 +102,7 @@ extension ActionStep {
             let landed: [Double] = corners(prepared.landing?.frame)
             let found: [Double] = corners(under?.frame)
             let unmoved: Bool = landed.count == found.count && zip(landed, found).allSatisfy { start, end in abs(start - end) <= environment.policy.landingTolerance }
-            guard prepared.landing == nil || pointed == nil || under?.number == prepared.landing?.number && unmoved else {
-                throw DomainError<AutomationReason>(subject: "target under pointer", reason: .notOpen(nearest: []))
-            }
+            guard prepared.landing == nil || pointed == nil || under?.number == prepared.landing?.number && unmoved else { throw .init(subject: "target under pointer", reason: .notOpen(nearest: [])) }
             let captured: Result<(first: CGImage, second: CGImage), DomainError<AutomationReason>>? =
                 if let drawing { await Result { () async throws(DomainError<AutomationReason>) in (try await session.still(drawing), try await session.still(drawing)) } } else { nil }
             let (stills, missed): ((first: CGImage, second: CGImage)?, StepOutcome.Attempt?) =
@@ -140,7 +136,7 @@ extension ActionStep {
             guard summoning else { return (posted.proof.proof, posted.restored, notes, posted.proof.evidence, prepared.activation) }
             let shown: Set<CGWindowID> = try hosted()
             if let fronts, shown.isStrictSubset(of: listed) { _ = try await session.next({ change in change[case: \.frontmost] == false ? () : nil }, in: fronts, clock: confirmation.clock) }
-            let raised: Bool = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess()) == process
+            let raised: Bool = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() } == process
             let activation: ApplicationSession.ActivationState? =
                 switch (shown == listed, raised, ahead) {
                 case (false, true, _): .foreground

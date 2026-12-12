@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 public import Foundation
+public import IdentifiedCollections
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
@@ -71,35 +72,33 @@ public struct ShortcutCollision<ID: Hashable & Sendable>: Equatable, Hashable, S
 public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
     // --- [INDEX]
 
-    private let byID: OrderedDictionary<ID, Command<ID>>
+    public let commands: IdentifiedArrayOf<Command<ID>>
     private let bindings: [PhysicalShortcut: (id: ID, ordinal: Int)]
     private let aliases: [PhysicalShortcut: (id: ID, ordinal: Int)]
     public let collisions: [ShortcutCollision<ID>]
 
-    public var commands: [Command<ID>] { byID.values.elements }
     public var hasCollisions: Bool { !collisions.isEmpty }
     var hasPhysicalShortcuts: Bool { !bindings.isEmpty || !aliases.isEmpty }
 
     public init(_ commands: [Command<ID>], physicalShortcuts: [(shortcut: PhysicalShortcut, command: ID)] = [], aliases: [(shortcut: PhysicalShortcut, command: ID)] = []) {
-        let entries = commands.lazy.map { command in (command.id, command) }
-        let index = OrderedDictionary(entries, uniquingKeysWith: { first, _ in first })
-        byID = index
+        let index = IdentifiedArray(commands, uniquingIDsWith: { first, _ in first })
+        self.commands = index
 
         let inlinePhysical = commands.compactMap { command in command.physicalShortcut.map { shortcut in (shortcut: shortcut, command: command.id) } }
         let allPrimary = physicalShortcuts + inlinePhysical
 
         let primaryRegistration = Self.registerPhysical(allPrimary, index: index, tier: .primary)
         let aliasRegistration = Self.registerPhysical(aliases, index: index, tier: .alias)
-        let logicalCollisions = Self.detectLogicalCollisions(in: index.values.elements)
+        let logicalCollisions = Self.detectLogicalCollisions(in: index)
 
         bindings = primaryRegistration.map
         self.aliases = aliasRegistration.map
         collisions = primaryRegistration.collisions + aliasRegistration.collisions + logicalCollisions
     }
 
-    public subscript(id: ID) -> Command<ID>? { byID[id] }
+    public subscript(id: ID) -> Command<ID>? { commands[id: id] }
 
-    public func command(boundTo shortcut: PhysicalShortcut) -> Command<ID>? { bindings[shortcut].flatMap { binding in byID[binding.id] } }
+    public func command(boundTo shortcut: PhysicalShortcut) -> Command<ID>? { bindings[shortcut].flatMap { binding in commands[id: binding.id] } }
 
     func command(matching shortcut: PhysicalShortcut, requiringSideGain: NSEvent.ModifierFlags?) -> Command<ID>? {
         let candidates = shortcut.matchModifiers.compactMap { modifiers -> PhysicalShortcut? in
@@ -112,13 +111,13 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
             }?.id
         }
         let id = best(in: bindings) ?? best(in: aliases)
-        return id.flatMap { identifier in byID[identifier] }
+        return id.flatMap { identifier in commands[id: identifier] }
     }
 
     private static func registerPhysical(
-        _ shortcuts: [(shortcut: PhysicalShortcut, command: ID)], index: OrderedDictionary<ID, Command<ID>>, tier: ShortcutCollision<ID>.Tier
+        _ shortcuts: [(shortcut: PhysicalShortcut, command: ID)], index: IdentifiedArrayOf<Command<ID>>, tier: ShortcutCollision<ID>.Tier
     ) -> (map: [PhysicalShortcut: (id: ID, ordinal: Int)], collisions: [ShortcutCollision<ID>]) {
-        let valid = shortcuts.enumerated().filter { _, binding in index[binding.command] != nil }
+        let valid = shortcuts.enumerated().filter { _, binding in index[id: binding.command] != nil }
         let grouped = OrderedDictionary(grouping: valid, by: \.element.shortcut)
         let map = Dictionary(uniqueKeysWithValues: grouped.map { shortcut, entries in (shortcut, (id: entries[0].element.command, ordinal: entries[0].offset)) })
         let collisions = grouped.flatMap { shortcut, entries in
@@ -130,7 +129,7 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
         return (map, collisions)
     }
 
-    private static func detectLogicalCollisions(in commands: [Command<ID>]) -> [ShortcutCollision<ID>] {
+    private static func detectLogicalCollisions(in commands: IdentifiedArrayOf<Command<ID>>) -> [ShortcutCollision<ID>] {
         let withShortcuts = commands.compactMap { command in command.shortcut.map { shortcut in (shortcut: shortcut, id: command.id) } }
         let grouped = OrderedDictionary(grouping: withShortcuts, by: \.shortcut)
         return grouped.flatMap { shortcut, entries in
@@ -145,24 +144,24 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
 
     public func results(query: String, recent: [ID] = [], recentLimit: Int? = nil, limit: Int? = nil, locale: Locale = .current, including: (Command<ID>) -> Bool = { _ in true }) -> [Command<ID>] {
         if let limit, limit <= 0 { return [] }
-        let maximum = limit.flatMap { value in value < byID.count ? value : nil }
+        let maximum = limit.flatMap { value in value < commands.count ? value : nil }
         let matcher = SearchMatcher(query, locale: locale)
         guard matcher.isEmpty else {
-            return matcher.ranked(byID.values, limit: maximum) { command in
+            return matcher.ranked(commands, limit: maximum) { command in
                 guard including(command) else { return nil }
                 return (command.title, command.keywords, command.subtitle)
             }
         }
         let budget = max(0, min(recentLimit ?? Int.max, maximum ?? Int.max))
-        let eligible = OrderedDictionary(uniqueKeysWithValues: byID.values.lazy.filter(including).map { command in (command.id, command) })
-        let preferred = OrderedSet(recent.lazy.filter { id in eligible[id] != nil }.uniqued().prefix(budget))
-        let preferredCommands = preferred.compactMap { id in eligible[id] }
-        let remaining = eligible.values.lazy.filter { command in !preferred.contains(command.id) }
+        let eligible: IdentifiedArrayOf<Command<ID>> = commands.filter(including)
+        let preferred = OrderedSet(recent.lazy.filter { id in eligible[id: id] != nil }.uniqued().prefix(budget))
+        let preferredCommands = preferred.compactMap { id in eligible[id: id] }
+        let remaining = eligible.lazy.filter { command in !preferred.contains(command.id) }
         return Array(chain(preferredCommands, remaining).prefix(maximum ?? Int.max))
     }
 
     public func recording(_ id: ID, in recent: [ID], limit: Int) -> [ID] {
         guard limit > 0 else { return [] }
-        return Array(chain(CollectionOfOne(id), recent).lazy.filter { byID[$0] != nil }.uniqued().prefix(limit))
+        return Array(chain(CollectionOfOne(id), recent).lazy.filter { commands[id: $0] != nil }.uniqued().prefix(limit))
     }
 }

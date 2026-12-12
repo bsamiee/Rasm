@@ -1,6 +1,7 @@
 public import Errors
 internal import CoreGraphics
 public import Foundation
+internal import Tagged
 public import WindowLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -136,7 +137,7 @@ public struct URLRouter: Equatable, Hashable, Sendable {
         case ("focused", nil): .focused
         case ("frontmost", nil): .frontmost
         case ("window", let rawID?):
-            switch CGWindowID(rawID) {
+            switch WindowSnapshot.ID(rawID) {
             case let id?: .window(id: id)
             case nil: throw DomainError<ControlReason>(subject: rawTarget, reason: .unknownTarget(rawTarget))
             }

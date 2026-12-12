@@ -85,15 +85,19 @@ enum AccessibilityCall: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension AutomationReason {
+    package static func lifting(_ error: any Error, subject _: String) -> DomainError<Self>? {
+        switch error {
+        case let error as DomainError<WindowServerReason>: DomainError<Self>(error)
+        case let error as DomainError<ImagingReason>: DomainError<Self>(error)
+        case let error as DomainError<ApplicationReason>: DomainError<Self>(error)
+        case let error as DomainError<KeyLayoutReason>: DomainError<Self>(error)
+        default: nil
+        }
+    }
+}
+
 extension DomainError where Reason == AutomationReason {
-    static func mapping<Value>(_ body: @autoclosure () throws(DomainError<WindowServerReason>) -> Value) throws(Self) -> Value {
-        do throws(DomainError<WindowServerReason>) { return try body() } catch { throw Self(error) }
-    }
-
-    static func mapping<Value>(imaging body: @autoclosure () throws(DomainError<ImagingReason>) -> Value) throws(Self) -> Value {
-        do throws(DomainError<ImagingReason>) { return try body() } catch { throw Self(error) }
-    }
-
     init(_ error: DomainError<ApplicationReason>) {
         let reason: Reason =
             switch error.reason {
@@ -149,19 +153,6 @@ extension DomainError where Reason == AutomationReason {
             case .metalPipeline, .colorSpaceUnavailable, .invalidInput, .allocationFailed: .foundation(error as NSError)
             }
         self.init(subject: error.subject, reason: reason)
-    }
-
-    init(subject: String, cause: any Error) {
-        self =
-            switch cause {
-            case let error as Self: error
-            case let error as DomainError<WindowServerReason>: Self(error)
-            case let error as DomainError<ImagingReason>: Self(error)
-            case let error as DomainError<ApplicationReason>: Self(error)
-            case let error as DomainError<KeyLayoutReason>: Self(error)
-            case let error as Errno: Self(subject: subject, reason: .system(error))
-            default: Self(subject: subject, reason: .foundation(cause as NSError))
-            }
     }
 
     init(_ error: DomainError<KeyLayoutReason>) {

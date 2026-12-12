@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AppKit
 internal import Appearance
 public import CasePaths
+internal import Errors
 public import Foundation
 public import Interaction
 internal import Motion
@@ -61,12 +63,12 @@ public struct OverlayCanvasClip: Sendable {
     public static let maximumExtent: CGFloat = 65_536
 
     public static func clamp(_ size: CGSize) -> CGSize {
-        CGSize(width: size.width.isFinite ? min(max(0, size.width), maximumExtent) : maximumExtent, height: size.height.isFinite ? min(max(0, size.height), maximumExtent) : maximumExtent)
+        CGSize(width: size.width.isFinite ? size.width.clamped(to: 0...maximumExtent) : maximumExtent, height: size.height.isFinite ? size.height.clamped(to: 0...maximumExtent) : maximumExtent)
     }
 
     public static func clamp(_ value: CGFloat?) -> CGFloat {
         guard let value, value.isFinite else { return 0 }
-        return min(max(0, value), maximumExtent)
+        return value.clamped(to: 0...maximumExtent)
     }
 }
 
@@ -748,7 +750,7 @@ private struct OverlayGroupLayout: Layout {
             let maxHeight = rowCards.lazy.map { card in card.view.sizeThatFits(maximum).height }.max() ?? 0
             return Row(cards: rowCards, spacing: spacing, flexibility: maxHeight - minHeight)
         }
-        let gaps = zip(rows, rows.dropFirst()).map { pair in pair.0.spacing.distance(to: pair.1.spacing, along: .vertical) }
+        let gaps = rows.adjacentPairs().map { upper, lower in upper.spacing.distance(to: lower.spacing, along: .vertical) }
         let totalSpacing = gaps.reduce(CGFloat.zero, +)
         let measured = measure(rows, in: bounds.width, height: max(0, bounds.height - totalSpacing))
         cachePlacements(measured, gaps: gaps, in: bounds.size, cache: &cache)

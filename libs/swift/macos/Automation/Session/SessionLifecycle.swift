@@ -19,8 +19,8 @@ extension ApplicationSession {
         let process: pid_t = instance.process.pid
         let own: pid_t = getpid()
         observer = Result { () throws(DomainError<AutomationReason>) -> AXObserverSession in
-            try DomainError<AutomationReason>.mapping(
-                AXObserverSession(pid: process) { [weak self] element, name, fields in
+            try DomainError<AutomationReason>.catching {
+                try AXObserverSession(pid: process) { [weak self] element, name, fields in
                     guard let self else { return }
                     let processed: Bool = processedSessionNotifications.values.contains(name)
                     if processed, let report = Processed(name, fields: fields, from: own) { processing.yield(report) }
@@ -40,7 +40,8 @@ extension ApplicationSession {
                     announced.withLock { held in held += announcement.map { text in [(text, priority)] } ?? [] }
                     notificationStreams.withLock { streams in streams?[name] }?.yield(())
                     updates.continuation.yield()
-                })
+                }
+            }
         }
         let spoken: String? = applicationElement.rawAttribute(.preferredLanguage).value as? String
         if let spoken, !spoken.isEmpty { language = Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) }
@@ -91,7 +92,7 @@ extension ApplicationSession {
         updates.continuation.finish()
         windowUpdates.continuation.finish()
         do { if instance.process.hasExited { _ = try handleStore.tableFile.url.ifPresent { () throws in try FileManager.default.removeItem(at: handleStore.tableFile.url) } } } catch {
-            send(.failure(DomainError<AutomationReason>(subject: handleStore.tableFile.url.path(percentEncoded: false), cause: error)))
+            send(.failure(DomainError<AutomationReason>(subject: handleStore.tableFile.url.path(percentEncoded: false), error)))
         }
         subscribers.finish()
         let waiting = notificationStreams.withLock { held in held.take() }

@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePathsCore
 package import Errors
 package import Foundation
@@ -33,7 +34,7 @@ extension ApplicationSession {
         let documents = self.documents()
         let recorded = await Result { () async throws(DomainError<AutomationReason>) in
             try await stream(source, longestSide: longestSide, movie: movie) { plan, area, first, output in
-                let document = plan.windows.lazy.compactMap { documents[$0] }.first
+                let document = plan.windows.firstNonNil { number in documents[number] }
                 let screenshot = Capture(image: first.image, frame: area, windows: plan.windows, backingStore: false, document: document, activation: nil, recognized: nil)
                 let start = Recording.KeyFrame(at: first.at, changed: nil, screenshot: screenshot)
                 let (markers, continuation) = AsyncStream<Recording.KeyFrame.Marker>.makeStream()

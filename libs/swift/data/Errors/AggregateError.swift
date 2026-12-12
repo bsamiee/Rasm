@@ -27,28 +27,24 @@ extension AggregateError: CustomNSError, LocalizedError where Element: Error {
     public var errorUserInfo: [String: Any] { [NSMultipleUnderlyingErrorsKey: errors] }
 }
 
-extension AggregateError: ErrorFactFormattable {
-    public func formattedFact() -> String? {
-        let parts: [String] = errors.compactMap { element in formatErrorFact(element) }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n")
-    }
-}
+extension AggregateError: ErrorFactFormattable { public func formattedFact() -> String? { errors.compactMap { element in formatErrorFact(element) }.joinedFact(separator: "\n") } }
 
 extension AggregateError {
-    public static func combine<each Value>(_ results: repeat Result<each Value, AggregateError<Element>>) -> Result<(repeat each Value), AggregateError<Element>> {
+    public static func combine<each Value>(_ results: repeat Result<each Value, Self>) -> Result<(repeat each Value), Self> {
         var errors: [Element] = []
-        for case .failure(let error) in repeat each results { errors.append(contentsOf: error.errors) }
-        return AggregateError(errors).map(Result.failure) ?? Result { () throws(AggregateError<Element>) in (repeat try (each results).get()) }
+        for case .failure(let error) in repeat each results { errors += error.errors }
+        return Self(errors).map(Result.failure) ?? Result { () throws(Self) in (repeat try (each results).get()) }
     }
 
-    public static func traverse<Item, Value>(_ items: some Sequence<Item>, _ transform: (Item) -> Result<Value, AggregateError<Element>>) -> Result<[Value], AggregateError<Element>> {
-        let split: (values: [Value], errors: [Element]) = items.reduce(into: ([], [])) { split, item in
-            switch transform(item) {
-            case .success(let value): split.values.append(value)
-            case .failure(let error): split.errors.append(contentsOf: error.errors)
+    public static func traverse<Item, Value>(_ items: some Sequence<Item>, _ transform: (Item) -> Result<Value, Self>) -> Result<[Value], Self> {
+        let results = items.map(transform)
+        let errors = results.flatMap { result -> [Element] in
+            switch result {
+            case .success: []
+            case .failure(let error): error.errors
             }
         }
-        return AggregateError(split.errors).map(Result.failure) ?? .success(split.values)
+        return Self(errors).map(Result.failure) ?? Result { () throws(Self) in try results.map { result throws(Self) in try result.get() } }
     }
 
     public static func lift<Success, Failure: Error>(_ result: Result<Success, Failure>, _ transform: (Failure) -> Element) -> Result<Success, Self> {

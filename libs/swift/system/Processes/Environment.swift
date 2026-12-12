@@ -17,7 +17,7 @@ extension Environment {
             arguments: Arguments(executablePathOverride: shell.lastComponent.map { name in "-" + name.string }, remainingValues: ["-c", "printf %s \(marker); exec /usr/bin/env -0"]),
             environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]), workingDirectory: FilePath(home),
             platformOptions: .session(shutDownWithin: timeout)
-        ).run(input: .none, output: .string(limit: sysconf(_SC_ARG_MAX)), error: .string(limit: 1 << 20), within: timeout) { _ in }.standardOutput
+        ).run(input: .none, output: .string(limit: sysconf(_SC_ARG_MAX)), error: .string(limit: Configuration.outputByteLimit), within: timeout) { _ in }.standardOutput
         guard let start = printed.firstRange(of: marker)?.upperBound else { throw DomainError<ProcessReason>(subject: "Environment printed by \(shell.string)", reason: .notFound) }
         return Dictionary(
             printed[start...].split(separator: "\0").lazy.compactMap { variable in

@@ -4,7 +4,6 @@ public import Errors
 internal import Files
 public import Foundation
 internal import Logging
-internal import OrderedCollections
 package import Processes
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -42,21 +41,22 @@ public actor DictionaryCache {
     private static let logger = Logger(label: String(reflecting: DictionaryCache.self))
     private static let cacheLimit = 64
 
-    private var staticFiles: OrderedDictionary<URL, StaticEntry> = [:]
-    private var bundles: OrderedDictionary<URL, (build: String?, processes: Set<ProcessInstance>, reading: Task<Result<ScriptingDictionary, DomainError<AppleEventReason>>, Never>)> = [:]
+    private var staticFiles = BoundedCache<URL, StaticEntry>(capacity: DictionaryCache.cacheLimit)
+    private var bundles = BoundedCache<URL, (build: String?, processes: Set<ProcessInstance>, reading: Task<Result<ScriptingDictionary, DomainError<AppleEventReason>>, Never>)>(
+        capacity: DictionaryCache.cacheLimit)
 
     public init() {}
 
     public func dictionary(at file: URL) throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
         let key = file.standardizedFileURL
-        let modified = try Self.modificationDate(of: key)
+        let modified = try DomainError<AppleEventReason>.catching(subject: key.path(percentEncoded: false)) { try key.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
         if let hit = staticFiles[key], hit.modified == modified, modified != nil {
-            touch(&staticFiles, key: key, value: hit)
+            staticFiles[key] = hit
             return hit.dictionary
         }
-        let data = try Self.readData(at: key)
+        let data = try DomainError<AppleEventReason>.catching(subject: key.path(percentEncoded: false)) { try Data(contentsOf: key) }
         let parsed = try ScriptingDictionary(definition: data)
-        touch(&staticFiles, key: key, value: StaticEntry(modified: modified, dictionary: parsed))
+        staticFiles[key] = StaticEntry(modified: modified, dictionary: parsed)
         return parsed
     }
 
@@ -74,30 +74,10 @@ public actor DictionaryCache {
                     }
                 }
             }
-        touch(&bundles, key: key, value: (descriptor.build, processes, reading))
+        bundles[key] = (descriptor.build, processes, reading)
         let read = await reading.value
         if read.is(\.failure), bundles[key]?.reading == reading { bundles[key] = nil }
         return try read.get()
-    }
-
-    private func touch<Value>(_ cache: inout OrderedDictionary<URL, Value>, key: URL, value: Value) {
-        cache.removeValue(forKey: key)
-        if cache.count >= Self.cacheLimit { cache.removeFirst() }
-        cache[key] = value
-    }
-
-    private static func modificationDate(of url: URL) throws(DomainError<AppleEventReason>) -> Date? {
-        do { return try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } catch {
-            throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
-        }
-    }
-
-    private static func readData(at url: URL) throws(DomainError<AppleEventReason>) -> Data {
-        do { return try Data(contentsOf: url) } catch { throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
-    }
-
-    private static func readOptionalData(at url: URL) throws(DomainError<AppleEventReason>) -> Data? {
-        do { return try url.ifPresent { try Data(contentsOf: url) } } catch { throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
     }
 
     private static func load(_ descriptor: Descriptor, running pid: pid_t?, fallbackDefinition: URL?) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
@@ -122,7 +102,7 @@ public actor DictionaryCache {
                     let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process))
                     return (try ScriptingDictionary(definition: data), data)
                 case .sdef(let file):
-                    let data = try readOptionalData(at: file)
+                    let data = try DomainError<AppleEventReason>.catching(subject: file.path(percentEncoded: false)) { try file.ifPresent { try Data(contentsOf: file) } }
                     return try data.map { data throws(DomainError<AppleEventReason>) in (try ScriptingDictionary(definition: data), nil) }
                 case .bundle(let bundle):
                     let data = try await ScriptingDictionary.definition(terminology: bundle)
@@ -135,7 +115,7 @@ public actor DictionaryCache {
                 do {
                     try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try raw.write(to: cache, options: .atomic)
-                } catch { logger.error("cache write failed", error: DomainError<AppleEventReason>(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError))) }
+                } catch { logger.error("cache write failed", error: DomainError<AppleEventReason>(subject: cache.path(percentEncoded: false), error)) }
                 return dictionary
             case (.success(.some((let dictionary, _))), _): return dictionary
             case (.failure(let failure), _) where failure.reason.is(\.cancelled): throw failure

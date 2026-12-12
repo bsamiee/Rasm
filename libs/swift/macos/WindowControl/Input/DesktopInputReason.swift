@@ -29,6 +29,4 @@ extension DomainError where Reason == DesktopInputReason {
     public init(_ status: GraphicsStatus, subject: String) { self.init(subject: subject, reason: .graphics(status)) }
 
     public init(_ code: CGError, subject: String) { self.init(GraphicsStatus(code), subject: subject) }
-
-    public init(_ keyLayoutError: DomainError<KeyLayoutReason>, subject: String? = nil) { self.init(subject: subject ?? keyLayoutError.subject, reason: .keyLayout(keyLayoutError)) }
 }

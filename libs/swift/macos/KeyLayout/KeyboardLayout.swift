@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Carbon.HIToolbox
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
@@ -17,29 +18,6 @@ public final class KeyboardLayout: Sendable {
         let data: Data
     }
 
-    private struct LayoutCache: ~Copyable {
-        let limit: Int
-        private var order: [CacheKey] = []
-        private var entries: [CacheKey: KeyboardLayout] = [:]
-
-        init(limit: Int) { self.limit = limit }
-
-        mutating func read(_ key: CacheKey) -> KeyboardLayout? {
-            guard let hit = entries[key] else { return nil }
-            if let index = order.firstIndex(of: key) {
-                order.remove(at: index)
-                order.append(key)
-            }
-            return hit
-        }
-
-        mutating func store(_ layout: KeyboardLayout, for key: CacheKey) {
-            if let index = order.firstIndex(of: key) { order.remove(at: index) } else if order.count >= limit { entries.removeValue(forKey: order.removeFirst()) }
-            order.append(key)
-            entries[key] = layout
-        }
-    }
-
     // --- [CONSTANTS]
 
     private static let cacheLimit = 16
@@ -47,7 +25,7 @@ public final class KeyboardLayout: Sendable {
         (0, []), (Modifier.shift.layoutState, Modifier.shift.key.flag), (Modifier.option.layoutState, Modifier.option.key.flag),
         (Modifier.shift.layoutState | Modifier.option.layoutState, Modifier.shift.key.flag.union(Modifier.option.key.flag))
     ]
-    private static let cache = Mutex(LayoutCache(limit: cacheLimit))
+    private static let cache = Mutex(BoundedCache<CacheKey, KeyboardLayout>(capacity: cacheLimit))
 
     // --- [STATE]
 
@@ -198,7 +176,7 @@ public final class KeyboardLayout: Sendable {
         let headerEnd = offsetsField + (Int(count) + 1) * MemoryLayout<UInt16>.stride
         let offsets: [Int] = (0...Int(count)).compactMap { index in bytes.loadUnaligned(fromByteOffset: offset + offsetsField + index * MemoryLayout<UInt16>.stride, as: UInt16.self).map(Int.init) }
         guard offsets.count == Int(count) + 1, let first = offsets.first, let last = offsets.last, first >= headerEnd, last <= bytes.byteCount - offset else { return false }
-        return zip(offsets, offsets.dropFirst()).allSatisfy { current, next in current <= next }
+        return offsets.adjacentPairs().allSatisfy { current, next in current <= next }
     }
 
     private static func validatedCharTableReferences(in bytes: RawSpan, tableOffsets: [Int], keyCount: Int, stateRecordCount: Int) -> Bool {
@@ -234,12 +212,12 @@ public final class KeyboardLayout: Sendable {
         guard let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { throw DomainError<KeyLayoutReason>(subject: identifier, reason: .absent) }
         let rawData: Data = unsafe Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
         let key = CacheKey(keyboardType: keyboardType, data: rawData)
-        if let cached = cache.withLock({ cached in cached.read(key) }) { return cached }
+        if let cached = cache.withLock({ cached in cached.touch(key) }) { return cached }
         guard let layout = KeyboardLayout(data: rawData, keyboardType: keyboardType) else {
             throw DomainError<KeyLayoutReason>(
                 subject: identifier, reason: .corrupt(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: kTISPropertyUnicodeKeyLayoutData as String)) as NSError))
         }
-        cache.withLock { cached in cached.store(layout, for: key) }
+        cache.withLock { cached in cached[key] = layout }
         return layout
     }
 
@@ -249,7 +227,7 @@ public final class KeyboardLayout: Sendable {
         let lowered: String = character.lowercased()
         let candidates: [Character] = !modifiers.isDisjoint(with: [.command, .control]) && lowered != String(character) ? Array(lowered) + [character] : [character]
         let heldStates: [UInt32] = modifiers.contains(.command) ? [Modifier.command.layoutState, 0] : [0]
-        return candidates.lazy.compactMap { candidate in heldStates.lazy.compactMap { state in self.table(holding: state)[candidate] }.first }.first
+        return candidates.firstNonNil { candidate in heldStates.firstNonNil { state in self.table(holding: state)[candidate] } }
     }
 
     private func table(holding held: UInt32) -> [Character: [Stroke]] {

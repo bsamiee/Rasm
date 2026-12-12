@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
@@ -209,7 +210,7 @@ private let whitespaceCharacters: CharacterSet = .whitespacesAndNewlines
         let attributes: [String: AttributeValue]
         let frame: CGRect?
 
-        func referring(to refs: [Int: Int], in held: [Int: AccessibilityElement]) -> Self {
+        func referring(to refs: [AccessibilityElement.ID: Int], in held: [AccessibilityElement.ID: AccessibilityElement]) -> Self {
             let attachment: AccessibilityElement? = attributes[NSAttributedString.Key.accessibilityAttachment.rawValue]?.element.flatMap { id in held[id] }
             let translated: [String: AttributeValue] = attributes.compactMapValues { attribute in attribute.referring(to: refs) }
             let attached: [String: AttributeValue] =
@@ -223,7 +224,7 @@ private let whitespaceCharacters: CharacterSet = .whitespacesAndNewlines
         let horizontalScrollBar: Double?
         let verticalScrollBar: Double?
 
-        init?(area: AccessibilityElement?, in held: [Int: AccessibilityElement]) {
+        init?(area: AccessibilityElement?, in held: [AccessibilityElement.ID: AccessibilityElement]) {
             guard let area, area.role == .scrollArea else { return nil }
             let content = area.values[.contentSize]?.size
             let room = area.frame?.size
@@ -447,41 +448,41 @@ extension AccessibilityElement {
 
     func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { values[attribute]?.bool ?? values[attribute]?.integer.map { value in value != 0 } }
 
-    private var orderedChildren: [Int] {
-        let stated: [Int] = values[.children]?.elements ?? []
-        let ordered: [Int]? = values[.childrenInNavigationOrderAttribute]?.elements
+    private var orderedChildren: [ID] {
+        let stated: [ID] = values[.children]?.elements ?? []
+        let ordered: [ID]? = values[.childrenInNavigationOrderAttribute]?.elements
         return ordered.flatMap { list in list.count == stated.count && Set(list) == Set(stated) ? list : nil } ?? stated
     }
 
-    var elementChildren: [Int] {
+    var elementChildren: [ID] {
         switch role {
         case .tabGroup:
-            let tabs: [Int] = values[.tabs]?.elements ?? []
-            let rest: [Int] = orderedChildren.filter { child in !tabs.contains(child) }
+            let tabs: [ID] = values[.tabs]?.elements ?? []
+            let rest: [ID] = orderedChildren.filter { child in !tabs.contains(child) }
             return tabs + rest
         default: return orderedChildren
         }
     }
 
-    var columns: [Int] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
+    var columns: [ID] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
 
-    func children(paging page: AccessibilitySnapshot.Page?) -> [Int] { page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? elementChildren }
+    func children(paging page: AccessibilitySnapshot.Page?) -> [ID] { page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? elementChildren }
 
     var position: Int? { values[.ariaPosInSet]?.integer.map { place in place - 1 } }
 
-    func members(in held: [Int: AccessibilityElement], paging page: AccessibilitySnapshot.Page?) -> [Int] {
-        children(paging: page).flatMap { child -> [Int] in
-            let set: [Int] = held[child].map { member in member.position == nil ? member.positioned(in: held) : [] } ?? []
+    func members(in held: [ID: Self], paging page: AccessibilitySnapshot.Page?) -> [ID] {
+        children(paging: page).flatMap { child -> [ID] in
+            let set: [ID] = held[child].map { member in member.position == nil ? member.positioned(in: held) : [] } ?? []
             return set.isEmpty ? [child] : set
         }
     }
 
-    func members(in held: [Int: AccessibilityElement], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>) -> [Int] {
+    func members(in held: [ID: Self], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>) -> [ID] {
         let members = members(in: held, paging: page)
         return Array(members[min(window.lowerBound, members.count)..<min(window.upperBound, members.count)])
     }
 
-    func indices(of members: [Int], in held: [Int: AccessibilityElement]) -> [(Int, Int)] {
+    func indices(of members: [ID], in held: [ID: Self]) -> [(ID, Int)] {
         let listed = members.compactMap { id in held[id] }
         let keyed = listed.compactMap { member in index(of: member).map { place in (member.id, place) } }
         return listed.contains { member in member.position == nil } && keyed.count < listed.count ? [] : keyed
@@ -489,9 +490,9 @@ extension AccessibilityElement {
 
     private func index(of member: AccessibilityElement) -> Int? { member.position ?? values[.children]?.elements.firstIndex(of: member.id) }
 
-    private func positioned(in held: [Int: AccessibilityElement]) -> [Int] {
+    private func positioned(in held: [ID: Self]) -> [ID] {
         Array(
-            sequence(state: (pending: [id], seen: Set<Int>())) { state -> Int? in
+            sequence(state: (pending: [id], seen: Set<ID>())) { state -> ID? in
                 while let next = state.pending.popLast() {
                     guard state.seen.insert(next).inserted, let node = held[next] else { continue }
                     if node.position != nil { return next }
@@ -501,7 +502,7 @@ extension AccessibilityElement {
             })
     }
 
-    func tabs(in held: [Int: AccessibilityElement]) -> [AccessibilityElement] {
+    func tabs(in held: [ID: Self]) -> [AccessibilityElement] {
         let stated: [AccessibilityElement] = (values[.tabs]?.elements ?? []).compactMap { tab in held[tab] }
         let selecting: [AccessibilityElement] = elementChildren.compactMap { child in held[child] }.filter(\.statesSelection)
         return stated + selecting.filter { tab in !stated.contains(where: { held in held.id == tab.id }) }
@@ -514,9 +515,9 @@ extension AccessibilityElement {
 
     func optionText(recognized: RecognizedText? = nil) -> String? { label(recognized: recognized)?.text ?? text(.value) }
 
-    func rowLabel(over cells: [Self], in held: [Int: Self]) -> Control.Label? {
+    func rowLabel(over cells: [Self], in held: [ID: Self]) -> Control.Label? {
         if let direct = label(recognized: nil) { return direct }
-        return cells.lazy.compactMap { cell in cell.label(recognized: nil) ?? cell.caption(in: held) ?? cell.labelled(.value) }.first
+        return cells.firstNonNil { cell in cell.label(recognized: nil) ?? cell.caption(in: held) ?? cell.labelled(.value) }
     }
 
     func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
@@ -530,7 +531,7 @@ extension AccessibilityElement {
         return stated.lazy.compactMap { value in value.text?.trimmingCharacters(in: whitespaceCharacters) }.first { text in !text.isEmpty }.map { text in Control.Label(text: text, source: source) }
     }
 
-    func caption(in held: [Int: AccessibilityElement]) -> Control.Label? {
+    func caption(in held: [ID: Self]) -> Control.Label? {
         let titled: AccessibilityElement? = values[.titleUIElement]?.element.flatMap { title in held[title] }
         return titled.flatMap { element in element.label(recognized: nil) ?? element.labelled(.value) }
     }
