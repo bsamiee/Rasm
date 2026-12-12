@@ -1,21 +1,12 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "lib": ["esnext", "dom"],
-        "module": "preserve",
-        "types": ["chrome", "vite/client", "web"]
-    },
-    "include": ["**/*", "_locales/*/messages.json", "manifest.json", "package.json"],
+    "files": [],
     "references": [
         {
-            "path": "../../../../libs/typescript/web/media"
+            "path": "./tsconfig.lib.json"
         },
         {
-            "path": "../../../../libs/typescript/web/extension"
-        },
-        {
-            "path": "../../../../libs/typescript/data/search"
+            "path": "./tsconfig.node.json"
         }
     ]
 }

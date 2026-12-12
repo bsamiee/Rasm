@@ -1,15 +1,16 @@
 {
     "category": "Tools",
-    "description": "Varaq switches between your open tabs in the order you last used them, with a preview of each, while you hold one shortcut.\n\n• Option+Tab on a Mac, Alt+Q on Windows, Linux, and ChromeOS, with Shift to step back. Rebind them at chrome://extensions/shortcuts.\n• Each press moves one tab further back in your recent order, and letting go switches to it.\n• Type while holding the shortcut to filter tabs by title or site.\n• Tabs of every window appear, with their pin, sound, group, and asleep marks.\n• The panel follows your light or dark theme, right-to-left languages, reduced motion, and high contrast, in colors you set on its options page.\n\nPreviews and visit times stay on your device. Varaq sends nothing anywhere.",
+    "description": "Varaq switches between your open tabs in the order you last used them, with a preview of each, while you hold one shortcut.\n\n• Option+Tab on a Mac, Alt+Q on Windows, Linux, and ChromeOS, with Shift to step back. Rebind them at chrome://extensions/shortcuts.\n• Each press moves one tab further back in your recent order, and letting go switches to it.\n• Type while holding the shortcut to filter tabs by title, site, group, or scopes (/w /a /p /g /dup /z /c).\n• Manage tabs inline with Split View, mute, pin, duplicate, sleep, close, and Recently Closed restore.\n• The panel follows your light or dark theme, right-to-left languages, reduced motion, reduced transparency, and high contrast, in colors you set on its options page.\n\nPreviews and visit times stay on your device. Varaq sends nothing anywhere.",
     "purpose": "Switch between open tabs in most recent order, with a preview of each.",
     "justifications": {
         "Host permission": "Saves a preview of each page you view, on every site, from install, and shows the switcher over the page you are on when you press the shortcut.",
         "activeTab": "Saves a preview of Chrome's own pages, such as Settings, when you press the shortcut on them.",
         "favicon": "Shows each tab's site icon from Chrome's icon cache, with no request to the site.",
         "scripting": "Adds the switcher to the page you are on and notices when you let go of the shortcut, only from the press until the switch ends.",
+        "sessions": "Lists recently closed tabs when you search with /c and restores the one you choose.",
         "storage": "Remembers, until Chrome closes, when you were last on each tab, so switching follows your order, and keeps the colors you choose.",
         "tabGroups": "Shows the name and color of the group a tab belongs to.",
-        "tabs": "Lists each open tab's title and address, Chrome's own pages included, to show and order them in the switcher."
+        "tabs": "Lists each open tab's title and address, Chrome's own pages included, to show, order, split, and manage them in the switcher."
     },
     "data": ["Web history", "Website content"]
 }

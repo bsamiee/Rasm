@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-extension",
     "version": "0.1.0",
-    "description": "Chrome MV3 extension primitives for content UI, programmatic scripting, storage, localization, shortcuts, and Vite bundling",
+    "description": "Chrome MV3 extension primitives for content UI, programmatic scripting, storage, zoom forwarding, and Vite bundling",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,9 +24,7 @@
         },
         "./content-ui": "./content-ui.ts",
         "./errors": "./errors.ts",
-        "./localize": "./localize.ts",
         "./scripting": "./scripting.ts",
-        "./shortcut": "./shortcut.ts",
         "./storage": "./storage.ts",
         "./vite.node": "./vite.node.ts",
         "./zoom": "./zoom.ts",
@@ -42,9 +40,7 @@
             },
             "./content-ui": "./dist/content-ui.js",
             "./errors": "./dist/errors.js",
-            "./localize": "./dist/localize.js",
             "./scripting": "./dist/scripting.js",
-            "./shortcut": "./dist/shortcut.js",
             "./storage": "./dist/storage.js",
             "./vite.node": "./dist/vite.node.js",
             "./zoom": "./dist/zoom.js",

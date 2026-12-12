@@ -6,7 +6,7 @@
     "default_locale": "en",
     "minimum_chrome_version": "158",
     "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
-    "action": { "default_title": "__MSG_action__" },
+    "action": { "default_title": "__MSG_action__", "default_popup": "popup.html" },
     "options_ui": { "page": "options/page.html", "open_in_tab": false },
     "background": { "service_worker": "service-worker.js", "type": "module" },
     "web_accessible_resources": [{ "resources": ["switcher/page.html"], "matches": ["<all_urls>"] }],
@@ -14,9 +14,8 @@
         "cycle-forward": { "suggested_key": { "default": "Alt+Q", "mac": "Alt+Tab" }, "description": "__MSG_cycle_forward__" },
         "cycle-backward": { "suggested_key": { "default": "Alt+Shift+Q", "mac": "Alt+Shift+Tab" }, "description": "__MSG_cycle_backward__" }
     },
-    "permissions": ["activeTab", "favicon", "scripting", "storage", "tabGroups", "tabs"],
+    "permissions": ["activeTab", "favicon", "scripting", "sessions", "storage", "tabGroups", "tabs"],
     "host_permissions": ["<all_urls>"],
     "incognito": "split",
-    "message_serialization": "structured_clone",
-    "cross_origin_embedder_policy": { "value": "require-corp" }
+    "message_serialization": "structured_clone"
 }

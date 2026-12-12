@@ -1,71 +1,129 @@
-@import '../theme/tokens.css';
+@layer reset, tokens, base, components, motion;
+
+/* --- [RESET] ------------------------------------------------------------------------ */
+
+@layer reset {
+    :host > [popover] {
+        zoom: calc(1 / var(--page-zoom));
+        color-scheme: light dark;
+
+        &[data-incognito] {
+            color-scheme: dark;
+        }
+    }
+}
+
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
+@layer tokens {
+    :host > [popover] {
+        --page-zoom: 1;
+        --seed: oklch(67.75% 0.1815 288.2deg);
+        --panel-block: 209px;
+        --edge: 16px;
+        --panel-inline: min(1040px, 100cqi - 2 * var(--edge));
+        --top: max(var(--edge), 38% - var(--panel-block) / 2);
+        --glass-start: light-dark(oklch(from var(--seed) 97.5% 0.014 h / 0.78), oklch(from var(--seed) 17.5% 0.032 h / 0.76));
+        --glass-end: light-dark(oklch(from var(--seed) 92.5% 0.024 h / 0.86), oklch(from var(--seed) 12% 0.024 h / 0.84));
+        --glass-opaque: light-dark(oklch(from var(--seed) 96% 0.012 h), oklch(from var(--seed) 15% 0.024 h));
+        --hairline: light-dark(oklch(from var(--seed) 24% 0.04 h / 0.16), oklch(100% 0 0deg / 0.14));
+        --specular-top: light-dark(oklch(100% 0 0deg / 0.78), oklch(from var(--seed) 92% 0.04 h / 0.24));
+        --shadow-key: light-dark(oklch(16% 0.03 288deg / 0.18), oklch(0% 0 0deg / 0.52));
+        --shadow-ambient: light-dark(oklch(24% 0.06 288deg / 0.12), oklch(0% 0 0deg / 0.34));
+        --material: linear-gradient(180deg in oklab, var(--glass-start), var(--glass-end));
+        --backdrop: blur(28px) saturate(1.75);
+        --base: transparent;
+        --ease-out: cubic-bezier(0.4, 0, 1, 1);
+        --ease-in: linear(0, 0 44%, 0.5 72%, 1);
+        --duration-out: 140ms;
+        --duration-in: 160ms;
+
+        @media (prefers-reduced-transparency: reduce) {
+            --backdrop: none;
+            --material: none;
+            --base: var(--glass-opaque);
+            --hairline: light-dark(oklch(22% 0.03 288deg / 0.28), oklch(92% 0.02 288deg / 0.24));
+        }
+
+        @media (prefers-contrast: more), (forced-colors: active) {
+            --backdrop: none;
+            --material: none;
+            --base: Canvas;
+            --hairline: CanvasText;
+            --specular-top: transparent;
+        }
+
+        @media (forced-colors: active) {
+            --shadow-key: transparent;
+            --shadow-ambient: transparent;
+        }
+    }
+}
 
 /* --- [SURFACE] ---------------------------------------------------------------------- */
 
-:host > [popover] {
-    --fade: 140ms if(media(prefers-reduced-motion: reduce): step-start; else: cubic-bezier(0.4, 0, 1, 1));
-    --opacity: 0;
+@layer components {
+    :host > [popover] {
+        --opacity: 0;
+        --fade: var(--duration-out) if(media(prefers-reduced-motion: reduce): step-start; else: var(--ease-out));
 
-    inline-size: auto;
-    block-size: auto;
-    padding: 0;
-    container-type: size;
-    overflow: clip;
-    background: transparent;
-    border: 0;
-    transition:
-        display var(--fade) allow-discrete,
-        overlay var(--fade) allow-discrete;
-
-    &[inert] {
-        visibility: hidden;
-    }
-
-    &:popover-open:not([inert]) {
-        --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: linear(0, 0 44%, 0.5 72%, 1));
-        --opacity: 1;
-    }
-
-    &::before,
-    &::after,
-    iframe {
-        position: absolute;
+        position: fixed;
         inset: 0;
+        inline-size: auto;
+        block-size: auto;
+        padding: 0;
+        margin: 0;
+        container-type: size;
+        overflow: visible;
+        background: transparent;
         border: 0;
-        opacity: var(--opacity);
-        transition: opacity var(--fade);
-    }
+        transition:
+            display var(--fade) allow-discrete,
+            overlay var(--fade) allow-discrete;
 
-    &::before,
-    &::after {
-        z-index: -1;
-        margin-inline: auto;
-        content: '';
-        background: var(--material) var(--base);
-        border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
-        corner-shape: squircle;
-        box-shadow:
-            inset 0 0 0 1px var(--line),
-            0 16px 48px var(--shadow);
-        backdrop-filter: var(--backdrop);
-    }
+        &[inert] {
+            visibility: hidden;
+        }
 
-    &::before {
-        inset-block-start: var(--top);
-        inline-size: calc(--flat() * var(--pitch) + var(--gap) + 2 * --over() * var(--stack));
-        block-size: var(--tray-block);
-        border-radius: 40px;
-    }
+        &:popover-open:not([inert]) {
+            --opacity: 1;
+            --fade: var(--duration-in) if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in));
+        }
 
-    &::after {
-        inset-block-start: var(--bar-top);
-        inline-size: var(--bar-inline);
-        block-size: var(--bar-block);
-        border-radius: 26px;
-    }
+        &::before,
+        > iframe {
+            position: absolute;
+            inset-block-start: var(--top);
+            inset-inline: 0;
+            inline-size: var(--panel-inline);
+            block-size: var(--panel-block);
+            margin-inline: auto;
+            border: 0;
+            border-radius: 28px;
+            corner-shape: squircle;
+            opacity: var(--opacity);
+            transition: opacity var(--fade);
+        }
 
-    iframe {
-        inline-size: 100%;
-        block-size: 100%;
+        &::before {
+            z-index: 0;
+            pointer-events: none;
+            content: '';
+            background: var(--material) var(--base);
+            border: if(media(forced-colors: active) or media(prefers-contrast: more): 1.5px solid CanvasText; else: none);
+            box-shadow:
+                inset 0 1px 0 var(--specular-top),
+                inset 0 0 0 1px var(--hairline),
+                0 20px 54px -8px var(--shadow-key),
+                0 6px 20px -4px var(--shadow-ambient);
+            backdrop-filter: var(--backdrop);
+        }
+
+        > iframe {
+            z-index: 1;
+            display: block;
+            overflow: hidden;
+            background: transparent;
+        }
     }
 }
