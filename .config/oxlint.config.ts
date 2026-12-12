@@ -270,6 +270,7 @@ export default defineConfig({
         'unicorn/no-useless-undefined': ['error', { checkArguments: false, checkArrowFunctionBody: false }],
         'unicorn/number-literal-case': 'off',
         'unicorn/prefer-code-point': 'off',
+        'unicorn/prefer-export-from': 'off',
         'unicorn/prefer-number-coercion': 'off',
         'unicorn/prefer-query-selector': 'off',
         'unicorn/prefer-spread': 'off',
