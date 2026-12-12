@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FRAME = { width: 1920, height: 1080 } as const;
-const WRITTEN = { name: 'rendered.png', nativePath: '/private/var/folders/plugin-temp/rendered.png' } as const;
+
 const Constants = {
     ProjectEvent: { OPENED: 'projectOpened', ACTIVATED: 'projectActivated', CLOSED: 'projectClosed' },
     SequenceEvent: { ACTIVATED: 'sequenceActivated', CLOSED: 'sequenceClosed' },
@@ -59,52 +59,54 @@ class Project {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hosted = (
-    answer: boolean,
-    options: {
-        readonly activeProject?: () => Promise<unknown>;
-        readonly beforeListen?: (name: string | number) => void;
-        readonly constants?: {
-            readonly ProjectEvent: Record<keyof typeof Constants.ProjectEvent, string | number>;
-            readonly SequenceEvent: Record<keyof typeof Constants.SequenceEvent, string | number>;
-        };
-    } = {},
-) => {
-    const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;
-    const project = new Project(sequences);
-    const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(Function.constant(Promise.resolve(answer)));
-    const ready = Deferred.makeUnsafe<void>();
-    const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
-        onAdd: () => {
-            Option.liftPredicate(emitter.listenerCount(), (count) => count === 5).pipe(Option.match({ onNone: Function.constVoid, onSome: () => Deferred.doneUnsafe(ready, Effect.void) }));
-        },
-    });
-    const EventManager = {
-        addGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => {
-            options.beforeListen?.(name);
-            emitter.addEventListener(String(name), listener);
-        }),
-        removeGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => emitter.removeEventListener(String(name), listener)),
-    };
-    const getActiveProject = options.activeProject ?? (() => Promise.resolve(project));
-    const module = { Project: { getActiveProject }, Exporter: { exportSequenceFrame }, EventManager, Constants: options.constants ?? Constants };
-    return {
-        sequences,
-        project,
-        exportSequenceFrame,
-        emitter,
-        ready: Deferred.await(ready),
-        listeners: EventManager,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(Layer.merge(PremierePro.layer, Path.layer)), UxpHostFixture.withHostRequire({ premierepro: module })),
-    };
-};
-const requested = Schema.decodeEffect(Specifier.FromString);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Fixture = { FRAME, hosted, requested, WRITTEN };
+const Fixture = {
+    FRAME,
+    hosted: (
+        answer: boolean,
+        options: {
+            readonly activeProject?: () => Promise<unknown>;
+            readonly beforeListen?: (name: string | number) => void;
+            readonly constants?: {
+                readonly ProjectEvent: Record<keyof typeof Constants.ProjectEvent, string | number>;
+                readonly SequenceEvent: Record<keyof typeof Constants.SequenceEvent, string | number>;
+            };
+        } = {},
+    ) => {
+        const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;
+        const project = new Project(sequences);
+        const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(Function.constant(Promise.resolve(answer)));
+        const ready = Deferred.makeUnsafe<void>();
+        const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
+            onAdd: () => {
+                if (Option.isSome(Option.liftPredicate(emitter.listenerCount(), (count) => count === 5))) {
+                    Deferred.doneUnsafe(ready, Effect.void);
+                }
+            },
+        });
+        const EventManager = {
+            addGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => {
+                options.beforeListen?.(name);
+                emitter.addEventListener(String(name), listener);
+            }),
+            removeGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => emitter.removeEventListener(String(name), listener)),
+        };
+        const getActiveProject = options.activeProject ?? (() => Promise.resolve(project));
+        const module = { Project: { getActiveProject }, Exporter: { exportSequenceFrame }, EventManager, Constants: options.constants ?? Constants };
+        return {
+            sequences,
+            project,
+            exportSequenceFrame,
+            emitter,
+            ready: Deferred.await(ready),
+            listeners: EventManager,
+            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(Layer.merge(PremierePro.layer, Path.layer)), UxpHostFixture.withHostRequire({ premierepro: module })),
+        };
+    },
+    requested: Schema.decodeEffect(Specifier.FromString),
+    WRITTEN: { name: 'rendered.png', nativePath: '/private/var/folders/plugin-temp/rendered.png' } as const,
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

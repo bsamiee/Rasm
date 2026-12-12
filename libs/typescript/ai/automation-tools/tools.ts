@@ -195,60 +195,44 @@ const inspect = Tool.make('inspect', {
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
 }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Server.Instructions, ['Search with inspect find before opening a menu or dialog, act takes the paths it prints.'])));
-const act = Tool.make('act', {
-    description: 'Runs steps on the target in order and stops at the first failure; at by itself presses its element',
-    parameters: Schema.Struct({
-        steps: Schema.Array(Step).check(Schema.isMinLength(1)),
-        record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
-    }),
-    success: Schema.Struct({
-        steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
-        ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'released']),
-        frames: Schema.optionalKey(AutomationError.Result(Schema.Array(Frame))),
-        events: omitDefault.list(Event.InstanceEvent),
-        ...condition,
-    }),
-    failure: Schema.ErrorInstance(),
-    dependencies: [Server.Handle],
-}).annotateMerge(
-    Context.make(Tool.Destructive, true).pipe(
-        Context.add(Tool.OpenWorld, false),
-        Context.add(Server.Instructions, [
-            `A failed step's reason names the next call: ${(
-                [
-                    { reasons: ['NotOpen', 'Absent', 'Undelivered'], next: inspect.name },
-                    { reasons: ['NoChangeSeen', 'UnansweredMayHaveRun'], next: `${view.name} of front` },
-                    { reasons: ['NoBackingStore', 'FrontElsewhere'], next: `${applications.name} open with activate` },
-                    { reasons: ['AlreadyRunning'], next: `${applications.name} open with new` },
-                ] satisfies readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'Cancelled' | 'Ended' | 'Reported'>[]; readonly next: string }[]
-            )
-                .map(({ reasons, next }) => `${EITHER.format(reasons.map(String.uncapitalize))} -> ${next}`)
-                .join('; ')}.`,
-        ]),
-    ),
-);
-const diagnostics = Tool.make('diagnostics', {
-    description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
-    parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
-        since: Schema.optionalKey(AutomationClient.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
-        limit: AutomationClient.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
-        find: AutomationClient.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
-    }),
-    success: AutomationClient.Diagnostics.successSchema.mapFields(
-        Struct.evolve({
-            logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
-        }),
-    ),
-    failure: Schema.ErrorInstance(),
-    dependencies: [Server.Handle],
-}).annotate(Tool.Readonly, true);
+
 const Tools = {
     applications,
     view,
     viewWithObject: view.setParameters(parameters(Shown)),
     inspect,
-    act,
+    act: Tool.make('act', {
+        description: 'Runs steps on the target in order and stops at the first failure; at by itself presses its element',
+        parameters: Schema.Struct({
+            steps: Schema.Array(Step).check(Schema.isMinLength(1)),
+            record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
+        }),
+        success: Schema.Struct({
+            steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
+            ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'released']),
+            frames: Schema.optionalKey(AutomationError.Result(Schema.Array(Frame))),
+            events: omitDefault.list(Event.InstanceEvent),
+            ...condition,
+        }),
+        failure: Schema.ErrorInstance(),
+        dependencies: [Server.Handle],
+    }).annotateMerge(
+        Context.make(Tool.Destructive, true).pipe(
+            Context.add(Tool.OpenWorld, false),
+            Context.add(Server.Instructions, [
+                `A failed step's reason names the next call: ${(
+                    [
+                        { reasons: ['NotOpen', 'Absent', 'Undelivered'], next: inspect.name },
+                        { reasons: ['NoChangeSeen', 'UnansweredMayHaveRun'], next: `${view.name} of front` },
+                        { reasons: ['NoBackingStore', 'FrontElsewhere'], next: `${applications.name} open with activate` },
+                        { reasons: ['AlreadyRunning'], next: `${applications.name} open with new` },
+                    ] satisfies readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'Cancelled' | 'Ended' | 'Reported'>[]; readonly next: string }[]
+                )
+                    .map(({ reasons, next }) => `${EITHER.format(reasons.map(String.uncapitalize))} -> ${next}`)
+                    .join('; ')}.`,
+            ]),
+        ),
+    ),
     execute_script: Tool.make('execute_script', {
         description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
         parameters: Schema.Struct({ code: Schema.String }),
@@ -256,7 +240,22 @@ const Tools = {
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
     }).annotate(Tool.OpenWorld, false),
-    diagnostics,
+    diagnostics: Tool.make('diagnostics', {
+        description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
+        parameters: Schema.Struct({
+            application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
+            since: Schema.optionalKey(AutomationClient.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
+            limit: AutomationClient.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
+            find: AutomationClient.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
+        }),
+        success: AutomationClient.Diagnostics.successSchema.mapFields(
+            Struct.evolve({
+                logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
+            }),
+        ),
+        failure: Schema.ErrorInstance(),
+        dependencies: [Server.Handle],
+    }).annotate(Tool.Readonly, true),
     Clipboard,
     LogRecord,
     frames,

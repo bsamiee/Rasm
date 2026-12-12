@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, layer } from '@effect/vitest';
 import { ExtendScriptDebugSession } from '@rasm/extendscript/debug-adapter';
-import { Array, Cause, Context, Deferred, Effect, FileSystem, Function, Layer, Number, Option, Path, Predicate, Queue, Ref, Schema, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -175,16 +175,13 @@ const makeSession = Effect.fnUntraced(function* () {
                         onNone: () => {
                             Queue.offerUnsafe(events, wire);
                         },
-                        onSome: (reply) =>
-                            Option.fromUndefinedOr(responses.get(reply.request_seq)).pipe(
-                                Option.match({
-                                    onNone: Function.constVoid,
-                                    onSome: (pending) => {
-                                        Deferred.doneUnsafe(pending, Effect.succeed(reply));
-                                        responses.delete(reply.request_seq);
-                                    },
-                                }),
-                            ),
+                        onSome: (reply) => {
+                            const pending = responses.get(reply.request_seq);
+                            if (pending !== undefined) {
+                                Deferred.doneUnsafe(pending, Effect.succeed(reply));
+                                responses.delete(reply.request_seq);
+                            }
+                        },
                     }),
                 );
             }),

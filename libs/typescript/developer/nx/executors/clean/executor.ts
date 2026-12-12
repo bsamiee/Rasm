@@ -46,14 +46,15 @@ const clean = executor(
                 return { positive: declared.filter((output) => !output.startsWith('!')), negated: declared.filter((output) => output.startsWith('!')) };
             });
         const covering = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns].map((glob) => Glob.make(`${glob}{,/**}`, { dot: true }));
-        const indexed = yield* Effect.when(
-            run(['git', 'rev-parse', '--is-inside-work-tree'], { cwd: root }).pipe(
-                Effect.as(true),
-                Effect.catchTag('ExitError', () => Effect.succeed(false)),
-                Effect.flatMap((inside) => (inside ? run(['git', 'ls-files', '-z'], { cwd: root }).pipe(Effect.map(({ stdout }) => stdout.split('\0'))) : Effect.succeed(Array.empty<string>()))),
-            ),
-            Effect.succeed(Array.isReadonlyArrayNonEmpty(covering)),
-        );
+        const indexed = yield* Array.isReadonlyArrayNonEmpty(covering)
+            ? Effect.asSome(
+                  run(['git', 'rev-parse', '--is-inside-work-tree'], { cwd: root }).pipe(
+                      Effect.as(true),
+                      Effect.catchTag('ExitError', () => Effect.succeed(false)),
+                      Effect.flatMap((inside) => (inside ? run(['git', 'ls-files', '-z'], { cwd: root }).pipe(Effect.map(({ stdout }) => stdout.split('\0'))) : Effect.succeed(Array.empty<string>()))),
+                  ),
+              )
+            : Effect.succeedNone;
         const tracked = Option.getOrElse(indexed, Array.empty).filter((at) => String.isNonEmpty(at) && covering.some((glob) => Glob.match(glob, at)));
         yield* Effect.forEach(tracked, (at) => Console.log(`kept: ${at}, tracked`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));
@@ -75,7 +76,9 @@ const clean = executor(
             Effect.when(fs.remove(path.join(root, parent), { recursive: true }).pipe(Effect.andThen(Console.log(`removed: ${parent}, empty`))), Effect.map(fs.readDirectory(path.join(root, parent)), Array.isReadonlyArrayEmpty)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
         );
         const failed = [...unread, ...unremoved, ...unpruned];
-        yield* Effect.when(Effect.fail(failed), Effect.succeed(Array.isReadonlyArrayNonEmpty(failed)));
+        if (Array.isReadonlyArrayNonEmpty(failed)) {
+            yield* Effect.fail(failed);
+        }
     },
 );
 

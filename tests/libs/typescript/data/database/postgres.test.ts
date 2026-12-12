@@ -113,10 +113,8 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const runtime = yield* Postgres.role('runtime');
-            const [north, south] = [
-                { id: 'a', tenant: 'north', amount: 1 },
-                { id: 'b', tenant: 'south', amount: 2 },
-            ];
+            const north = { id: 'a', tenant: 'north', amount: 1 };
+            const south = { id: 'b', tenant: 'south', amount: 2 };
             yield* Catalog.reconcile(Store.declared([ledgers]), Option.some(runtime.role));
             const observed = yield* Effect.all({
                 written: Effect.forEach([north, south], (row) => Table.withTenant(ledgers, row.tenant, Table.insert(ledgers, [row]))),

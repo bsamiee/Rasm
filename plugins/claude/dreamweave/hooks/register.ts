@@ -31,13 +31,7 @@ function register(on: On, options?: PluginOptions) {
                 ...dreamPass.hooks,
                 'config.set': {
                     match: { key: /^dreamweave\./u },
-                    run: (e, next) =>
-                        Effect.tap(next(e), (answer) =>
-                            Effect.when(
-                                Settings.use((settings) => settings.apply(e.key, answer.value)),
-                                Effect.succeed(answer.deny === undefined),
-                            ),
-                        ),
+                    run: (e, next) => Effect.tap(next(e), (answer) => (answer.deny === undefined ? Settings.use((settings) => settings.apply(e.key, answer.value)) : Effect.void)),
                 },
                 'agent.offer': {
                     match: { agent: /^dreamweave:(?:capture|dream)$/u },
@@ -61,26 +55,20 @@ function register(on: On, options?: PluginOptions) {
                     const answer = yield* next(e);
                     const mainAnswer = e.agentId === undefined && e.reason === 'answer';
                     const mainEnded = e.agentId === undefined && e.reason !== 'answer';
-                    yield* Effect.when(
-                        Effect.gen(function* () {
-                            const memories = yield* Memories;
-                            const ownerPrompted = yield* memories.consumeOwnerPrompted;
-                            yield* indexGuard.syncDirty;
-                            const folder = yield* memories.resolveRoot;
-                            yield* Option.map(folder, (dir) =>
-                                Effect.gen(function* () {
-                                    yield* dreamPass.recordSession(dir);
-                                    const autoDream = yield* dreamPass.shouldAutoDream(dir);
-                                    yield* autoDream ? dreamPass.runAutoDream(dir) : memoryFork.maybeRun(dir, ownerPrompted);
-                                }),
-                            ).pipe(Effect.transposeOption);
-                        }),
-                        Effect.succeed(mainAnswer),
-                    );
-                    yield* Effect.when(
-                        Memories.use((memories) => memories.consumeOwnerPrompted),
-                        Effect.succeed(mainEnded),
-                    );
+                    if (mainAnswer) {
+                        const memories = yield* Memories;
+                        const ownerPrompted = yield* memories.consumeOwnerPrompted;
+                        yield* indexGuard.syncDirty;
+                        const folder = yield* memories.resolveRoot;
+                        if (Option.isSome(folder)) {
+                            yield* dreamPass.recordSession(folder.value);
+                            const autoDream = yield* dreamPass.shouldAutoDream(folder.value);
+                            yield* autoDream ? dreamPass.runAutoDream(folder.value) : memoryFork.maybeRun(folder.value, ownerPrompted);
+                        }
+                    }
+                    if (mainEnded) {
+                        yield* Memories.use((memories) => memories.consumeOwnerPrompted);
+                    }
                     return answer;
                 }),
             },

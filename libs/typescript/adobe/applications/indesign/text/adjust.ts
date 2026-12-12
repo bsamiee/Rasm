@@ -81,7 +81,8 @@ const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas
     const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => SearchError.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
     const kerned = yield* Effect.try({
         try: () => {
-            const [points, manual] = [end.container.insertionPoints, app.translateKeyString('$ID/Manual')];
+            const points = end.container.insertionPoints;
+            const manual = app.translateKeyString('$ID/Manual');
             const methods = points.everyItem().kerningMethod;
             const carried = Array.unfold(found.start, (boundary) =>
                 Option.Do.pipe(

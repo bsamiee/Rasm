@@ -117,12 +117,15 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
     reorder(order: Raster['channels']['order']): Raster {
         const row = SAMPLES[this.data[Symbol.toStringTag]];
         const sourceOrder: readonly (typeof Rgba.Type)[] = this.channels.order;
-        const [sourceStride, targetStride, pixels] = [sourceOrder.length, order.length, this.width * this.height];
+        const sourceStride = sourceOrder.length;
+        const targetStride = order.length;
+        const pixels = this.width * this.height;
         const ArrayType = row.array;
         const output = new ArrayType(pixels * targetStride);
         const positions = order.map((channel) => sourceOrder.indexOf(channel));
         forEachPixel(output, pixels, (pixel) => {
-            const [srcBase, dstBase] = [pixel * sourceStride, pixel * targetStride];
+            const srcBase = pixel * sourceStride;
+            const dstBase = pixel * targetStride;
             positions.forEach((pos, offset) => {
                 output[dstBase + offset] = pos === -1 ? row.scale : (this.data[srcBase + pos] ?? 0);
             });
@@ -141,13 +144,18 @@ const isAssociated = Schema.is(Associated);
 
 const pixelReader = (raster: Raster, scale: number) => {
     const channels: readonly string[] = raster.channels.order;
-    const [rIdx, gIdx, bIdx, aIdx] = [channels.indexOf('r'), channels.indexOf('g'), channels.indexOf('b'), channels.indexOf('a')];
+    const rIdx = channels.indexOf('r');
+    const gIdx = channels.indexOf('g');
+    const bIdx = channels.indexOf('b');
+    const aIdx = channels.indexOf('a');
     const premultiplied = Channels.guards.Premultiplied(raster.channels);
     const source = raster.data;
     const channelAt = (index: number, base: number) => (index === -1 ? 1 : (source[base + index] ?? 0) / scale);
     return (base: number): PlainColorObject => {
         const alpha = channelAt(aIdx, base);
-        const [r, g, b] = [channelAt(rIdx, base), channelAt(gIdx, base), channelAt(bIdx, base)];
+        const r = channelAt(rIdx, base);
+        const g = channelAt(gIdx, base);
+        const b = channelAt(bIdx, base);
         const divisor = premultiplied ? alpha : 1;
         return { space: raster.space, coords: divisor === 0 ? [0, 0, 0] : [r / divisor, g / divisor, b / divisor], alpha };
     };

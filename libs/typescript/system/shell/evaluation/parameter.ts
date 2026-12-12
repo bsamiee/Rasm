@@ -73,10 +73,10 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     }
 
     index(position: Integer, { zsh, options: { ksharrays } }: Dialect): Parameter {
-        const offset = Option.flatMap(Option.liftPredicate(position, Integer.$is('Known')), ({ value }) => Option.liftPredicate(Number.Number(value) - (value < 0n || ksharrays ? 0 : 1), () => value !== 0n || ksharrays));
+        const offset = Option.flatMap(Option.liftPredicate(position, Integer.$is('Known')), ({ value }) => (value !== 0n || ksharrays ? Option.some(Number.Number(value) - (value < 0n || ksharrays ? 0 : 1)) : Option.none()));
         const element = (items: Option.Option<string | readonly string[]>) => this.set(Option.zipWith(items, offset, (held, at) => held.at(at) ?? ''));
         return Match.value(this.content).pipe(
-            Match.tag('List', ({ items }) => element(Option.liftPredicate(items, () => zsh || this.named))),
+            Match.tag('List', ({ items }) => element(zsh || this.named ? Option.some(items) : Option.none())),
             Match.tag('Scalar', ({ text }) => (zsh ? element(ascii(text)) : Option.match(offset, { onNone: () => this.obscure({ many: false }), onSome: (at) => (at === 0 ? this : this.#hold(Content.Unset())) }))),
             Match.orElse((): Parameter => this),
         );

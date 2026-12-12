@@ -33,7 +33,9 @@ const Paired = {
     capture: Effect.fnUntraced(function* (command: readonly [string, ...string[]], cwd: string, destination: string) {
         const fs = yield* FileSystem.FileSystem;
         const { stdout } = yield* run(['git', 'status', '--porcelain'], { cwd });
-        yield* Effect.filterOrFail(Effect.succeed(stdout.trim()), String.isEmpty, () => NxError.of({ _tag: 'Refused', detail: 'paired baseline must be compiled from a clean committed workspace' }, cwd));
+        if (!String.isEmpty(stdout.trim())) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'paired baseline must be compiled from a clean committed workspace' }, cwd);
+        }
         yield* fs.copyFile(yield* build(command, cwd), destination);
     }),
     run: Effect.fnUntraced(function* ({ command, cwd, folder, baseline }: { readonly command: readonly [string, ...string[]]; readonly cwd: string; readonly folder: string; readonly baseline: string }) {
@@ -47,11 +49,9 @@ const Paired = {
         );
         const comparable = Array.intersection(priorNames, candidateNames);
         const files = comparable.map((name) => ({ name, file: join(folder, `${name.replaceAll('/', '-')}.csv`) }));
-        yield* Effect.filterOrFail(
-            Effect.succeed(files),
-            (items) => Array.isReadonlyArrayNonEmpty(items) && new Set(items.map(({ file }) => file)).size === items.length,
-            () => NxError.of({ _tag: 'Refused', detail: 'no paired comparisons or colliding Tango CSV file names' }, candidate),
-        );
+        if (!(Array.isReadonlyArrayNonEmpty(files) && new Set(files.map(({ file }) => file)).size === files.length)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'no paired comparisons or colliding Tango CSV file names' }, candidate);
+        }
         const outcome = yield* run([candidate, 'compare', baseline, '--fail-fast', '--noise-threshold', '1.0', '--samples', globalThis.String(PAIRED_SAMPLES), '--dump', folder], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.result);
         const reports = yield* Effect.forEach(files, ({ name, file }) =>
             fs.readFileString(file).pipe(

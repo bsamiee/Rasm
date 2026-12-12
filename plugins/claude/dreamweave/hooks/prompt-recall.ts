@@ -47,13 +47,12 @@ const promptRecall = {
                                   return next({ ...e, context: [...(e.context ?? []), block] });
                               },
                           });
-                          yield* Effect.when(
-                              Effect.all(
+                          if (answer.drop === undefined) {
+                              yield* Effect.all(
                                   [memories.recordCues(Option.match(picked, { onNone: Array.empty, onSome: Struct.get('hits') })), Option.map(picked, ({ hits }) => Effect.logDebug('prompt recall cued').pipe(Effect.annotateLogs({ stems: hits.map(({ file }) => file.stem).join(',') }))).pipe(Effect.transposeOption)],
                                   { discard: true },
-                              ),
-                              Effect.succeed(answer.drop === undefined),
-                          );
+                              );
+                          }
                           return answer;
                       }),
         },
@@ -63,34 +62,29 @@ const promptRecall = {
                 Match.value(e).pipe(
                     Match.when({ tool: Match.is('Read', 'Write', 'Edit') }, ({ tool, file_path, agentId }) =>
                         Effect.tap(next(e), (answer) =>
-                            Effect.when(
-                                Effect.gen(function* () {
-                                    const [memories, path] = yield* Effect.all([Memories, Path.Path]);
-                                    const base = path.basename(file_path);
-                                    const folder = Memories.isTopicFile(base) ? yield* memories.resolveRoot : Option.none<string>();
-                                    yield* Option.map(
-                                        folder,
-                                        Effect.fnUntraced(function* (held) {
-                                            const parent = path.dirname(file_path);
-                                            const matches = parent === held || (yield* memories.realPath(parent)) === held;
-                                            yield* Effect.when(tool === 'Read' ? memories.recordRecalls(held, [base.slice(0, -3)]) : memories.markLoadedFile(held, base), Effect.succeed(matches));
-                                        }),
-                                    ).pipe(Effect.transposeOption);
-                                }),
-                                Effect.succeed(agentId === undefined && answer.deny === undefined && answer.isError !== true),
-                            ),
+                            agentId === undefined && answer.deny === undefined && answer.isError !== true
+                                ? Effect.gen(function* () {
+                                      const [memories, path] = yield* Effect.all([Memories, Path.Path]);
+                                      const base = path.basename(file_path);
+                                      const folder = Memories.isTopicFile(base) ? yield* memories.resolveRoot : Option.none<string>();
+                                      yield* Option.map(
+                                          folder,
+                                          Effect.fnUntraced(function* (held) {
+                                              const parent = path.dirname(file_path);
+                                              const matches = parent === held || (yield* memories.realPath(parent)) === held;
+                                              if (matches) {
+                                                  yield* tool === 'Read' ? memories.recordRecalls(held, [base.slice(0, -3)]) : memories.markLoadedFile(held, base);
+                                              }
+                                          }),
+                                      ).pipe(Effect.transposeOption);
+                                  })
+                                : Effect.void,
                         ),
                     ),
                     Match.orElse(next),
                 ),
         },
-        'session.compact': (e: Frozen<Args<'session.compact'>>, next: NextOf<'session.compact'>) =>
-            Effect.tap(next(e), (result) =>
-                Effect.when(
-                    Memories.use((memories) => memories.clearSurfaced),
-                    Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined),
-                ),
-            ),
+        'session.compact': (e: Frozen<Args<'session.compact'>>, next: NextOf<'session.compact'>) => Effect.tap(next(e), (result) => (e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? Memories.use((memories) => memories.clearSurfaced) : Effect.void)),
     },
 };
 

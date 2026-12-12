@@ -9,7 +9,7 @@ import { hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal'
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import type { API, ParsedCommandLine } from '@typescript/native/async';
-import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -104,32 +104,33 @@ const readCloudflareTarget = (file: string, { workspaceRoot, exec, relativize, r
     const cfFile = posix.join(posix.dirname(file), CLOUDFLARE);
     const at = join(workspaceRoot, cfFile);
     const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${cfFile} resolves no @cloudflare/config through cf`);
-    return Effect.when(
-        Effect.gen(function* () {
-            const manifest = yield* Effect.try({ try: () => findPackageJSON('@cloudflare/config', createRequire(at).resolve('cf/package.json')), catch: unresolved }).pipe(Effect.flatMap(Effect.fromNullishOr));
-            const { exports } = yield* Effect.fromOption(readJson(manifest, PackageExports), () => unresolved(manifest));
-            const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(manifest), exports['.'].import)).href), catch: unresolved });
-            const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${cfFile} does not load as a Cloudflare config`) });
-            const sources = Array.dedupe([cfFile, ...[...dependencies].map(relativize)]).filter(paths.isContained);
-            const typed = paths.findManifest('@cloudflare/workers-types', join(workspaceRoot, file)) !== undefined;
-            return {
-                sources,
-                installed: [...Array.fromNullishOr(paths.findManifest('cf', at)), manifest],
-                target: {
-                    command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
-                    options: { cwd: posix.dirname(file) },
-                    cache: true,
-                    inputs: [...sources.map((source) => paths.fileset(source)), { externalDependencies: ['cf'] }],
-                    outputs: ['{projectRoot}/.cloudflare/types'],
-                    metadata: {
-                        description: typed ? 'Generates Worker binding types, runtime types coming from @cloudflare/workers-types' : 'Generates Worker binding and runtime types',
-                        help: { command: `${exec()} cf workers types --help`, example: { args: ['--mode', 'production'] } },
-                    },
-                } satisfies TargetConfiguration,
-            };
-        }),
-        Effect.succeed(existsSync(at) && paths.findManifest('cf', join(workspaceRoot, file)) !== undefined),
-    );
+    return existsSync(at) && paths.findManifest('cf', join(workspaceRoot, file)) !== undefined
+        ? Effect.asSome(
+              Effect.gen(function* () {
+                  const manifest = yield* Effect.try({ try: () => findPackageJSON('@cloudflare/config', createRequire(at).resolve('cf/package.json')), catch: unresolved }).pipe(Effect.flatMap(Effect.fromNullishOr));
+                  const { exports } = yield* Effect.fromOption(readJson(manifest, PackageExports), () => unresolved(manifest));
+                  const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(manifest), exports['.'].import)).href), catch: unresolved });
+                  const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${cfFile} does not load as a Cloudflare config`) });
+                  const sources = Array.dedupe([cfFile, ...[...dependencies].map(relativize)]).filter(paths.isContained);
+                  const typed = paths.findManifest('@cloudflare/workers-types', join(workspaceRoot, file)) !== undefined;
+                  return {
+                      sources,
+                      installed: [...Array.fromNullishOr(paths.findManifest('cf', at)), manifest],
+                      target: {
+                          command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
+                          options: { cwd: posix.dirname(file) },
+                          cache: true,
+                          inputs: [...sources.map((source) => paths.fileset(source)), { externalDependencies: ['cf'] }],
+                          outputs: ['{projectRoot}/.cloudflare/types'],
+                          metadata: {
+                              description: typed ? 'Generates Worker binding types, runtime types coming from @cloudflare/workers-types' : 'Generates Worker binding and runtime types',
+                              help: { command: `${exec()} cf workers types --help`, example: { args: ['--mode', 'production'] } },
+                          },
+                      } satisfies TargetConfiguration,
+                  };
+              }),
+          )
+        : Effect.succeedNone;
 };
 
 const makePublintTarget = ({ executor, targetGlob, exec, joinInputs }: Plugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>, split: boolean) => ({
@@ -295,23 +296,16 @@ const plugin = Plugin({
         const members = [...tsRoots].filter((root) => root !== '.');
         const [discovered, scanned, cssDiscovered] = yield* Effect.all(
             [
-                Effect.when(
-                    Option.fromUndefinedOr(context.options.oxlintConfig).pipe(
-                        Option.match({
-                            onNone: () => glob([OXLINT_GLOB]),
-                            onSome: (config) => Effect.sync(() => [[config].filter((at) => existsSync(join(workspaceRoot, at)))]),
-                        }),
-                    ),
-                    Effect.succeed(Option.isSome(oxlintManifest)),
-                ),
-                Effect.when(
-                    glob(
-                        [SCRIPTS],
-                        members.map((root) => posix.join(escapeGlob(root), '**')),
-                    ),
-                    Effect.succeed(Option.isSome(oxlintManifest) && rootMissed),
-                ),
-                Effect.when(glob([STYLESHEETS]), Effect.succeed(Option.isSome(stylelintManifest))),
+                Option.isSome(oxlintManifest) ? Effect.asSome(UndefinedOr.match(context.options.oxlintConfig, { onUndefined: () => glob([OXLINT_GLOB]), onDefined: (config) => Effect.sync(() => [[config].filter((at) => existsSync(join(workspaceRoot, at)))]) })) : Effect.succeedNone,
+                Option.isSome(oxlintManifest) && rootMissed
+                    ? Effect.asSome(
+                          glob(
+                              [SCRIPTS],
+                              members.map((root) => posix.join(escapeGlob(root), '**')),
+                          ),
+                      )
+                    : Effect.succeedNone,
+                Option.isSome(stylelintManifest) ? Effect.asSome(glob([STYLESHEETS])) : Effect.succeedNone,
             ],
             { concurrency: 'unbounded' },
         );
@@ -343,7 +337,10 @@ const plugin = Plugin({
             config: string,
             inline: unknown,
             seen: ReadonlySet<string>,
-        ): Effect.Effect<readonly { readonly files: readonly string[]; readonly named: readonly string[]; readonly installed: readonly string[]; readonly denyWarnings?: boolean | undefined; readonly maxWarnings?: number | undefined }[], Cause.UnknownError | Schema.SchemaError> =>
+        ): Effect.Effect<
+            readonly (Pick<ReturnType<typeof Inputs.imports>['static'], 'packages' | 'installed'> & { readonly files: readonly string[]; readonly workspace: readonly string[]; readonly denyWarnings?: boolean | undefined; readonly maxWarnings?: number | undefined })[],
+            Cause.UnknownError | Schema.SchemaError
+        > =>
             Effect.gen(function* () {
                 const at = join(workspaceRoot, config);
                 const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);
@@ -359,19 +356,20 @@ const plugin = Plugin({
                         return isRelativePath(specifier) ? Result.succeed(posix.join(folder, specifier)) : Result.fail(specifier);
                     },
                 );
-                const { packages, installed } = named.length > 0 ? Inputs.packages({ workspaceRoot, file: config, specifiers: named, loaded: [] }) : { packages: [], installed: [] };
+                const { workspace, packages, installed } = Inputs.imports({ workspaceRoot, file: config, specifiers: named }).static;
                 const below = yield* Effect.forEach(
                     bases.toReversed().filter((extended) => !Predicate.isString(extended) || !seen.has(posix.join(folder, extended))),
                     (extended) => (Predicate.isString(extended) ? chain(posix.join(folder, extended), undefined, seen.union(new Set([posix.join(folder, extended)]))) : chain(config, extended, seen)),
                 );
-                return [{ files: inline === undefined ? [config, ...local] : local, named: packages, installed, denyWarnings: options?.denyWarnings, maxWarnings: options?.maxWarnings }, ...below.flat()];
+                return [{ files: inline === undefined ? [config, ...local] : local, workspace: workspace.map(Struct.get('root')), packages, installed, denyWarnings: options?.denyWarnings, maxWarnings: options?.maxWarnings }, ...below.flat()];
             });
         const governing = yield* Effect.forEach(heads, (config) =>
             chain(config, undefined, new Set([config])).pipe(
                 Effect.map((links) => ({
                     config,
                     files: Array.dedupe(links.flatMap(Struct.get('files'))),
-                    named: Array.dedupe(links.flatMap(Struct.get('named'))),
+                    workspace: Array.dedupe(links.flatMap(Struct.get('workspace'))),
+                    packages: Array.dedupe(links.flatMap(Struct.get('packages'))),
                     installed: Array.dedupe(links.flatMap(Struct.get('installed'))),
                     denyWarnings: links.find((entry) => entry.denyWarnings !== undefined)?.denyWarnings,
                     maxWarnings: links.find((entry) => entry.maxWarnings !== undefined)?.maxWarnings,
@@ -466,6 +464,7 @@ const plugin = Plugin({
                                 : held[0];
                         const nestedProjectRoots = root === '.' ? [] : ancestorsByMember.filter(([, ancestors]) => ancestors.has(root)).map(([at]) => at);
                         const configFiles = Array.dedupe(held.flatMap(Struct.get('files')));
+                        const workspace = Array.dedupe(held.flatMap(Struct.get('workspace')));
                         return {
                             options: {
                                 ...(context.options.oxlintConfig !== undefined && { config: context.options.oxlintConfig }),
@@ -474,8 +473,13 @@ const plugin = Plugin({
                                 ...(nestedProjectRoots.length > 0 && { nestedProjectRoots }),
                                 ...(root === '.' && { lintFilePatterns: unowned }),
                             },
-                            inputs: [...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
-                            configFiles,
+                            inputs: [
+                                ...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)),
+                                ...workspace.map((at) => paths.fileset(at, WORKSPACE_SOURCES)),
+                                ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]),
+                                { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('packages'))]) },
+                            ],
+                            sources: [...configFiles, ...workspace.map((at) => posix.join(escapeGlob(at), WORKSPACE_SOURCES))],
                             installed: [manifest, ...Array.dedupe(held.flatMap(Struct.get('installed')))],
                             help,
                         };
@@ -499,9 +503,9 @@ const plugin = Plugin({
                 checkedDepCache.getOrInsertComputed(depRoot, (at) => ({
                     depRoot: at,
                     project: readProjectName(at),
-                    ts: Option.match(Option.fromUndefinedOr(programs[posix.join(at, TSCONFIG)]), {
-                        onNone: () => readTsconfigEmit(workspaceRoot, at, jsonCache),
-                        onSome: Result.match({
+                    ts: UndefinedOr.match(programs[posix.join(at, TSCONFIG)], {
+                        onUndefined: () => readTsconfigEmit(workspaceRoot, at, jsonCache),
+                        onDefined: Result.match({
                             onFailure: () => readTsconfigEmit(workspaceRoot, at, jsonCache),
                             onSuccess: (program) => ({ emitting: program.outputs.length > 0, sources: program.sources, installed: program.installed }),
                         }),
@@ -633,7 +637,7 @@ const plugin = Plugin({
                                 posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`),
                                 posix.join(escapeGlob(root), VITE_CONFIG_GLOB),
                                 ...dep.sources,
-                                ...Option.toArray(linted).flatMap(Struct.get('configFiles')),
+                                ...Option.toArray(linted).flatMap(Struct.get('sources')),
                                 ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []),
                                 ...stylelint.sources,
                             ]),
@@ -802,7 +806,7 @@ const plugin = Plugin({
                                 ...Option.toArray(stylelintConfig),
                                 ...Option.toArray(rootProgram).flatMap(Struct.get('sources')),
                                 ...rootDeps.sources,
-                                ...Option.toArray(rootOxlint).flatMap(Struct.get('configFiles')),
+                                ...Option.toArray(rootOxlint).flatMap(Struct.get('sources')),
                                 ...(context.options.oxlintConfig === undefined ? oxlintManifest.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
                                 ...(Option.isSome(oxlintManifest) ? [`**/${TSCONFIG}`, SCRIPTS, ...[...tsRoots].filter((at) => at !== '.').map((at) => `!${posix.join(escapeGlob(at), '**')}`)] : []),
                             ]),

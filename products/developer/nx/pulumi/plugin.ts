@@ -7,7 +7,7 @@ import { evaluate } from '@rasm/nx/worker/evaluate';
 import { Dependencies } from '@rasm/nx/workspace/dependencies';
 import { paths } from '@rasm/nx/workspace/paths';
 import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
-import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -89,10 +89,7 @@ const plugin = Plugin({
                 : [];
         });
         const hosting = programCandidates.flatMap((program) => Array.fromNullishOr(program.hosts).map((hosts) => ({ program, hosts })));
-        const matched = yield* glob(hosting.map(({ hosts }) => `**/${escapeGlob(hosts.config)}`)).pipe(
-            Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(hosting))),
-            Effect.map((globbed) => new Set(Option.getOrElse(globbed, Array.empty).flat())),
-        );
+        const matched = yield* (Array.isReadonlyArrayNonEmpty(hosting) ? Effect.asSome(glob(hosting.map(({ hosts }) => `**/${escapeGlob(hosts.config)}`))) : Effect.succeedNone).pipe(Effect.map((globbed) => new Set(Option.getOrElse(globbed, Array.empty).flat())));
         const hostedCandidates = manifests
             .filter(({ file }) => missed.includes(file) && !programCandidates.some((program) => program.file === file))
             .flatMap(({ file, root }) =>
@@ -146,11 +143,7 @@ const plugin = Plugin({
         );
         const hosted = yield* Effect.forEach(
             hostedCandidates,
-            (host) =>
-                Option.match(Option.fromUndefinedOr(programs.get(host.program.file)), {
-                    onNone: () => Effect.die(`missing program for ${host.program.file}`),
-                    onSome: (program) => Effect.map(inspect(host.root, host.configFile), (inspected) => ({ ...host, ...inspected, program })),
-                }),
+            (host) => UndefinedOr.match(programs.get(host.program.file), { onUndefined: () => Effect.die(`missing program for ${host.program.file}`), onDefined: (program) => Effect.map(inspect(host.root, host.configFile), (inspected) => ({ ...host, ...inspected, program })) }),
             { concurrency: 'unbounded' },
         );
         const runs = (
@@ -247,7 +240,8 @@ const plugin = Plugin({
                 },
             ),
             ...Record.fromIterableWith(hosted, ({ file, root, configFile, program, buildName, tsEmit, closure, config, installed }) => {
-                const [projects, programInput] = [[program.projectName], input(program.root)];
+                const projects = [program.projectName];
+                const programInput = input(program.root);
                 return [
                     file,
                     {

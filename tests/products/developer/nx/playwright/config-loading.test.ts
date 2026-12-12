@@ -55,7 +55,8 @@ describe('inferred Playwright targets across graph passes', () => {
     });
 
     it('loads the config and writes its cache once while edits reach neither a file it loads nor the test files its projects list, and again after either does', async ({ workspace, onTestFinished }) => {
-        const [counter, cache] = [`${workspace.root}.loads`, join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-playwright.hash')];
+        const counter = `${workspace.root}.loads`;
+        const cache = join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-playwright.hash');
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
         await workspace.write({ 'tools/pw/base.js': 'module.exports = {};\n', 'apps/e2e/smoke.spec.js': 'module.exports = {};\n', 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${encodeJson(counter)}, 'x');\nrequire('../../tools/pw/base.js');\nmodule.exports = {};\n` }).graph(plugin);

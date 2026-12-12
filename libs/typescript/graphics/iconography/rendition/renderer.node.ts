@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, type usvg } from 'resvg-napi';
 import { nodeExtent, type Parsed, type ParseOptions, parse, parseAsync, renderPngAsync, renderRawAsync, systemFontsAsync } from 'resvg-napi/helpers';
@@ -49,10 +49,10 @@ const isTheme = Schema.is(Theme);
 
 const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {}) {
     const path = yield* Path.Path;
-    const fallback = yield* Option.match(Option.fromUndefinedOr(config.fonts), { onNone: () => Effect.succeed<Inputs['fonts']>([]), onSome: load });
+    const fallback = yield* UndefinedOr.match(config.fonts, { onUndefined: () => Effect.succeed<Inputs['fonts']>([]), onDefined: load });
     const extents = new WeakMap<Master, WeakMap<Inputs['fonts'], WeakMap<object, Map<number | undefined, ReturnType<typeof measure>>>>>();
     const inks = new WeakMap<Master, WeakMap<Inputs['fonts'], Result.Result<Ink, IconographyError>>>();
-    const fontsOf = (given: Fonts | undefined) => Option.match(Option.fromUndefinedOr(given), { onNone: () => Effect.succeed(fallback), onSome: load });
+    const fontsOf = (given: Fonts | undefined) => UndefinedOr.match(given, { onUndefined: () => Effect.succeed(fallback), onDefined: load });
     const extentsOf = (master: Master, inputs: Inputs) =>
         Effect.suspend(() =>
             Effect.fromResult(
@@ -66,9 +66,9 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
     const inked = (master: Master, fonts: Inputs['fonts']) =>
         Effect.suspend(() => {
             const held = inks.getOrInsertComputed(master, () => new WeakMap());
-            return Option.match(Option.fromUndefinedOr(held.get(fonts)), {
-                onSome: Effect.fromResult,
-                onNone: Effect.fnUntraced(
+            return UndefinedOr.match(held.get(fonts), {
+                onDefined: Effect.fromResult,
+                onUndefined: Effect.fnUntraced(
                     function* () {
                         const { colors } = yield* extentsOf(master, { theme: undefined, fonts, dpi: undefined });
                         const vacant = (key: number): number => (colors.has(key) ? vacant(key + 1) : key);

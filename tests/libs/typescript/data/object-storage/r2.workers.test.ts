@@ -24,7 +24,8 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
     it.effect(
         'passes the method, range, and precondition of a request to the store, and sets the caller headers',
         Effect.fnUntraced(function* () {
-            const [key, size] = ['media/served', content.length];
+            const key = 'media/served';
+            const size = content.length;
             const { httpEtag } = yield* Effect.promise(() => env.BUCKET.put(key, content, { httpMetadata: { contentType: media.mime } })).pipe(Effect.flatMap(Effect.fromNullishOr));
             const requests = {
                 whole: [{}, code.ok, [0, size], null],

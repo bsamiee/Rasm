@@ -17,15 +17,6 @@ const readGlobal = (key: string): unknown =>
         Option.getOrUndefined,
     );
 
-const writeGlobal = (key: string, value: unknown): void => {
-    Option.match(globalApi(), {
-        onNone: Function.constVoid,
-        onSome: (api) => {
-            Reflect.set(api, key, value);
-        },
-    });
-};
-
 const slots = {
     trace: {
         read: () =>
@@ -41,36 +32,43 @@ const slots = {
     context: { read: () => readGlobal('context'), disable: () => context.disable() },
 };
 
-const claim = <Sdk>(claimed: Record.ReadonlyRecord<string, (typeof slots)[keyof typeof slots]>, start: () => Sdk) => {
-    const before = Record.map(claimed, (slot) => slot.read());
-    const sdk = start();
-    const owned = Record.filter(
-        Record.map(claimed, (slot) => ({ slot, value: slot.read() })),
-        ({ value }, key) => value !== undefined && value !== before[key],
-    );
-    return {
-        sdk,
-        owned,
-        release: (): void => {
-            Record.values(owned)
-                .filter(({ slot, value }) => slot.read() === value)
-                .forEach(({ slot }) => {
-                    slot.disable();
-                });
-        },
-    };
-};
-
-const shutdown = (sdk: { readonly shutdown: () => Promise<void> }, timeout: Duration.Input, subject: string) =>
-    Effect.tryPromise({ try: () => sdk.shutdown(), catch: (cause) => new Cause.UnknownError(cause, `${subject} shutdown failed`) }).pipe(
-        Effect.ignore({ log: 'Warn', message: `${subject} shutdown failed` }),
-        Effect.interruptible,
-        Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.logWarning(`${subject} shutdown timed out`) }),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const OtelRuntime = { slots, readGlobal, writeGlobal, claim, shutdown } as const;
+const OtelRuntime = {
+    slots,
+    readGlobal,
+    writeGlobal: (key: string, value: unknown): void => {
+        const api = globalApi();
+        if (Option.isSome(api)) {
+            Reflect.set(api.value, key, value);
+        }
+    },
+    claim: <Sdk>(claimed: Record.ReadonlyRecord<string, (typeof slots)[keyof typeof slots]>, start: () => Sdk) => {
+        const before = Record.map(claimed, (slot) => slot.read());
+        const sdk = start();
+        const owned = Record.filter(
+            Record.map(claimed, (slot) => ({ slot, value: slot.read() })),
+            ({ value }, key) => value !== undefined && value !== before[key],
+        );
+        return {
+            sdk,
+            owned,
+            release: (): void => {
+                Record.values(owned)
+                    .filter(({ slot, value }) => slot.read() === value)
+                    .forEach(({ slot }) => {
+                        slot.disable();
+                    });
+            },
+        };
+    },
+    shutdown: (sdk: { readonly shutdown: () => Promise<void> }, timeout: Duration.Input, subject: string) =>
+        Effect.tryPromise({ try: () => sdk.shutdown(), catch: (cause) => new Cause.UnknownError(cause, `${subject} shutdown failed`) }).pipe(
+            Effect.ignore({ log: 'Warn', message: `${subject} shutdown failed` }),
+            Effect.interruptible,
+            Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.logWarning(`${subject} shutdown timed out`) }),
+        ),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

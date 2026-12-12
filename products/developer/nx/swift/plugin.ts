@@ -303,7 +303,9 @@ const base = Plugin({
                                       );
                                       const found = yield* sources.length > 0 ? glob(sources) : Effect.succeed(Array.empty<readonly string[]>());
                                       const changed = Array.union(found.flat(), Record.keys(files)).filter((file) => files[file] !== hashFile(join(workspaceRoot, file)));
-                                      yield* Effect.when(new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${Analyzer.rebuild}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(changed)));
+                                      if (Array.isReadonlyArrayNonEmpty(changed)) {
+                                          return yield* new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${Analyzer.rebuild}`);
+                                      }
                                       return [...sources, escapeGlob(relativize(`${binary}.hash`))];
                                   })
                                 : Effect.succeed(Array.empty<string>());
@@ -649,11 +651,13 @@ const base = Plugin({
                           const main = targets.find((target) => target.name === title);
                           const modules = isBenchmarkPackage ? [] : targets.filter((target) => target.type !== 'test' && target.name !== title).map((target) => ({ name: target.name, root: target.at, target, rows: tidyTargets(target), clean: undefined }));
                           return [{ name, root, target: main, rows: [...packageTargets, ...Array.fromNullishOr(main).flatMap(tidyTargets)], clean: packageClean }, ...modules].map(({ target, rows, clean, ...part }): ProjectPart => {
-                              const [product, plist, entitlements = []] = [isBenchmarkPackage ? undefined : target?.product, target?.plist, target?.entitlements];
+                              const product = isBenchmarkPackage ? undefined : target?.product;
+                              const plist = target?.plist;
+                              const entitlements = target?.entitlements ?? [];
                               const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, feed: undefined, buildFiles: [], clean };
-                              return Option.match(Option.fromUndefinedOr(product), {
-                                  onNone: () => ({ ...shared, manifest: undefined, targets: rows }),
-                                  onSome: (productName) => {
+                              return UndefinedOr.match(product, {
+                                  onUndefined: () => ({ ...shared, manifest: undefined, targets: rows }),
+                                  onDefined: (productName) => {
                                       const productInputs = [...buildMembers(local, [productName]).flatMap(Struct.get('inputs')), resolvedLock];
                                       const signed = { run: [...releaseCmd, '--product', productName], sign: ['codesign', '--force', '--options', 'runtime', ...entitlements.flatMap((at) => ['--entitlements', at])] };
                                       const installRow: TargetPart = {
@@ -661,9 +665,9 @@ const base = Plugin({
                                           technology: 'swift',
                                           target: { executor: executor('install'), inputs: productInputs, options: { products: [{ ...signed, product: productName }] }, metadata: { help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } } },
                                       };
-                                      return Option.match(Option.fromUndefinedOr(plist), {
-                                          onNone: () => ({ ...shared, manifest: undefined, targets: [...rows, installRow] }),
-                                          onSome: (plistPath) => {
+                                      return UndefinedOr.match(plist, {
+                                          onUndefined: () => ({ ...shared, manifest: undefined, targets: [...rows, installRow] }),
+                                          onDefined: (plistPath) => {
                                               const productDir = options.outputPath === undefined ? bins.release : join(resolveOutput(options.outputPath, part.root, part.name), 'products', productName);
                                               const packOutput = paths.fileset(join(productDir, `${productName}.zip`));
                                               const packRow: TargetPart = {
@@ -693,7 +697,9 @@ const base = Plugin({
                               Option.map((at) => resolveOutput(at, root, name)),
                               Option.getOrUndefined,
                           );
-                          const [buildTarget, packTarget, upgradeTarget] = [targetName('build'), targetName('pack'), targetName('upgrade')];
+                          const buildTarget = targetName('build');
+                          const packTarget = targetName('pack');
+                          const upgradeTarget = targetName('upgrade');
                           const isWorkspace = extname(built) === '.xcworkspace';
                           const released = extname(path) === '.xcodeproj';
                           const lock = join(built, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
@@ -712,9 +718,8 @@ const base = Plugin({
                           const analyzes = schemes.map((scheme) => invoke('analyze', scheme.name, ...destination));
                           const containerBuildMembers = packages.flatMap(Struct.get('buildMembers'));
                           const resourceShaders = Array.dedupe(containerBuildMembers.filter((member) => 'resources' in member).flatMap(({ resources }) => resources)).filter((at) => extname(at) === '.metal');
-                          const shaders = Option.liftPredicate(Array.dedupe([...resourceShaders, ...metalFiles]), () =>
-                              [extname(path) === '.xcworkspace', [resourceShaders.length > 0, containerBuildMembers.filter((member) => 'type' in member).some(({ type, pluginUsages }) => [type === 'plugin', pluginUsages.length > 0].some(Boolean))].some(Boolean)].every(Boolean),
-                          ).pipe(Option.getOrElse(Array.empty<string>));
+                          const compilesShaders = resourceShaders.length > 0 || containerBuildMembers.some((member) => 'type' in member && (member.type === 'plugin' || member.pluginUsages.length > 0));
+                          const shaders = extname(path) === '.xcworkspace' && compilesShaders ? Array.dedupe([...resourceShaders, ...metalFiles]) : [];
                           const macosFlag = Array.fromNullishOr(maxMacosVersion(packages.flatMap(Struct.get('platforms')))).map((version) => `-mmacosx-version-min=${version}`);
                           const shaderIncludes = Array.dedupe([...(options.metalIncludes ?? []).map((dir) => `-I${dir}`), ...containerBuildMembers.flatMap((member) => ('headers' in member ? member.headers : []))]);
                           const shaderAnalyses = Array.fromNullishOr(options.metalConfig).flatMap((config) =>
@@ -970,7 +975,9 @@ const base = Plugin({
                   const matched = new Map<string, readonly (typeof symlinks)[number][]>();
                   const assembled = validGroups.map(([root, group]) => {
                       const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
-                      const [manifest, feed, cleanParts] = [owner.manifest ?? group.flatMap((part) => Array.fromNullishOr(part.manifest))[0], owner.feed ?? group.flatMap((part) => Array.fromNullishOr(part.feed))[0], group.flatMap((part) => Array.fromNullishOr(part.clean))];
+                      const manifest = owner.manifest ?? group.flatMap((part) => Array.fromNullishOr(part.manifest))[0];
+                      const feed = owner.feed ?? group.flatMap((part) => Array.fromNullishOr(part.feed))[0];
+                      const cleanParts = group.flatMap((part) => Array.fromNullishOr(part.clean));
                       const buildFiles = Array.dedupe(group.flatMap(Struct.get('buildFiles')));
                       const inputs = Record.map(
                           Array.groupBy(

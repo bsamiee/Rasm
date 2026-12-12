@@ -284,7 +284,7 @@ const penalty = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, { paragraph
     const within = Match.valueTags(Array.getUnsafe(paragraphs, paragraph).style.keep.lines, {
         Free: () => Option.none<typeof Reason.Type>(),
         Together: () => Option.some(Reason.cases.Kept.make({})),
-        Ends: ({ start, end }) => Option.firstSomeOf([Option.liftPredicate(Reason.cases.Orphan.make({}), () => index < start), Option.liftPredicate(Reason.cases.Widow.make({}), () => lines - index < end)]),
+        Ends: ({ start, end }) => Option.firstSomeOf([index < start ? Option.some(Reason.cases.Orphan.make({})) : Option.none(), lines - index < end ? Option.some(Reason.cases.Widow.make({})) : Option.none()]),
     });
     return index < kept ? Option.some(Reason.cases.Kept.make({})) : Option.filter(within, () => index > 0);
 };

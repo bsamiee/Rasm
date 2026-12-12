@@ -15,12 +15,11 @@ const UploadRequest = Schema.Union([
     Schema.Struct({ _tag: Schema.tagDefaultOmit('ListParts'), method: Schema.tag('GET'), key: Schema.String, uploadId: Schema.String, partNumberMarker: Schema.optional(PartNumber) }),
     Schema.Struct({ _tag: Schema.tagDefaultOmit('AbortMultipartUpload'), method: Schema.tag('DELETE'), key: Schema.String, uploadId: Schema.String }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
-const Request = Schema.Union([...UploadRequest.members, Schema.Struct({ _tag: Schema.tagDefaultOmit('GetObject'), method: Schema.tag('GET'), key: Schema.String })]).pipe(Schema.toTaggedUnion('_tag'));
 
 class Presigned extends Schema.Opaque<Presigned>()(Schema.Struct({ url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })) {
     static readonly multipart = multipart;
     static readonly UploadRequest = UploadRequest;
-    static readonly Request = Request;
+    static readonly Request = Schema.Union([...UploadRequest.members, Schema.Struct({ _tag: Schema.tagDefaultOmit('GetObject'), method: Schema.tag('GET'), key: Schema.String })]).pipe(Schema.toTaggedUnion('_tag'));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

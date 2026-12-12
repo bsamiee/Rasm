@@ -25,7 +25,8 @@ const plugin = Plugin({
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = posix.dirname(posix.dirname(file));
-            const [packageFile, marketplace] = [posix.join(root, 'package.json'), paths.normalizeRoot(options.marketplace)];
+            const packageFile = posix.join(root, 'package.json');
+            const marketplace = paths.normalizeRoot(options.marketplace);
             const [{ name, version }, listed] = yield* Effect.all([
                 fs.readFileString(join(workspaceRoot, file)).pipe(
                     Effect.flatMap(Schema.decodeEffect(Manifest.Json)),
@@ -33,7 +34,8 @@ const plugin = Plugin({
                 ),
                 fs.exists(join(workspaceRoot, marketplace)),
             ]);
-            const [projectName, archive] = [readProjectName(root, name), `${name}.zip`];
+            const projectName = readProjectName(root, name);
+            const archive = `${name}.zip`;
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             return {
                 projects: {

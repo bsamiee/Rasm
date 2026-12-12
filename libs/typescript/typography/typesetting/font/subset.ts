@@ -53,19 +53,20 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
             Effect.gen(function* () {
                 const source = yield* owned(Effect.sync(() => hb.createFace(face.sfnt.data, face.sfnt.index)));
                 const input = yield* owned(Effect.fromOption(Option.fromUndefinedOr(hb.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
-                const [unicodes, glyphs, features, drops] = [input.set(SubsetSets.UNICODE), input.set(SubsetSets.GLYPH_INDEX), input.set(SubsetSets.LAYOUT_FEATURE_TAG), input.set(SubsetSets.DROP_TABLE_TAG)];
+                const unicodes = input.set(SubsetSets.UNICODE);
+                const glyphs = input.set(SubsetSets.GLYPH_INDEX);
+                const features = input.set(SubsetSets.LAYOUT_FEATURE_TAG);
+                const drops = input.set(SubsetSets.DROP_TABLE_TAG);
                 const kept = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
                 const passed = Record.values(kept).flat();
-                const whole = () =>
-                    Array.match(kept.substitution, {
-                        onEmpty: Function.constVoid,
-                        onNonEmpty: () => {
-                            glyphs.clear();
-                            glyphs.invert();
-                            drops.clear();
-                            drops.add('DSIG');
-                        },
-                    });
+                const whole = () => {
+                    if (kept.substitution.length > 0) {
+                        glyphs.clear();
+                        glyphs.invert();
+                        drops.clear();
+                        drops.add('DSIG');
+                    }
+                };
                 Unicodes.match(plan.unicodes, {
                     All: () => {
                         unicodes.invert();

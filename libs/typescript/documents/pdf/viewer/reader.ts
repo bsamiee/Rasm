@@ -192,16 +192,15 @@ const FindScope = Mount.makeStream('PdfReaderFind', {}, (node: HTMLElement) =>
         Effect.acquireRelease(
             Effect.sync(() => {
                 const opener = Option.fromNullOr(node.ownerDocument.activeElement);
-                Option.match(Option.fromNullOr(node.querySelector('input')), { onNone: Function.constVoid, onSome: (searchbox) => searchbox.focus() });
+                node.querySelector('input')?.focus();
                 return opener;
             }),
             (opener) =>
                 Effect.sync(() => {
                     const focused = node.ownerDocument.activeElement;
-                    opener.pipe(
-                        Option.filter((held): held is HTMLElement => held instanceof HTMLElement && held.isConnected && (focused === null || focused === node.ownerDocument.body || node.contains(focused))),
-                        Option.match({ onNone: Function.constVoid, onSome: (held) => held.focus() }),
-                    );
+                    if (Option.isSome(opener) && opener.value instanceof HTMLElement && opener.value.isConnected && (focused === null || focused === node.ownerDocument.body || node.contains(focused))) {
+                        opener.value.focus();
+                    }
                 }),
         ).pipe(Effect.as(Dismissal.trackDismissal(node, { reasons: ['escape-key'] }))),
     ),

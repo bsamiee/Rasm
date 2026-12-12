@@ -406,7 +406,7 @@ const plugin = Plugin({
                             }),
                             targets,
                         };
-                        return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || targets.length > 0)] as const;
+                        return [root, rows.some(({ member }) => member.hasAbstractTargets) || targets.length > 0 ? Option.some(project) : Option.none()] as const;
                     });
                     const graphed = Record.getSomes(projects);
                     const refresh = `nx run ${graphed[tree]?.name ?? named}:${configureTarget}`;

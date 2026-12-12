@@ -51,12 +51,6 @@ const visit = (place: Place, mode: NavigationHistoryBehavior) => {
     }
 };
 
-const shownComposition = (entry: (typeof Portfolio.Entry)['Type'], selections: Readonly<Record<(typeof Portfolio.Entry)['Type']['id'], (typeof Portfolio.Composition)['Type']['id']>>) =>
-    Array.findFirst(entry.compositions, ({ id }) => id === selections[entry.id]).pipe(
-        Option.orElse(() => Array.head(entry.compositions)),
-        Option.map(Struct.get('id')),
-    );
-
 const settle = (root: HTMLElement, from: Option.Option<Place>) => {
     const destination = read(location.hash);
     const arrived = project(destination);
@@ -78,25 +72,6 @@ const settle = (root: HTMLElement, from: Option.Option<Place>) => {
         }),
     );
 };
-
-const Visit = Command.make('SiteNavigation.Visit', { args: { action: Action } }, ({ action }) =>
-    Effect.sync(() =>
-        Action.match(action, {
-            Jump: ({ project: id, composition }) => {
-                navigation.navigate(href(Place.Project({ project: id, composition })), { info: jump });
-            },
-            Select: ({ project: id, composition }) => visit(Place.Project({ project: id, composition }), 'push'),
-            Settle: ({ project: id, composition }) =>
-                visit(
-                    Option.match(id, {
-                        onNone: () => (Option.exists(Option.fromNullOr(document.getElementById(work.id)), (section) => section.getBoundingClientRect().top > (Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0)) ? top : work),
-                        onSome: (settled) => Place.Project({ project: settled, composition }),
-                    }),
-                    'replace',
-                ),
-        }),
-    ).pipe(Effect.as(Component.noop)),
-);
 
 const Mounted = Mount.makeStream('SiteNavigation', { args: { entryIds: Schema.Array(Portfolio.Entry.fields.id) } }, (root: HTMLDivElement, initial, changes) =>
     Stream.unwrap(
@@ -176,8 +151,29 @@ const Mounted = Mount.makeStream('SiteNavigation', { args: { entryIds: Schema.Ar
 const SiteNavigation = Object.assign(Mounted, {
     Anchor,
     Event,
-    Visit,
-    shownComposition,
+    Visit: Command.make('SiteNavigation.Visit', { args: { action: Action } }, ({ action }) =>
+        Effect.sync(() =>
+            Action.match(action, {
+                Jump: ({ project: id, composition }) => {
+                    navigation.navigate(href(Place.Project({ project: id, composition })), { info: jump });
+                },
+                Select: ({ project: id, composition }) => visit(Place.Project({ project: id, composition }), 'push'),
+                Settle: ({ project: id, composition }) =>
+                    visit(
+                        Option.match(id, {
+                            onNone: () => (Option.exists(Option.fromNullOr(document.getElementById(work.id)), (section) => section.getBoundingClientRect().top > (Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0)) ? top : work),
+                            onSome: (settled) => Place.Project({ project: settled, composition }),
+                        }),
+                        'replace',
+                    ),
+            }),
+        ).pipe(Effect.as(Component.noop)),
+    ),
+    shownComposition: (entry: (typeof Portfolio.Entry)['Type'], selections: Readonly<Record<(typeof Portfolio.Entry)['Type']['id'], (typeof Portfolio.Composition)['Type']['id']>>) =>
+        Array.findFirst(entry.compositions, ({ id }) => id === selections[entry.id]).pipe(
+            Option.orElse(() => Array.head(entry.compositions)),
+            Option.map(Struct.get('id')),
+        ),
     topHref: href(top),
     workAnchor: { id: work.id, href: href(work) } as const,
 });

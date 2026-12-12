@@ -36,7 +36,9 @@ describe('@rasm/nx-unreal host platforms', () => {
         const engined = await targetNames('darwin');
         workspace.remove(...Record.keys(ENGINE));
 
-        const [darwin, linux, windows] = [await targetNames('darwin'), await targetNames('linux'), await targetNames('win32')];
+        const darwin = await targetNames('darwin');
+        const linux = await targetNames('linux');
+        const windows = await targetNames('win32');
 
         expect([darwin, linux, windows]).toStrictEqual([engined, engined, engined]);
         expect(engined).toStrictEqual({

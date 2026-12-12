@@ -80,7 +80,8 @@ it("raises its type to Chrome's 24px minimum font size and keeps its text inside
 
     await expect(toast).toBeVisible();
     const { size, overflow } = await toast.evaluate((element) => {
-        const [pill, text] = [element.getBoundingClientRect(), document.createRange()];
+        const pill = element.getBoundingClientRect();
+        const text = document.createRange();
         text.selectNodeContents(element.querySelector('span') ?? element);
         const words = text.getBoundingClientRect();
         return { size: getComputedStyle(element).fontSize, overflow: Math.max(pill.top - words.top, words.bottom - pill.bottom, pill.left - words.left, words.right - pill.right) };
@@ -99,7 +100,9 @@ it('centres its pill in a viewport too narrow for it, with a whole share button 
 
     await expect(button).toBeVisible();
     const { clipped, start, end, cut, target } = await toast.evaluate((element) => {
-        const [pill, action, text] = [element.getBoundingClientRect(), element.querySelector('button')?.getBoundingClientRect() ?? new DOMRect(Number.NaN, Number.NaN, Number.NaN, Number.NaN), element.querySelector('span')];
+        const pill = element.getBoundingClientRect();
+        const action = element.querySelector('button')?.getBoundingClientRect() ?? new DOMRect(Number.NaN, Number.NaN, Number.NaN, Number.NaN);
+        const text = element.querySelector('span');
         return { clipped: (text?.scrollWidth ?? Number.NaN) - (text?.clientWidth ?? Number.NaN), start: pill.left, end: innerWidth - pill.right, cut: Math.max(pill.left - action.left, action.right - pill.right, pill.top - action.top, action.bottom - pill.bottom), target: [action.width, action.height] as const };
     });
     expect(clipped, 'text length the narrow pill cuts').toBeGreaterThan(0);
@@ -161,7 +164,8 @@ it('paints in an Incognito window under a light colour scheme the fill and text 
     const dark = await toast.evaluate(hexes, FILL);
     expect(dark, 'dark tones that differ from the light ones').not.toEqual(light);
     const devtools = await context.browser()?.newBrowserCDPSession();
-    const [reloaded, opened] = [context.waitForEvent('serviceworker'), context.waitForEvent('page')];
+    const reloaded = context.waitForEvent('serviceworker');
+    const opened = context.waitForEvent('page');
     await devtools?.send('Extensions.loadUnpacked', { path: built.folder, enableInIncognito: true });
     const worker = await reloaded;
     await context.route('https://page.test/private', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Private</title><p>Private</p>' }));

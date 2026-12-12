@@ -52,11 +52,11 @@ const Applications = {
                 });
                 const row = yield* Effect.flatMap(UndefinedOr.match(application, { onUndefined: () => preferred, onDefined: Effect.succeed }), Target.resolve);
                 yield* handle.set(Opens, { latest: call });
-                const claim = (instance: Instance['instance']) => Effect.flatMap(handle.get(Opens), ({ latest }) => Effect.when(Target.set({ row, instance }), Effect.succeed(latest === call)));
+                const claim = (instance: Instance['instance']) => Effect.flatMap(handle.get(Opens), ({ latest }) => (latest === call ? Effect.asSome(Target.set({ row, instance })) : Effect.succeedNone));
                 const launched = yield* server.launch({ url: row.url, documents, ...Struct.pick(given, ['arguments', 'environment', 'new', 'opening']) }, ({ instance }) =>
                     Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' })),
                 );
-                const front = yield* server.activate({ instance: launched.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.when(Effect.succeed(activate)));
+                const front = yield* activate ? Effect.asSome(server.activate({ instance: launched.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone;
                 const live = yield* Effect.fromOption(yield* claim(launched.instance), () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name));
                 const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
                 const read = yield* InterfaceIndex.read({ row, live }).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
@@ -120,7 +120,7 @@ const Applications = {
                     onDefined: Effect.fnUntraced(function* (named: string) {
                         const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Server.Handle, Target.find(named)]);
                         const [dictionary, mapped, instances, target] = yield* Effect.all([
-                            server.dictionary({ url: row.url }).pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.when(Effect.succeed(Option.isNone(row.drivenBy)))),
+                            Option.isNone(row.drivenBy) ? Effect.asSome(server.dictionary({ url: row.url }).pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone,
                             maps.read(row.identifier).pipe(Effect.mapError(AutomationError.normalize), Effect.result),
                             SubscriptionRef.get(server.running),
                             handle.get(Target),
@@ -154,7 +154,9 @@ const Applications = {
                             onNonEmpty: () => Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: found.map(Struct.get('document')) }))),
                         });
                         const shown = scope.map(({ row, opens }) => ({ row, opens, matched: runs(row).matched })).filter(({ opens, matched }) => Array.isReadonlyArrayNonEmpty(opens) || Array.isReadonlyArrayNonEmpty(matched));
-                        yield* Effect.when(SearchError.of({ subject: `application opening ${NAMES.format(documents.map(Struct.get('href')))}`, candidates: entries.map(Struct.get('name')) }), Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(shown)));
+                        if (Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(shown)) {
+                            return yield* SearchError.of({ subject: `application opening ${NAMES.format(documents.map(Struct.get('href')))}`, candidates: entries.map(Struct.get('name')) });
+                        }
                         const listed = new Set(shown.map(({ row }) => row.url.href));
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
                         return {

@@ -47,9 +47,15 @@ const bench = executor(
         );
         const selected = targets.filter((target) => target.profile === runProfile);
         const isPaired = profile === 'paired' || profile === 'paired-baseline';
-        yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'Tango requires the fixed unfiltered comparison arguments' }, project.name), Effect.succeed(isPaired && words.length > 0));
-        yield* Effect.filterOrFail(Effect.succeed(selected), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: `${profile} benchmark targets` }, project.name));
-        yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'baseline updates require an unfiltered benchmark run' }, project.name), Effect.succeed(updateBaseline && (words.length > 0 || profile === 'smoke' || isPaired)));
+        if (isPaired && words.length > 0) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'Tango requires the fixed unfiltered comparison arguments' }, project.name);
+        }
+        if (!Array.isReadonlyArrayNonEmpty(selected)) {
+            return yield* NxError.of({ _tag: 'Missing', expected: `${profile} benchmark targets` }, project.name);
+        }
+        if (updateBaseline && (words.length > 0 || profile === 'smoke' || isPaired)) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'baseline updates require an unfiltered benchmark run' }, project.name);
+        }
         yield* fs.remove(out, { recursive: true, force: true });
         yield* fs.makeDirectory(out, { recursive: true });
         yield* Effect.forEach(
@@ -107,11 +113,9 @@ const bench = executor(
                     Effect.fnUntraced(function* (candidate) {
                         const baselineFile = Suite.resolvePath({ directory: resolve(root, baselinesDir), ecosystem: candidate.ecosystem, suite });
                         const prior = yield* Suite.read(baselineFile);
-                        yield* Effect.filterOrFail(
-                            Effect.succeed(candidate.benchmarks),
-                            (entries) => new Set(entries.map(({ name: id }) => id)).size === entries.length,
-                            () => NxError.of({ _tag: 'Refused', detail: 'benchmark identifiers must be unique' }, suite),
-                        );
+                        if (new Set(candidate.benchmarks.map(({ name: id }) => id)).size !== candidate.benchmarks.length) {
+                            return yield* NxError.of({ _tag: 'Refused', detail: 'benchmark identifiers must be unique' }, suite);
+                        }
                         const migrated = candidate.benchmarks.filter(({ metrics }) => metrics['p_core_ratio']?.samples.some((ratio) => ratio < 0.95) === true);
                         yield* Option.liftPredicate(
                             migrated.map(({ name: id }) => id),

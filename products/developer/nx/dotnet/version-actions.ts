@@ -56,7 +56,7 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
                         Match.tag('StartElement', (start) => ({
                             ...state,
                             stack: [...state.stack, start.name],
-                            open: Option.liftPredicate([start, ''] as const, () => state.stack.length === 2 && state.stack[1] === 'PropertyGroup' && start.name === 'Version').pipe(Option.orElse(() => state.open)),
+                            open: state.stack.length === 2 && state.stack[1] === 'PropertyGroup' && start.name === 'Version' ? Option.some([start, ''] as const) : state.open,
                         })),
                         Match.tag('Text', (chunk) => ({ ...state, open: Option.map(state.open, ([start, value]) => [start, `${value}${chunk.text}`] as const) })),
                         Match.tag('EndElement', () => ({

@@ -86,7 +86,7 @@ const writePatched = (tree: Tree, edits: readonly { readonly file: string; reado
                 text,
                 group.reduce((held, { field, value }) => setField(held, field, value), yield* Effect.fromResult(Toml.parse(text))),
             );
-            return yield* Effect.when(Effect.sync(() => tree.write(file, content)).pipe(Effect.as(`Updated ${file}`)), Effect.succeed(content !== text));
+            return yield* content === text ? Effect.succeedNone : Effect.asSome(Effect.sync(() => tree.write(file, content)).pipe(Effect.as(`Updated ${file}`)));
         }),
     ).pipe(Effect.map(Array.getSomes));
 
@@ -155,11 +155,9 @@ const RustVersionActions: versionActions['Class'] = versionActions({
                 Option.match({
                     onNone: () => Effect.succeed(true),
                     onSome: ([range, version]) =>
-                        Effect.filterOrFail(
-                            Effect.succeed(false),
-                            () => SemVerRange.matches(range, version),
-                            () => new Cause.UnknownError(row, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${row.value}" is outside the current range "${row.current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`),
-                        ),
+                        SemVerRange.matches(range, version)
+                            ? Effect.succeed(false)
+                            : Effect.fail(new Cause.UnknownError(row, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${row.value}" is outside the current range "${row.current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`)),
                 }),
             ),
         );

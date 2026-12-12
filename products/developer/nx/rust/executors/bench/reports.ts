@@ -57,7 +57,9 @@ const Reports = {
     criterion: Effect.fnUntraced(function* (directory: string) {
         const fs = yield* FileSystem.FileSystem;
         const files = yield* fs.glob('**/new/sample.json', { root: directory });
-        yield* Effect.filterOrFail(Effect.succeed(files), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: '**/new/sample.json' }, directory));
+        if (!Array.isReadonlyArrayNonEmpty(files)) {
+            return yield* NxError.of({ _tag: 'Missing', expected: '**/new/sample.json' }, directory);
+        }
         return yield* Effect.forEach(files.toSorted(), (file) =>
             Effect.all([decodeFile(CriterionSample, join(directory, file)), decodeFile(CriterionId, join(directory, dirname(file), 'benchmark.json'))]).pipe(
                 Effect.flatMap(([{ iters, times }, { full_id }]) =>

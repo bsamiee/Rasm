@@ -52,7 +52,8 @@ describe('cargo batch', () => {
     ])('prints diagnostic of $case once, in output of its task or else as command ends', async ({ projects }, { workspace }) => {
         const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        const [written, logged] = [vi.spyOn(stdout, 'write').mockReturnValue(true), vi.spyOn(console, 'log').mockReturnValue(undefined)];
+        const written = vi.spyOn(stdout, 'write').mockReturnValue(true);
+        const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
 
         const results = await workspace.batch(runCargo, { graph, projects, target: 'build' });
 

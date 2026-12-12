@@ -125,7 +125,8 @@ const chromaAt = (boundary: GamutBoundary['hues'][number]['boundary'], lightness
     Option.liftPredicate(boundary, (items) => items.length >= 2 && lightness >= Array.headNonEmpty(items)[0] && lightness <= Array.lastNonEmpty(items)[0]).pipe(
         Option.map((items) => {
             const upperIndex = lowerBound(items, [1, items.length - 1], ([level]) => level >= lightness);
-            const [[low, lower], [high, upper]] = [Array.getUnsafe(items, upperIndex - 1), Array.getUnsafe(items, upperIndex)];
+            const [low, lower] = Array.getUnsafe(items, upperIndex - 1);
+            const [high, upper] = Array.getUnsafe(items, upperIndex);
             return high === low ? lower : lower + ((upper - lower) * (lightness - low)) / (high - low);
         }),
     );

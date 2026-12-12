@@ -1,6 +1,6 @@
 import type { CheckboxOptions, DropdownOptions, ListboxOptions, RadioGroupOptions, SignatureFieldOptions, TextFieldOptions } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Cause, Data, Effect, Number, Option, Record, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, Cause, Data, Effect, Number, Option, Record, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import type { PDFDocument, PDFObject, PDFWidget } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -168,13 +168,13 @@ const Forms = {
                                         }),
                                     ),
                                 ).pipe(Effect.map((text) => engage(() => lead.setTextValue(text)))),
-                            Checkbox: ({ checked }) => decode(Schema.Boolean).pipe(Effect.map((wanted) => engage(() => lead.toggle()).pipe(Effect.when(Effect.succeed(wanted !== checked)), Effect.asVoid))),
+                            Checkbox: ({ checked }) => decode(Schema.Boolean).pipe(Effect.map((wanted) => (wanted === checked ? Effect.void : engage(() => lead.toggle())).pipe(Effect.asVoid))),
                             Radio: ({ options, selected }) =>
                                 decode(Schema.Literals(options)).pipe(
                                     Effect.map((option) =>
                                         Effect.fromOption(Array.findFirst(widgets, (widget) => states(widget).includes(option))).pipe(
                                             Effect.orDie,
-                                            Effect.flatMap((widget) => engage(() => widget.toggle()).pipe(Effect.when(Effect.succeed(!Option.contains(selected, option))))),
+                                            Effect.flatMap((widget) => (Option.contains(selected, option) ? Effect.void : engage(() => widget.toggle()))),
                                             Effect.asVoid,
                                         ),
                                     ),
@@ -213,9 +213,9 @@ const Forms = {
     }, Effect.scoped),
     reset: Effect.fn('Forms.reset')(function* (document: PDFDocument, names?: readonly string[]) {
         const held = yield* collect(document);
-        const chosen = yield* Option.match(Option.fromUndefinedOr(names), {
-            onNone: () => Effect.succeed(held),
-            onSome: (wanted) =>
+        const chosen = yield* UndefinedOr.match(names, {
+            onUndefined: () => Effect.succeed(held),
+            onDefined: (wanted) =>
                 Effect.forEach(wanted, (name) =>
                     Effect.fromOption(
                         Option.liftPredicate(

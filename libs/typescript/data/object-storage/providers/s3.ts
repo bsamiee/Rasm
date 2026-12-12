@@ -6,6 +6,7 @@ import {
     DeleteObjectCommand,
     DeleteObjectsCommand,
     GetObjectCommand,
+    type GetObjectCommandOutput,
     HeadObjectCommand,
     type HeadObjectOutput,
     paginateListObjectsV2,
@@ -103,14 +104,17 @@ const layers = Provider.layers(
             ...SigV4.make(bucket, config),
             head,
             get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
-                const result = yield* send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }), key);
-                yield* Effect.when(ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)(), Effect.succeed(result.Body === undefined && (result.ContentLength ?? 0) > 0));
+                const result: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } } = yield* send(
+                    'get',
+                    new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }),
+                    key,
+                );
+                if (result.Body === undefined && (result.ContentLength ?? 0) > 0) {
+                    return yield* ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)();
+                }
                 return {
                     info: objectInfo(key, { ...result, ...(result.ContentRange !== undefined && { ChecksumSHA256: undefined }) }),
-                    stream: Option.match(Option.fromUndefinedOr(result.Body), {
-                        onNone: () => Stream.empty,
-                        onSome: (body: { readonly transformToWebStream: () => ReadableStream<Uint8Array> }) => Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }),
-                    }),
+                    stream: UndefinedOr.match(result.Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }) }),
                 };
             }),
             put: Effect.fnUntraced(function* (key, stream, options) {
@@ -152,8 +156,7 @@ const layers = Provider.layers(
                     { discard: true },
                 ),
             copy: (sourceKey, destinationKey, options) =>
-                send('copy', new HeadObjectCommand({ Bucket: bucket, Key: sourceKey }), sourceKey).pipe(
-                    Effect.when(Effect.succeed(options.contentType !== undefined || options.metadata !== undefined)),
+                (options.contentType !== undefined || options.metadata !== undefined ? Effect.asSome(send('copy', new HeadObjectCommand({ Bucket: bucket, Key: sourceKey }), sourceKey)) : Effect.succeedNone).pipe(
                     Effect.map(Option.map((source) => ({ ...Struct.pick(source, ['ContentEncoding', 'CacheControl', 'ContentDisposition', 'ContentLanguage']), ContentType: options.contentType ?? source.ContentType, Metadata: options.metadata ?? source.Metadata, MetadataDirective: 'REPLACE' as const }))),
                     Effect.flatMap((source) => send('copy', new CopyObjectCommand({ ...Option.getOrUndefined(source), Bucket: bucket, Key: destinationKey, CopySource: `${bucket}/${encodeURIComponent(sourceKey)}`, IfNoneMatch: options.ifNoneMatch }), destinationKey)),
                 ),

@@ -100,7 +100,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                         })
                         .pipe(Effect.ensuring(memories.unregisterRole('fork')));
                     const dirty = yield* memories.detectDirty(folder);
-                    const indexed = yield* Effect.when(memories.reindex(folder, { source: 'fork' }), Effect.succeed(dirty));
+                    const indexed = yield* dirty ? Effect.asSome(memories.reindex(folder, { source: 'fork' })) : Effect.succeedNone;
                     const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
                     const notes = [
                         ...(Array.isReadonlyArrayNonEmpty(changed) ? [`captured ${changed.join(', ')}`] : []),
@@ -111,7 +111,9 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                             Option.toArray,
                         ),
                     ];
-                    yield* Effect.when(engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${notes.join(' — ')}` })), Effect.succeed(Array.isReadonlyArrayNonEmpty(notes)));
+                    if (Array.isReadonlyArrayNonEmpty(notes)) {
+                        yield* engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${notes.join(' — ')}` }));
+                    }
                 }).pipe(Effect.scoped, (effect) => activity.track('updating memory', effect)),
             ).pipe(Effect.transposeOption, Effect.asVoid);
         }),
@@ -124,9 +126,10 @@ const memoryFork = {
     maybeRun: Effect.fnUntraced(function* (folder: string, ownerPrompted: boolean) {
         const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
         const [config, touched, busy, turns, interactive, { isBackgroundEnabled }] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount, engine.isInteractive, engine.agent.limits]);
-        const eligible = config.fork_enabled && isBackgroundEnabled && ownerPrompted && !touched && !busy && turns > 0;
-        const dispatch = interactive ? engine.detach('memory capture', runCaptureFlow(folder)) : Effect.when(runCaptureFlow(folder), Effect.succeed(config.fork_sync_headless));
-        yield* Effect.when(dispatch, Effect.succeed(eligible));
+        const isEligible = config.fork_enabled && isBackgroundEnabled && ownerPrompted && !touched && !busy && turns > 0;
+        if (isEligible && (interactive || config.fork_sync_headless)) {
+            yield* interactive ? engine.detach('memory capture', runCaptureFlow(folder)) : runCaptureFlow(folder);
+        }
     }),
 };
 

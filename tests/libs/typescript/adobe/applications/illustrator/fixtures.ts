@@ -12,27 +12,25 @@ const BUNDLE = 'Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app/';
 
 const installation = (url: URL) => ({ url, channel: Option.some('beta' as const), version: Option.some('31.1.0') });
 
-const layout = Effect.fnUntraced(function* (entries: Readonly<Record<string, string>>) {
-    const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const root = yield* files.makeTempDirectoryScoped();
-    yield* Effect.forEach(
-        Record.toEntries(entries),
-        ([relative, contents]) => {
-            const file = path.join(root, relative);
-            return Effect.andThen(files.makeDirectory(path.dirname(file), { recursive: true }), files.writeFileString(file, contents));
-        },
-        { discard: true },
-    );
-    return { product: installation(yield* path.toFileUrl(path.join(root, BUNDLE))), preferences: path.join(root, 'Preferences') };
-}, Effect.provide(layer));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Fixture = {
     preset: { product: installation(new URL(BUNDLE, PRESET)), preferences: fileURLToPath(new URL('Preferences', PRESET)) },
     settings: 'Preferences/Adobe Illustrator 31.1.0 Beta Settings/en_US',
     ran: '{"31.1.0":{}}',
-    layout,
+    layout: Effect.fnUntraced(function* (entries: Readonly<Record<string, string>>) {
+        const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const root = yield* files.makeTempDirectoryScoped();
+        yield* Effect.forEach(
+            Record.toEntries(entries),
+            ([relative, contents]) => {
+                const file = path.join(root, relative);
+                return Effect.andThen(files.makeDirectory(path.dirname(file), { recursive: true }), files.writeFileString(file, contents));
+            },
+            { discard: true },
+        );
+        return { product: installation(yield* path.toFileUrl(path.join(root, BUNDLE))), preferences: path.join(root, 'Preferences') };
+    }, Effect.provide(layer)),
     withPreferences:
         (preferences: string) =>
         <A, E, R>(effect: Effect.Effect<A, E, R>) =>

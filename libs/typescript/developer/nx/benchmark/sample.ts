@@ -1,4 +1,4 @@
-import { Array, Boolean, Effect, Equal, Function, Number, Random } from 'effect';
+import { Array, Effect, Equal, Function, Number, Random } from 'effect';
 import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantile, quantileSorted, sampleWithReplacement, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,61 +62,49 @@ class Sample {
     // --- [HYPOTHESIS_TESTING]
 
     compare(candidate: Sample) {
-        return Boolean.match(Array.isReadonlyArrayNonEmpty(this.sorted) && Array.isReadonlyArrayNonEmpty(candidate.sorted), {
-            onFalse: () => ({ u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian: this.median, candidateMedian: candidate.median, hodgesLehmann: 0, deltaRatio: 0, shift: 0, cliffsDelta: 0 }),
-            onTrue: () => {
-                const [n1, n2] = [this.sorted.length, candidate.sorted.length];
-                const total = n1 + n2;
-                const u1 = wilcoxonRankSum(this.sorted, candidate.sorted) - (n1 * (n1 + 1)) / 2;
-                const pooled = numericSort(Array.appendAll(this.sorted, candidate.sorted));
-                const tieSum = Array.isReadonlyArrayNonEmpty(pooled) && uniqueCountSorted(pooled) < total ? Number.sumAll(Array.groupWith(pooled, Equal.equals).map(({ length }) => length ** 3 - length)) : 0;
-                const [u, mu] = [Number.min(u1, n1 * n2 - u1), (n1 * n2) / 2];
-                const sigma = Math.sqrt(Number.max(0, ((n1 * n2) / 12) * (total + 1 - tieSum / (total * (total - 1)))));
-                const z = sigma > 0 ? Number.max(0, mu - u - 0.5) / sigma : 0;
-                const exact = tieSum === 0 && n1 * n2 <= 400;
-                const pValue = Boolean.match(exact, {
-                    onTrue: () => {
-                        const [limit, small, large] = [Math.round(u), Number.min(n1, n2), Number.max(n1, n2)];
-                        const steps = Array.makeBy(small, Number.increment);
-                        const poly = Array.reduce(
-                            steps,
-                            Array.makeBy(limit + 1, (k): number => (k === 0 ? 1 : 0)),
-                            (acc, i) => {
-                                const num = acc.map((c, k) => c - (k >= large + i ? (acc[k - large - i] ?? 0) : 0));
-                                return Array.makeBy(limit + 1, (k) => Number.sumAll(Array.makeBy(Math.floor(k / i) + 1, (m) => num[k - m * i] ?? 0)));
-                            },
-                        );
-                        const ways = Array.reduce(steps, 1, (acc, step) => (acc * (total - step + 1)) / step);
-                        return Number.clamp((2 * Number.sumAll(poly)) / ways, { minimum: 0, maximum: 1 });
-                    },
-                    onFalse: () => (sigma > 0 && z > 0 ? Number.clamp(1 - errorFunction(z / Math.SQRT2), { minimum: 0, maximum: 1 }) : 1),
-                });
-                const [baselineMedian, candidateMedian] = [this.median, candidate.median];
-                const [hlLeft, hlRight] = n1 * n2 <= 10_000 ? ([this.sorted, candidate.sorted] as const) : ([Array.makeBy(100, (i) => this.quantile((i + 0.5) / 100)), Array.makeBy(100, (i) => candidate.quantile((i + 0.5) / 100))] as const);
-                return {
-                    u,
-                    u1,
-                    z,
-                    pValue,
-                    exact,
-                    baselineMedian,
-                    candidateMedian,
-                    hodgesLehmann: medianSorted(numericSort(hlLeft.flatMap((b) => hlRight.map((c) => c - b)))) + 0,
-                    deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian),
-                    shift: mu === u1 ? 0 : Math.sign(mu - u1),
-                    cliffsDelta: Number.clamp(1 - (2 * u1) / (n1 * n2), { minimum: -1, maximum: 1 }),
-                };
-            },
-        });
+        if (Array.isReadonlyArrayEmpty(this.sorted) || Array.isReadonlyArrayEmpty(candidate.sorted)) {
+            return { u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian: this.median, candidateMedian: candidate.median, hodgesLehmann: 0, deltaRatio: 0, shift: 0, cliffsDelta: 0 };
+        }
+        const n1 = this.sorted.length;
+        const n2 = candidate.sorted.length;
+        const total = n1 + n2;
+        const u1 = wilcoxonRankSum(this.sorted, candidate.sorted) - (n1 * (n1 + 1)) / 2;
+        const pooled = numericSort(Array.appendAll(this.sorted, candidate.sorted));
+        const tieSum = Array.isReadonlyArrayNonEmpty(pooled) && uniqueCountSorted(pooled) < total ? Number.sumAll(Array.groupWith(pooled, Equal.equals).map(({ length }) => length ** 3 - length)) : 0;
+        const u = Number.min(u1, n1 * n2 - u1);
+        const mu = (n1 * n2) / 2;
+        const sigma = Math.sqrt(Number.max(0, ((n1 * n2) / 12) * (total + 1 - tieSum / (total * (total - 1)))));
+        const z = sigma > 0 ? Number.max(0, mu - u - 0.5) / sigma : 0;
+        const exact = tieSum === 0 && n1 * n2 <= 400;
+        const approximate = sigma > 0 && z > 0 ? Number.clamp(1 - errorFunction(z / Math.SQRT2), { minimum: 0, maximum: 1 }) : 1;
+        const pValue = exact ? exactPValue(u, [n1, n2]) : approximate;
+        const baselineMedian = this.median;
+        const candidateMedian = candidate.median;
+        const [hlLeft, hlRight] = n1 * n2 <= 10_000 ? ([this.sorted, candidate.sorted] as const) : ([Array.makeBy(100, (i) => this.quantile((i + 0.5) / 100)), Array.makeBy(100, (i) => candidate.quantile((i + 0.5) / 100))] as const);
+        return {
+            u,
+            u1,
+            z,
+            pValue,
+            exact,
+            baselineMedian,
+            candidateMedian,
+            hodgesLehmann: medianSorted(numericSort(hlLeft.flatMap((b) => hlRight.map((c) => c - b)))) + 0,
+            deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian),
+            shift: mu === u1 ? 0 : Math.sign(mu - u1),
+            cliffsDelta: Number.clamp(1 - (2 * u1) / (n1 * n2), { minimum: -1, maximum: 1 }),
+        };
     }
 
     bootstrapCI(options?: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number | string; readonly statistic?: (sample: Sample) => number }) {
-        const [statistic, pool] = [options?.statistic ?? ((sample: Sample) => sample.median), [...this.sorted]];
+        const statistic = options?.statistic ?? ((sample: Sample) => sample.median);
+        const pool = [...this.sorted];
         return resample(pool.length > 0, options, (next) => statistic(new Sample(numericSort(sampleWithReplacement(pool, pool.length, next))))).pipe(Effect.map((bounds) => ({ estimate: pool.length === 0 ? 0 : statistic(this), ...bounds })));
     }
 
     bootstrapDeltaCI(candidate: Sample, options?: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number | string }) {
-        const [basePool, candPool] = [[...this.sorted], [...candidate.sorted]];
+        const basePool = [...this.sorted];
+        const candPool = [...candidate.sorted];
         return resample(basePool.length > 0 && candPool.length > 0, options, (next) => medianSorted(numericSort(sampleWithReplacement(candPool, candPool.length, next))) - medianSorted(numericSort(sampleWithReplacement(basePool, basePool.length, next)))).pipe(
             Effect.map((bounds) => ({ medianDiff: basePool.length === 0 || candPool.length === 0 ? 0 : candidate.median - this.median, ...bounds })),
         );
@@ -124,6 +112,23 @@ class Sample {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const exactPValue = (u: number, sizes: readonly [number, number]): number => {
+    const limit = Math.round(u);
+    const large = Number.max(...sizes);
+    const total = Number.sumAll(sizes);
+    const steps = Array.makeBy(Number.min(...sizes), Number.increment);
+    const counts = Array.reduce(
+        steps,
+        Array.makeBy(limit + 1, (k): number => (k === 0 ? 1 : 0)),
+        (acc, i) => {
+            const numerator = acc.map((c, k) => c - (k >= large + i ? (acc[k - large - i] ?? 0) : 0));
+            return Array.makeBy(limit + 1, (k) => Number.sumAll(Array.makeBy(Math.floor(k / i) + 1, (m) => numerator[k - m * i] ?? 0)));
+        },
+    );
+    const ways = Array.reduce(steps, 1, (acc, step) => (acc * (total - step + 1)) / step);
+    return Number.clamp((2 * Number.sumAll(counts)) / ways, { minimum: 0, maximum: 1 });
+};
 
 const randomIndex = (seed: number, length: number): number => {
     const mixed = Math.imul((seed ^ (seed >>> 16)) >>> 0, 0x7f_eb_35_2d);

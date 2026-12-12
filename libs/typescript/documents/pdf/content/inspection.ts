@@ -231,13 +231,6 @@ const readPageFacts = (loaded: PDFPage) => {
     };
 };
 
-const page = Effect.fn('Inspection.page')(function* (document: PDFDocument, index: number) {
-    const subject = `page ${index + 1}`;
-    const loaded = yield* Document.page(document, index);
-    const read = yield* Effect.try({ try: () => readPageFacts(loaded), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject) });
-    return yield* Schema.decodeUnknownEffect(PageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
-}, Effect.scoped);
-
 const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocument, index: number) {
     const subject = `page ${index + 1}`;
     const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
@@ -422,17 +415,26 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     }).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
 }, Effect.scoped);
 
-const images = Effect.fn('Inspection.images')(function* (document: PDFDocument, index: number) {
-    const mupdf = yield* Document.mupdf;
-    const { images: placed } = yield* inventory(document, index);
-    return yield* Effect.forEach(
-        Array.dedupe(
-            Array.filterMap(
-                placed.map(({ source }) => source),
-                Filter.tagged('XObject'),
-            ),
-        ),
-        (source) =>
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Inspection = {
+    Space,
+    StreamFilter,
+    Source,
+    ImageFacts,
+    PageFacts,
+    Inventory,
+    page: Effect.fn('Inspection.page')(function* (document: PDFDocument, index: number) {
+        const subject = `page ${index + 1}`;
+        const loaded = yield* Document.page(document, index);
+        const read = yield* Effect.try({ try: () => readPageFacts(loaded), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject) });
+        return yield* Schema.decodeUnknownEffect(PageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
+    }, Effect.scoped),
+    inventory,
+    images: Effect.fn('Inspection.images')(function* (document: PDFDocument, index: number) {
+        const mupdf = yield* Document.mupdf;
+        const { images } = yield* inventory(document, index);
+        return yield* Effect.forEach(Array.dedupe(Array.filterMap(images.map(Struct.get('source')), Filter.tagged('XObject'))), (source) =>
             Effect.gen(function* () {
                 const subject = `image ${source.object}`;
                 const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
@@ -446,31 +448,16 @@ const images = Effect.fn('Inspection.images')(function* (document: PDFDocument, 
                 );
                 return { source, facts: yield* Schema.decodeEffect(ImageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject))), original };
             }),
-    );
-}, Effect.scoped);
-
-const pixmap = Effect.fn('Inspection.pixmap')(function* (document: PDFDocument, object: number) {
-    const subject = `image ${object}`;
-    const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
-    const xobject = yield* Effect.try({ try: () => document.newIndirect(object), catch: engine });
-    yield* Effect.when(new Cause.NoSuchElementError(`object ${object} is not image XObject`), Effect.try({ try: () => !isImage(xobject), catch: engine }));
-    const image = yield* Document.acquire(() => document.loadImage(xobject), subject);
-    return yield* Document.acquire(() => image.toPixmap(), `${subject} pixmap`);
-});
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const Inspection = {
-    Space,
-    StreamFilter,
-    Source,
-    ImageFacts,
-    PageFacts,
-    Inventory,
-    page,
-    inventory,
-    images,
-    pixmap,
+        );
+    }, Effect.scoped),
+    pixmap: Effect.fn('Inspection.pixmap')(function* (document: PDFDocument, object: number) {
+        const subject = `image ${object}`;
+        const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
+        const xobject = yield* Effect.try({ try: () => document.newIndirect(object), catch: engine });
+        yield* Effect.when(new Cause.NoSuchElementError(`object ${object} is not image XObject`), Effect.try({ try: () => !isImage(xobject), catch: engine }));
+        const image = yield* Document.acquire(() => document.loadImage(xobject), subject);
+        return yield* Document.acquire(() => image.toPixmap(), `${subject} pixmap`);
+    }),
     document: (document: PDFDocument): Effect.Effect<readonly Inventory[], PdfError> => Effect.forEach(Document.indices(document), (index) => inventory(document, index)).pipe(Effect.catchTag('NoSuchElementError', Effect.die)),
 } as const;
 

@@ -74,7 +74,9 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     );
     const indices = Option.getOrElse(selected, () => composites.map((_, index) => index));
     const missing = indices.slice(composites.length);
-    yield* Effect.when(new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside 0..${composites.length - 1}`), Effect.succeed(Array.isArrayNonEmpty(missing)));
+    if (Array.isArrayNonEmpty(missing)) {
+        return yield* new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside 0..${composites.length - 1}`);
+    }
     return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({
         page,
         composite: tiff,
@@ -82,42 +84,46 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     }));
 });
 
-const coverage = Effect.fn('Separations.coverage')(function* (bytes: Uint8Array, options: Coverage) {
-    const { limit = 0, ...rendered } = yield* Schema.decodeEffect(Coverage)(options);
-    const mupdf = yield* Document.mupdf;
-    const sheets = yield* plates(bytes, rendered);
-    return yield* Effect.forEach(sheets, ({ page, composite, plates: separations }) =>
-        Effect.gen(function* () {
-            const image = yield* Document.acquire(() => new mupdf.Image(composite), `page ${page + 1} composite`);
-            const inks = yield* Effect.forEach(
-                separations,
-                Effect.fnUntraced(function* ({ plate, tiff }) {
-                    const separation = yield* Document.acquire(() => new mupdf.Image(tiff), `page ${page + 1} separation`);
-                    const pixmap = yield* Document.acquire(
-                        () => {
-                            const inked = separation.toPixmap();
-                            inked.invert();
-                            return inked;
-                        },
-                        `page ${page + 1} separation`,
-                    );
-                    return { plate, samples: pixmap.getPixels().slice() };
-                }),
-            );
-            const total = new Uint16Array(image.getWidth() * image.getHeight());
-            inks.forEach(({ samples }) => {
-                samples.forEach((sample, pixel) => {
-                    total[pixel] = (total[pixel] ?? 0) + sample;
-                });
-            });
-            return { page, plates: inks.map(({ plate, samples }) => ({ plate, ...measure(samples, 0) })), total: measure(total, limit * SAMPLE_MAX) };
-        }).pipe(Effect.scoped),
-    );
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Separations = { Plate, Options, Coverage, plates, coverage } as const;
+const Separations = {
+    Plate,
+    Options,
+    Coverage,
+    plates,
+    coverage: Effect.fn('Separations.coverage')(function* (bytes: Uint8Array, options: Coverage) {
+        const { limit = 0, ...rendered } = yield* Schema.decodeEffect(Coverage)(options);
+        const mupdf = yield* Document.mupdf;
+        const sheets = yield* plates(bytes, rendered);
+        return yield* Effect.forEach(sheets, ({ page, composite, plates: separations }) =>
+            Effect.gen(function* () {
+                const image = yield* Document.acquire(() => new mupdf.Image(composite), `page ${page + 1} composite`);
+                const inks = yield* Effect.forEach(
+                    separations,
+                    Effect.fnUntraced(function* ({ plate, tiff }) {
+                        const separation = yield* Document.acquire(() => new mupdf.Image(tiff), `page ${page + 1} separation`);
+                        const pixmap = yield* Document.acquire(
+                            () => {
+                                const inked = separation.toPixmap();
+                                inked.invert();
+                                return inked;
+                            },
+                            `page ${page + 1} separation`,
+                        );
+                        return { plate, samples: pixmap.getPixels().slice() };
+                    }),
+                );
+                const total = new Uint16Array(image.getWidth() * image.getHeight());
+                inks.forEach(({ samples }) => {
+                    samples.forEach((sample, pixel) => {
+                        total[pixel] = (total[pixel] ?? 0) + sample;
+                    });
+                });
+                return { page, plates: inks.map(({ plate, samples }) => ({ plate, ...measure(samples, 0) })), total: measure(total, limit * SAMPLE_MAX) };
+            }).pipe(Effect.scoped),
+        );
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

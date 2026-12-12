@@ -84,7 +84,9 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
         const { headers, nonces } = yield* (options.responses ?? defaults.responses).issue();
         const template = yield* shell(options.template ?? '/');
         const rendered = yield* HtmlServer.renderToHtml(component, props, { budget: options.budget ?? defaults.budget, key: options.key, static: options.static, includeProps: options.includeProps, nonce: Option.getOrUndefined(nonces.style) });
-        yield* Effect.logError('Server render reported component failures').pipe(Effect.annotateLogs({ component: component.definition.name, failures: rendered.failures.length }), Effect.when(Effect.succeed(rendered.failures.length > 0)));
+        if (rendered.failures.length > 0) {
+            yield* Effect.logError('Server render reported component failures').pipe(Effect.annotateLogs({ component: component.definition.name, failures: rendered.failures.length }));
+        }
         const placeholder = options.noncePlaceholder ?? defaults.noncePlaceholder;
         const html = yield* Effect.try({
             try: () =>

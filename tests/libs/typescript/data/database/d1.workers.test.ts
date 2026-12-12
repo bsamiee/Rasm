@@ -14,10 +14,8 @@ import { Sqlite } from '#/storage.sqlite';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const failed = /(?<kind>CHECK|UNIQUE) constraint failed/u;
-const [parent, second] = [
-    { id: 'p', label: 'Parent' },
-    { id: 'q', label: 'Second' },
-] as const;
+const parent = { id: 'p', label: 'Parent' };
+const second = { id: 'q', label: 'Second' };
 const written = Array.make(parent, second);
 const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
 

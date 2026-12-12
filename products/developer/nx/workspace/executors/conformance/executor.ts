@@ -15,7 +15,9 @@ const checkConformance = executor(Schema.Struct({}).annotate({ description: 'Run
     const loadedRules = yield* Effect.forEach(
         conformance.rules,
         Effect.fnUntraced(function* ({ rule, options, projects, status }) {
-            yield* NxError.of({ _tag: 'Unsupported', expected: 'local conformance rule', actual: rule }, rule).pipe(Effect.when(Effect.succeed(rule.startsWith('nx-cloud:'))));
+            if (rule.startsWith('nx-cloud:')) {
+                return yield* NxError.of({ _tag: 'Unsupported', expected: 'local conformance rule', actual: rule }, rule);
+            }
             const resolved = yield* Effect.tryPromise({
                 try: () => resolveRule({ rule, ...(options !== undefined && { options }), ...(projects !== undefined && { projects }), ...(status !== undefined && { status }) }),
                 catch: NxError.from({ _tag: 'Unavailable' }, rule),
@@ -34,11 +36,12 @@ const checkConformance = executor(Schema.Struct({}).annotate({ description: 'Run
         const title = `${result.ruleData.name} (${result.severity}, ${result.resolvedStatus})`;
         return Effect.sync(() => (result.resolvedStatus === 'enforced' ? output.error({ title, bodyLines }) : output.warn({ title, bodyLines })));
     });
-    yield* Effect.when(
-        Effect.sync(() => output.success({ title: 'Conformance checks passed', bodyLines: [`Checked ${loadedRules.length} conformance rule(s) with no violations.`] })),
-        Effect.succeed(failing.length === 0),
-    );
-    yield* NxError.of({ _tag: 'Refused', detail: 'conformance check failed' }, 'conformance').pipe(Effect.when(Effect.succeed(failing.some(({ resolvedStatus }) => resolvedStatus === 'enforced'))));
+    if (failing.length === 0) {
+        yield* Effect.sync(() => output.success({ title: 'Conformance checks passed', bodyLines: [`Checked ${loadedRules.length} conformance rule(s) with no violations.`] }));
+    }
+    if (failing.some(({ resolvedStatus }) => resolvedStatus === 'enforced')) {
+        yield* NxError.of({ _tag: 'Refused', detail: 'conformance check failed' }, 'conformance');
+    }
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

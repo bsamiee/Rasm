@@ -40,46 +40,48 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                 yield* Effect.acquireRelease(
                     SubscriptionRef.modify(uses, (held) => (HashMap.has(held, use.call) ? [false, held] : [true, HashMap.set(held, use.call, use)])),
                     (owned) =>
-                        Effect.gen(function* () {
-                            const [end, answer, bash, shell] = yield* Effect.all([DateTime.now, Ref.get(captured), Effect.serviceOption(Bash), Effect.serviceOption(Shell)]);
-                            const ran = Option.filter(answer, ({ deny }) => deny === undefined);
-                            const parsed: Facts = yield* Option.match(Option.all({ text: command, ran, bash, shell }), {
-                                onNone: () => Effect.succeed({}),
-                                onSome: Effect.fnUntraced(
-                                    function* (reached) {
-                                        const { environment } = yield* reached.bash.shell(use.agent);
-                                        const script = yield* reached.shell.read(reached.text, yield* environment);
-                                        const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
-                                        return {
-                                            programs: Array.getSomes(invocations.map((invocation) => Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.getSomes(invocation.arguments.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd })))),
-                                            changes: invocations.flatMap((invocation) => [
-                                                ...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((written) => ({ path: written, removed: false })),
-                                                ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((deleted) => ({ path: deleted, removed: true })),
-                                            ]),
-                                        };
-                                    },
-                                    Effect.catchCause((cause) => Effect.as(Effect.logWarning('command unread', cause), {})),
-                                ),
-                            });
-                            const reported: Facts = ran.pipe(
-                                Option.filter(({ isError }) => isError !== true),
-                                Option.flatMap((result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool: use.tool })),
-                                Option.match({
-                                    onNone: () => ({}),
-                                    onSome: (decoded) =>
-                                        Match.value(decoded).pipe(
-                                            Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }) => (staged === true ? {} : { changes: [{ path: filePath, removed: false }] })),
-                                            Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path, error } }) => (error === undefined ? { changes: [{ path: notebook_path, removed: false }] } : {})),
-                                            Match.discriminator('tool')('Bash', ({ result: { gitOperation } }) => ({ commit: Option.fromUndefinedOr(gitOperation?.commit?.sha) })),
-                                            Match.exhaustive,
-                                        ),
-                                }),
-                            );
-                            yield* SubscriptionRef.update(
-                                uses,
-                                HashMap.modify(use.call, (was) => new Use({ ...was, ...parsed, ...reported, end: Option.some(end), changes: [...(reported.changes ?? []), ...(parsed.changes ?? [])] })),
-                            );
-                        }).pipe(Effect.when(Effect.succeed(owned))),
+                        owned
+                            ? Effect.gen(function* () {
+                                  const [end, answer, bash, shell] = yield* Effect.all([DateTime.now, Ref.get(captured), Effect.serviceOption(Bash), Effect.serviceOption(Shell)]);
+                                  const ran = Option.filter(answer, ({ deny }) => deny === undefined);
+                                  const parsed: Facts = yield* Option.match(Option.all({ text: command, ran, bash, shell }), {
+                                      onNone: () => Effect.succeed({}),
+                                      onSome: Effect.fnUntraced(
+                                          function* (reached) {
+                                              const { environment } = yield* reached.bash.shell(use.agent);
+                                              const script = yield* reached.shell.read(reached.text, yield* environment);
+                                              const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
+                                              return {
+                                                  programs: Array.getSomes(invocations.map((invocation) => Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.getSomes(invocation.arguments.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd })))),
+                                                  changes: invocations.flatMap((invocation) => [
+                                                      ...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((written) => ({ path: written, removed: false })),
+                                                      ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((deleted) => ({ path: deleted, removed: true })),
+                                                  ]),
+                                              };
+                                          },
+                                          Effect.catchCause((cause) => Effect.as(Effect.logWarning('command unread', cause), {})),
+                                      ),
+                                  });
+                                  const reported: Facts = ran.pipe(
+                                      Option.filter(({ isError }) => isError !== true),
+                                      Option.flatMap((result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool: use.tool })),
+                                      Option.match({
+                                          onNone: () => ({}),
+                                          onSome: (decoded) =>
+                                              Match.value(decoded).pipe(
+                                                  Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }) => (staged === true ? {} : { changes: [{ path: filePath, removed: false }] })),
+                                                  Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path, error } }) => (error === undefined ? { changes: [{ path: notebook_path, removed: false }] } : {})),
+                                                  Match.discriminator('tool')('Bash', ({ result: { gitOperation } }) => ({ commit: Option.fromUndefinedOr(gitOperation?.commit?.sha) })),
+                                                  Match.exhaustive,
+                                              ),
+                                      }),
+                                  );
+                                  yield* SubscriptionRef.update(
+                                      uses,
+                                      HashMap.modify(use.call, (was) => new Use({ ...was, ...parsed, ...reported, end: Option.some(end), changes: [...(reported.changes ?? []), ...(parsed.changes ?? [])] })),
+                                  );
+                              })
+                            : Effect.void,
                 );
                 return yield* Effect.tap(run, (result) => Ref.set(captured, Option.some(result)));
             }, Effect.scoped),

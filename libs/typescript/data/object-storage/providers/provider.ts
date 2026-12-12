@@ -18,8 +18,12 @@ const Provider = {
     resolveRead: Effect.fnUntraced(function* <I extends { readonly key: string; readonly size: ByteSize.ByteSize; readonly etag?: string | undefined }>(info: I, { range, ifMatch }: { readonly range?: { readonly start: number; readonly end?: number | undefined } | undefined; readonly ifMatch?: string | undefined }) {
         const size = ByteSize.toNumberUnsafe(info.size);
         const served = Option.map(Option.fromUndefinedOr(range), ({ start, end = size - 1 }) => ({ start, end: Math.min(end, size - 1) }));
-        yield* Effect.when(ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'get', info.key)(), Effect.succeed(preconditionFails(Option.some(info), { ifMatch })));
-        yield* Effect.when(ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', info.key)(), Effect.succeed(served.pipe(Option.exists(({ start }) => start >= size))));
+        if (preconditionFails(Option.some(info), { ifMatch })) {
+            return yield* ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'get', info.key)();
+        }
+        if (served.pipe(Option.exists(({ start }) => start >= size))) {
+            return yield* ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', info.key)();
+        }
         return {
             info: {
                 ...info,

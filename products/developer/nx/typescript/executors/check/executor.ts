@@ -75,8 +75,8 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                               const [tsc, publint, knip] = yield* Effect.all(
                                   [
                                       Effect.forEach(options.tsc?.commands ?? [], (command) => runCaptured(Array.appendAll(command, passthrough), resolve(context.root, options.tsc?.cwd ?? project.data.root))),
-                                      Effect.when(runCaptured(['publint', '--strict', ...passthrough], resolve(context.root, project.data.root)), Effect.succeed(options.publint)),
-                                      Effect.when(runCaptured(['knip', ...Array.fromNullishOr(options.knip?.config).flatMap((at) => ['--config', at]), ...(options.knip?.workspaces ?? []).flatMap((workspace) => ['--workspace', workspace]), ...passthrough], context.root), Effect.succeed(options.knip !== undefined)),
+                                      options.publint ? Effect.asSome(runCaptured(['publint', '--strict', ...passthrough], resolve(context.root, project.data.root))) : Effect.succeedNone,
+                                      options.knip === undefined ? Effect.succeedNone : Effect.asSome(runCaptured(['knip', ...Array.fromNullishOr(options.knip.config).flatMap((at) => ['--config', at]), ...options.knip.workspaces.flatMap((workspace) => ['--workspace', workspace]), ...passthrough], context.root)),
                                   ],
                                   { concurrency: 'unbounded' },
                               );
@@ -84,33 +84,34 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                           }),
                           { concurrency: availableParallelism() },
                       ),
-                Effect.when(
-                    evaluate({
-                        worker: import.meta.resolve('#/executors/check/worker'),
-                        reply: BatchResults,
-                        task: {
-                            taskGraph: {
-                                roots: linted.map(Struct.get('id')),
-                                tasks: Record.fromIterableWith(linted, ({ id, target, project }) => [id, { id, target: { project: project.name, target }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
-                                dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
-                                continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
-                            },
-                            inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
-                            context: {
-                                root: context.root,
-                                cwd: context.cwd,
-                                isVerbose: context.isVerbose,
-                                projectGraph: { nodes: {}, dependencies: {} },
-                                projectsConfigurations: {
-                                    version: context.projectsConfigurations.version,
-                                    projects: Record.fromIterableWith(linted, ({ project }) => [project.name, { root: project.data.root }]),
-                                },
-                                nxJsonConfiguration: {},
-                            },
-                        },
-                    }),
-                    Effect.succeed(Array.isReadonlyArrayNonEmpty(linted)),
-                ),
+                Array.isReadonlyArrayNonEmpty(linted)
+                    ? Effect.asSome(
+                          evaluate({
+                              worker: import.meta.resolve('#/executors/check/worker'),
+                              reply: BatchResults,
+                              task: {
+                                  taskGraph: {
+                                      roots: linted.map(Struct.get('id')),
+                                      tasks: Record.fromIterableWith(linted, ({ id, target, project }) => [id, { id, target: { project: project.name, target }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
+                                      dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
+                                      continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
+                                  },
+                                  inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
+                                  context: {
+                                      root: context.root,
+                                      cwd: context.cwd,
+                                      isVerbose: context.isVerbose,
+                                      projectGraph: { nodes: {}, dependencies: {} },
+                                      projectsConfigurations: {
+                                          version: context.projectsConfigurations.version,
+                                          projects: Record.fromIterableWith(linted, ({ project }) => [project.name, { root: project.data.root }]),
+                                      },
+                                      nxJsonConfiguration: {},
+                                  },
+                              },
+                          }),
+                      )
+                    : Effect.succeedNone,
             ],
             { concurrency: 'unbounded' },
         );

@@ -311,15 +311,7 @@ describe(ProcessTree, () => {
                     ['/tmp/a.log', EARLIER],
                     ['/tmp/b.log', LATER],
                 ]);
-                const access = vi.fn<FileSystem.FileSystem['access']>((path) =>
-                    Effect.succeed(path).pipe(
-                        Effect.filterOrFail(
-                            (candidate) => mtimes.has(candidate),
-                            () => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path }),
-                        ),
-                        Effect.asVoid,
-                    ),
-                );
+                const access = vi.fn<FileSystem.FileSystem['access']>((path) => (mtimes.has(path) ? Effect.void : Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path }))));
                 const fs = FileSystem.make(FileSystem.makeNoop({ access, stat: (path) => Effect.succeed(makeFileInfo(mtimes.get(path))) }));
                 const writes = yield* ProcessTree.openWrites(['/tmp/a.log', '/tmp/missing.log', '/tmp/a.log', '/tmp/b.log']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, fs));
                 const [call] = reply.respond.mock.calls;

@@ -1,5 +1,5 @@
 import type { Args, Caught, Chunk, CommandSpec, EngineInterface, EventName, EventResult, Frozen, Matcher, Next, On, PluginOptions, StreamingEventName, StreamNext, ToolCallResult, ToolSpec, TurnCompleteReason, TurnStepResult } from 'claude-code';
-import { Array, Cause, Channel, type Context, Deferred, Effect, Exit, FiberSet, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Channel, type Context, Deferred, Effect, Exit, FiberSet, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { Tool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { HarnessError } from '#/errors';
@@ -204,12 +204,12 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
                     turns,
                     blocked,
                     completeAgent: (agentId, outcome) =>
-                        Option.match(Option.fromUndefinedOr(waiters.get(agentId)), {
-                            onSome: (deferred) =>
+                        UndefinedOr.match(waiters.get(agentId), {
+                            onDefined: (deferred) =>
                                 Effect.sync(() => {
                                     waiters.delete(agentId);
                                 }).pipe(Effect.andThen(Deferred.succeed(deferred, outcome)), Effect.asVoid),
-                            onNone: () =>
+                            onUndefined: () =>
                                 Effect.sync(() => {
                                     early.set(agentId, outcome);
                                 }).pipe(Effect.when(Effect.sync(() => MutableRef.get(inFlightSpawns) > 0)), Effect.asVoid),
@@ -386,14 +386,12 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
             }),
             Option.getOrUndefined,
         );
-    const wire = <N extends HookEventName>(entry: HookEntry<N, Env> | undefined, register: (entry: HookSpec<N, Env>, match: MatcherOf<N> | undefined) => void, defaultMatch?: MatcherOf<N>): void =>
-        Option.match(Option.fromUndefinedOr(entry), {
-            onNone: Function.constVoid,
-            onSome: (raw) => {
-                const normalized = normalizeHook(raw);
-                register(normalized, normalized.match ?? defaultMatch);
-            },
-        });
+    const wire = <N extends HookEventName>(entry: HookEntry<N, Env> | undefined, register: (entry: HookSpec<N, Env>, match: MatcherOf<N> | undefined) => void, defaultMatch?: MatcherOf<N>): void => {
+        if (entry !== undefined) {
+            const normalized = normalizeHook(entry);
+            register(normalized, normalized.match ?? defaultMatch);
+        }
+    };
     const registrations = {
         'session.start': (table: Hooks<Env>) =>
             wire(table['session.start'], (entry, m) => {
@@ -643,7 +641,7 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
     const lifecycle: Hooks<Env> = {
         'session.start': (e, next) => next(e),
         'session.end': (e, next) => Effect.ensuring(next(e), e.reason === 'clear' || e.reason === 'resume' ? withHost(({ turns, blocked }) => Effect.all([SubscriptionRef.set(turns, HashSet.empty()), Ref.set(blocked, HashSet.empty())], { discard: true })) : disposeLive),
-        'session.compact': (e, next) => Effect.tap(next(e), (result) => withHost(({ ui }) => ui.compact).pipe(Effect.when(Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined)), Effect.asVoid)),
+        'session.compact': (e, next) => Effect.tap(next(e), (result) => (e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? withHost(({ ui }) => ui.compact) : Effect.void).pipe(Effect.asVoid)),
         'turn.start': (e, next) => Effect.andThen(updateTurns(HashSet.add, e.agentId), next(e)),
         'turn.complete': (e, next) =>
             Effect.all(
@@ -729,7 +727,7 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
                             const read = pull.pipe(
                                 Effect.map((value): IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>> => ({ done: false, value })),
                                 Pull.catchDone((value) => Effect.succeed<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>>({ done: true, value })),
-                                Effect.onExit((exit) => Effect.when(close, Effect.succeed(Exit.isFailure(exit) || exit.value.done === true))),
+                                Effect.onExit((exit) => (Exit.isFailure(exit) || exit.value.done === true ? close : Effect.void)),
                             );
                             return { read, close };
                         }),

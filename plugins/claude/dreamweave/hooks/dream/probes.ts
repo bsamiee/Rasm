@@ -17,22 +17,6 @@ const REQUIRED_METADATA = [/^\s+node_type:/mu, /^\s+modified:/mu, /^\s+originSes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPidAlive = (owner: string) =>
-    Option.fromNullishOr(OWNER_PID.exec(owner)?.groups?.['pid']).pipe(
-        Option.map(Number),
-        Option.filter((pid) => Number.isInteger(pid) && pid >= 0),
-        Option.match({
-            onNone: () => Effect.succeed(false),
-            onSome: (pid) =>
-                pid === 0
-                    ? Effect.succeed(true)
-                    : ProcessTree.read.pipe(
-                          Effect.map((tree) => Option.isSome(tree.get(pid))),
-                          Effect.orElseSucceed(() => true),
-                      ),
-        }),
-    );
-
 const analyze = Effect.fnUntraced(function* (
     folder: string,
     {
@@ -128,22 +112,38 @@ const analyze = Effect.fnUntraced(function* (
     };
 });
 
-const format = (report: Effect.Success<ReturnType<typeof analyze>>): string =>
-    [
-        `Corpus: ${report.fileCount} topic files (${report.totalBytes} B), MEMORY.md ${report.indexLines}/200 lines, ${report.indexChars}/25000 UTF-16 chars`,
-        ...(Array.isReadonlyArrayNonEmpty(report.oversized) ? [`Oversized (>4096 B): ${report.oversized.map(({ stem, bytes }) => `${stem} (${bytes} B)`).join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.brokenLinks) ? [`Broken/illegal wikilinks: ${report.brokenLinks.map(({ stem, link }) => `${stem}:[[${link}]]`).join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.deadPaths) ? [`Dead sourced paths: ${report.deadPaths.map(({ stem, target }) => `${stem}:${target}`).join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.missingMetadata) ? [`Missing harness metadata: ${report.missingMetadata.join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.retiredTriggers) ? [`Retired triggers key: ${report.retiredTriggers.join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.topLevelType) ? [`Top-level type key: ${report.topLevelType.join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.staleTried) ? [`Stale (tried >60d): ${report.staleTried.map(({ stem, date }) => `${stem} (${date})`).join(', ')}`] : []),
-        ...(Array.isReadonlyArrayNonEmpty(report.unrecalledStems) ? [`Unrecalled stems (0 recalls): ${report.unrecalledStems.join(', ')}`] : []),
-    ].join('\n');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DreamProbes = { isPidAlive, analyze, format };
+const DreamProbes = {
+    isPidAlive: (owner: string) =>
+        Option.fromNullishOr(OWNER_PID.exec(owner)?.groups?.['pid']).pipe(
+            Option.map(Number),
+            Option.filter((pid) => Number.isInteger(pid) && pid >= 0),
+            Option.match({
+                onNone: () => Effect.succeed(false),
+                onSome: (pid) =>
+                    pid === 0
+                        ? Effect.succeed(true)
+                        : ProcessTree.read.pipe(
+                              Effect.map((tree) => Option.isSome(tree.get(pid))),
+                              Effect.orElseSucceed(() => true),
+                          ),
+            }),
+        ),
+    analyze,
+    format: (report: Effect.Success<ReturnType<typeof analyze>>): string =>
+        [
+            `Corpus: ${report.fileCount} topic files (${report.totalBytes} B), MEMORY.md ${report.indexLines}/200 lines, ${report.indexChars}/25000 UTF-16 chars`,
+            ...(Array.isReadonlyArrayNonEmpty(report.oversized) ? [`Oversized (>4096 B): ${report.oversized.map(({ stem, bytes }) => `${stem} (${bytes} B)`).join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.brokenLinks) ? [`Broken/illegal wikilinks: ${report.brokenLinks.map(({ stem, link }) => `${stem}:[[${link}]]`).join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.deadPaths) ? [`Dead sourced paths: ${report.deadPaths.map(({ stem, target }) => `${stem}:${target}`).join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.missingMetadata) ? [`Missing harness metadata: ${report.missingMetadata.join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.retiredTriggers) ? [`Retired triggers key: ${report.retiredTriggers.join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.topLevelType) ? [`Top-level type key: ${report.topLevelType.join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.staleTried) ? [`Stale (tried >60d): ${report.staleTried.map(({ stem, date }) => `${stem} (${date})`).join(', ')}`] : []),
+            ...(Array.isReadonlyArrayNonEmpty(report.unrecalledStems) ? [`Unrecalled stems (0 recalls): ${report.unrecalledStems.join(', ')}`] : []),
+        ].join('\n'),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

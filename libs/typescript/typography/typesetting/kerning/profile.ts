@@ -29,10 +29,12 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
                 .flatMap((ring) => Array.window([...ring, Array.headNonEmpty(ring)], 2))
                 .filter(([from, to]) => from.y !== to.y)
                 .flatMap(([from, to]) => {
-                    const [low, high] = [Math.min(from.y, to.y), Math.max(from.y, to.y)];
+                    const low = Math.min(from.y, to.y);
+                    const high = Math.max(from.y, to.y);
                     const at = (y: number) => (from.x + ((to.x - from.x) * (y - from.y)) / (to.y - from.y)) / bandsPerEm;
                     return Array.range(Math.floor(low), Math.ceil(high) - 1).map((band) => {
-                        const [entry, exit] = [at(Math.max(low, band)), at(Math.min(high, band + 1))];
+                        const entry = at(Math.max(low, band));
+                        const exit = at(Math.min(high, band + 1));
                         return { band, left: Math.min(entry, exit), right: Math.max(entry, exit) };
                     });
                 }),
@@ -47,8 +49,10 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
 
     bound(side: Side, { slant, top, foot }: { readonly slant: number; readonly top: number; readonly foot: number }) {
         const { extreme, inward } = SIDES[side];
-        const [low, high] = [foot * this.bandsPerEm, top * this.bandsPerEm];
-        const [first, last] = [Math.ceil(low), Math.ceil(high) - 1];
+        const low = foot * this.bandsPerEm;
+        const high = top * this.bandsPerEm;
+        const first = Math.ceil(low);
+        const last = Math.ceil(high) - 1;
         const line = first <= last ? Array.range(first, last).map((band) => [band, (inward * slant * (band - low)) / (high - low)] as const) : [];
         const edge = this[side];
         const touching = Array.filterMap(line, ([band, x]) => Result.map(Result.fromNullishOr(edge.get(band), Function.constVoid), (inked) => inked - x));

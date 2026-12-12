@@ -91,7 +91,7 @@ const release = (key: string) =>
             }
             const { host, by } = ended.value;
             yield* current.pipe(
-                Effect.flatMap((focused) => Effect.when(go(host, by), Effect.succeed(focused?.id === host))),
+                Effect.flatMap((focused) => (focused?.id === host ? go(host, by) : Effect.void)),
                 Effect.ignoreCause({ log: 'Warn' }),
             );
             yield* close(host, key);
@@ -166,7 +166,10 @@ const arrive = (windowId: number): void => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 browser.commands.onCommand.addListener((command, tab) => {
-    Option.match(Record.get<string, number>(DIRECTIONS, command), { onNone: Function.constVoid, onSome: (by) => pressed(by, true, tab) });
+    const by = Record.get<string, number>(DIRECTIONS, command);
+    if (Option.isSome(by)) {
+        pressed(by.value, true, tab);
+    }
 });
 
 browser.action.onClicked.addListener((tab) => {

@@ -46,7 +46,8 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
                                 ColorError.from({ _tag: 'Domain' }, space.id),
                             );
                             const [forward, inverse] = yield* Result.all([Lut.of(Function.identity, { input, output: ancestor, shaper: true }), Lut.of(Function.identity, { input: ancestor, output: input, shaper: true })]);
-                            const [into, from] = [written(forward), written(inverse)];
+                            const into = written(forward);
+                            const from = written(inverse);
                             return {
                                 name: space.name,
                                 entry: Option.some(

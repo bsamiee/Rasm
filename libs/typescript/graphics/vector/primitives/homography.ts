@@ -134,8 +134,10 @@ const square = (quad: Quad): Option.Option<Homography> =>
         Option.liftPredicate(quad.corners, (corners) => oneSide(Array.window([...corners, ...corners.slice(0, 2)], 3).map(([p, q, r]) => ccw(Point.toTuple(p), Point.toTuple(q), Point.toTuple(r))))),
         Option.flatMap(([p0, p1, p2, p3]) => {
             const sum = Point.subtract(Point.add(p0, p2), Point.add(p1, p3));
-            const [d1, d2] = [Point.subtract(p1, p2), Point.subtract(p3, p2)];
-            const [g, h] = [Point.cross(sum, d2) / Point.cross(d1, d2), Point.cross(d1, sum) / Point.cross(d1, d2)];
+            const d1 = Point.subtract(p1, p2);
+            const d2 = Point.subtract(p3, p2);
+            const g = Point.cross(sum, d2) / Point.cross(d1, d2);
+            const h = Point.cross(d1, sum) / Point.cross(d1, d2);
             const across = Point.add(Point.subtract(p1, p0), Point.scale(p1, g));
             const down = Point.add(Point.subtract(p3, p0), Point.scale(p3, h));
             return decodeHomography({ a: across.x, b: across.y, c: down.x, d: down.y, e: p0.x, f: p0.y, g, h, i: 1 });

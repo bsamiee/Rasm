@@ -58,7 +58,9 @@ const HostProvider: BenchmarkProvider = {
                 );
                 const recorded = yield* Ref.get(samples);
                 const { recorder } = yield* Array.head(recorded).pipe(Effect.fromOption);
-                yield* new Cause.IllegalArgumentError(`Benchmark "${name}" has mismatched captured samples`).pipe(Effect.when(Effect.succeed(recorded.length !== result.latency.samplesCount || recorded.some((entry) => entry.recorder !== recorder))));
+                if (recorded.length !== result.latency.samplesCount || recorded.some((entry) => entry.recorder !== recorder)) {
+                    return yield* new Cause.IllegalArgumentError(`Benchmark "${name}" has mismatched captured samples`);
+                }
                 yield* recorder.add(
                     name,
                     recorded.map(({ sample }) => sample),

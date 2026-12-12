@@ -76,11 +76,15 @@ return await core.executeAsModal(async () => {
                     );
                     const footprints = samples.map(({ footprint }) => footprint);
                     const fit = trend(footprints);
-                    yield* new Cause.IllegalArgumentError(`Photoshop imageData.dispose() leaked memory: Theil-Sen slope ${Math.round(fit.theilSenSlope)} B/iter exceeds ${MAX_FOOTPRINT_SLOPE_BYTES} B/iter`).pipe(Effect.when(Effect.succeed(fit.theilSenSlope > MAX_FOOTPRINT_SLOPE_BYTES)));
+                    if (fit.theilSenSlope > MAX_FOOTPRINT_SLOPE_BYTES) {
+                        return yield* new Cause.IllegalArgumentError(`Photoshop imageData.dispose() leaked memory: Theil-Sen slope ${Math.round(fit.theilSenSlope)} B/iter exceeds ${MAX_FOOTPRINT_SLOPE_BYTES} B/iter`);
+                    }
                     const timed = samples.map((entry) => entry.timed.sample);
                     const digests = Array.dedupe(timed.map(({ digest }) => digest));
                     const digest = yield* Array.head(digests).pipe(Effect.fromOption);
-                    yield* new Cause.IllegalArgumentError('Photoshop disposal cycles returned unequal pixel digests').pipe(Effect.when(Effect.succeed(digests.length !== 1)));
+                    if (digests.length !== 1) {
+                        return yield* new Cause.IllegalArgumentError('Photoshop disposal cycles returned unequal pixel digests');
+                    }
                     return ClockSample.Timed.make({
                         outerMs: Number.sumAll(timed.map(({ outerMs }) => outerMs)),
                         localCompileMs: Number.sumAll(timed.map(({ localCompileMs }) => localCompileMs)),

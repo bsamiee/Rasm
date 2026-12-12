@@ -46,10 +46,12 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
     private evaluateMetric({ benchmark, metric, baseline, isTimed, unit, baseSample, candSample, baseRounds, candRounds }: ReturnType<Suite['align']>['paired'][number], stats: ReturnType<Sample['compare']>, { qValue, adjust }: { readonly qValue: number; readonly adjust: boolean }) {
         const minRatio = baseline.budget === 'instructions' && this.instructionMinDeltaRatio !== undefined ? this.instructionMinDeltaRatio : this.minDeltaRatio;
         const noiseFloor = isTimed ? this.noiseFloorNs : 0;
-        const [hasBound, deterministic] = [minRatio > 0 || noiseFloor > 0, baseSample.sorted.length === 1 || candSample.sorted.length === 1];
+        const hasBound = minRatio > 0 || noiseFloor > 0;
+        const deterministic = baseSample.sorted.length === 1 || candSample.sorted.length === 1;
         const bounded = baseline.budget === 'ceiling' || baseline.budget === 'zero-tolerance';
         const significant = (adjust ? qValue : stats.pValue) < this.alpha;
-        const [signedShift, signedDeltaRatio] = [stats.shift * POLARITY_SIGN[baseline.polarity], stats.deltaRatio * POLARITY_SIGN[baseline.polarity]];
+        const signedShift = stats.shift * POLARITY_SIGN[baseline.polarity];
+        const signedDeltaRatio = stats.deltaRatio * POLARITY_SIGN[baseline.polarity];
         const signedDelta = (stats.candidateMedian - stats.baselineMedian) * POLARITY_SIGN[baseline.polarity];
         const absDelta = Math.abs(signedDelta);
         const ceilingTolerance = isTimed ? Number.max(Math.abs(stats.baselineMedian) * minRatio, noiseFloor) : Math.abs(stats.baselineMedian) * this.allocTolerance + (unit === 'bytes' ? this.allocToleranceBytes : 0);

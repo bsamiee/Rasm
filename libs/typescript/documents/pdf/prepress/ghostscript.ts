@@ -16,65 +16,65 @@ const Listing = Schema.Array(Schema.String);
 const Entry = Schema.Struct({ mode: Schema.Int });
 const Files = Schema.Record(Schema.String, Schema.Uint8Array);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const run = Effect.fn('Ghostscript.run')(function* ({
-    device,
-    input,
-    output,
-    parameters = {},
-}: {
-    readonly device: 'tiffsep' | 'tiffsep1' | 'psdcmyk' | 'psdcmyk16' | 'pdfwrite' | 'ps2write' | 'eps2write' | 'bbox';
-    readonly input: Uint8Array;
-    readonly output: string;
-    readonly parameters?: Readonly<Record<string, Parameter>>;
-}) {
-    const subject = `ghostscript ${device}`;
-    const chunks: Record<'stdout' | 'stderr', Uint8Array<ArrayBuffer>[]> = { stdout: [], stderr: [] };
-    const module = MutableRef.make(Option.none<MainModule>());
-    const { main } = yield* Effect.tryPromise({ try: () => import('@u1f992/gs-wasm'), catch: PdfError.from({ _tag: 'Unavailable' }, '@u1f992/gs-wasm') });
-    const supplied = Record.filterMap(parameters, (value) => (Predicate.hasProperty(value, 'file') ? Result.succeed(value.file) : Result.failVoid));
-    const switches = Record.collect(parameters, (key, value: Parameter) =>
-        Match.value(value).pipe(
-            Match.when(Predicate.isString, (text) => `-s${key}=${text}`),
-            Match.when(Predicate.isNumber, (number) => `-d${key}=${number}`),
-            Match.when(Predicate.isBoolean, (flag) => `-d${key}=${flag}`),
-            Match.when(Predicate.hasProperty('name'), ({ name }) => `-d${key}=/${name}`),
-            Match.when(Predicate.hasProperty('file'), () => `-s${key}=/${key}`),
-            Match.exhaustive,
-        ),
-    );
-    const code = yield* Effect.tryPromise({
-        try: () =>
-            main(['-q', '-dBATCH', '-dNOPAUSE', `-sDEVICE=${device}`, ...switches, `-sOutputFile=${ROOT.output}/${output}`, ROOT.input], (instance, gs) => {
-                MutableRef.set(module, Option.some(gs));
-                gs.FS.mkdirTree(ROOT.output);
-                gs.FS.writeFile(ROOT.input, input);
-                Record.toEntries(supplied).forEach(([key, bytes]) => {
-                    gs.FS.writeFile(`/${key}`, bytes);
-                });
-                const collect = (stream: keyof typeof chunks) => (chunk: Uint8Array) => {
-                    chunks[stream].push(chunk.slice());
-                    return chunk.length;
-                };
-                instance.setStdio(null, collect('stdout'), collect('stderr'));
-            }),
-        catch: PdfError.from({ _tag: 'Engine', engine: 'ghostscript' }, subject),
-    });
-    const { stdout, stderr } = yield* Effect.all(Record.map(chunks, (parts) => Effect.promise(() => new Blob(parts).text())));
-    yield* Effect.fail(PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject, stderr)).pipe(Effect.when(Effect.succeed(code !== 0)));
-    const gs = yield* Effect.fromOption(MutableRef.get(module), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject));
-    const written = yield* Schema.decodeUnknownEffect(Listing)(gs.FS.readdir(ROOT.output)).pipe(
-        Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(Schema.decodeUnknownEffect(Entry)(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),
-        Effect.orDie,
-    );
-    const files = yield* Schema.decodeEffect(Files)(Record.fromIterableWith(written, (name) => [name, gs.FS.readFile(`${ROOT.output}/${name}`)])).pipe(Effect.orDie);
-    return { files, stdout, stderr };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Ghostscript = { run } as const;
+const Ghostscript = {
+    run: Effect.fn('Ghostscript.run')(function* ({
+        device,
+        input,
+        output,
+        parameters = {},
+    }: {
+        readonly device: 'tiffsep' | 'tiffsep1' | 'psdcmyk' | 'psdcmyk16' | 'pdfwrite' | 'ps2write' | 'eps2write' | 'bbox';
+        readonly input: Uint8Array;
+        readonly output: string;
+        readonly parameters?: Readonly<Record<string, Parameter>>;
+    }) {
+        const subject = `ghostscript ${device}`;
+        const chunks: Record<'stdout' | 'stderr', Uint8Array<ArrayBuffer>[]> = { stdout: [], stderr: [] };
+        const module = MutableRef.make(Option.none<MainModule>());
+        const { main } = yield* Effect.tryPromise({ try: () => import('@u1f992/gs-wasm'), catch: PdfError.from({ _tag: 'Unavailable' }, '@u1f992/gs-wasm') });
+        const supplied = Record.filterMap(parameters, (value) => (Predicate.hasProperty(value, 'file') ? Result.succeed(value.file) : Result.failVoid));
+        const switches = Record.collect(parameters, (key, value: Parameter) =>
+            Match.value(value).pipe(
+                Match.when(Predicate.isString, (text) => `-s${key}=${text}`),
+                Match.when(Predicate.isNumber, (number) => `-d${key}=${number}`),
+                Match.when(Predicate.isBoolean, (flag) => `-d${key}=${flag}`),
+                Match.when(Predicate.hasProperty('name'), ({ name }) => `-d${key}=/${name}`),
+                Match.when(Predicate.hasProperty('file'), () => `-s${key}=/${key}`),
+                Match.exhaustive,
+            ),
+        );
+        const code = yield* Effect.tryPromise({
+            try: () =>
+                main(['-q', '-dBATCH', '-dNOPAUSE', `-sDEVICE=${device}`, ...switches, `-sOutputFile=${ROOT.output}/${output}`, ROOT.input], (instance, gs) => {
+                    MutableRef.set(module, Option.some(gs));
+                    gs.FS.mkdirTree(ROOT.output);
+                    gs.FS.writeFile(ROOT.input, input);
+                    Record.toEntries(supplied).forEach(([key, bytes]) => {
+                        gs.FS.writeFile(`/${key}`, bytes);
+                    });
+                    const collect = (stream: keyof typeof chunks) => (chunk: Uint8Array) => {
+                        chunks[stream].push(chunk.slice());
+                        return chunk.length;
+                    };
+                    instance.setStdio(null, collect('stdout'), collect('stderr'));
+                }),
+            catch: PdfError.from({ _tag: 'Engine', engine: 'ghostscript' }, subject),
+        });
+        const { stdout, stderr } = yield* Effect.all(Record.map(chunks, (parts) => Effect.promise(() => new Blob(parts).text())));
+        if (code !== 0) {
+            return yield* PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject, stderr);
+        }
+        const gs = yield* Effect.fromOption(MutableRef.get(module), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject));
+        const written = yield* Schema.decodeUnknownEffect(Listing)(gs.FS.readdir(ROOT.output)).pipe(
+            Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(Schema.decodeUnknownEffect(Entry)(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),
+            Effect.orDie,
+        );
+        const files = yield* Schema.decodeEffect(Files)(Record.fromIterableWith(written, (name) => [name, gs.FS.readFile(`${ROOT.output}/${name}`)])).pipe(Effect.orDie);
+        return { files, stdout, stderr };
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

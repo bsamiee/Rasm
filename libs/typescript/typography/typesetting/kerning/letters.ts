@@ -24,8 +24,12 @@ type Context = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.
 const CASES = { lower: { reference: 'n', round: 'o', ink: 0x78, metric: 'xHeight' }, upper: { reference: 'H', round: 'O', ink: 0x48, metric: 'capHeight' } } as const;
 const STANDARDS = new Set(Record.values(CASES).flatMap(({ reference, round }) => [`${round}${round}`, `${reference}${round}`, `${round}${reference}`]));
 const REFERENCES = Record.values(CASES).flatMap(({ reference, round }) => [reference, round]);
-const [GRID, SETTLE_LIMIT, GOLDEN] = [32, 256, (Math.sqrt(5) - 1) / 2] as const;
-const [LETTER, UPPER, PUNCTUATION] = [/\p{L}/u, /[\p{Lu}\p{Lt}]/u, /^\p{P}$/u] as const;
+const GRID = 32;
+const SETTLE_LIMIT = 256;
+const GOLDEN = (Math.sqrt(5) - 1) / 2;
+const LETTER = /\p{L}/u;
+const UPPER = /[\p{Lu}\p{Lt}]/u;
+const PUNCTUATION = /^\p{P}$/u;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,7 +56,9 @@ const bearing = (sides: ReadonlyMap<number, number>, { text, scale }: Unit) => (
 const sweep = (sides: ReadonlyMap<number, readonly Record.ReadonlyRecord<'left' | 'right' | 'offset', number>[]>, partners: ReadonlyMap<number, number>, partner: 'left' | 'right') =>
     new Map(sides.entries().map(([side, rows]) => [side, Math.sumPrecise(rows.map((row) => row.offset - (partners.get(row[partner]) ?? 0))) / rows.length] as const));
 const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }: Context) {
-    yield* Effect.when(TypographyError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`), Effect.succeed(!REFERENCES.every((letter) => face.covers(letter))));
+    if (!REFERENCES.every((letter) => face.covers(letter))) {
+        return yield* TypographyError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
+    }
     const font = Variations.font(face, style, synthesis);
     const heights = Record.map(CASES, ({ metric, ink }) => Option.orElse(font.metrics[metric], () => face.height(ink)));
     const xHeight = yield* Effect.fromOption(heights.lower, () => TypographyError.of({ _tag: 'Unsupported' }, `x-height of ${face.name()}`));
@@ -90,7 +96,8 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
         kernings.getOrInsertComputed(first, () => new Map()).getOrInsertComputed(second, () => ShapedText.measureKerning(font, ShapedText.Run.make({ text: `${first}${second}` }), style)(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })) / style.size);
     const measure = (left: Unit, right: Unit) => {
         const kind = caseOf(`${left.text}${right.text}`);
-        const [model, modelled] = [reference(left.text), reference(right.text)];
+        const model = reference(left.text);
+        const modelled = reference(right.text);
         return zones[kind].pipe(
             Option.flatMap((zone) => Option.all([spacing(left.profile, right.profile, zone), spacing(profile(model, left.scale), profile(modelled, right.scale), zone)])),
             Option.map(([spaced, target]) => ({ kind, offset: (depth: number) => spaced(depth) - target(depth, readStated(model, modelled)) })),
@@ -115,7 +122,8 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
     const fit = (depth: number) => {
         const sides = Record.map(CASES, (_, kind) => {
             const offsets = (unkerned.get(kind) ?? []).map(({ left, right, offset }) => ({ left, right, offset: offset(depth) }));
-            const [byLeft, byRight] = [Map.groupBy(offsets, Struct.get('left')), Map.groupBy(offsets, Struct.get('right'))];
+            const byLeft = Map.groupBy(offsets, Struct.get('left'));
+            const byRight = Map.groupBy(offsets, Struct.get('right'));
             const settle = (lefts: ReadonlyMap<number, number>, step = 0): readonly [rights: ReadonlyMap<number, number>, lefts: ReadonlyMap<number, number>] => {
                 const rights = sweep(byLeft, lefts, 'right');
                 const next = sweep(byRight, rights, 'left');
@@ -136,7 +144,8 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
     const fits = new Map<number, ReturnType<typeof fit>>();
     const fitted = (depth: number) => fits.getOrInsertComputed(depth, fit);
     const refine = (low: number, high: number): number => {
-        const [inner, outer] = [high - GOLDEN * (high - low), low + GOLDEN * (high - low)];
+        const inner = high - GOLDEN * (high - low);
+        const outer = low + GOLDEN * (high - low);
         return high - low <= 1 / face.unitsPerEm ? (low + high) / 2 : refine(...(fitted(inner).error <= fitted(outer).error ? ([low, outer] as const) : ([inner, high] as const)));
     };
     const own = Option.map(Array.head(kerned), () => {

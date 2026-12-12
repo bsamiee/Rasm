@@ -33,13 +33,17 @@ const configCache = Effect.fnUntraced(function* ({ graph, nxJson }: Context) {
             );
             const affected = yield* Effect.tryPromise({ try: () => filterAffected(graph, calculateFileChanges([file], { files: [file] }), nxJson), catch: NxError.from({ _tag: 'Unavailable' }, file) });
             const allowedProjects = Record.keys(affected.nodes).toSorted(Order.String);
-            yield* Effect.when(NxError.of({ _tag: 'Missing', expected: `affected owner ${project}` }, file), Effect.succeed(!allowedProjects.includes(project)));
+            if (!allowedProjects.includes(project)) {
+                return yield* NxError.of({ _tag: 'Missing', expected: `affected owner ${project}` }, file);
+            }
             return { _tag: 'SharedLib', ecosystem, project, file, allowedProjects } as const satisfies ReturnType<typeof Probe.select>[number];
         }),
     );
     const { results, totalFalseInvalidations } = yield* Probe.evaluate(graph, nxJson, probes);
     const findings = results.flatMap(({ probe, affectedTasks, falseInvalidations }) => [...Array.fromNullishOr(affectedTasks === 0 ? `${probe.file}: no affected cacheable task` : undefined), ...falseInvalidations.map(({ taskId, reason }) => `${probe.file}: ${taskId}: ${reason}`)]);
-    yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'configuration invalidation invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'cache:config'), Effect.succeed(Array.isReadonlyArrayNonEmpty(findings)));
+    if (Array.isReadonlyArrayNonEmpty(findings)) {
+        return yield* NxError.of({ _tag: 'Refused', detail: 'configuration invalidation invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'cache:config');
+    }
     const configurations = results.map(({ probe, ...result }) => ({ ...result, ...Struct.omit(probe, ['_tag']), _tag: 'Config' as const }));
     return {
         entry: {

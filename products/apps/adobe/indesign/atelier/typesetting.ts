@@ -7,7 +7,7 @@ import { TextSettings } from '@rasm/indesign/text/settings';
 import type { ObjectModelError } from '@rasm/object-model/errors';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { Spectrum } from '@rasm/uxp/spectrum';
-import { Array, Cause, Effect, Function, flow, Match, Number, Option, Predicate, Record, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Effect, flow, Match, Number, Option, Predicate, Record, Schema, type Scope, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +53,9 @@ const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope 
                     Effect.sync(() => {
                         disableInputs(isElongated(kashida) ? [] : [width.element]);
                         elongation.select(kashida._tag);
-                        Option.match(Option.liftPredicate(kashida, isElongated), { onNone: Function.constVoid, onSome: ({ lower }) => width.select(lower) });
+                        if (isElongated(kashida)) {
+                            width.select(kashida.lower);
+                        }
                         sets.forEach(([tag, box]) => {
                             Object.assign(box, { checked: Option.exists(Record.get(features, tag), Number.isGreaterThan(0)) });
                         });

@@ -170,10 +170,11 @@ describe('@rasm/pdf multi-regime workloads', () => {
             { discard: true },
         ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, 'closed MuPDF documents')));
         await Effect.runPromise(
-            HeapProfiler.measure({ before: Effect.void, run, after: Effect.void, clear: Effect.sync(Sink.clear) }, repetitions * fixtures.length).pipe(
-                Effect.tap(({ retainedArrayBufferBytes }) => Effect.sync(() => Oracle.verify('mupdf retained ArrayBuffers after document close', retainedArrayBufferBytes <= 0, `${retainedArrayBufferBytes} bytes`))),
-                Effect.when(Effect.succeed(BenchEnvironment.measureAllocations())),
-            ),
+            BenchEnvironment.measureAllocations()
+                ? HeapProfiler.measure({ before: Effect.void, run, after: Effect.void, clear: Effect.sync(Sink.clear) }, repetitions * fixtures.length).pipe(
+                      Effect.tap(({ retainedArrayBufferBytes }) => Effect.sync(() => Oracle.verify('mupdf retained ArrayBuffers after document close', retainedArrayBufferBytes <= 0, `${retainedArrayBufferBytes} bytes`))),
+                  )
+                : Effect.void,
         );
     });
 

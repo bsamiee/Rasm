@@ -283,56 +283,55 @@ const plugin = Plugin({
                                     plan: (hits: ReadonlyMap<string, readonly string[]>, excluded: readonly string[]) => {
                                         const skipped = new Set(ignored.flatMap((pattern) => hits.get(pattern) ?? []));
                                         const outside = new Set(excluded);
-                                        return Option.liftPredicate(
-                                            {
-                                                entry: {
-                                                    command: [
-                                                        'uv',
-                                                        'run',
-                                                        locked ? '--locked' : '--frozen',
-                                                        '--no-active',
-                                                        venv === undefined ? '--isolated' : '--exact',
-                                                        '--project',
-                                                        paths.relativize(cwd, root),
-                                                        ...selection,
-                                                        '--all-extras',
-                                                        '--no-default-groups',
-                                                        ...option('--group', group),
-                                                        ...command,
-                                                        ...list(folders.map((at) => paths.relativize(cwd, at))),
-                                                        ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : []),
-                                                    ],
-                                                    cwd,
-                                                    ...(Struct.keys(entryEnv).length > 0 && { env: entryEnv }),
-                                                },
-                                                inputs: [
-                                                    ...Array.cartesianWith(scoped ? [cwd] : folders, inputGlobs, (at, pattern) => paths.fileset(at, '**', pattern)),
-                                                    ...exclusions,
-                                                    ...(scoped ? outermostRoots([...otherRoots].filter((at) => paths.isContained(posix.relative(member.root, at)))).map(excluding) : []),
-                                                    ...Array.cartesianWith(
-                                                        Array.dedupe([cwd, ...folders].flatMap(paths.ancestorsOrSelf)).filter((at) => !otherRoots.has(at)),
-                                                        configs,
-                                                        paths.fileset,
-                                                    ),
-                                                    ...variables.map((variable) => ({ env: variable })),
-                                                    { runtime: ['uv', '--color', 'never', 'python', 'find', '--show-version', '--project', root].map(quoteShellArg).join(' ') },
-                                                    UV_VERSION,
-                                                    ...(locked ? locking : resolutionInputs),
-                                                    ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((other) => context.readProjectName(other.root, other.name))).toSorted() }] : []),
-                                                    ...(resolves ? [`^${namedInput}`] : []),
-                                                    ...(resolves && plugins.length > 0
-                                                        ? [
-                                                              { input: namedInput, projects: [...plugins] },
-                                                              { input: namedInput, projects: [...plugins], dependencies: true },
-                                                          ]
-                                                        : []),
-                                                    ...excluded.map(excluding),
-                                                ] satisfies NonNullable<TargetConfiguration['inputs']>,
-                                                help: { command: `uv run ${command.join(' ')} --help`, example: {} },
-                                                cacheable,
-                                            },
-                                            () => globs.flatMap((pattern) => hits.get(pattern) ?? []).some((file) => !skipped.has(file) && (!scoped || outside.isDisjointFrom(new Set(paths.ancestors(file))))),
-                                        );
+                                        return globs.flatMap((pattern) => hits.get(pattern) ?? []).some((file) => !skipped.has(file) && (!scoped || outside.isDisjointFrom(new Set(paths.ancestors(file)))))
+                                            ? Option.some({
+                                                  entry: {
+                                                      command: [
+                                                          'uv',
+                                                          'run',
+                                                          locked ? '--locked' : '--frozen',
+                                                          '--no-active',
+                                                          venv === undefined ? '--isolated' : '--exact',
+                                                          '--project',
+                                                          paths.relativize(cwd, root),
+                                                          ...selection,
+                                                          '--all-extras',
+                                                          '--no-default-groups',
+                                                          ...option('--group', group),
+                                                          ...command,
+                                                          ...list(folders.map((at) => paths.relativize(cwd, at))),
+                                                          ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : []),
+                                                      ],
+                                                      cwd,
+                                                      ...(Struct.keys(entryEnv).length > 0 && { env: entryEnv }),
+                                                  },
+                                                  inputs: [
+                                                      ...Array.cartesianWith(scoped ? [cwd] : folders, inputGlobs, (at, pattern) => paths.fileset(at, '**', pattern)),
+                                                      ...exclusions,
+                                                      ...(scoped ? outermostRoots([...otherRoots].filter((at) => paths.isContained(posix.relative(member.root, at)))).map(excluding) : []),
+                                                      ...Array.cartesianWith(
+                                                          Array.dedupe([cwd, ...folders].flatMap(paths.ancestorsOrSelf)).filter((at) => !otherRoots.has(at)),
+                                                          configs,
+                                                          paths.fileset,
+                                                      ),
+                                                      ...variables.map((variable) => ({ env: variable })),
+                                                      { runtime: ['uv', '--color', 'never', 'python', 'find', '--show-version', '--project', root].map(quoteShellArg).join(' ') },
+                                                      UV_VERSION,
+                                                      ...(locked ? locking : resolutionInputs),
+                                                      ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((other) => context.readProjectName(other.root, other.name))).toSorted() }] : []),
+                                                      ...(resolves ? [`^${namedInput}`] : []),
+                                                      ...(resolves && plugins.length > 0
+                                                          ? [
+                                                                { input: namedInput, projects: [...plugins] },
+                                                                { input: namedInput, projects: [...plugins], dependencies: true },
+                                                            ]
+                                                          : []),
+                                                      ...excluded.map(excluding),
+                                                  ] satisfies NonNullable<TargetConfiguration['inputs']>,
+                                                  help: { command: `uv run ${command.join(' ')} --help`, example: {} },
+                                                  cacheable,
+                                              })
+                                            : Option.none();
                                     },
                                 };
                             });

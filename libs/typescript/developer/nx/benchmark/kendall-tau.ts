@@ -10,8 +10,10 @@ const kendallTau = (pairs: readonly (readonly [proxy: number, canonical: number]
         finite.flatMap(([px, cx], i) => finite.slice(i + 1).map(([py, cy]) => [px - py, cx - cy] as const)),
         { concordant: 0, discordant: 0, tiesProxy: 0, tiesCanonical: 0, pairs: 0 },
         (acc, [dx, dy]) => {
-            const [tiedX, tiedY] = [Math.abs(dx) < minProxy, Math.abs(dy) < minCanonical];
-            const [sx, sy] = [tiedX ? 0 : Math.sign(dx), tiedY ? 0 : Math.sign(dy)];
+            const tiedX = Math.abs(dx) < minProxy;
+            const tiedY = Math.abs(dy) < minCanonical;
+            const sx = tiedX ? 0 : Math.sign(dx);
+            const sy = tiedY ? 0 : Math.sign(dy);
             return tiedX && tiedY
                 ? acc
                 : {

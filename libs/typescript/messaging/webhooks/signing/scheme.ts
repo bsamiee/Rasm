@@ -1,6 +1,6 @@
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Content } from '@rasm/http/message/content';
-import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -395,7 +395,9 @@ const readExtractable = (effect: Effect.Effect<Uint8Array, CryptoError.CryptoErr
 
 const loadMacKey = Effect.fnUntraced(function* <EKey = never>(label: string, algorithm: Mac.Algorithm, input: Mac.Key | Effect.Effect<Mac.Key, EKey>) {
     const key = Effect.isEffect(input) ? yield* input : input;
-    yield* Effect.when(new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${key.algorithm.name}` }) }), Effect.succeed(key.algorithm.name !== algorithm.name));
+    if (key.algorithm.name !== algorithm.name) {
+        return yield* new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${key.algorithm.name}` }) });
+    }
     const [mac, bytes] = yield* Effect.all([Mac.Mac, readExtractable(Mac.toBytes(key))]);
     return Key.Signing({
         label,
@@ -433,15 +435,13 @@ const loadEd25519Key = Effect.fnUntraced(function* <EKey = never, RHash = never>
 });
 
 const encodeSigningInput = (content: Scheme['content'], parts: readonly string[], body: Uint8Array): Uint8Array =>
-    Option.fromUndefinedOr(content).pipe(
-        Option.match({
-            onNone: () => body,
-            onSome: (spec) => {
-                const segments = spec.prefix === undefined ? parts : [spec.prefix, ...parts];
-                return Array.isReadonlyArrayNonEmpty(segments) ? Bytes.concat([encoder.encode(`${segments.join(spec.separator)}${spec.separator}`), body]) : body;
-            },
-        }),
-    );
+    UndefinedOr.match(content, {
+        onUndefined: () => body,
+        onDefined: (spec) => {
+            const segments = spec.prefix === undefined ? parts : [spec.prefix, ...parts];
+            return Array.isReadonlyArrayNonEmpty(segments) ? Bytes.concat([encoder.encode(`${segments.join(spec.separator)}${spec.separator}`), body]) : body;
+        },
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

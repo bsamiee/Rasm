@@ -143,12 +143,20 @@ const upgrade = executor(
         const [limited, free] = Array.partition(pinned, (row) => (Record.has(supported, row.name) ? Result.succeed(row) : Result.fail(row)));
         const freed = yield* advance(free, {});
         const staged = Array.isReadonlyArrayNonEmpty(limited) && freed.written.some(({ name }) => Record.values(supported).some((support) => support.package === name));
-        yield* Effect.when(executeCommands(lock, unscripted), Effect.succeed(staged));
+        if (staged) {
+            yield* executeCommands(lock, unscripted);
+        }
         const held = yield* advance(limited, yield* installed);
-        yield* Effect.when(executeCommands(lock, []), Effect.succeed(freed.written.length + held.written.length > 0));
-        yield* Effect.when(executeCommands(pending, []), Effect.succeed(staged));
+        if (freed.written.length + held.written.length > 0) {
+            yield* executeCommands(lock, []);
+        }
+        if (staged) {
+            yield* executeCommands(pending, []);
+        }
         const failures = [...freed.failures, ...held.failures];
-        yield* Effect.when(Effect.fail(failures), Effect.succeed(failures.length > 0));
+        if (failures.length > 0) {
+            yield* Effect.fail(failures);
+        }
     },
 );
 

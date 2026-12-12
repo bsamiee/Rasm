@@ -1,4 +1,4 @@
-import { Array, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Number, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
+import { Array, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Number, Option, Predicate, Record, Ref, Stream, String, Struct, UndefinedOr } from 'effect';
 import { BinCmdOperator, CaseOperator, type Command, type Lit, type Node, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
@@ -228,11 +228,12 @@ class SimpleCommand extends Data.Class<{
 
     invoke(program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
         const { context, stmt, words, assigns, redirections } = this;
-        const [cwd, { source, tree }] = [context.cwd(this.scope), context.script];
+        const cwd = context.cwd(this.scope);
+        const { source, tree } = context.script;
         const args = Arguments.parse(usage, words, cwd);
         const opaque = Invocation.Program.$match(program, { Function: () => false, Builtin: () => args.opaque && Option.isSome(usage), External: () => args.opaque, Unknown: () => true });
         const place = Option.match(context.remote, { onNone: () => Invocation.Place.Local({ cwd }), onSome: (host) => Invocation.Place.Remote({ host }) });
-        const node = Option.liftPredicate(stmt, () => context.script === context.hosts.origin);
+        const node = context.script === context.hosts.origin ? Option.some(stmt) : Option.none();
         return new Invocation({ program, source, start: tree.located(stmt.start), end: tree.located(stmt.end), words, node, assigns, arguments: args, redirections, opaque, inner: [], place, ...context.at });
     }
 }
@@ -285,7 +286,8 @@ const supply = (redirections: readonly Redirection[], inherited: Invocation['std
         {
             onNone: () => inherited,
             onSome: (redirection) => {
-                const [copied, unknown] = [redirection.modes.includes('duplicate'), Field.unknown(Origin.Unsupported())];
+                const copied = redirection.modes.includes('duplicate');
+                const unknown = Field.unknown(Origin.Unsupported());
                 const path = Option.getOrElse(redirection.target, () => unknown);
                 return Match.value({ fed: redirection.modes.includes('feed'), closed: Option.contains(path.text, copied ? '-' : '/dev/null') }).pipe(
                     Match.when({ fed: true }, () => Invocation.Stdin.Text({ text: redirection.text })),
@@ -303,7 +305,7 @@ const record = (invocation: Invocation, context: Context, printed: Option.Option
     const redirected = redirections.flatMap((redirection) => (redirection.modes.includes('write') ? [{ target: redirection.target, written: Option.filter(output, () => opens(redirection, '1', 'print')), append: redirection.modes.includes('append') }] : []));
     const targets = [...invocation.arguments.effects.writes.map((field) => ({ target: Option.some(field), written: copied, append: false })), ...redirected];
     const files = targets.flatMap(({ target, written, append }) => target.pipe(Option.flatMap(Struct.get('text')), Option.toArray).map((file) => ({ file, written, append })));
-    return Effect.forEach(files, ({ file, written, append }) => context.store(file, written, append), { discard: true }).pipe(Effect.when(Effect.succeed(Option.isNone(context.remote))), Effect.asVoid);
+    return (Option.isNone(context.remote) ? Effect.forEach(files, ({ file, written, append }) => context.store(file, written, append), { discard: true }) : Effect.void).pipe(Effect.asVoid);
 };
 
 // --- [EXECUTION]
@@ -312,7 +314,7 @@ const iterate = (entry: State, thresholds: ReadonlySet<string>, round: (head: St
     Stream.paginate(entry, (head) =>
         Effect.map(round(head), (flow) => {
             const wider = head.widen(Option.match(flow.continues, { onNone: () => head, onSome: (again) => head.join(again) }), thresholds);
-            return [[flow], Option.liftPredicate(wider, () => !Equal.equals(wider, head))] as const;
+            return [[flow], Equal.equals(wider, head) ? Option.none() : Option.some(wider)] as const;
         }),
     ).pipe(
         Stream.runFold(
@@ -453,13 +455,7 @@ const chdir: Transfer = (simple, invocation) => {
     const moved = Option.map(path, (written) => Option.getOrElse(Field.known(written).resolve(Field.known('/')).text, () => written));
     const pwd = Binding.from(moved);
     const present = Option.isSome(context.remote) ? Effect.succeed(false) : Option.match(moved, { onNone: () => Effect.succeed(false), onSome: context.hosts.directory });
-    return Effect.map(present, (entered) =>
-        Flow.status(
-            Option.some(state.bind('OLDPWD', scope.get('PWD')).bind('PWD', pwd)),
-            Option.liftPredicate(state, () => !entered),
-            [invocation],
-        ),
-    );
+    return Effect.map(present, (entered) => Flow.status(Option.some(state.bind('OLDPWD', scope.get('PWD')).bind('PWD', pwd)), entered ? Option.none() : Option.some(state), [invocation]));
 };
 const include: Transfer = Effect.fnUntraced(
     function* (simple, invocation) {
@@ -537,7 +533,7 @@ const transfers: Record.ReadonlyRecord<string, Transfer> = {
     echo: spawn((words) => {
         const bare = words[0] === '-n';
         const shown = bare ? words.slice(1) : words;
-        return Option.liftPredicate(`${shown.join(' ')}${bare ? '' : '\n'}`, () => !shown.some((word) => word.includes('\\')) && !Option.exists(Array.head(shown), (word) => word.startsWith('-')));
+        return !shown.some((word) => word.includes('\\')) && !Option.exists(Array.head(shown), (word) => word.startsWith('-')) ? Option.some(`${shown.join(' ')}${bare ? '' : '\n'}`) : Option.none();
     }),
     printf: (simple, invocation) =>
         Array.match(
@@ -549,7 +545,7 @@ const transfers: Record.ReadonlyRecord<string, Transfer> = {
                         const slots = tokens.filter((token) => token === '%s').length;
                         const rounds = slots === 0 ? 1 : Math.max(1, Math.ceil(args.length / slots));
                         const printed = Array.makeBy(rounds, (round) => Array.mapAccum(tokens, round * slots, (at, token) => (token === '%s' ? [at + 1, args[at] ?? ''] : [at, escapes[token] ?? token]))[1].join(''));
-                        return Option.liftPredicate(printed.join(''), () => !format.startsWith('-') && tokens.every((token, at) => at % 2 === 1 || !/[%\\]/u.test(token)));
+                        return !format.startsWith('-') && tokens.every((token, at) => at % 2 === 1 || !/[%\\]/u.test(token)) ? Option.some(printed.join('')) : Option.none();
                     })(simple, invocation),
                 onNonEmpty: (targets) => {
                     const named = Option.all(targets.map(({ text }) => text));
@@ -603,7 +599,8 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
             const redirections = redirect(stmt, scope, context);
             const simple = new SimpleCommand({ stmt, words, assigns, redirections, scope, state: state.absorb(scope, afterAssigns), context: context.set({ stdin: supply(redirections, context.at.stdin) }) });
             const assigned = Array.zip(expr.assigns, assignExpansions).reduce((held, [assigning, expansion]) => {
-                const [name, listed] = [assigning.name?.value ?? '', assigning.array !== null || assigning.index !== null || assigning.append];
+                const name = assigning.name?.value ?? '';
+                const listed = assigning.array !== null || assigning.index !== null || assigning.append;
                 const exported = context.script.dialect.options.allexport || held.variables.get(name).exported;
                 const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Option.match(expansion, { onNone: () => Binding.Known({ value: '' }), onSome: Expansion.binding });
                 return held.assign(name, HashSet.make(bound), exported);
@@ -615,7 +612,8 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                 Match.when({ bare: true }, () => Effect.succeed(Flow.status(Option.some(assigned), hasSubst ? Option.some(assigned) : Option.none()))),
                 Match.when({ name: Match.string }, ({ name }) =>
                     Effect.gen(function* () {
-                        const [own, short] = [simple.context.script.dialect.builtins.has(name), name.slice(name.lastIndexOf('/') + 1)];
+                        const own = simple.context.script.dialect.builtins.has(name);
+                        const short = name.slice(name.lastIndexOf('/') + 1);
                         const usage = yield* simple.context.hosts.programs(own ? name : short);
                         const transfer = Record.get(transfers, name).pipe(
                             Option.filter(() => own),
@@ -679,9 +677,10 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
         (_, state, context) =>
             Effect.map(run(stmts, state, context.enter(Invocation.Within.Subshell())), (flow) => flow.contain(state)),
     BinaryCmd: (binary) => (_, state, context) =>
-        Option.match(Option.fromUndefinedOr(chains[binary.op]), {
-            onNone: Effect.fnUntraced(function* () {
-                const [all, pipeline] = [[...stages(binary.x), ...stages(binary.y)], context.script.tree.located(binary.start)];
+        UndefinedOr.match(chains[binary.op], {
+            onUndefined: Effect.fnUntraced(function* () {
+                const all = [...stages(binary.x), ...stages(binary.y)];
+                const pipeline = context.script.tree.located(binary.start);
                 const flows = yield* Effect.forEach(all, (stage, index) => {
                     const stdin = index === 0 ? context.at.stdin : Invocation.Stdin.Piped({ pipeline, index: index - 1 });
                     return perform(stage, state, context.set({ stage: Option.some({ pipeline, index, count: all.length }), stdin }));
@@ -691,7 +690,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                 const failed = context.script.dialect.options.pipefail && flows.slice(0, -1).some((flow) => Option.isSome(flow.nonzero));
                 return failed ? Flow.join([settled, Flow.status(Option.none(), Option.some(state))]) : settled;
             }),
-            onSome: (channel) => Effect.flatMap(run(Array.fromNullishOr(binary.x), state, context), (left) => left.branch(Record.singleton(channel, (met: State) => run(Array.fromNullishOr(binary.y), met, context)))),
+            onDefined: (channel) => Effect.flatMap(run(Array.fromNullishOr(binary.x), state, context), (left) => left.branch(Record.singleton(channel, (met: State) => run(Array.fromNullishOr(binary.y), met, context)))),
         }),
     IfClause: (clause) => (stmt, state, context) =>
         Array.isArrayEmpty(clause.cond)
@@ -800,7 +799,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                         onSome: ({ value }) => {
                             const complex = declared.naked || declared.array !== null || declared.append || declared.index !== null;
                             const [, [expansion]] = context.expand(complex ? [] : Array.fromNullishOr(declared.value), scope);
-                            const assigned = Option.match(Option.fromUndefinedOr(expansion), { onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: Expansion.binding });
+                            const assigned = UndefinedOr.match(expansion, { onUndefined: () => Binding.Unknown({ origins: HashSet.empty() }), onDefined: Expansion.binding });
                             return held.assign(value, HashSet.make(declared.naked ? held.variables.get(value).binding : assigned), exports || held.variables.get(value).exported);
                         },
                     }),

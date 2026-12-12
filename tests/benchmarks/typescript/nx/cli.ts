@@ -54,7 +54,9 @@ const runner = Command.make(
         const artifactDir = join(WORKSPACE, '.artifacts/bench/nx');
         yield* fs.makeDirectory(artifactDir, { recursive: true });
         const profileDir = join(artifactDir, 'profiles');
-        yield* Effect.when(fs.makeDirectory(profileDir, { recursive: true }), Effect.succeed(mode === 'profile'));
+        if (mode === 'profile') {
+            yield* fs.makeDirectory(profileDir, { recursive: true });
+        }
         const base = { workspaceRoot: WORKSPACE, mode, compareUnbatched, ...(mode === 'profile' && { profileDir }) } as const;
         const context = yield* Effect.cached(
             Effect.gen(function* () {
@@ -88,16 +90,20 @@ const runner = Command.make(
                     ...candidate.benchmarks.flatMap(({ name: workload, metrics, digest }) => [...(Record.isEmptyReadonlyRecord(metrics) ? [`${workload}: no sample series`] : []), ...(digest === undefined || digest.length === 0 ? [`${workload}: no verification digest`] : [])]),
                     ...Record.keys(Record.filter(Array.groupBy(candidate.benchmarks, Struct.get('name')), (entries) => entries.length > 1)).map((workload) => `${workload}: duplicate benchmark entry`),
                 ];
-                yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'invalid benchmark coverage', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, candidate.suite), Effect.succeed(Array.isReadonlyArrayNonEmpty(findings)));
-                yield* BenchGate.run({
-                    root: WORKSPACE,
-                    policy: selectedSuite.policy,
-                    baselineFile,
-                    candidate,
-                    ledgerPath: join(WORKSPACE, 'tests/benchmarks/ledger/decision.tsv'),
-                    updateBaseline: mode === 'update',
-                    forceBaselineReset: false,
-                }).pipe(Effect.when(Effect.succeed(mode === 'default' || mode === 'ci' || mode === 'update')));
+                if (Array.isReadonlyArrayNonEmpty(findings)) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: 'invalid benchmark coverage', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, candidate.suite);
+                }
+                if (mode === 'default' || mode === 'ci' || mode === 'update') {
+                    yield* BenchGate.run({
+                        root: WORKSPACE,
+                        policy: selectedSuite.policy,
+                        baselineFile,
+                        candidate,
+                        ledgerPath: join(WORKSPACE, 'tests/benchmarks/ledger/decision.tsv'),
+                        updateBaseline: mode === 'update',
+                        forceBaselineReset: false,
+                    });
+                }
                 yield* Console.log(`${candidate.suite}: ${candidate.benchmarks.length} workloads (${mode})`);
             }),
             { discard: true },

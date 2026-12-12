@@ -38,10 +38,9 @@ const releasePublish = executor(
             Option.getOrElse(() => 'latest'),
         );
         const tree = new FsTree(root, false);
-        const graph = yield* Effect.when(
-            releaseTag.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true })))),
-            Effect.succeed(Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))),
-        );
+        const graph = yield* Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))
+            ? Effect.asSome(releaseTag.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true })))))
+            : Effect.succeedNone;
         const configured = graph.pipe(
             Option.flatMapNullishOr(({ finalConfigsByProject }) => finalConfigsByProject.get(project.name)?.currentVersionResolverMetadata),
             Option.getOrElse(Record.empty<string, unknown>),
@@ -57,22 +56,22 @@ const releasePublish = executor(
         );
         const published = readings.filter(({ found }) => found?.currentVersion === head.extractedVersion);
         yield* Effect.forEach(published, ({ file, found }) => Console.log(`skipped ${file ?? project.name}: registry already holds ${head.extractedVersion} (${found?.logText ?? ''})`), { discard: true });
-        yield* Effect.when(Cause.done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(readings) && published.length === readings.length));
+        if (Array.isReadonlyArrayNonEmpty(readings) && published.length === readings.length) {
+            yield* Cause.done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`);
+        }
         const unpublished = packed.filter((file) => !published.some((reading) => reading.file === file));
         const tokens = { '{args.version}': head.extractedVersion, '{args.tag}': head.tag, '{args.distTag}': distTag, '{args.scratch}': yield* fs.makeTempDirectoryScoped() };
         const expand = (templates: readonly string[]) => templates.flatMap((template) => (template.includes('{args.file}') ? unpublished.map((file) => substitute({ ...tokens, '{args.file}': file })(template)) : [substitute(tokens)(template)]));
-        yield* Effect.when(
-            Effect.forEach(expand(commands), (line) => Console.log(`would run: ${line}`), { discard: true }),
-            Effect.succeed(dryRun),
-        );
+        if (dryRun) {
+            yield* Effect.forEach(expand(commands), (line) => Console.log(`would run: ${line}`), { discard: true });
+        }
         const planned = expand(dryRun ? (preview ?? []) : commands);
-        yield* Effect.when(
-            Effect.tryPromise({
+        if (Array.isReadonlyArrayNonEmpty(planned)) {
+            yield* Effect.tryPromise({
                 try: () => runCommandsExecutor({ commands: planned, cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context),
                 catch: NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name),
-            }).pipe(Effect.filterOrFail(Struct.get('success'), () => NxError.of({ _tag: 'Refused', detail: 'release publish command failed' }, project.name))),
-            Effect.succeed(Array.isReadonlyArrayNonEmpty(planned)),
-        );
+            }).pipe(Effect.filterOrFail(Struct.get('success'), () => NxError.of({ _tag: 'Refused', detail: 'release publish command failed' }, project.name)));
+        }
     },
 );
 

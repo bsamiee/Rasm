@@ -89,14 +89,16 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     }
 
     align(candidate: Suite) {
-        const [baseMap, candMap] = [validEntries(this), validEntries(candidate)];
+        const baseMap = validEntries(this);
+        const candMap = validEntries(candidate);
         const metricPairs = Record.toEntries(baseMap).flatMap(([benchmark, baseEntry]) => {
             const candEntry = candMap[benchmark];
             return candEntry === undefined ? [] : Record.toEntries(baseEntry.metrics).map(([metric, baseline]) => ({ benchmark, metric, baseline, candidate: candEntry.metrics[metric] }));
         });
         const [present, missingMetrics] = Array.partition(metricPairs, ({ benchmark, metric, baseline, candidate: candSeries }) => (candSeries === undefined ? Result.fail({ benchmark, metric }) : Result.succeed({ benchmark, metric, baseline, candidate: candSeries })));
         const paired = present.map(({ benchmark, metric, baseline, candidate: candSeries }) => {
-            const [baseScale, candScale] = [scaleOf(baseline), scaleOf(candSeries)];
+            const baseScale = scaleOf(baseline);
+            const candScale = scaleOf(candSeries);
             return {
                 benchmark,
                 metric,

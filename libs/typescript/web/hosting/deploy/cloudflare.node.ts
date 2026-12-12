@@ -158,7 +158,9 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const configured = configs.flatMap(({ env = {} }) => Record.values(env));
     const r2Bindings = configured.filter((binding) => binding.type === 'r2');
     const jurisdictions = Array.dedupe(r2Bindings.map((binding) => binding.jurisdiction ?? 'default'));
-    yield* HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`).pipe(Effect.when(Effect.succeed(jurisdictions.length > 1)));
+    if (jurisdictions.length > 1) {
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`);
+    }
     const buckets = yield* indexNamedUnique('r2', r2Bindings);
     const produced = yield* indexNamedUnique(
         'queue',
@@ -188,7 +190,9 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
             onSome: (bucket) => Result.succeed({ variable, binding, bucket }),
         });
     });
-    yield* HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missing.join(', ')})`).pipe(Effect.when(Effect.succeed(Array.isArrayNonEmpty(missing))));
+    if (Array.isArrayNonEmpty(missing)) {
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missing.join(', ')})`);
+    }
     const signing = Array.match(Record.values(r2), {
         onEmpty: () => ({}),
         onNonEmpty: (stores) => {
@@ -259,7 +263,9 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 );
                 const domains = (isProduction ? (config.domains ?? []) : []).map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : domain)).filter((domain) => domain.production || domain.previews === true);
                 const staticHosts = domains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
-                yield* HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`).pipe(Effect.when(Effect.succeed(directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && workersDev === false && config.previewUrls !== true && staticHosts.length === 0)));
+                if (directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && workersDev === false && config.previewUrls !== true && staticHosts.length === 0) {
+                    return yield* HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`);
+                }
                 const address = script.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
                 const managed: Record.ReadonlyRecord<string, BindingSpec> =
                     directory === DEFAULT_WORKER_DIRECTORY_NAME
@@ -267,9 +273,9 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                               [App.environmentVariable]: { type: 'plain_text', text: environment },
                               ...Record.fromEntries(hyperdrive),
                               ...signing,
-                              ...Option.match(Option.fromUndefinedOr(app.access), {
-                                  onNone: () => ({}),
-                                  onSome: ({ allowedEmails }) => {
+                              ...UndefinedOr.match(app.access, {
+                                  onUndefined: () => ({}),
+                                  onDefined: ({ allowedEmails }) => {
                                       const policy = new ZeroTrustAccessPolicy(resourceName, { accountId, name: resourceName, decision: 'allow', includes: allowedEmails.map((email) => ({ email: { email } })) }, opts);
                                       const application = new ZeroTrustAccessApplication(
                                           resourceName,

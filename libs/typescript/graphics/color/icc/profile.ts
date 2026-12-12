@@ -1,7 +1,7 @@
 import colorSpace from 'color-space';
 import { type IccOptions, profile } from 'color-space/icc';
 import { ColorSpace, type PlainColorObject, RGBColorSpace, deltaEOK, spaces, to } from 'colorjs.io/fn';
-import { Array, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
 import { Color } from '#/color';
@@ -80,9 +80,9 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
         return Result.gen(this, function* () {
             const engine = yield* this.engine();
             const channels = engine.outputChannels;
-            const grid = yield* Option.match(Option.fromUndefinedOr(resolution), {
-                onSome: Result.succeed,
-                onNone: () =>
+            const grid = yield* UndefinedOr.match(resolution, {
+                onDefined: Result.succeed,
+                onUndefined: () =>
                     Result.try({
                         try: () => {
                             const { lutGridPoints3D, lutGridPoints4D } = new jsColorEngine.Transform().getOptions();

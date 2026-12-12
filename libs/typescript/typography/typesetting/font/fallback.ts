@@ -1,4 +1,4 @@
-import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { TypographyError } from '#/errors';
 import { CharacterSets } from '#/font/character-sets';
 import type { Face } from '#/font/face';
@@ -16,9 +16,9 @@ class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique s
             [Effect.promise(() => import('#/shaping/shaped-text')), Effect.promise(() => import('#/font/variations')), Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypographyError.from({ _tag: 'Unsupported' }, `language ${language}`))],
             { concurrency: 'unbounded' },
         );
-        const sample = yield* Option.match(Option.fromUndefinedOr(text), {
-            onSome: Effect.succeed,
-            onNone: () =>
+        const sample = yield* UndefinedOr.match(text, {
+            onDefined: Effect.succeed,
+            onUndefined: () =>
                 Effect.map(CharacterSets.exemplars(language), ({ sets }) =>
                     Record.get(sets, 'main')
                         .pipe(Option.getOrElse(Array.empty<string>), Array.fromIterable)

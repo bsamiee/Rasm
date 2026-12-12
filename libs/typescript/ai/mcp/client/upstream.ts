@@ -183,7 +183,8 @@ const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, 
     const rpcDef = yield* Effect.fromOption(Option.filter(Option.fromUndefinedOr(transport.protocol.clientRpcs.requests.get(rpc._tag)), Rpc.isRpc), () =>
         McpClientError.McpClientError.make({ reason: McpClientError.UnsupportedError.make({ description: `MCP ${transport.protocol.protocolVersion} declares no ${rpc._tag}` }) }),
     );
-    const [codecs, meta] = [transport.protocol.payloadCodecs(rpcDef), { 'io.modelcontextprotocol/protocolVersion': transport.protocol.protocolVersion, 'io.modelcontextprotocol/clientInfo': implementation, 'io.modelcontextprotocol/clientCapabilities': {} }];
+    const codecs = transport.protocol.payloadCodecs(rpcDef);
+    const meta = { 'io.modelcontextprotocol/protocolVersion': transport.protocol.protocolVersion, 'io.modelcontextprotocol/clientInfo': implementation, 'io.modelcontextprotocol/clientCapabilities': {} };
     const payload = yield* codecs.decode(Predicate.isTagged(transport.protocol.runtime, 'Stateless') ? { ...params, _meta: meta } : params).pipe(Effect.flatMap(codecs.encode), Effect.filterOrFail(Predicate.isReadonlyObject), Effect.mapError(invalid));
     const response = yield* transport.request({ jsonrpc: '2.0', id: yield* SecureRandom.SecureRandom.use((random) => random.uuidV7()), method: rpc._tag, params: payload });
     return yield* 'error' in response ? McpClientError.McpClientError.make({ reason: McpClientError.ProtocolError.make({ code: response.error.code, data: response.error.data, description: response.error.message }) }) : Effect.mapError(Schema.decodeUnknownEffect(rpc.successSchema)(response.result), invalid);
@@ -227,7 +228,9 @@ const register = Effect.fnUntraced(function* <A, P>(
             Array.groupBy(([, item]) => key(item)),
             Record.partition((rows, at) => (localKeys.has(at) ? Result.fail(rows) : Result.succeed(rows))),
         );
-        yield* Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: Record.keys(conflicts) }), Effect.when(Effect.succeed(!Record.isEmptyRecord(conflicts))));
+        if (!Record.isEmptyRecord(conflicts)) {
+            yield* Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: Record.keys(conflicts) }));
+        }
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
             Record.get(previous, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Ref.get, Effect.map(Record.has(at))))) }),
         );
@@ -376,7 +379,8 @@ const buildHttpUpstream = <Target>(
         readonly listing: Listing;
     },
 ) => {
-    const [tools, prompts] = [exposeNamed(prefix, listing.tools, filters.tools), exposeNamed(prefix, listing.prompts, filters.prompts)];
+    const tools = exposeNamed(prefix, listing.tools, filters.tools);
+    const prompts = exposeNamed(prefix, listing.prompts, filters.prompts);
     const mapError = refuse(`${label}: no answer, open it and call again`);
     const lookup = <A>(rows: Record.ReadonlyRecord<string, A>, name: string) => Effect.fromOption(Record.get(rows, name), () => McpSchema.InvalidParams.make({ message: `${name}: not listed by ${label}` }));
     return new Upstream<Target>({

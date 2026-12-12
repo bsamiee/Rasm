@@ -33,8 +33,6 @@ const RECOMMENDATION_SLOTS = {
     ghz6Width160: { band: 3, width: 160, dfs: null },
 };
 const CLI_FLAGS = { '-h': 'help', '--help': 'help', '-i': 'iface', '--interface': 'iface', '--no-scan': 'none', '--cached': 'cached', '-w': 'watch', '--watch': 'watch' };
-const USAGE =
-    'Usage: wifi.js [--no-scan | --cached | --watch <ms>] [-i|--interface <name>] [-h|--help]\n  --no-scan | --cached  Radio/coexistence or cached spectrum (default: active)\n  -w, --watch MS        Stream compact NDJSON snapshots every MS ms\n  -i, --interface NAME  Wi-Fi interface name (default: primary)\n';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -64,49 +62,48 @@ const snapshot = (ctx, scanMode, assoc) => {
     const joined = at(station, 'AutoJoinTimestamp', Number);
     const cacheHit = effectiveMode === 'none' && assoc !== null && assoc.joined === joined && assoc.channelKey === activeKey;
 
-    const { state, observations, matchedIdx } = cacheHit
-        ? { state: assoc, observations: [], matchedIdx: -1 }
-        : (() => {
-              const cwSec = Number(iface.security);
-              const directSsid = nsStr(iface.ssid);
-              const scanErr = Ref();
-              const scanned = effectiveMode === 'active' ? nonNil(iface.scanForNetworksWithNameError($(), scanErr)) : nonNil(iface.cachedScanResults);
-              if (effectiveMode === 'active' && !scanned) {
-                  throw wifiError(1, `${name}: scan failed: ${nsStr(scanErr[0]?.localizedDescription) ?? 'scan failed'}`);
-              }
-              const rawNetworks = nsArray(scanned?.allObjects);
-              const dedupe = effectiveMode === 'cached';
-              const parsed = effectiveMode === 'none' ? [] : rawNetworks.map((net) => observeNetwork(net, dedupe)).filter(Boolean);
-              const unique = dedupe ? [...new Map(parsed.toSorted((a, b) => (a.noise === 0 ? 0 : 1000) + a.rssi - ((b.noise === 0 ? 0 : 1000) + b.rssi)).map((item) => [`${item.ssid ?? ''}|${item.channel.band}|${item.channel.number}|${item.channel.widthMHz}`, item])).values()] : parsed;
-              const obsList = unique.toSorted((a, b) => b.rssi - a.rssi);
-              const pool = effectiveMode === 'none' ? rawNetworks : obsList.map((item) => item.network);
-              const hitIdx = (associated ? pool : []).reduce(
-                  (best, net, index) => {
-                      const cw = nonNil(net.wlanChannel);
-                      if (!cw || cwKey(cw) !== activeKey) {
-                          return best;
-                      }
-                      const netSsid = nsStr(net.ssid);
-                      if (directSsid !== null) {
-                          return netSsid === directSsid && best.score >= 0 ? { index, score: -1 } : best;
-                      }
-                      const delta = rssi === null ? 0 : Math.abs(Number(net.rssiValue) - rssi);
-                      if (delta > 15 || (cwSec >= 0 && cwSec < SECURITY_LABELS.length && !net.supportsSecurity(cwSec)) || (cwPhy !== 0 && !net.supportsPHYMode(cwPhy))) {
-                          return best;
-                      }
-                      const score = (netSsid ? 0 : 1000) + (Number(net.noiseMeasurement) === 0 ? 100 : 0) + delta;
-                      return score < best.score ? { index, score } : best;
-                  },
-                  { index: -1, score: Infinity },
-              ).index;
-              const hitNet = hitIdx >= 0 && effectiveMode === 'none' ? rawNetworks[hitIdx] : null;
-              const match = hitNet ? observeNetwork(hitNet) : (obsList[hitIdx] ?? null);
-              return {
-                  state: { channelKey: activeKey, joined, sec: cwSec, ssid: directSsid, bssid: nsStr(iface.bssid), country: nsStr(iface.countryCode), maxLink: associated ? posNum(Number(iface.maximumLinkSpeed)) : null, apMaxNss: associated ? posNum(Number(iface.maxNSSSupportedForAP)) : null, match },
-                  observations: obsList,
-                  matchedIdx: effectiveMode === 'none' ? -1 : hitIdx,
-              };
-          })();
+    const survey = () => {
+        const cwSec = Number(iface.security);
+        const directSsid = nsStr(iface.ssid);
+        const scanErr = Ref();
+        const scanned = effectiveMode === 'active' ? nonNil(iface.scanForNetworksWithNameError($(), scanErr)) : nonNil(iface.cachedScanResults);
+        if (effectiveMode === 'active' && !scanned) {
+            throw wifiError(1, `${name}: scan failed: ${nsStr(scanErr[0]?.localizedDescription) ?? 'scan failed'}`);
+        }
+        const rawNetworks = nsArray(scanned?.allObjects);
+        const dedupe = effectiveMode === 'cached';
+        const parsed = effectiveMode === 'none' ? [] : rawNetworks.map((net) => observeNetwork(net, dedupe)).filter(Boolean);
+        const unique = dedupe ? [...new Map(parsed.toSorted((a, b) => (a.noise === 0 ? 0 : 1000) + a.rssi - ((b.noise === 0 ? 0 : 1000) + b.rssi)).map((item) => [`${item.ssid ?? ''}|${item.channel.band}|${item.channel.number}|${item.channel.widthMHz}`, item])).values()] : parsed;
+        const obsList = unique.toSorted((a, b) => b.rssi - a.rssi);
+        const pool = effectiveMode === 'none' ? rawNetworks : obsList.map((item) => item.network);
+        const hitIdx = (associated ? pool : []).reduce(
+            (best, net, index) => {
+                const cw = nonNil(net.wlanChannel);
+                if (!cw || cwKey(cw) !== activeKey) {
+                    return best;
+                }
+                const netSsid = nsStr(net.ssid);
+                if (directSsid !== null) {
+                    return netSsid === directSsid && best.score >= 0 ? { index, score: -1 } : best;
+                }
+                const delta = rssi === null ? 0 : Math.abs(Number(net.rssiValue) - rssi);
+                if (delta > 15 || (cwSec >= 0 && cwSec < SECURITY_LABELS.length && !net.supportsSecurity(cwSec)) || (cwPhy !== 0 && !net.supportsPHYMode(cwPhy))) {
+                    return best;
+                }
+                const score = (netSsid ? 0 : 1000) + (Number(net.noiseMeasurement) === 0 ? 100 : 0) + delta;
+                return score < best.score ? { index, score } : best;
+            },
+            { index: -1, score: Infinity },
+        ).index;
+        const hitNet = hitIdx >= 0 && effectiveMode === 'none' ? rawNetworks[hitIdx] : null;
+        const match = hitNet ? observeNetwork(hitNet) : (obsList[hitIdx] ?? null);
+        return {
+            state: { channelKey: activeKey, joined, sec: cwSec, ssid: directSsid, bssid: nsStr(iface.bssid), country: nsStr(iface.countryCode), maxLink: associated ? posNum(Number(iface.maximumLinkSpeed)) : null, apMaxNss: associated ? posNum(Number(iface.maxNSSSupportedForAP)) : null, match },
+            observations: obsList,
+            matchedIdx: effectiveMode === 'none' ? -1 : hitIdx,
+        };
+    };
+    const { state, observations, matchedIdx } = cacheHit ? { state: assoc, observations: [], matchedIdx: -1 } : survey();
 
     const matched = state.match === null ? { channel, ssid: null, bssColor: null, beacon: {} } : state.match;
     const ownSsid = state.ssid ?? matched.ssid;
@@ -238,7 +235,10 @@ globalThis.run = (argv) => {
             new Map([['scanMode', 'active']]),
         );
         if (args.get('help')) {
-            writeFd(1, USAGE);
+            writeFd(
+                1,
+                'Usage: wifi.js [--no-scan | --cached | --watch <ms>] [-i|--interface <name>] [-h|--help]\n  --no-scan | --cached  Radio/coexistence or cached spectrum (default: active)\n  -w, --watch MS        Stream compact NDJSON snapshots every MS ms\n  -i, --interface NAME  Wi-Fi interface name (default: primary)\n',
+            );
             $.exit(0);
         }
         if (args.has('expect')) {

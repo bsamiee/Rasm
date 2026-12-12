@@ -6,7 +6,8 @@ import type { ShapedText } from '#/shaping/shaped-text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const [CHOOSABLE, STYLISTIC] = [/^(?:aalt|salt|cv\d{2})$/u, /^ss\d{2}$/u] as const;
+const CHOOSABLE = /^(?:aalt|salt|cv\d{2})$/u;
+const STYLISTIC = /^ss\d{2}$/u;
 const EXCLUSIVE: readonly (readonly (readonly string[])[])[] = [
     [['lnum'], ['onum']],
     [['pnum'], ['tnum']],

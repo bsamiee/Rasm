@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
-import { Context, Effect, Function, Layer, Option, PlatformError, Record, Struct } from 'effect';
+import { Context, Effect, Function, Layer, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const images = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
         const opened = new Map<string, DynamicLibrary>();
         const library = (image: string) =>
-            opened.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) ? installed : Option.match(Option.fromUndefinedOr(findPackageJSON(import.meta.url)), { onNone: () => installed, onSome: (manifest) => join(dirname(manifest), relative('@rpath', installed)) }))));
+            opened.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) ? installed : UndefinedOr.match(findPackageJSON(import.meta.url), { onUndefined: () => installed, onDefined: (manifest) => join(dirname(manifest), relative('@rpath', installed)) }))));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const functions = Struct.map(
             sdk.functions,
@@ -90,12 +90,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                     ffi.setInt32(functions.__error(), 0, 0);
                     const result = run();
                     const errno = ffi.getInt32(functions.__error());
-                    return Effect.succeed(result).pipe(
-                        Effect.filterOrFail(
-                            (held) => !failed(held, errno),
-                            () => failPosix(call, errno),
-                        ),
-                    );
+                    return failed(result, errno) ? Effect.fail(failPosix(call, errno)) : Effect.succeed(result);
                 }),
             checkMach: (call: Call, run: () => number) =>
                 Effect.sync(run).pipe(
@@ -138,7 +133,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         return PlatformError.systemError({
             ...call,
             _tag: Option.flatMap(name, (held) => Record.get(TAGS, held)).pipe(Option.getOrElse(() => 'Unknown' as const)),
-            description: Option.match(Option.fromUndefinedOr(description), { onNone: () => `${label}`, onSome: (text) => `${text} (${label})` }),
+            description: UndefinedOr.match(description, { onUndefined: () => `${label}`, onDefined: (text) => `${text} (${label})` }),
         });
     };
 }

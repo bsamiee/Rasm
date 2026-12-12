@@ -47,7 +47,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const record = Buffer.alloc(sdk.structs.kinfo_proc.size);
                 const length = BigUint64Array.of(BigInt(record.byteLength));
                 return checkErrno(call(method, functions.sysctl, pid), () => functions.sysctl(Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid), 4, record, length, null, 0n)).pipe(
-                    Effect.map(() => Option.liftPredicate(Ffi.decodeStruct(sdk.structs.kinfo_proc.fields)(record), () => length[0] !== 0n)),
+                    Effect.map(() => (length[0] === 0n ? Option.none() : Option.some(Ffi.decodeStruct(sdk.structs.kinfo_proc.fields)(record)))),
                     Effect.map(Option.map((values) => ({ values, started: DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(values['kp_proc.p_starttime.tv_usec'] / 1000)) }))),
                 );
             });
@@ -168,12 +168,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const filled = area.subarray(0, yield* read(area));
                 const count = new Int32Array(area.buffer, area.byteOffset, 1)[0] ?? 0;
                 const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
-                const strings = yield* Effect.succeed(filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0')).pipe(
-                    Effect.filterOrFail(
-                        (parts) => zero !== -1 && parts.at(-1) === '' && parts.length > count,
-                        (parts) => PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', functions.sysctl, process), description: `KERN_PROCARGS2 held ${parts.length - 1} strings for ${count} arguments` }),
-                    ),
-                );
+                const strings = filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0');
+                if (!(zero !== -1 && strings.at(-1) === '' && strings.length > count)) {
+                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', functions.sysctl, process), description: `KERN_PROCARGS2 held ${strings.length - 1} strings for ${count} arguments` });
+                }
                 const variables = strings.slice(count, -1);
                 const end = variables.indexOf('');
                 const environment = Record.fromEntries(
@@ -182,7 +180,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                         return equals <= 0 ? Result.failVoid : Result.succeed([variable.slice(0, equals), variable.slice(equals + 1)] as const);
                     }),
                 );
-                return { arguments: strings.slice(0, count), environment: Option.liftPredicate(environment, () => end !== -1) };
+                return { arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
             }),
             workingDirectory: (process: ProcessIdentity) => readPidInfo(PROC_PIDVNODEPATHINFO, sdk.structs.proc_vnodepathinfo.size)(process, 'workingDirectory').pipe(Effect.map(flow(Ffi.decodeStruct(sdk.structs.proc_vnodepathinfo.fields), Struct.get('pvi_cdir.vip_path')))),
             architecture: (process: ProcessIdentity) =>

@@ -1,5 +1,5 @@
 import { createContext, runInContext } from 'node:vm';
-import { Array, Cause, Effect, Function, Option, Record, Ref, Schema } from 'effect';
+import { Array, Cause, Effect, Option, Record, Ref, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,25 +35,21 @@ class HostEmitter extends EventTarget {
 
     override addEventListener(type: string, callback: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
         super.addEventListener(type, callback, options);
-        Option.match(Option.fromNullishOr(callback), {
-            onNone: Function.constVoid,
-            onSome: (listener) => {
-                const held = this.#listeners.get(type) ?? new Set<EventListenerOrEventListenerObject>();
-                held.add(listener);
-                this.#listeners.set(type, held);
-            },
-        });
+        const listener = Option.fromNullishOr(callback);
+        if (Option.isSome(listener)) {
+            const held = this.#listeners.get(type) ?? new Set<EventListenerOrEventListenerObject>();
+            held.add(listener.value);
+            this.#listeners.set(type, held);
+        }
         this.#onAdd?.(type);
     }
 
     override removeEventListener(type: string, callback: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
         super.removeEventListener(type, callback, options);
-        Option.match(Option.fromNullishOr(callback), {
-            onNone: Function.constVoid,
-            onSome: (listener) => {
-                this.#listeners.get(type)?.delete(listener);
-            },
-        });
+        const listener = Option.fromNullishOr(callback);
+        if (Option.isSome(listener)) {
+            this.#listeners.get(type)?.delete(listener.value);
+        }
         this.#onRemove?.(type);
     }
 
@@ -85,14 +81,6 @@ const stubHostRequire = (modules: Record.ReadonlyRecord<string, unknown>, global
         require: (id: string) => Record.get(modules, id).pipe(Option.getOrThrowWith(() => new Error(`Cannot find module '${id}'`))),
     });
 
-const dialogTraps = () =>
-    Record.fromIterableWith(DIALOG_NAMES, (name) => [
-        name,
-        () => {
-            throw new Error(`host ${name}`);
-        },
-    ]);
-
 const runVm = (
     source: string,
     {
@@ -118,18 +106,6 @@ const runVm = (
         catch: (cause) => new Cause.UnknownError(cause, `VM execution failed in ${filename}`),
     });
 
-const runVmDecoded = <A>(source: string, schema: Schema.Decoder<A>, options?: Parameters<typeof runVm>[1]) => runVm(source, options).pipe(Effect.flatMap(({ result, context }) => Effect.map(Schema.decodeUnknownEffect(schema)(result), (decoded) => ({ result: decoded, context }))));
-
-const makePeerHost = Effect.fnUntraced(function* (initialLevel: string = 'interactive') {
-    const observed = yield* Ref.make<readonly string[]>([]);
-    const host = { level: initialLevel };
-    return {
-        host,
-        observe: Effect.suspend(() => Ref.update(observed, Array.append(host.level)).pipe(Effect.as(host.level))),
-        seen: Ref.get(observed),
-    };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UxpHostFixture = {
@@ -139,11 +115,25 @@ const UxpHostFixture = {
         (modules: Record.ReadonlyRecord<string, unknown>, globals: Record.ReadonlyRecord<string, unknown> = {}) =>
         <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.andThen(stubHostRequire(modules, globals), effect).pipe(Effect.scoped),
-    dialogTraps,
+    dialogTraps: () =>
+        Record.fromIterableWith(DIALOG_NAMES, (name) => [
+            name,
+            () => {
+                throw new Error(`host ${name}`);
+            },
+        ]),
     runVm,
-    runVmDecoded,
+    runVmDecoded: <A>(source: string, schema: Schema.Decoder<A>, options?: Parameters<typeof runVm>[1]) => runVm(source, options).pipe(Effect.flatMap(({ result, context }) => Effect.map(Schema.decodeUnknownEffect(schema)(result), (decoded) => ({ result: decoded, context })))),
     makeEmitter: (options?: ConstructorParameters<typeof HostEmitter>[0]) => new HostEmitter(options),
-    makePeerHost,
+    makePeerHost: Effect.fnUntraced(function* (initialLevel: string = 'interactive') {
+        const observed = yield* Ref.make<readonly string[]>([]);
+        const host = { level: initialLevel };
+        return {
+            host,
+            observe: Effect.suspend(() => Ref.update(observed, Array.append(host.level)).pipe(Effect.as(host.level))),
+            seen: Ref.get(observed),
+        };
+    }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

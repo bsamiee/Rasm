@@ -4,7 +4,7 @@ import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Appearance } from '@rasm/web-ui/appearance';
-import { Array, Effect, Match, Option, Record, Schema, SchemaGetter } from 'effect';
+import { Array, Effect, Match, Record, Schema, SchemaGetter } from 'effect';
 import { HttpRouter, HttpServerRequest } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
@@ -127,26 +127,13 @@ const Documents = {
         Effect.fn('page')(function* () {
             const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
             const request = yield* HttpServerRequest.HttpServerRequest;
-            const responses = yield* Option.liftPredicate(session, () => import.meta.env.PROD).pipe(
-                Option.map((held) =>
-                    held === 'allowed'
-                        ? Effect.map(
-                              ObjectStorage.use(({ endpoint }) => endpoint),
-                              ({ origin }) => ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [origin] }) }),
-                          )
-                        : Effect.succeed(ResponsePolicy.make({ contentSecurity: SITE_CSP })),
-                ),
-                Effect.transposeOption,
-            );
+            const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
             return yield* Renderer.render(
                 Site,
                 { published: data, session },
                 {
                     includeProps: true,
-                    ...responses.pipe(
-                        Option.map((policy) => ({ responses: policy })),
-                        Option.getOrUndefined,
-                    ),
+                    ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurity }) }),
                 },
             ).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
         }, guardStorage),

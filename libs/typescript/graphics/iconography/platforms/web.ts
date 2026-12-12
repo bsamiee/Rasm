@@ -39,7 +39,7 @@ class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>
         const fit = Frame.Fit.cases.Snapped.make({});
         const square = (size: number): Frame => Frame.square(icon.select(size), size, fit);
         const file = (name: string) => (bytes: Uint8Array) =>
-            Option.orElse(Mime.getType(name), () => Option.liftPredicate('image/x-icon', () => name.endsWith('.ico'))).pipe(
+            Option.orElse(Mime.getType(name), () => (name.endsWith('.ico') ? Option.some('image/x-icon') : Option.none())).pipe(
                 Effect.fromOption(IconographyError.from({ _tag: 'Unsupported', format: 'ico', variant: name }, name)),
                 Effect.map((type) => ({ name, href: `${base}${name}`, bytes, type })),
             );

@@ -1,5 +1,5 @@
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import type { LinkDestType, OutlineIterator, PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -132,17 +132,14 @@ const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly
             open,
         };
         iterator.insert(entry);
-        Array.match(children, {
-            onEmpty: () => undefined,
-            onNonEmpty: (nested) => {
-                iterator.prev();
-                iterator.down();
-                place(document, iterator, nested);
-                iterator.up();
-                iterator.update(entry);
-                iterator.next();
-            },
-        });
+        if (children.length > 0) {
+            iterator.prev();
+            iterator.down();
+            place(document, iterator, children);
+            iterator.up();
+            iterator.update(entry);
+            iterator.next();
+        }
     });
 };
 
@@ -207,7 +204,7 @@ const Navigation = {
             try: () => {
                 document.getTrailer().get('Root').delete('PageLabels');
                 decoded.forEach(({ start, style, prefix, first }) => {
-                    document.setPageLabels(start, Option.match(Option.fromUndefinedOr(style), { onNone: () => mupdf.PDFDocument.PAGE_LABEL_NONE, onSome: (named) => mupdf.PDFDocument[STYLES[named]] }), prefix, first);
+                    document.setPageLabels(start, UndefinedOr.match(style, { onUndefined: () => mupdf.PDFDocument.PAGE_LABEL_NONE, onDefined: (named) => mupdf.PDFDocument[STYLES[named]] }), prefix, first);
                 });
             },
             catch: PdfError.from(ENGINE, 'page labels'),

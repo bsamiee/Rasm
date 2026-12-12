@@ -182,7 +182,7 @@ const releaseObjects = Effect.fnUntraced(function* (release: Release) {
         Option.map((keys) => finishRelease(release.assetId, keys)),
         Effect.transposeOption,
     );
-    return yield* Effect.logError('object delete failed', ...failures.map(Cause.fail)).pipe(Effect.andThen(HttpApiError.ServiceUnavailable.make()), Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(failures))), Effect.asVoid);
+    return yield* (Array.isReadonlyArrayNonEmpty(failures) ? Effect.logError('object delete failed', ...failures.map(Cause.fail)).pipe(Effect.andThen(HttpApiError.ServiceUnavailable.make())) : Effect.void).pipe(Effect.asVoid);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -244,10 +244,9 @@ const read = HttpApiBuilder.handler(
     'read',
     Effect.fn('read')(function* ({ params }) {
         const [storage, { objectKey, mime, name, published }] = yield* Effect.all([ObjectStorage, readAsset(params)]);
-        yield* Effect.when(
-            Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()),
-            Effect.succeed(!published),
-        );
+        if (!published) {
+            yield* Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());
+        }
         return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: PUBLISHED_CACHE_CONTROL }) }, { disposition: 'inline' });
     }),
 );

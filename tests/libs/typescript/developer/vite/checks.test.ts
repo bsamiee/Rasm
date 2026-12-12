@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { Formatter, Function, Option, Record } from 'effect';
+import { Formatter, Option, Record } from 'effect';
 import { build, createLogger, type Plugin, type Rolldown } from 'vite';
 import { describe, expect, it } from 'vitest';
 
@@ -37,7 +37,9 @@ const built = ({
     const seen: Plugin = {
         name: 'seen',
         onLog(level, log) {
-            Option.liftPredicate(level, (entry) => entry === 'warn').pipe(Option.match({ onNone: Function.constVoid, onSome: () => logged.push(log.code) }));
+            if (Option.isSome(Option.liftPredicate(level, (entry) => entry === 'warn'))) {
+                logged.push(log.code);
+            }
         },
     };
     const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, sourcemap, rolldownOptions: { input: Record.keys(modules).slice(0, 1), ...options } } });

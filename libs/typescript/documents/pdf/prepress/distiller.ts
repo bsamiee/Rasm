@@ -73,62 +73,64 @@ class Parameters extends Schema.Opaque<Parameters>()(
     }).check(Schema.makeFilter(({ OutputIntent: intent, OutputICCProfile: profile }) => intent === undefined || profile === undefined || 'OutputICCProfile or OutputIntent, not both')),
 ) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, parameters: typeof Parameters.Encoded) {
-    const { OutputIntent: intent, ...distiller } = yield* Schema.decodeEffect(Parameters)(parameters);
-    const mupdf = yield* Document.mupdf;
-    const input = yield* Effect.option(Document.acquire(() => mupdf.Document.openDocument(bytes, ''), 'distiller input'));
-    const tagged = input.pipe(
-        Option.flatMapNullishOr((document) => document.asPDF()),
-        Option.exists((document) => {
-            const catalog = document.getTrailer().get('Root');
-            return !catalog.get('StructTreeRoot').isNull() || catalog.get('MarkInfo').get('Marked').asBoolean();
-        }),
-    );
-    yield* Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document')).pipe(Effect.when(Effect.succeed(tagged)));
-    const target = yield* Option.fromUndefinedOr(intent).pipe(
-        Option.map((wanted) => {
-            const { family, part } = Standard.facts[wanted.standard];
-            return Option.fromUndefinedOr(FAMILIES[family]).pipe(
-                Option.map((row) => ({ wanted, part, ...row })),
-                Effect.fromOption,
-                Effect.orDie,
-            );
-        }),
-        Effect.transposeOption,
-    );
-    const { files } = yield* Ghostscript.run({
-        device: 'pdfwrite',
-        input: bytes,
-        output: OUTPUT,
-        parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) },
-    });
-    const written = yield* Effect.fromOption(Record.get(files, OUTPUT), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
-    return yield* Option.match(target, {
-        onNone: () => Effect.succeed(written),
-        onSome: Effect.fnUntraced(function* ({ wanted: { standard, DestOutputProfile: profile, ...condition }, subtype, info }) {
-            const document = yield* Document.open(written);
-            const space = yield* Document.acquire(() => new mupdf.ColorSpace(profile, subtype), 'output intent profile', { _tag: 'Malformed' });
-            yield* Effect.try({
-                try: () => {
-                    const declared = document.addObject({ Type: 'OutputIntent', S: subtype, DestOutputProfile: document.addStream(profile, { N: space.getNumberOfComponents() }) });
-                    Record.toEntries<string, string>(condition).forEach(([key, text]) => {
-                        declared.put(key, document.newString(text));
-                    });
-                    document.getTrailer().get('Root').put('OutputIntents', [declared]);
-                },
-                catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'output intent'),
-            });
-            yield* Metadata.write(document, { info, claims: [standard] });
-            return yield* Document.save(document);
-        }),
-    });
-}, Effect.scoped);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Distiller = { Parameters, OutputIntent, distill } as const;
+const Distiller = {
+    Parameters,
+    OutputIntent,
+    distill: Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, parameters: typeof Parameters.Encoded) {
+        const { OutputIntent: intent, ...distiller } = yield* Schema.decodeEffect(Parameters)(parameters);
+        const mupdf = yield* Document.mupdf;
+        const input = yield* Effect.option(Document.acquire(() => mupdf.Document.openDocument(bytes, ''), 'distiller input'));
+        const tagged = input.pipe(
+            Option.flatMapNullishOr((document) => document.asPDF()),
+            Option.exists((document) => {
+                const catalog = document.getTrailer().get('Root');
+                return !catalog.get('StructTreeRoot').isNull() || catalog.get('MarkInfo').get('Marked').asBoolean();
+            }),
+        );
+        if (tagged) {
+            return yield* PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document');
+        }
+        const target = yield* Option.fromUndefinedOr(intent).pipe(
+            Option.map((wanted) => {
+                const { family, part } = Standard.facts[wanted.standard];
+                return Option.fromUndefinedOr(FAMILIES[family]).pipe(
+                    Option.map((row) => ({ wanted, part, ...row })),
+                    Effect.fromOption,
+                    Effect.orDie,
+                );
+            }),
+            Effect.transposeOption,
+        );
+        const { files } = yield* Ghostscript.run({
+            device: 'pdfwrite',
+            input: bytes,
+            output: OUTPUT,
+            parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) },
+        });
+        const written = yield* Effect.fromOption(Record.get(files, OUTPUT), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
+        return yield* Option.match(target, {
+            onNone: () => Effect.succeed(written),
+            onSome: Effect.fnUntraced(function* ({ wanted: { standard, DestOutputProfile: profile, ...condition }, subtype, info }) {
+                const document = yield* Document.open(written);
+                const space = yield* Document.acquire(() => new mupdf.ColorSpace(profile, subtype), 'output intent profile', { _tag: 'Malformed' });
+                yield* Effect.try({
+                    try: () => {
+                        const declared = document.addObject({ Type: 'OutputIntent', S: subtype, DestOutputProfile: document.addStream(profile, { N: space.getNumberOfComponents() }) });
+                        Record.toEntries<string, string>(condition).forEach(([key, text]) => {
+                            declared.put(key, document.newString(text));
+                        });
+                        document.getTrailer().get('Root').put('OutputIntents', [declared]);
+                    },
+                    catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'output intent'),
+                });
+                yield* Metadata.write(document, { info, claims: [standard] });
+                return yield* Document.save(document);
+            }),
+        });
+    }, Effect.scoped),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -56,24 +56,23 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                         try: () => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, nxJson.release),
                         catch: (cause) => new Cause.UnknownError(cause, 'Failed to resolve nx.json release configuration'),
                     }),
-                    Effect.when(
-                        Effect.callback<string, Cause.UnknownError>((resume) => {
-                            const child = execFile('git', ['ls-files', '-s', '-i', '--exclude-standard', '-c', '-z'], { cwd: tree.root }, (err, stdout) => {
-                                resume(err === null ? Effect.succeed(stdout) : Effect.fail(new Cause.UnknownError(err, 'Failed to query git-tracked ignored files')));
-                            });
-                            return Effect.sync(() => {
-                                child.kill();
-                            });
-                        }).pipe(
-                            Effect.map((stdout) =>
-                                Array.filterMap(stdout.split('\0'), (entry) => {
-                                    const tab = entry.indexOf('\t');
-                                    return tab > 0 && !entry.startsWith('160000 ') ? Result.succeed(entry.slice(tab + 1)) : Result.failVoid;
-                                }),
-                            ),
-                        ),
-                        Effect.succeed(tree.exists('.git')),
-                    ).pipe(Effect.map(Option.getOrElse(Array.empty<string>))),
+                    tree.exists('.git')
+                        ? Effect.callback<string, Cause.UnknownError>((resume) => {
+                              const child = execFile('git', ['ls-files', '-s', '-i', '--exclude-standard', '-c', '-z'], { cwd: tree.root }, (err, stdout) => {
+                                  resume(err === null ? Effect.succeed(stdout) : Effect.fail(new Cause.UnknownError(err, 'Failed to query git-tracked ignored files')));
+                              });
+                              return Effect.sync(() => {
+                                  child.kill();
+                              });
+                          }).pipe(
+                              Effect.map((stdout) =>
+                                  Array.filterMap(stdout.split('\0'), (entry) => {
+                                      const tab = entry.indexOf('\t');
+                                      return tab > 0 && !entry.startsWith('160000 ') ? Result.succeed(entry.slice(tab + 1)) : Result.failVoid;
+                                  }),
+                              ),
+                          )
+                        : Effect.sync(Array.empty<string>),
                 ],
                 { concurrency: 'unbounded' },
             );

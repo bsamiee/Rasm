@@ -112,12 +112,7 @@ const ended =
             ),
             Stream.mapEffect((standing) => encodeEnded({ application, ...Option.match(standing, { onNone: () => ({}), onSome: Struct.pick(['state']) }) }).pipe(Effect.orDie)),
         );
-const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
-    const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
-    const before = yield* handle.get(Key);
-    yield* retarget(({ attached, seen, opened }) => ({ held: Option.some({ bundle: row.url.href, instance }), named: Option.some(row.url.href), attached: HashSet.add(attached, row.url.href), seen: HashMap.set(seen, instance, row.url.href), opened: HashSet.add(opened, instance) }));
-    return yield* Effect.onError(server.watch({ instance, mode: 'active' }), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'opened'])));
-});
+
 const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     const [{ running }, { returnEarly }] = yield* Effect.all([AutomationClient, ToolCall]);
     const rows = Instance.byInstance(yield* SubscriptionRef.get(running));
@@ -149,53 +144,9 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
         Effect.transposeOption,
     );
 });
-const current = Effect.gen(function* () {
-    const [catalog, { running }, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
-    const [target, rows, listed] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), catalog.byBundle]);
-    const { held, named } = target;
-    const found = Option.flatMap(held, ({ bundle, instance }) => Option.zipWith(Record.get(listed, bundle), Record.get(Instance.running(rows), instance), (row, seen) => ({ row, seen })));
-    const aimed = yield* Effect.fromOption(found, () => {
-        const last = Option.flatMap(Option.firstSomeOf([Option.map(held, Struct.get('bundle')), named]), (bundle) => Record.get(listed, bundle));
-        const matched = Option.flatMap(last, Function.flow(target.matching(rows), Struct.get('matched'), Array.head));
-        const standing = Option.match(matched, { onNone: () => 'not running', onSome: ({ state }) => Instance.State.matchOrElse(state, { failed: ({ failure }) => failure.message }, ({ _tag }) => _tag) });
-        const own = Record.filter(listed, ({ drivenBy }) => Option.isNone(drivenBy));
-        const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.fromUndefinedOr(statusItems).pipe(Option.flatMap(Result.getSuccess), Option.exists(Number.isGreaterThan(0))) }, Function.constFalse));
-        const names = Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name')));
-        return Option.match(last, {
-            onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', ...(Array.isReadonlyArrayNonEmpty(names) ? { showing: names } : {}) }, 'target'),
-            onSome: ({ name }) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', status: standing }, name),
-        });
-    });
-    const live = Schema.is(Instance.Watched)(aimed.seen)
-        ? aimed.seen
-        : yield* Option.match(yield* Effect.serviceOption(Watches), {
-              onSome: (watched) => watched(aimed.seen.instance),
-              onNone: () =>
-                  SubscriptionRef.changes(running).pipe(
-                      Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),
-                      Stream.takeWhile(Option.isSome),
-                      Stream.filterMap((present) => present.pipe(Option.filter(Schema.is(Instance.Watched)), Result.fromOption(Function.constVoid))),
-                      Stream.runHead,
-                      Effect.flatMap((watched) => Effect.fromOption(watched, () => AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: true }, aimed.seen.instance))),
-                  ),
-          });
-    yield* hold([Hold.Using({ instance: live.instance })]);
-    return { row: aimed.row, live };
-});
+
 const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), ended(name)));
-const ends = Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
-    Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) })),
-);
-const condition = Effect.fnUntraced(function* (instances: readonly Instance['instance'][], troubled: boolean = false) {
-    const [{ session, running }, { pressure }] = yield* Effect.all([AutomationClient, Host]);
-    const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
-    const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
-    const [screen, strain] = yield* Effect.all([session, pressure.pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.when(Effect.succeed(strained)))]);
-    return {
-        ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })),
-        ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }),
-    };
-});
+
 const Target = Object.assign(Key, {
     layer: Effect.gen(function* () {
         const [server, catalog, served] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server]);
@@ -255,7 +206,7 @@ const Target = Object.assign(Key, {
         ]);
         yield* served.events({
             stream: Stream.fromPubSub(failed),
-            route: ({ row, failure }, state) => Option.liftPredicate({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }, () => Context.get(state, Key).attaches(row)),
+            route: ({ row, failure }, state) => (Context.get(state, Key).attaches(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()),
         });
         yield* Stream.zipLatestAll(served.states(Key), SubscriptionRef.changes(server.running), server.connected, SubscriptionRef.changes(attempts)).pipe(
             Stream.runForEach(([targets, listed, connection, counts]) => {
@@ -328,14 +279,62 @@ const Target = Object.assign(Key, {
             });
     }).pipe(Layer.effect(Watches)),
     Hold,
-    current,
+    current: Effect.gen(function* () {
+        const [catalog, { running }, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
+        const [target, rows, listed] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), catalog.byBundle]);
+        const { held, named } = target;
+        const found = Option.flatMap(held, ({ bundle, instance }) => Option.zipWith(Record.get(listed, bundle), Record.get(Instance.running(rows), instance), (row, seen) => ({ row, seen })));
+        const aimed = yield* Effect.fromOption(found, () => {
+            const last = Option.flatMap(Option.firstSomeOf([Option.map(held, Struct.get('bundle')), named]), (bundle) => Record.get(listed, bundle));
+            const matched = Option.flatMap(last, Function.flow(target.matching(rows), Struct.get('matched'), Array.head));
+            const standing = Option.match(matched, { onNone: () => 'not running', onSome: ({ state }) => Instance.State.matchOrElse(state, { failed: ({ failure }) => failure.message }, ({ _tag }) => _tag) });
+            const own = Record.filter(listed, ({ drivenBy }) => Option.isNone(drivenBy));
+            const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.fromUndefinedOr(statusItems).pipe(Option.flatMap(Result.getSuccess), Option.exists(Number.isGreaterThan(0))) }, Function.constFalse));
+            const names = Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name')));
+            return Option.match(last, {
+                onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', ...(Array.isReadonlyArrayNonEmpty(names) ? { showing: names } : {}) }, 'target'),
+                onSome: ({ name }) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', status: standing }, name),
+            });
+        });
+        const live = Schema.is(Instance.Watched)(aimed.seen)
+            ? aimed.seen
+            : yield* Option.match(yield* Effect.serviceOption(Watches), {
+                  onSome: (watched) => watched(aimed.seen.instance),
+                  onNone: () =>
+                      SubscriptionRef.changes(running).pipe(
+                          Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),
+                          Stream.takeWhile(Option.isSome),
+                          Stream.filterMap((present) => present.pipe(Option.filter(Schema.is(Instance.Watched)), Result.fromOption(Function.constVoid))),
+                          Stream.runHead,
+                          Effect.flatMap((watched) => Effect.fromOption(watched, () => AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: true }, aimed.seen.instance))),
+                      ),
+              });
+        yield* hold([Hold.Using({ instance: live.instance })]);
+        return { row: aimed.row, live };
+    }),
     find: attach((catalog) => catalog.find),
     resolve: attach((catalog) => catalog.resolve),
-    set,
+    set: Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
+        const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
+        const before = yield* handle.get(Key);
+        yield* retarget(({ attached, seen, opened }) => ({ held: Option.some({ bundle: row.url.href, instance }), named: Option.some(row.url.href), attached: HashSet.add(attached, row.url.href), seen: HashMap.set(seen, instance, row.url.href), opened: HashSet.add(opened, instance) }));
+        return yield* Effect.onError(server.watch({ instance, mode: 'active' }), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'opened'])));
+    }),
     hold,
-    ends,
+    ends: Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
+        Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) })),
+    ),
     blocking,
-    condition,
+    condition: Effect.fnUntraced(function* (instances: readonly Instance['instance'][], troubled: boolean = false) {
+        const [{ session, running }, { pressure }] = yield* Effect.all([AutomationClient, Host]);
+        const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
+        const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
+        const [screen, strain] = yield* Effect.all([session, strained ? Effect.asSome(pressure.pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone]);
+        return {
+            ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })),
+            ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }),
+        };
+    }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

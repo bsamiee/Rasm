@@ -1,4 +1,4 @@
-import { Array, Cause, Context, Effect, Function, Layer, Logger, Match, Option, Predicate, Record, Result, Schema, type SchemaAST } from 'effect';
+import { Array, Cause, Context, Effect, Function, Layer, Logger, Match, Option, Predicate, Record, Result, Schema, type SchemaAST, UndefinedOr } from 'effect';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -124,18 +124,16 @@ class Endpoint<Rpcs extends Rpc.Any> {
         const { path, protocol = 'http', streamBufferSize, discoveryPath, ...rest } = serverOptions;
         const transport = protocol === 'websocket' ? RpcServer.layerProtocolWebsocket({ path }) : RpcServer.layerProtocolHttp({ path, streamBufferSize });
         const rpcLayer = this.#serveWithProtocol(transport, rest);
-        return Option.fromUndefinedOr(discoveryPath).pipe(
-            Option.match({
-                onNone: () => rpcLayer,
-                onSome: (mount) =>
-                    protocol === 'websocket' && mount === path
-                        ? Effect.fail(new Cause.IllegalArgumentError(`discoveryPath "${path}" collides with WebSocket GET route "${path}"`)).pipe(Layer.effectDiscard)
-                        : Layer.merge(
-                              rpcLayer,
-                              Layer.suspend(() => HttpRouter.add('GET', mount, HttpServerResponse.jsonUnsafe(this.openRpc()))),
-                          ),
-            }),
-        );
+        return UndefinedOr.match(discoveryPath, {
+            onUndefined: () => rpcLayer,
+            onDefined: (mount) =>
+                protocol === 'websocket' && mount === path
+                    ? Effect.fail(new Cause.IllegalArgumentError(`discoveryPath "${path}" collides with WebSocket GET route "${path}"`)).pipe(Layer.effectDiscard)
+                    : Layer.merge(
+                          rpcLayer,
+                          Layer.suspend(() => HttpRouter.add('GET', mount, HttpServerResponse.jsonUnsafe(this.openRpc()))),
+                      ),
+        });
     }
 
     serveSocket(serverOptions?: BaseServerOptions) {

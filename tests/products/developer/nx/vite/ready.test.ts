@@ -32,7 +32,8 @@ describe('readiness of the Vite servers', () => {
         { target: 'serve', block: 'server' },
         { target: 'preview', block: 'preview' },
     ])('counts $target ready once the port of the $block block listens, and not before', async ({ target, block }, { workspace }) => {
-        const [serverPort, previewPort] = [freePort(), freePort()];
+        const serverPort = freePort();
+        const previewPort = freePort();
         const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { server: { port: ${serverPort}, strictPort: true }, preview: { port: ${previewPort}, strictPort: true } };\n` }).graph(plugin);
         const settled = workspace.poll({ graph, project: 'web', target });
 

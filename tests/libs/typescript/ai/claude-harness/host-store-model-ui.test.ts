@@ -6,7 +6,7 @@ import { makeUi } from '@rasm/claude-harness/host/ui';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { StoreCondition, StoreSetResult, ThemeSetArgs } from 'claude-code';
-import { Array, Clock, Duration, Effect, Fiber, FiberDiagnostics, Function, HashSet, MutableRef, Option, Ref, Schedule, Schema, SubscriptionRef } from 'effect';
+import { Array, Clock, Duration, Effect, Fiber, FiberDiagnostics, HashSet, MutableRef, Option, Ref, Schedule, Schema, SubscriptionRef, UndefinedOr } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HarnessFixture } from '#/fixture';
 
@@ -25,11 +25,13 @@ describe('Store', () => {
             function set(key: string, value: unknown): Promise<void>;
             function set(key: string, value: unknown, options: StoreCondition): Promise<StoreSetResult>;
             function set(key: string, value: unknown, options?: StoreCondition): Promise<void | StoreSetResult> {
-                return Option.match(Option.fromUndefinedOr(options), {
-                    onNone: () => original(key, value),
-                    onSome: (condition) => {
+                return UndefinedOr.match(options, {
+                    onUndefined: () => original(key, value),
+                    onDefined: (condition) => {
                         attempts.push(condition.ifVersion);
-                        Option.liftPredicate(attempts.length, (count) => count === 1).pipe(Option.match({ onNone: Function.constVoid, onSome: () => backing.put(key, 19) }));
+                        if (Option.isSome(Option.liftPredicate(attempts.length, (count) => count === 1))) {
+                            backing.put(key, 19);
+                        }
                         return original(key, value, condition);
                     },
                 });

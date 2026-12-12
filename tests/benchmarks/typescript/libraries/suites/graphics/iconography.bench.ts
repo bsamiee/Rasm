@@ -156,10 +156,11 @@ describe('@rasm/iconography', () => {
             catch: (cause) => new Cause.UnknownError(cause, 'native icon leak check'),
         });
         await Effect.runPromise(
-            HeapProfiler.measure({ before: Effect.void, run: nativeRun, after: Effect.void, clear: Effect.sync(Sink.clear) }, 2 * icons.length).pipe(
-                Effect.tap(({ externalAndArrayBufferBytes }) => Effect.sync(() => Oracle.verify('resvg native retained memory across 100 renders', externalAndArrayBufferBytes <= 0, `${externalAndArrayBufferBytes} retained bytes`))),
-                Effect.when(Effect.succeed(BenchEnvironment.measureAllocations())),
-            ),
+            BenchEnvironment.measureAllocations()
+                ? HeapProfiler.measure({ before: Effect.void, run: nativeRun, after: Effect.void, clear: Effect.sync(Sink.clear) }, 2 * icons.length).pipe(
+                      Effect.tap(({ externalAndArrayBufferBytes }) => Effect.sync(() => Oracle.verify('resvg native retained memory across 100 renders', externalAndArrayBufferBytes <= 0, `${externalAndArrayBufferBytes} retained bytes`))),
+                  )
+                : Effect.void,
         );
     });
 

@@ -2,7 +2,7 @@ import { OpenTui } from '@effect/ui-opentui';
 import { type BoxRenderable, CliRenderer, measureEditText, type ProgramStatus } from '@opentui/core';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
-import { Array, Cause, Duration, Effect, Exit, Number, Option, pipe, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, Exit, Number, Option, pipe, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
@@ -64,7 +64,7 @@ const Report = Mount.make('@rasm/tui/Progress/Record', { args: { record: Program
                 Stream.runForEach(({ label, sample, exit }) =>
                     Effect.sync(() => {
                         const { text, status } = phase({ sample, exit });
-                        renderer.setProgramStatus({ ...record, ...Option.fromUndefinedOr(label).pipe(Option.match({ onNone: () => ({}), onSome: (title) => ({ title }) })), ...Option.match(text, { onNone: () => ({}), onSome: (message) => ({ message }) }), ...status } satisfies ProgramStatus);
+                        renderer.setProgramStatus({ ...record, ...UndefinedOr.match(label, { onUndefined: () => ({}), onDefined: (title) => ({ title }) }), ...Option.match(text, { onNone: () => ({}), onSome: (message) => ({ message }) }), ...status } satisfies ProgramStatus);
                     }),
                 ),
                 Effect.ensuring(
@@ -163,12 +163,7 @@ const component = OpenTui.component({
                 Option.toArray,
             ),
         );
-        return Option.fromUndefinedOr(record).pipe(
-            Option.match({
-                onNone: () => root,
-                onSome: (held) => root.onMount(Report({ record: held, label, sample: model.sample, exit: model.exit })),
-            }),
-        );
+        return UndefinedOr.match(record, { onUndefined: () => root, onDefined: (held) => root.onMount(Report({ record: held, label, sample: model.sample, exit: model.exit })) });
     },
 });
 

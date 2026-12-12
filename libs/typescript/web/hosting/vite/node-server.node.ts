@@ -125,7 +125,9 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             handler: (builder) =>
                 Effect.gen(function* () {
                     const serverEnvironment = yield* Effect.fromOption(Record.get(builder.environments, App.bundle.environment), () => HostingError.of({ _tag: 'Invalid' }, App.bundle.environment));
-                    yield* Effect.promise(() => builder.build(serverEnvironment)).pipe(Effect.when(Effect.succeed(!serverEnvironment.isBuilt)));
+                    if (!serverEnvironment.isBuilt) {
+                        yield* Effect.promise(() => builder.build(serverEnvironment));
+                    }
                     yield* Record.get(builder.environments, 'client').pipe(
                         Option.map((client) =>
                             Effect.promise(() => builder.build(client)).pipe(

@@ -3,7 +3,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { type EnvConfig, transformSync } from '@swc/wasm';
 import { type AnyNode, parse, type Token, tokTypes } from 'acorn';
 import { full } from 'acorn-walk';
-import { Array, Effect, Match, Option, Order, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Match, Option, Order, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,9 +41,9 @@ const ExtendScript = {
         const map = yield* Effect.fromNullishOr(output.map).pipe(Effect.orDie);
         const source = new SourceMap(yield* Schema.decodeEffect(Mapping)(map).pipe(Effect.orDie));
         return {
-            code: Option.match(Option.fromUndefinedOr(env), {
-                onSome: () => output.code,
-                onNone: () => {
+            code: UndefinedOr.match(env, {
+                onDefined: () => output.code,
+                onUndefined: () => {
                     const tokens: Token[] = [];
                     const tree = parse(output.code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, onToken: tokens });
                     const edits = Array.window(tokens, 2).flatMap(([dot, member]) =>

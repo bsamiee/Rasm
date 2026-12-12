@@ -40,7 +40,8 @@ const compiledBy = (workspace: Workspace, folder: string) => Schema.decodeSync(D
 const test = it.extend('fixture', { scope: 'file' }, ({ fileWorkspace }, { onCleanup }) =>
     Effect.runPromise(
         Effect.gen(function* () {
-            const [temporary, scratch] = [Option.fromUndefinedOr(env['TMPDIR']), join(fileWorkspace.root, 'tmp')];
+            const temporary = Option.fromUndefinedOr(env['TMPDIR']);
+            const scratch = join(fileWorkspace.root, 'tmp');
             mkdirSync(scratch, { recursive: true });
             Object.assign(env, { TMPDIR: scratch });
             onCleanup(() => {

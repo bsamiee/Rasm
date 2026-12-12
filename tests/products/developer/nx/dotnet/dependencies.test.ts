@@ -133,7 +133,8 @@ describe('central package versions', () => {
             })
             .graph(plugin);
 
-        const [firstInputs, secondInputs] = [graph.nodes['First']?.data.targets?.['check--dotnet']?.inputs ?? [], graph.nodes['Second']?.data.targets?.['check--dotnet']?.inputs ?? []];
+        const firstInputs = graph.nodes['First']?.data.targets?.['check--dotnet']?.inputs ?? [];
+        const secondInputs = graph.nodes['Second']?.data.targets?.['check--dotnet']?.inputs ?? [];
 
         expect(files.map((file) => [firstInputs.includes(`{workspaceRoot}/${file}`), secondInputs.includes(`{workspaceRoot}/${file}`)])).toStrictEqual(files.map(() => [true, false]));
     });
@@ -194,7 +195,8 @@ describe('central package versions', () => {
                 'apps/App/packages.lock.json': locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph(plugin);
-        const [built, checked] = [await workspace.hashed({ graph: before, project: 'App', target: 'build' }), await workspace.hashed({ graph: before, project: 'Workspace', target: 'check--dotnet' })];
+        const built = await workspace.hashed({ graph: before, project: 'App', target: 'build' });
+        const checked = await workspace.hashed({ graph: before, project: 'Workspace', target: 'check--dotnet' });
 
         const after = await workspace.write(edited).graph(plugin);
 

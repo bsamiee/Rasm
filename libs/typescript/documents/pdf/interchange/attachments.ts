@@ -1,4 +1,4 @@
-import { Array, ByteSize, Cause, DateTime, Effect, Function, Option, Record, Schema, Struct } from 'effect';
+import { Array, ByteSize, Cause, DateTime, Effect, Option, Record, Schema, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
 import { PdfError } from '#/errors';
@@ -53,33 +53,23 @@ const find = (document: PDFDocument, name: string): Effect.Effect<PDFObject, Pdf
 
 const withdraw = (document: PDFDocument, specification: PDFObject, name: string): void => {
     const catalog = document.getTrailer().get('Root');
-    PdfObject.present(catalog.get('AF')).pipe(
-        Option.match({
-            onNone: Function.constVoid,
-            onSome: (associated) => {
-                Array.match(
-                    PdfObject.elements(associated).filter((file) => file.asIndirect() !== specification.asIndirect()),
-                    {
-                        onEmpty: () => {
-                            catalog.delete('AF');
-                        },
-                        onNonEmpty: (kept) => {
-                            catalog.put('AF', kept);
-                        },
-                    },
-                );
+    const associated = PdfObject.present(catalog.get('AF'));
+    if (Option.isSome(associated)) {
+        Array.match(
+            PdfObject.elements(associated.value).filter((file) => file.asIndirect() !== specification.asIndirect()),
+            {
+                onEmpty: () => {
+                    catalog.delete('AF');
+                },
+                onNonEmpty: (kept) => {
+                    catalog.put('AF', kept);
+                },
             },
-        }),
-    );
-    PdfObject.present(catalog.get('Collection', 'D')).pipe(
-        Option.filter((initial) => initial.isString() && initial.asString() === name),
-        Option.match({
-            onNone: Function.constVoid,
-            onSome: () => {
-                catalog.get('Collection').delete('D');
-            },
-        }),
-    );
+        );
+    }
+    if (Option.isSome(PdfObject.present(catalog.get('Collection', 'D')).pipe(Option.filter((initial) => initial.isString() && initial.asString() === name)))) {
+        catalog.get('Collection').delete('D');
+    }
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -120,14 +110,10 @@ const Attachments = {
     add: Effect.fn('Attachments.add')(function* (document: PDFDocument, { name, media, bytes, created, modified, description, relationship, checksum }: Source) {
         yield* Effect.try({
             try: () => {
-                Record.get(document.getEmbeddedFiles(), name).pipe(
-                    Option.match({
-                        onNone: Function.constVoid,
-                        onSome: (replaced) => {
-                            withdraw(document, replaced, name);
-                        },
-                    }),
-                );
+                const replaced = Record.get(document.getEmbeddedFiles(), name);
+                if (Option.isSome(replaced)) {
+                    withdraw(document, replaced.value, name);
+                }
                 const specification = document.addEmbeddedFile(name, media.essence, bytes, undated(created), undated(modified), checksum);
                 Record.toEntries(
                     Record.getSomes({
@@ -137,22 +123,17 @@ const Attachments = {
                 ).forEach(([key, value]) => {
                     specification.put(key, value);
                 });
-                Option.fromUndefinedOr(relationship).pipe(
-                    Option.match({
-                        onNone: Function.constVoid,
-                        onSome: () => {
-                            const catalog = document.getTrailer().get('Root');
-                            Option.match(PdfObject.present(catalog.get('AF')), {
-                                onNone: () => {
-                                    catalog.put('AF', [specification]);
-                                },
-                                onSome: (associated) => {
-                                    associated.push(specification);
-                                },
-                            });
+                if (relationship !== undefined) {
+                    const catalog = document.getTrailer().get('Root');
+                    Option.match(PdfObject.present(catalog.get('AF')), {
+                        onNone: () => {
+                            catalog.put('AF', [specification]);
                         },
-                    }),
-                );
+                        onSome: (associated) => {
+                            associated.push(specification);
+                        },
+                    });
+                }
                 document.insertEmbeddedFile(name, specification);
             },
             catch: PdfError.from(ENGINE, `attachment ${name}`),
@@ -214,14 +195,9 @@ const Attachments = {
                         const dictionary = document.newDictionary();
                         dictionary.put('Type', document.newName('Collection'));
                         dictionary.put('View', document.newName(VIEWS[view]));
-                        Option.fromUndefinedOr(initial).pipe(
-                            Option.match({
-                                onNone: Function.constVoid,
-                                onSome: (first) => {
-                                    dictionary.put('D', document.newString(first));
-                                },
-                            }),
-                        );
+                        if (initial !== undefined) {
+                            dictionary.put('D', document.newString(initial));
+                        }
                         catalog.put('Collection', dictionary);
                     },
                 });

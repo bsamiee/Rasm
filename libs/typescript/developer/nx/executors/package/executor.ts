@@ -1,6 +1,6 @@
 import { basename, dirname, extname, join, matchesGlob, posix, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
-import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema, UndefinedOr } from 'effect';
 import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
 import { paths } from '#/workspace/paths';
@@ -22,16 +22,18 @@ const packageArchive = executor(
         const base = name ?? project.name.replace(/^@/u, '').replaceAll('/', '-');
         const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
         const archiveExt = extname(destination);
-        yield* Effect.when(Cause.done(`would write archive: ${destination}`), Effect.succeed(dryRun));
+        if (dryRun) {
+            yield* Cause.done(`would write archive: ${destination}`);
+        }
         yield* fs.makeDirectory(dirname(destination), { recursive: true });
         const earlier = (yield* fs.glob(`*${archiveExt}`, { root: dirname(destination) })).map((file) => join(dirname(destination), file));
         yield* Effect.forEach(earlier, (file) => fs.remove(file, { force: true }), { concurrency: 'unbounded', discard: true });
-        const listed = yield* Option.match(Option.fromUndefinedOr(source), {
-            onSome: Effect.fnUntraced(function* (relative) {
+        const listed = yield* UndefinedOr.match(source, {
+            onDefined: Effect.fnUntraced(function* (relative) {
                 const at = resolve(root, relative);
                 return (yield* fs.stat(at)).type === 'File' ? [[basename(at), at] as const] : (yield* fs.glob(PathFilter.select('**/*', { dot: true }), { root: at })).map((entry) => [normalizePath(entry), join(at, entry)] as const);
             }),
-            onNone: Effect.fnUntraced(function* () {
+            onUndefined: Effect.fnUntraced(function* () {
                 const chosen = yield* sources;
                 const ancestry = chosen.map(paths.ancestors);
                 const shared = ancestry.map((held) => new Set(held)).reduce((held, next) => held.intersection(next), new Set(ancestry[0]));

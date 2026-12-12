@@ -14,10 +14,6 @@ const hosts = {
 const themes = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark', darkest: 'dark' } as const;
 const iconSizes = { toolbar: 23, pluginList: 24 } as const;
 const spectrum = { canvas: { width: 20, height: 20 }, padding: 1, stroke: { width: 1.5, cap: 'round', join: { _tag: 'Round' } }, subdivision: 1 / 4, paint: { _tag: 'Outline' } } as const satisfies typeof Grid.Encoded;
-const grid = {
-    pluginList: spectrum,
-    toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 },
-} as const satisfies Record<keyof typeof iconSizes, typeof Grid.Encoded>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,7 +96,10 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly hosts = hosts;
     static readonly themes = themes;
     static readonly iconSizes = iconSizes;
-    static readonly grid = grid;
+    static readonly grid = {
+        pluginList: spectrum,
+        toolbar: { ...spectrum, canvas: Struct.Record(['width', 'height'], iconSizes.toolbar), padding: spectrum.padding + (iconSizes.toolbar - spectrum.canvas.width) / 2 },
+    } as const satisfies Record<keyof typeof iconSizes, typeof Grid.Encoded>;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
 

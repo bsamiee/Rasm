@@ -221,7 +221,9 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(WebhookError.from({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
-            yield* Effect.when(disallowedRate(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
+            if (Option.isNone(allowedRate) && rate !== undefined) {
+                return yield* disallowedRate();
+            }
             return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber), allow };
         });
     }

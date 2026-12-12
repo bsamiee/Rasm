@@ -59,7 +59,8 @@ const upgrade = executor(
             uniqueRequirements,
             Effect.fnUntraced(function* ({ package: folder, url, from }) {
                 const tags = yield* Cache.get(tagCache, url);
-                const [file, stated] = [join(root, folder, 'Package.swift'), SemVer.format(from)];
+                const file = join(root, folder, 'Package.swift');
+                const stated = SemVer.format(from);
                 return Option.match(selectNewest(from, tags), {
                     onNone: () => Result.failVoid,
                     onSome: (head) => Result.succeed({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }),

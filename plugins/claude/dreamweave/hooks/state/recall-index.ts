@@ -10,7 +10,7 @@ type TopicFile = Effect.Success<ReturnType<Memories['Service']['listFiles']>>[nu
 type Counts = Record.ReadonlyRecord<keyof typeof BM25.weights, number>;
 type Segment = { readonly whole: string; readonly parts: readonly string[] };
 type Group = readonly Segment[];
-type KeyedGroup = readonly [string, Group];
+type KeyedGroup = readonly [HashSet.HashSet<string>, Group];
 interface IndexedFile {
     readonly file: TopicFile;
     readonly description: string;
@@ -150,7 +150,7 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
             .filter(Array.isReadonlyArrayNonEmpty);
 
     static readonly scoreWindow = (context: RankContext, slice: readonly KeyedGroup[]): readonly RankedMemory[] => {
-        const unique = [...new Map(slice).values()];
+        const unique = [...HashMap.values(HashMap.fromIterable(slice))];
         const floor = Math.max(BM25.floor, Math.sqrt(unique.length) / 2);
         const candidates = (unique.length < 2 ? Array.empty<Group>() : unique).reduce(
             ({ once, twice }, group) => {
@@ -212,18 +212,7 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
                 body: Math.max(1, corpus.lengths.body / Math.max(1, total)),
             },
         };
-        const keyed: readonly KeyedGroup[] =
-            groups.length < 2
-                ? Array.empty()
-                : groups.map(
-                      (group) =>
-                          [
-                              Array.dedupe(group.map(Struct.get('whole')))
-                                  .toSorted()
-                                  .join('\0'),
-                              group,
-                          ] as const,
-                  );
+        const keyed: readonly KeyedGroup[] = groups.length < 2 ? Array.empty() : groups.map((group) => [HashSet.fromIterable(group.map(Struct.get('whole'))), group] as const);
         const lastStart = Math.max(0, keyed.length - BM25.window);
         const windowSlices =
             keyed.length <= BM25.window

@@ -191,9 +191,11 @@ const Act = {
                     const unsent = Array.zipWith(left, Array.isReadonlyArrayEmpty(entries) ? refusals : [], (each, failure) => Result.fail({ ...each, failure }));
                     const last = Array.last(Array.getSomes(sent.map((each) => each.acted)));
                     const next = { state: Option.match(last, { onNone: () => state, onSome: (held) => held.state }), rest: left };
-                    const more = Option.liftPredicate(next, () => Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(unsent) && !sent.some(({ outcomes }) => outcomes.some(ends)));
+                    const more = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(unsent) && !sent.some(({ outcomes }) => outcomes.some(ends)) ? Option.some(next) : Option.none();
                     const responding = Instance.State.matchOrElse(next.state, { running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
-                    yield* InterfaceIndex.read(target).pipe(Effect.ignore, Effect.when(Effect.succeed(Option.isSome(more) && responding)));
+                    if (Option.isSome(more) && responding) {
+                        yield* InterfaceIndex.read(target).pipe(Effect.ignore);
+                    }
                     return [[...sent.map((each) => Result.succeed(each)), ...unsent], more] as const;
                 }),
             ),
@@ -203,7 +205,7 @@ const Act = {
         const acted = Array.getSomes(runs.map((each) => each.acted));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: (held) => held.state });
         const answering = Instance.State.matchOrElse(state, { running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
-        yield* Effect.ignore(InterfaceIndex.read(target).pipe(Effect.when(Effect.succeed(ran.some(({ outcome }) => Result.isSuccess(outcome)) && answering))));
+        yield* Effect.ignore(ran.some(({ outcome }) => Result.isSuccess(outcome)) && answering ? InterfaceIndex.read(target) : Effect.void);
         yield* maps.use(live, ({ prove }) => prove(ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome }))))));
         yield* awaitRunning;
         const recorded = runs.flatMap(({ entries, recording }) =>

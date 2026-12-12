@@ -13,7 +13,9 @@ const installYak = executor(
         description: 'Installs built Rhino Yak archives on macOS or Windows after uninstalling any earlier version',
     }),
     function* ({ name, __unparsed__ }, { files, root }) {
-        yield* Effect.when(new Cause.IllegalArgumentError(`Yak packages install on darwin or win32, not ${platform}`), Effect.succeed(platform !== 'darwin' && platform !== 'win32'));
+        if (platform !== 'darwin' && platform !== 'win32') {
+            yield* new Cause.IllegalArgumentError(`Yak packages install on darwin or win32, not ${platform}`);
+        }
         const archives = yield* files.pipe(
             Effect.map(Array.filter((file) => file.toLowerCase().endsWith('.yak') && !basename(file).startsWith('.'))),
             Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No .yak archive found in dependency outputs for ${name}`)),

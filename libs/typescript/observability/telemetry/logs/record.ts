@@ -51,125 +51,123 @@ const resolveStack = (stack: string) =>
         Option.getOrElse(Function.constant(stack)),
     );
 
-const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
-    const resourceAttributes = { ...resource.attributes, ...Record.filter({ [ATTR_SERVICE_NAME]: resource.serviceName, [ATTR_SERVICE_VERSION]: resource.serviceVersion }, Predicate.isTruthy) };
-    const serviceScope = Option.fromUndefinedOr(resourceAttributes[ATTR_SERVICE_NAME]).pipe(Option.filter(Predicate.isString), Option.filter(String.isNonEmpty));
-    return Logger.make(({ cause, date, fiber, logLevel, message }: Logger.Options<unknown>) => {
-        const span = Context.getOption(fiber.context, Tracer.ParentSpan);
-        const errors = Cause.prettyErrors(cause, { includeCauseInStack: true });
-        const text = Array.map(Array.ensure(message), formatValue);
-        const frame = Option.fromUndefinedOr(fiber.getRef(References.CurrentStackFrame)).pipe(Option.filter(() => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn')));
-        const eventMillis = date.getTime();
-        return {
-            timestamp: date.toISOString().replace('Z', '000Z'),
-            severity_text: String.toUpperCase(logLevel),
-            severity_number: SEVERITY_NUMBERS[logLevel],
-            body: (Array.isReadonlyArrayNonEmpty(text) ? text : Array.map(errors, Struct.get('message'))).join(' '),
-            ...span.pipe(
-                Option.filter((current) => current._tag === 'Span'),
-                Option.map(Struct.get('name')),
-                Option.filter(String.isNonEmpty),
-                Option.orElse(() => serviceScope),
-                Option.bindTo('scope'),
-                Option.getOrUndefined,
-            ),
-            ...span.pipe(Option.flatMap(traceContext), Option.getOrUndefined),
-            attributes: {
-                ...fiber.getRef(References.CurrentLogAnnotations),
-                'effect.fiberId': fiber.id,
-                ...Record.fromIterableWith(fiber.getRef(References.CurrentLogSpans), ([label, startTime]) => [`effect.log_span.${label}`, eventMillis - startTime]),
-                ...Array.head(errors).pipe(
-                    Option.map((first) => ({ [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: resolveStack(errors.map((error) => error.stack ?? error.message).join('\n')) })),
-                    Option.getOrUndefined,
-                ),
-                ...frame.pipe(
-                    Option.map((current) => ({ [ATTR_CODE_FUNCTION_NAME]: current.name, ...Option.fromUndefinedOr(current.stack()).pipe(Option.map(resolveStack), Option.bindTo(ATTR_CODE_STACKTRACE), Option.getOrUndefined) })),
-                    Option.getOrUndefined,
-                ),
-            },
-            resource: resourceAttributes,
-        };
-    });
-};
-
-const formatText = ({ body, attributes }: { readonly body: string; readonly attributes: Record.ReadonlyRecord<string, unknown> }) =>
-    [
-        body,
-        ...Record.keys(attributes)
-            .filter((key) => attributes[key] !== undefined)
-            .toSorted(Order.String)
-            .map((key) => {
-                const text = formatValue(attributes[key]);
-                return `${(key === '' ? '_' : key).replaceAll(INVALID_KEY_CHAR, '_')}=${text === '' || NEEDS_QUOTING.test(text) ? Formatter.formatJson(text) : text}`;
-            }),
-    ]
-        .filter(String.isNonEmpty)
-        .join(' ');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const reporter = ErrorReporter.make(({ error, severity, attributes, fiber }) => {
     Cause.fail(error).pipe(Effect.logWithLevel(severity), Effect.annotateLogs(attributes), Effect.runSyncExitWith(fiber.context));
 });
 
-const layer = <A, E, R>(
-    exporters: Layer.Layer<A, E, R>,
-    { sinks, level, filter = {} }: { readonly sinks: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[]; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
-) =>
-    Effect.gen(function* () {
-        const floor = level ?? (yield* References.MinimumLogLevel);
-        const pattern = new RegExp(
-            `^(${Record.keys(filter)
-                .toSorted(Order.flip(Order.mapInput(Order.Number, String.length)))
-                .map(RegExp.escape)
-                .join('|')})(?=\\.|$)`,
-            'u',
-        );
-        const loggers = yield* Logger.CurrentLoggers;
-        return Layer.merge(
-            Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
-            Layer.succeed(
-                Logger.CurrentLoggers,
-                new Set([
-                    Logger.make((entry: Logger.Options<unknown>) => {
-                        const threshold = Option.liftPredicate(entry.fiber, () => !Record.isEmptyRecord(filter)).pipe(
-                            Option.flatMap((fiber) =>
-                                Array.findFirst(
-                                    [
-                                        ...Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
-                                        ...Array.unfold(
-                                            Context.getOption(fiber.context, Tracer.ParentSpan),
-                                            Function.flow(
-                                                Option.filterMap(Filter.tagged<Tracer.AnySpan, 'Span'>('Span')),
-                                                Option.map(({ name, parent }) => Tuple.make(name, parent)),
+const LogRecord = {
+    make: (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
+        const resourceAttributes = { ...resource.attributes, ...Record.filter({ [ATTR_SERVICE_NAME]: resource.serviceName, [ATTR_SERVICE_VERSION]: resource.serviceVersion }, Predicate.isTruthy) };
+        const serviceScope = Option.fromUndefinedOr(resourceAttributes[ATTR_SERVICE_NAME]).pipe(Option.filter(Predicate.isString), Option.filter(String.isNonEmpty));
+        return Logger.make(({ cause, date, fiber, logLevel, message }: Logger.Options<unknown>) => {
+            const span = Context.getOption(fiber.context, Tracer.ParentSpan);
+            const errors = Cause.prettyErrors(cause, { includeCauseInStack: true });
+            const text = Array.map(Array.ensure(message), formatValue);
+            const frame = Option.fromUndefinedOr(fiber.getRef(References.CurrentStackFrame)).pipe(Option.filter(() => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn')));
+            const eventMillis = date.getTime();
+            return {
+                timestamp: date.toISOString().replace('Z', '000Z'),
+                severity_text: String.toUpperCase(logLevel),
+                severity_number: SEVERITY_NUMBERS[logLevel],
+                body: (Array.isReadonlyArrayNonEmpty(text) ? text : Array.map(errors, Struct.get('message'))).join(' '),
+                ...span.pipe(
+                    Option.filter((current) => current._tag === 'Span'),
+                    Option.map(Struct.get('name')),
+                    Option.filter(String.isNonEmpty),
+                    Option.orElse(() => serviceScope),
+                    Option.bindTo('scope'),
+                    Option.getOrUndefined,
+                ),
+                ...span.pipe(Option.flatMap(traceContext), Option.getOrUndefined),
+                attributes: {
+                    ...fiber.getRef(References.CurrentLogAnnotations),
+                    'effect.fiberId': fiber.id,
+                    ...Record.fromIterableWith(fiber.getRef(References.CurrentLogSpans), ([label, startTime]) => [`effect.log_span.${label}`, eventMillis - startTime]),
+                    ...Array.head(errors).pipe(
+                        Option.map((first) => ({ [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: resolveStack(errors.map((error) => error.stack ?? error.message).join('\n')) })),
+                        Option.getOrUndefined,
+                    ),
+                    ...frame.pipe(
+                        Option.map((current) => ({ [ATTR_CODE_FUNCTION_NAME]: current.name, ...Option.fromUndefinedOr(current.stack()).pipe(Option.map(resolveStack), Option.bindTo(ATTR_CODE_STACKTRACE), Option.getOrUndefined) })),
+                        Option.getOrUndefined,
+                    ),
+                },
+                resource: resourceAttributes,
+            };
+        });
+    },
+    formatText: ({ body, attributes }: { readonly body: string; readonly attributes: Record.ReadonlyRecord<string, unknown> }) =>
+        [
+            body,
+            ...Record.keys(attributes)
+                .filter((key) => attributes[key] !== undefined)
+                .toSorted(Order.String)
+                .map((key) => {
+                    const text = formatValue(attributes[key]);
+                    return `${(key === '' ? '_' : key).replaceAll(INVALID_KEY_CHAR, '_')}=${text === '' || NEEDS_QUOTING.test(text) ? Formatter.formatJson(text) : text}`;
+                }),
+        ]
+            .filter(String.isNonEmpty)
+            .join(' '),
+    layer: <A, E, R>(
+        exporters: Layer.Layer<A, E, R>,
+        { sinks, level, filter = {} }: { readonly sinks: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[]; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
+    ) =>
+        Effect.gen(function* () {
+            const floor = level ?? (yield* References.MinimumLogLevel);
+            const pattern = new RegExp(
+                `^(${Record.keys(filter)
+                    .toSorted(Order.flip(Order.mapInput(Order.Number, String.length)))
+                    .map(RegExp.escape)
+                    .join('|')})(?=\\.|$)`,
+                'u',
+            );
+            const loggers = yield* Logger.CurrentLoggers;
+            return Layer.merge(
+                Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
+                Layer.succeed(
+                    Logger.CurrentLoggers,
+                    new Set([
+                        Logger.make((entry: Logger.Options<unknown>) => {
+                            const threshold = (Record.isEmptyRecord(filter) ? Option.none() : Option.some(entry.fiber)).pipe(
+                                Option.flatMap((fiber) =>
+                                    Array.findFirst(
+                                        [
+                                            ...Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
+                                            ...Array.unfold(
+                                                Context.getOption(fiber.context, Tracer.ParentSpan),
+                                                Function.flow(
+                                                    Option.filterMap(Filter.tagged<Tracer.AnySpan, 'Span'>('Span')),
+                                                    Option.map(({ name, parent }) => Tuple.make(name, parent)),
+                                                ),
                                             ),
-                                        ),
-                                    ],
-                                    (name) => Option.fromNullishOr(pattern.exec(name)?.[1]),
+                                        ],
+                                        (name) => Option.fromNullishOr(pattern.exec(name)?.[1]),
+                                    ),
                                 ),
-                            ),
-                            Option.flatMap((key) => Record.get(filter, key)),
-                            Option.getOrElse(() => floor),
-                        );
-                        loggers
-                            .values()
-                            .filter(() => LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold))
-                            .forEach((logger) => {
-                                logger.log(entry);
-                            });
-                    }),
-                ]),
+                                Option.flatMap((key) => Record.get(filter, key)),
+                                Option.getOrElse(() => floor),
+                            );
+                            loggers
+                                .values()
+                                .filter(() => LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold))
+                                .forEach((logger) => {
+                                    logger.log(entry);
+                                });
+                        }),
+                    ]),
+                ),
+            );
+        }).pipe(
+            Layer.unwrap,
+            Layer.provideMerge(exporters),
+            Layer.provideMerge(
+                Layer.merge(Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers)))), ErrorReporter.layer([reporter], { mergeWithExisting: true })),
             ),
-        );
-    }).pipe(
-        Layer.unwrap,
-        Layer.provideMerge(exporters),
-        Layer.provideMerge(
-            Layer.merge(Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers)))), ErrorReporter.layer([reporter], { mergeWithExisting: true })),
         ),
-    );
-
-const LogRecord = { make, formatText, layer } as const;
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

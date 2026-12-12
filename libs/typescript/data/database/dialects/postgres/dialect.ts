@@ -119,10 +119,9 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
                     const parsed = parseSync(`ALTER TABLE _ ADD ${definition}`);
                     traverse(parsed, {
                         ColumnRef: (ref) => {
-                            decodeColumnRef(ref.node).pipe(
-                                Option.filter(({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } })),
-                                Option.match({ onNone: Function.constVoid, onSome: () => ref.replaceWith({ ColumnRef: { fields: [{ String: { sval: '$column' } }] } } satisfies Node) }),
-                            );
+                            if (Option.isSome(decodeColumnRef(ref.node).pipe(Option.filter(({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } }))))) {
+                                ref.replaceWith({ ColumnRef: { fields: [{ String: { sval: '$column' } }] } } satisfies Node);
+                            }
                         },
                     });
                     return deparseSync(parsed);
@@ -361,10 +360,9 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(ObservedPg)), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('observed')));
             const resolved = compiled.diff(observed.tables);
             const populated = yield* resolved.populated;
-            yield* Effect.when(
-                Effect.promise(() => loadModule()),
-                Effect.succeed(resolved.matched.some((table) => table.owned && table.fields.some(({ owned, definition, found, recordedDigest }) => owned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest)))),
-            );
+            if (resolved.matched.some((table) => table.owned && table.fields.some(({ owned, definition, found, recordedDigest }) => owned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest)))) {
+                yield* Effect.promise(() => loadModule());
+            }
             const grantees = [...Option.toArray(runtime).map((grantee) => ({ grantee, privileges: privileges.runtime })), ...Option.toArray(catalog.reader).map((grantee) => ({ grantee, privileges: privileges.reader }))].filter(({ grantee }) => grantee !== environment.migrator);
             const drifted = new Set(environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name')));
             const accessControl = ({ table, policy, previousIdentifier }: Pick<MatchedPgTable, 'table' | 'policy' | 'previousIdentifier'>, held: Pick<PgTable, 'grants' | 'rls' | 'force' | 'policies'>, wanted: PgTable['policies']) => [
@@ -547,19 +545,18 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                     ...altered.flatMap(Struct.get('statements')),
                 ],
                 concurrent: concurrent.map(Struct.get('statement')),
-                concurrently: Effect.when(
-                    Effect.gen(function* () {
-                        const session = [...timeouts, { name: 'search_path', value: environment.path }];
-                        const names = session.map(Struct.get('name'));
-                        const run = runOnConnection(yield* sql.reserve);
-                        yield* Effect.acquireRelease(run(sql`SELECT set_config(setting.name, setting.value, false) FROM unnest(${names}::text[], ${session.map(Struct.get('value'))}::text[]) AS setting(name, value)`), () =>
-                            sql`SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = ANY(${names}::text[])`.pipe(run, ignoreConnectionError),
-                        );
-                        yield* acquireAdvisoryLock(sql, run);
-                        return yield* Effect.forEach(concurrent, (step) => step.statement.pipe(run, Effect.when(Effect.map(Effect.forEach(step.observed, run), Array.every(Array.isReadonlyArrayNonEmpty)))), { discard: true });
-                    }).pipe(Effect.scoped),
-                    Effect.succeed(Array.isReadonlyArrayNonEmpty(concurrent)),
-                ),
+                concurrently: Array.isReadonlyArrayNonEmpty(concurrent)
+                    ? Effect.gen(function* () {
+                          const session = [...timeouts, { name: 'search_path', value: environment.path }];
+                          const names = session.map(Struct.get('name'));
+                          const run = runOnConnection(yield* sql.reserve);
+                          yield* Effect.acquireRelease(run(sql`SELECT set_config(setting.name, setting.value, false) FROM unnest(${names}::text[], ${session.map(Struct.get('value'))}::text[]) AS setting(name, value)`), () =>
+                              sql`SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = ANY(${names}::text[])`.pipe(run, ignoreConnectionError),
+                          );
+                          yield* acquireAdvisoryLock(sql, run);
+                          return yield* Effect.forEach(concurrent, (step) => step.statement.pipe(run, Effect.when(Effect.map(Effect.forEach(step.observed, run), Array.every(Array.isReadonlyArrayNonEmpty)))), { discard: true });
+                      }).pipe(Effect.scoped)
+                    : Effect.void,
                 undeclared: { indexes: altered.flatMap(({ undeclared }) => undeclared.indexes), references: altered.flatMap(({ undeclared }) => undeclared.references) },
             });
         }),

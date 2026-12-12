@@ -80,7 +80,9 @@ const readDeclarations = Effect.fn('readDeclarations')(function* (installed: str
                         const entry = yield* Effect.try({ try: () => archive.getSync(member), catch: (cause) => PlatformError.systemError({ _tag: 'NotFound', module: 'ZipFile', method: 'getSync', pathOrDescriptor: source, cause }) });
                         const bytes = yield* Effect.tryPromise({ try: () => entry.content(), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'ZipFile', method: 'content', pathOrDescriptor: source, cause }) });
                         const received = hash('sha256', bytes);
-                        yield* Effect.when(PlatformError.systemError({ _tag: 'InvalidData', module: 'ZipFile', method: 'content', pathOrDescriptor: source, description: `${member} hashes to sha256 ${received} in place of ${sha256}` }), Effect.succeed(received !== sha256));
+                        if (received !== sha256) {
+                            return yield* PlatformError.systemError({ _tag: 'InvalidData', module: 'ZipFile', method: 'content', pathOrDescriptor: source, description: `${member} hashes to sha256 ${received} in place of ${sha256}` });
+                        }
                         const text = yield* Effect.try({ try: () => decoder.decode(bytes), catch: (cause) => PlatformError.systemError({ _tag: 'InvalidData', module: 'TextDecoder', method: 'decode', pathOrDescriptor: source, cause }) });
                         const file = path.join(staged, path.basename(member));
                         yield* fs.writeFile(file, bytes);

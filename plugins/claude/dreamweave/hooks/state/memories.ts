@@ -199,10 +199,9 @@ class Memories extends Context.Service<
                     Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as<IndexOutcome>({ failed: true, report: `index.py did not run: ${error.message}` }))),
                     Semaphore.withPermit(lock),
                 );
-                yield* listSnapshot(folder).pipe(
-                    Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))),
-                    Effect.when(Effect.succeed(!outcome.failed)),
-                );
+                if (!outcome.failed) {
+                    yield* listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
+                }
                 yield* engine.invalidate('prompt.context');
                 return outcome;
             });
@@ -240,10 +239,9 @@ class Memories extends Context.Service<
                 listSnapshot,
                 seedSnapshot: Effect.fnUntraced(function* (folder: string) {
                     const held = yield* Ref.get(snapshotRef);
-                    yield* listSnapshot(folder).pipe(
-                        Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))),
-                        Effect.when(Effect.succeed(!Option.exists(held, (snap) => snap.folder === folder))),
-                    );
+                    if (!Option.exists(held, (snap) => snap.folder === folder)) {
+                        yield* listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
+                    }
                 }),
                 detectDirty: Effect.fnUntraced(function* (folder: string) {
                     const [current, held] = yield* Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]);
@@ -258,26 +256,26 @@ class Memories extends Context.Service<
                 reindex: (folder, { source }) => runAndRefresh(folder, ['--source', source, folder]),
                 undoDream: (folder) => runAndRefresh(folder, ['--undo', folder]),
                 saveSkill: (name, text) =>
-                    Effect.when(
-                        store
-                            .update(SKILL_CACHE_KEY, SkillCache, (current) => {
-                                const added = SkillEntry.make({ name, text });
-                                const [, kept] = Array.mapAccum(
-                                    Array.prepend(
-                                        Option.getOrElse(current, Array.empty).filter((entry) => entry.name !== name),
-                                        added,
-                                    ),
-                                    { bytes: 0, count: 0 },
-                                    (used, entry) => {
-                                        const nextBytes = used.bytes + byteLength(entry.text);
-                                        const nextCount = used.count + 1;
-                                        return nextBytes <= SKILL_LIMITS.bytes && nextCount <= SKILL_LIMITS.count ? [{ bytes: nextBytes, count: nextCount }, Option.some(entry)] : [used, Option.none()];
-                                    },
-                                );
-                                return Option.some(Array.getSomes(kept));
-                            })
-                            .pipe(Effect.ignore({ log: 'Warn', message: 'skill cache not stored' }), Effect.annotateLogs({ skill: name })),
-                        Effect.succeed(name !== '' && byteLength(text) <= SKILL_LIMITS.bytes),
+                    (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
+                        ? store
+                              .update(SKILL_CACHE_KEY, SkillCache, (current) => {
+                                  const added = SkillEntry.make({ name, text });
+                                  const [, kept] = Array.mapAccum(
+                                      Array.prepend(
+                                          Option.getOrElse(current, Array.empty).filter((entry) => entry.name !== name),
+                                          added,
+                                      ),
+                                      { bytes: 0, count: 0 },
+                                      (used, entry) => {
+                                          const nextBytes = used.bytes + byteLength(entry.text);
+                                          const nextCount = used.count + 1;
+                                          return nextBytes <= SKILL_LIMITS.bytes && nextCount <= SKILL_LIMITS.count ? [{ bytes: nextBytes, count: nextCount }, Option.some(entry)] : [used, Option.none()];
+                                      },
+                                  );
+                                  return Option.some(Array.getSomes(kept));
+                              })
+                              .pipe(Effect.ignore({ log: 'Warn', message: 'skill cache not stored' }), Effect.annotateLogs({ skill: name }))
+                        : Effect.void
                     ).pipe(Effect.asVoid),
                 getSkills: (names) =>
                     store.get(SKILL_CACHE_KEY, SkillCache).pipe(
@@ -291,8 +289,8 @@ class Memories extends Context.Service<
                 recordRecalls: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
                     const wanted = new Set(stems);
                     const matched = (yield* listFiles(folder)).filter(({ stem }) => wanted.has(stem));
-                    yield* Effect.when(
-                        Effect.all(
+                    if (Array.isReadonlyArrayNonEmpty(matched)) {
+                        yield* Effect.all(
                             [
                                 Ref.update(surfacedRef, (held) => ({ ...held, loaded: matched.reduce((acc, { stem, size, mtimeMs }) => HashMap.set(acc, stem, { size, mtimeMs }), held.loaded) })),
                                 store
@@ -304,19 +302,13 @@ class Memories extends Context.Service<
                                     .pipe(Effect.ignore({ log: 'Warn', message: 'memory recalls not counted' })),
                             ],
                             { discard: true },
-                        ),
-                        Effect.succeed(Array.isReadonlyArrayNonEmpty(matched)),
-                    );
+                        );
+                    }
                 }),
                 recallStats: (folder) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
                 markLoadedFile: (folder, name) =>
                     engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
-                        Effect.flatMap((target) =>
-                            surfacedRef.pipe(
-                                Ref.update((held) => ({ ...held, loaded: HashMap.set(held.loaded, name.slice(0, -3), { size: target.size, mtimeMs: target.mtimeMs }) })),
-                                Effect.when(Effect.succeed(target.kind === 'file')),
-                            ),
-                        ),
+                        Effect.flatMap((target) => (target.kind === 'file' ? surfacedRef.pipe(Ref.update((held) => ({ ...held, loaded: HashMap.set(held.loaded, name.slice(0, -3), { size: target.size, mtimeMs: target.mtimeMs }) }))) : Effect.void)),
                         Effect.ignore({ log: 'Warn', message: 'loaded memory not marked' }),
                     ),
                 canCue: surfacedRef.pipe(
@@ -379,7 +371,7 @@ class Memories extends Context.Service<
                 markTouched: Ref.set(touchedRef, true),
                 wasTouchedThisTurn: Ref.get(touchedRef),
                 resetTurn: Ref.set(touchedRef, false),
-                recordPromptOrigin: (isOwner, isMidTurn) => (isMidTurn ? ownerPromptedRef.pipe(Ref.set(true), Effect.when(Effect.succeed(isOwner)), Effect.asVoid) : Ref.set(ownerPromptedRef, isOwner)),
+                recordPromptOrigin: (isOwner, isMidTurn) => (isMidTurn ? (isOwner ? ownerPromptedRef.pipe(Ref.set(true)) : Effect.void).pipe(Effect.asVoid) : Ref.set(ownerPromptedRef, isOwner)),
                 consumeOwnerPrompted: Ref.getAndSet(ownerPromptedRef, false),
                 resetSession: Effect.all([Ref.set(rootRef, Option.none()), Ref.set(snapshotRef, Option.none()), Ref.set(touchedRef, false), Ref.set(ownerPromptedRef, false), clearSurfaced], { discard: true }),
                 hostPid,

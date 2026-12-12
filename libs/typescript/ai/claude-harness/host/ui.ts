@@ -183,7 +183,8 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                 ),
             );
         const syncTheme = Effect.fnUntraced(function* () {
-            const [[revision, external], local] = [MutableRef.get(observedTheme), yield* Ref.get(themeState)];
+            const [revision, external] = MutableRef.get(observedTheme);
+            const local = yield* Ref.get(themeState);
             const synced: ThemeState = { revision, over: external, previews: [] };
             return revision === local.revision ? local : yield* themeState.pipe(Ref.set(synced), Effect.as(synced));
         });
@@ -221,13 +222,9 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                                   const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
                                   const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }));
                                   const opened = yield* open;
-                                  yield* settled.pipe(
-                                      Effect.andThen(invalidateRender),
-                                      Effect.andThen(settled),
-                                      Effect.when(Effect.succeed(!placed)),
-                                      Effect.andThen(HostCall.engine('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })),
-                                      Effect.when(Effect.succeed(opened.isPlaced && opened.origin === undefined)),
-                                  );
+                                  if (opened.isPlaced && opened.origin === undefined) {
+                                      yield* (placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled))).pipe(Effect.andThen(HostCall.engine('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })));
+                                  }
                                   return opened;
                               });
                     }, Effect.scoped),
@@ -285,7 +282,9 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                                         Option.orElse(() => synced.over),
                                         Option.match({ onNone: () => HostCall.engine('theme.clear', plugin, () => $.theme.clear()), onSome: (held) => HostCall.engine('theme.set', plugin, () => $.theme.set(held.attributes)) }),
                                     );
-                                    yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Effect.when(restore, Effect.succeed(Array.last(synced.previews).pipe(Option.contains(entry))))), Effect.when(Effect.succeed(synced.previews.includes(entry))));
+                                    if (synced.previews.includes(entry)) {
+                                        yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Array.last(synced.previews).pipe(Option.contains(entry)) ? restore : Effect.void));
+                                    }
                                 },
                                 Effect.uninterruptible,
                                 themeLock,
@@ -324,7 +323,7 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                 );
                 const own = (e.component !== 'Placed' && e.component !== 'Backdrop') || e.props.plugin === plugin;
                 const active = Option.filter(Option.all([render, yield* Ref.get(latest)]), () => own);
-                const announcePane = PubSub.publish(drawn, e.requestId).pipe(Effect.when(Effect.succeed(e.component === 'Pane')));
+                const announcePane = e.component === 'Pane' ? PubSub.publish(drawn, e.requestId) : Effect.void;
                 return yield* Option.match(active, {
                     onNone: () => HostCall.engine('ui.render', e.requestId, () => next(e)),
                     onSome: ([held, state]) => {

@@ -189,14 +189,7 @@ class Observation extends Schema.Opaque<Observation>()(
     }),
 ) {}
 class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: children, pointer: Schema.optionalKey(Pointer) })) {}
-const ReadScope = Schema.TaggedUnion({
-    application: {},
-    container: { ref: Ref },
-    menu: { ref: Ref },
-    rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) },
-    text: { ref: Ref },
-    menus: {},
-});
+
 const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
     Ref,
     Locator,
@@ -209,7 +202,14 @@ const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, ch
     KeyCode,
     Shortcut,
     Pointer,
-    ReadScope,
+    ReadScope: Schema.TaggedUnion({
+        application: {},
+        container: { ref: Ref },
+        menu: { ref: Ref },
+        rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) },
+        text: { ref: Ref },
+        menus: {},
+    }),
     Condition,
     Opener,
     ControlDescriptor,

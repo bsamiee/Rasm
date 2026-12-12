@@ -65,7 +65,7 @@ class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol 
                     script: Option.getOrElse(Array.head(current), () => Script.Common),
                     brackets: bracket.pairedBracketType === BidiPairedBracketType.Open ? Array.takeRight(Array.append(fixed, { opener: codePoint, script: Option.none<Script>() }), 32) : fixed,
                 },
-                Option.liftPredicate({ start: state.start, end: state.at, script: state.script }, () => breaking),
+                breaking ? Option.some({ start: state.start, end: state.at, script: state.script }) : Option.none(),
             ] as const;
         });
         return Array.flatMap(Array.append(Array.getSomes(closed), { start: held.start, end: held.at, script: held.script }), ({ start, end, script }) => {

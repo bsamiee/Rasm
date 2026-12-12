@@ -46,42 +46,47 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
             ...(command === 'serve' && { logLevel: 'silent' }),
             ...(outDir !== undefined && { build: { outDir } }),
         } satisfies InlineConfig;
-        return Effect.acquireUseRelease(
-            Effect.sync(() => ({
-                previous: Reflect.has(env, 'NODE_ENV') ? env['NODE_ENV'] : undefined,
-                hook: registerHooks({
-                    resolve: (specifier, context, nextResolve) => {
-                        const resolved = nextResolve(specifier, context);
-                        return Option.fromUndefinedOr(resolved.format === 'builtin' ? undefined : resolved.url).pipe(
-                            Option.filter((raw) => raw.startsWith('file:')),
-                            Option.flatMap(Option.liftThrowable(fileURLToPath)),
-                            Option.filter((at) => root !== undefined && paths.isContained(relative(root, at)) && !at.split(sep).includes('.pnpm')),
-                            Option.match({
-                                onNone: () => resolved,
-                                onSome: () => {
-                                    const url = new URL(resolved.url);
-                                    url.searchParams.set('vite-env', `${command}:${env['NODE_ENV'] ?? ''}`);
-                                    return { ...resolved, url: url.href };
-                                },
-                            }),
-                        );
-                    },
-                }),
-            })),
-            () =>
-                Effect.tryPromise({
-                    try: () =>
-                        vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                            plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                        }),
-                    catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
-                }),
-            ({ previous, hook }) =>
-                Effect.sync(() => {
-                    hook.deregister();
-                    Option.match(Option.fromUndefinedOr(previous), { onNone: () => Reflect.deleteProperty(env, 'NODE_ENV'), onSome: (value) => Reflect.set(env, 'NODE_ENV', value) });
-                }),
-        );
+        return Effect.gen(function* () {
+            const previous = env['NODE_ENV'];
+            yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                    registerHooks({
+                        resolve: (specifier, context, nextResolve) => {
+                            const resolved = nextResolve(specifier, context);
+                            return Option.fromUndefinedOr(resolved.format === 'builtin' ? undefined : resolved.url).pipe(
+                                Option.filter((raw) => raw.startsWith('file:')),
+                                Option.flatMap(Option.liftThrowable(fileURLToPath)),
+                                Option.filter((at) => root !== undefined && paths.isContained(relative(root, at)) && !at.split(sep).includes('.pnpm')),
+                                Option.match({
+                                    onNone: () => resolved,
+                                    onSome: () => {
+                                        const url = new URL(resolved.url);
+                                        url.searchParams.set('vite-env', `${command}:${env['NODE_ENV'] ?? ''}`);
+                                        return { ...resolved, url: url.href };
+                                    },
+                                }),
+                            );
+                        },
+                    }),
+                ),
+                (hook) =>
+                    Effect.sync(() => {
+                        hook.deregister();
+                        if (previous === undefined) {
+                            Reflect.deleteProperty(env, 'NODE_ENV');
+                            return;
+                        }
+                        Reflect.set(env, 'NODE_ENV', previous);
+                    }),
+            );
+            return yield* Effect.tryPromise({
+                try: () =>
+                    vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                        plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+                    }),
+                catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
+            });
+        }).pipe(Effect.scoped);
     };
     const config = yield* resolveFor('build');
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);

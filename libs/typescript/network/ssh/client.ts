@@ -4,7 +4,7 @@ import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, Context, Deferred, Duration, Effect, Equal, Fiber, FileSystem, Function, Layer, Match, Option, PartitionedSemaphore, Path, PlatformError, Predicate, Record, Redacted, Result, Schema, type Scope, Sink, Stream, TxHashMap } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Equal, Fiber, FileSystem, Function, Layer, Match, Option, PartitionedSemaphore, Path, PlatformError, Predicate, Record, Redacted, Result, Schema, type Scope, Sink, Stream, TxHashMap, UndefinedOr } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -54,9 +54,11 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 yield* annotateHost(host);
                 const config = host.configPath(path, folder);
                 const changed = Option.exists(yield* TxHashMap.get(active, host.name), (running) => !Equal.equals(running, host));
-                yield* mux(host, shutdownTimeout)
-                    .terminate()
-                    .pipe(Effect.ignore, Effect.andThen(TxHashMap.remove(active, host.name)), Effect.when(Effect.succeed(changed)));
+                if (changed) {
+                    yield* mux(host, shutdownTimeout)
+                        .terminate()
+                        .pipe(Effect.ignore, Effect.andThen(TxHashMap.remove(active, host.name)));
+                }
                 yield* writeConfigUnlocked(host);
                 const dials = Array.append(
                     Array.map(host.route._tag === 'Direct' ? host.route.preferred : [], (candidate) => ({
@@ -125,14 +127,13 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                     [options.shell === '', 'shell must not be empty'],
                     [shell && args.length > 0, 'Cannot pass both shell and args'],
                 ]);
-                const words = yield* Option.fromUndefinedOr(options.cwd).pipe(
-                    Option.match({
-                        onNone: () => Result.succeed(shell ? Array.make(Predicate.isString(options.shell) ? options.shell : dialects[format].bin, dialects[format].flag, command) : Array.make(command, ...args)),
-                        onSome: (cwd) =>
-                            Result.all([CommandLine.quote(cwd, { format }), shell ? Result.succeed(command) : Result.map(CommandLine.join(Array.make(command, ...args), { format }), (line) => `${dialects[format].exec}${line}`)]).pipe(
-                                Result.map(([place, script]) => Array.make(Predicate.isString(options.shell) ? options.shell : dialects[format].bin, dialects[format].flag, `${dialects[format].enter(place)}${script}`)),
-                            ),
-                    }),
+                const words = yield* UndefinedOr.match(options.cwd, {
+                    onUndefined: () => Result.succeed(shell ? Array.make(Predicate.isString(options.shell) ? options.shell : dialects[format].bin, dialects[format].flag, command) : Array.make(command, ...args)),
+                    onDefined: (cwd) =>
+                        Result.all([CommandLine.quote(cwd, { format }), shell ? Result.succeed(command) : Result.map(CommandLine.join(Array.make(command, ...args), { format }), (line) => `${dialects[format].exec}${line}`)]).pipe(
+                            Result.map(([place, script]) => Array.make(Predicate.isString(options.shell) ? options.shell : dialects[format].bin, dialects[format].flag, `${dialects[format].enter(place)}${script}`)),
+                        ),
+                }).pipe(
                     Effect.fromResult,
                     Effect.mapError((error) => badArg(error.message, error)),
                 );
@@ -155,10 +156,9 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                         Effect.when(Effect.sync(() => exitFiber.pollUnsafe() === undefined)),
                         Effect.asVoid,
                     );
-                yield* Effect.when(
-                    Effect.addFinalizer(() => Effect.ignore(kill({ killSignal: options.killSignal, forceKillAfter: options.forceKillAfter }))),
-                    Effect.succeed(customKill),
-                );
+                if (customKill) {
+                    yield* Effect.addFinalizer(() => Effect.ignore(kill({ killSignal: options.killSignal, forceKillAfter: options.forceKillAfter })));
+                }
                 const output = { stdout: yield* stdout(Stream.mapError(session.stdout, mapHandleError('stdout'))), stderr: yield* stderr(Stream.mapError(session.stderr, mapHandleError('stderr'))) };
                 return ChildProcessSpawner.makeHandle({
                     pid: ChildProcessSpawner.ProcessId(pid),
@@ -207,7 +207,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                                     const other = from === 'stdout' ? 'stderr' : 'stdout';
                                     const tracked = from !== 'all' && Sink.isSink(isOutputConfig(previous.options[other]) ? previous.options[other].stream : previous.options[other]);
                                     yield* upstream.exitStatus.pipe(Effect.catchCause(fail), Effect.asVoid, Effect.forkScoped);
-                                    const feeder = yield* upstream[other].pipe(Stream.runDrain, tracked ? Effect.catchCause(fail) : Effect.ignore, Effect.asVoid, Effect.forkScoped, Effect.when(Effect.succeed(from !== 'all')));
+                                    const feeder = yield* from === 'all' ? Effect.succeedNone : Effect.asSome(upstream[other].pipe(Stream.runDrain, tracked ? Effect.catchCause(fail) : Effect.ignore, Effect.asVoid, Effect.forkScoped));
                                     const handle = yield* standard(ChildProcess.make(next.command, next.args, { ...next.options, stdin: { ...(isStdinConfig(next.options.stdin) ? next.options.stdin : {}), stream: upstream[from] } }));
                                     return { handles: Array.append(state.handles, handle), feeders: [...state.feeders, ...feeder.pipe(Option.filter(Function.constant(tracked)), Option.toArray)] };
                                 }),
@@ -252,11 +252,10 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                     }).pipe(Effect.scoped, Effect.timeoutOrElse({ duration: options?.timeout ?? Duration.infinity, orElse: SshError.from({ _tag: 'Unreachable' }, host.name) })),
             ),
             spawn: Effect.fn('SshClient.spawn')(function* (host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: ChildProcess.CommandOptions) {
-                const sendEnv = yield* Effect.filterOrFail(
-                    Effect.succeed(Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined))),
-                    (names) => !/[\0\s=]/u.test(names.join('')),
-                    () => new Cause.IllegalArgumentError('environment variable name contains invalid characters'),
-                );
+                const sendEnv = Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined));
+                if (/[\0\s=]/u.test(sendEnv.join(''))) {
+                    return yield* new Cause.IllegalArgumentError('environment variable name contains invalid characters');
+                }
                 const line = yield* Effect.fromResult(CommandLine.join(words, { format: host.shell }));
                 yield* Array.isReadonlyArrayNonEmpty(sendEnv) ? configure(host) : ensureMaster(host);
                 return yield* Effect.provideService(
@@ -365,7 +364,7 @@ const bridge = Effect.fnUntraced(
                 target.writer.pipe(
                     Effect.flatMap((writer) => pull.pipe(Effect.flatMap(writer.writeAll), Effect.forever)),
                     Effect.scoped,
-                    Effect.catchReason('SocketError', 'SocketCloseError', (reason, error) => Effect.when(error, Effect.succeed(reason.code !== 1000))),
+                    Effect.catchReason('SocketError', 'SocketCloseError', (reason, error) => (reason.code === 1000 ? Effect.void : error)),
                 ),
             { concurrency: 'unbounded', discard: true },
         );

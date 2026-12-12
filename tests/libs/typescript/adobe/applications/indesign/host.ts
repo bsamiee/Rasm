@@ -1,8 +1,6 @@
 import { RequestPayloads } from '@rasm/indesign/requests/payloads';
 import { InDesign } from '@rasm/indesign/scripting/application';
-import fs from 'adobe:fs';
 import type { InDesignDOMObject } from 'adobe:indesign';
-import uxp from 'adobe:uxp';
 import { Effect, Option, Predicate, type Record, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -76,32 +74,32 @@ vi.mock('adobe:fs', () => ({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const dom = <T extends object>(kind: string, specifier: string, properties: T) => Object.assign(properties, { constructorName: kind, toSpecifier: () => specifier, isValid: Predicate.hasProperty(properties, 'isValid') && Predicate.isBoolean(properties.isValid) ? properties.isValid : true });
-const object = (kind: string, specifier: string, properties: object): InDesignDOMObject<unknown> => Option.liftPredicate(dom(kind, specifier, properties), InDesign.domObject).pipe(Option.getOrThrowWith(() => new TypeError('invalid DOM fixture')));
-const collection = <T>(items: readonly T[]) => ({
-    length: items.length,
-    everyItem: () => ({ getElements: () => [...items] }),
-    item: (index: number) => items[index],
-});
-const hosted = <A, E, R>(effect: Effect.Effect<A, E, R>, app: object = {}) =>
-    Effect.flatMap(InDesign.make, (host) =>
-        Effect.provideService(
-            effect,
-            InDesign,
-            Object.assign(host, {
-                app: Object.defineProperties(
-                    { scriptPreferences: { userInteractionLevel: host.UserInteractionLevels.INTERACT_WITH_ALL }, documents: { everyItem: () => ({ id: [] }) }, translateKeyString: () => 'Manual', doScript: (body: unknown): unknown => (Predicate.isFunction(body) ? Reflect.apply(body, undefined, []) : undefined) },
-                    Object.getOwnPropertyDescriptors(app),
-                ),
-            }),
-        ),
-    );
-
-const hostModules = { uxp, fs };
-const requested = (target: string): RequestPayloads['Change']['target'] => Schema.decodeSync(RequestPayloads.Change)({ target, values: {} }).target;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Host = { collection, dom, hosted, hostModules, object, requested } as const;
+const Host = {
+    collection: <T>(items: readonly T[]) => ({
+        length: items.length,
+        everyItem: () => ({ getElements: () => [...items] }),
+        item: (index: number) => items[index],
+    }),
+    dom,
+    hosted: <A, E, R>(effect: Effect.Effect<A, E, R>, app: object = {}) =>
+        Effect.flatMap(InDesign.make, (host) =>
+            Effect.provideService(
+                effect,
+                InDesign,
+                Object.assign(host, {
+                    app: Object.defineProperties(
+                        { scriptPreferences: { userInteractionLevel: host.UserInteractionLevels.INTERACT_WITH_ALL }, documents: { everyItem: () => ({ id: [] }) }, translateKeyString: () => 'Manual', doScript: (body: unknown): unknown => (Predicate.isFunction(body) ? Reflect.apply(body, undefined, []) : undefined) },
+                        Object.getOwnPropertyDescriptors(app),
+                    ),
+                }),
+            ),
+        ),
+    object: (kind: string, specifier: string, properties: object): InDesignDOMObject<unknown> => Option.liftPredicate(dom(kind, specifier, properties), InDesign.domObject).pipe(Option.getOrThrowWith(() => new TypeError('invalid DOM fixture'))),
+    requested: (target: string): RequestPayloads['Change']['target'] => Schema.decodeSync(RequestPayloads.Change)({ target, values: {} }).target,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

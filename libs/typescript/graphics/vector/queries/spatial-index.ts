@@ -1,4 +1,4 @@
-import { Array, Function, Option, Result, Schema } from 'effect';
+import { Array, Function, Option, Result, Schema, UndefinedOr } from 'effect';
 import Flatbush from 'flatbush';
 import { VectorError } from '#/errors';
 import { Box } from '#/primitives/box';
@@ -64,10 +64,7 @@ class SpatialIndex {
     // --- [SERIALIZATION]
 
     toBuffer(): ArrayBuffer {
-        return Option.match(Option.fromUndefinedOr(this.#tree), {
-            onNone: () => new ArrayBuffer(0),
-            onSome: ({ data, byteOffset, _indices }) => new Uint8Array(data, byteOffset, _indices.byteOffset + _indices.byteLength - byteOffset).slice().buffer,
-        });
+        return UndefinedOr.match(this.#tree, { onUndefined: () => new ArrayBuffer(0), onDefined: ({ data, byteOffset, _indices }) => new Uint8Array(data, byteOffset, _indices.byteOffset + _indices.byteLength - byteOffset).slice().buffer });
     }
 }
 

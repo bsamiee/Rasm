@@ -27,12 +27,16 @@ const attach = executor(
     function* ({ dryRun, __unparsed__ }, context) {
         const { files, project, root } = context;
         const released = yield* releaseTag(context);
-        yield* Effect.when(Cause.done(`skipped ${project.name}: no tag at HEAD`), Effect.succeed(!dryRun && Option.isNone(released)));
+        if (!dryRun && Option.isNone(released)) {
+            yield* Cause.done(`skipped ${project.name}: no tag at HEAD`);
+        }
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
         const tag = Option.match(released, { onNone: () => '<tag>', onSome: Struct.get('tag') });
         const upload = (items: readonly string[]) => ['gh', 'release', 'upload', tag, ...items, ...__unparsed__] as const;
         const create = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...__unparsed__] as const;
-        yield* Effect.when(Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`), Effect.succeed(dryRun));
+        if (dryRun) {
+            yield* Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`);
+        }
         const { stdout } = yield* run(
             ['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', 'query=query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { releaseAssets(first: 100) { nodes { name digest } } } } }'],
             { cwd: root },
@@ -46,7 +50,7 @@ const attach = executor(
         yield* Effect.forEach(Record.keys(digests), (name) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
         return yield* Option.match(release, {
             onNone: () => run(create, { cwd: root }),
-            onSome: () => Effect.when(run(upload(missing), { cwd: root }), Effect.succeed(Array.isReadonlyArrayNonEmpty(missing))),
+            onSome: () => (Array.isReadonlyArrayNonEmpty(missing) ? run(upload(missing), { cwd: root }) : Effect.void),
         });
     },
 );

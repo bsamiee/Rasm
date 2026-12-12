@@ -42,29 +42,6 @@ const emptyDreamState = () => DreamState.make({ lastDreamMs: 0, sessionIds: [] }
 
 const readDreamState = (folder: string) => Store.use((store) => store.get(`dream:${folder}`, DreamState)).pipe(Effect.map(Option.getOrElse(emptyDreamState)));
 
-const recordSession = Effect.fnUntraced(
-    function* (folder: string) {
-        const [engine, store] = yield* Effect.all([Engine, Store]);
-        const sessionId = yield* engine.id;
-        yield* store.update(`dream:${folder}`, DreamState, (current) => {
-            const base = Option.getOrElse(current, emptyDreamState);
-            return base.sessionIds.includes(sessionId) ? Option.none() : Option.some(DreamState.make({ lastDreamMs: base.lastDreamMs, sessionIds: Array.takeRight([...base.sessionIds, sessionId], 200) }));
-        });
-    },
-    Effect.ignore({ log: 'Warn', message: 'dream session not counted' }),
-);
-
-const shouldAutoDream = Effect.fnUntraced(
-    function* (folder: string) {
-        const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
-        const [config, interactive, busy, state, now] = yield* Effect.all([settings.current, engine.isInteractive, memories.isInFlight('dream'), readDreamState(folder), engine.now]);
-        const intervalMs = Duration.toMillis(Duration.hours(config.dream_interval_hours));
-        return config.dream_enabled && interactive && !busy && now - state.lastDreamMs >= intervalMs && state.sessionIds.length >= config.dream_min_sessions;
-    },
-    Effect.tapError((error) => Effect.logWarning('dream eligibility unread', error)),
-    Effect.orElseSucceed(() => false),
-);
-
 const consolidate = Effect.fnUntraced(function* (folder: string) {
     const [engine, store, memories, settings, activity, path, spawner] = yield* Effect.all([Engine, Store, Memories, Settings, Activity, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
     const ran = yield* Effect.gen(function* () {
@@ -109,7 +86,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                         })
                         .pipe(Effect.ensuring(memories.unregisterRole('dream')));
                     const dirty = yield* memories.detectDirty(folder);
-                    const indexed = yield* Effect.when(memories.reindex(folder, { source: 'dream' }), Effect.succeed(dirty));
+                    const indexed = yield* dirty ? Effect.asSome(memories.reindex(folder, { source: 'dream' })) : Effect.succeedNone;
                     const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
                     const failures = [
                         ...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]),
@@ -149,13 +126,32 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const dreamPass = {
-    recordSession,
-    shouldAutoDream,
+    recordSession: Effect.fnUntraced(
+        function* (folder: string) {
+            const [engine, store] = yield* Effect.all([Engine, Store]);
+            const sessionId = yield* engine.id;
+            yield* store.update(`dream:${folder}`, DreamState, (current) => {
+                const base = Option.getOrElse(current, emptyDreamState);
+                return base.sessionIds.includes(sessionId) ? Option.none() : Option.some(DreamState.make({ lastDreamMs: base.lastDreamMs, sessionIds: Array.takeRight([...base.sessionIds, sessionId], 200) }));
+            });
+        },
+        Effect.ignore({ log: 'Warn', message: 'dream session not counted' }),
+    ),
+    shouldAutoDream: Effect.fnUntraced(
+        function* (folder: string) {
+            const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
+            const [config, interactive, busy, state, now] = yield* Effect.all([settings.current, engine.isInteractive, memories.isInFlight('dream'), readDreamState(folder), engine.now]);
+            const intervalMs = Duration.toMillis(Duration.hours(config.dream_interval_hours));
+            return config.dream_enabled && interactive && !busy && now - state.lastDreamMs >= intervalMs && state.sessionIds.length >= config.dream_min_sessions;
+        },
+        Effect.tapError((error) => Effect.logWarning('dream eligibility unread', error)),
+        Effect.orElseSucceed(() => false),
+    ),
     runAutoDream: (folder: string) =>
         Engine.use((engine) =>
             engine.detach(
                 'dream',
-                Effect.flatMap(consolidate(folder), ({ text, isNotable }) => Effect.when(engine.deliver(Engine.Delivery.Transcript({ text })), Effect.succeed(isNotable))),
+                Effect.flatMap(consolidate(folder), ({ text, isNotable }) => (isNotable ? engine.deliver(Engine.Delivery.Transcript({ text })) : Effect.void)),
             ),
         ),
     commands: {
@@ -198,15 +194,14 @@ const dreamPass = {
     hooks: {
         'session.compact': (e: Frozen<Args<'session.compact'>>, next: (input: Frozen<Args<'session.compact'>>) => Effect.Effect<EventResult<'session.compact'>, HarnessError>) =>
             Effect.tap(next(e), (result) =>
-                Effect.when(
-                    Effect.gen(function* () {
-                        const [memories, engine] = yield* Effect.all([Memories, Engine]);
-                        const folder = yield* memories.resolveRoot;
-                        yield* Option.map(folder, (dir) => Effect.flatMap(memories.detectDirty(dir), (dirty) => Effect.when(memories.reindex(dir, { source: 'manual' }), Effect.succeed(dirty)))).pipe(Effect.transposeOption);
-                        yield* engine.invalidate('prompt.context');
-                    }),
-                    Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined),
-                ),
+                e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined
+                    ? Effect.gen(function* () {
+                          const [memories, engine] = yield* Effect.all([Memories, Engine]);
+                          const folder = yield* memories.resolveRoot;
+                          yield* Option.map(folder, (dir) => Effect.flatMap(memories.detectDirty(dir), (dirty) => (dirty ? memories.reindex(dir, { source: 'manual' }) : Effect.void))).pipe(Effect.transposeOption);
+                          yield* engine.invalidate('prompt.context');
+                      })
+                    : Effect.void,
             ),
     },
 };

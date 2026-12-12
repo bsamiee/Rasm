@@ -90,13 +90,15 @@ class Repository extends Data.Class<{
     stack({ CLOUDFLARE_ACCOUNT_ID: accountId, GITHUB_TOKEN: token, TAILSCALE_ENROLMENT_OAUTH_SECRET: enrolling }: Readonly<Record<(typeof Repository.secrets)[number], string>>) {
         const { name, project, description, feed } = this;
         return Path.Path.useSync((path) => {
-            const [cloud, organization] = [[project, 'release' satisfies (typeof Repository.configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];
+            const cloud = [project, 'release' satisfies (typeof Repository.configs)[number]].join('-');
+            const organization = getZeroTrustOrganizationOutput({ accountId });
             const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, environments } = managed(name, { description, project, configs: Repository.configs, deployments: Struct.keys(identities) });
             const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
             const bucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
             const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(`${name}-updates-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} updates R2` });
             const feedSecrets = Record.map({ RCLONE_S3_ACCESS_KEY_ID: accessKeyId, RCLONE_S3_SECRET_ACCESS_KEY: secretAccessKey }, (value, secretName) => new Secret(`${name}-updates-${secretName}`, { project: doppler, config: held.release, name: secretName, value }).name);
-            const [tags, deployer] = [Array.dedupe(Record.values(Machine.hosts).flatMap((row) => row.tags)), 'tag:deploy'];
+            const tags = Array.dedupe(Record.values(Machine.hosts).flatMap((row) => row.tags));
+            const deployer = 'tag:deploy';
             const policy = {
                 tagOwners: Record.fromIterableWith([...tags, deployer], (tag) => [tag, ['autogroup:admin']]),
                 grants: [{ src: ['*'], dst: ['*'], ip: ['*'] }],

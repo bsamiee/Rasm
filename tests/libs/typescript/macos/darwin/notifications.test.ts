@@ -158,7 +158,7 @@ describe('Darwin notifications', () => {
                 Effect.gen(function* () {
                     const stream = yield* service.watch([FIRST, SECOND, FIRST]);
                     yield* emit('010203040506');
-                    return yield* Stream.runCollect(stream.pipe(Stream.tap((name) => emit('070805060708').pipe(Effect.andThen(finish), Effect.when(Effect.succeed(name === FIRST)), Effect.asVoid))));
+                    return yield* Stream.runCollect(stream.pipe(Stream.tap((name) => (name === FIRST ? emit('070805060708').pipe(Effect.andThen(finish)) : Effect.void).pipe(Effect.asVoid))));
                 }),
             );
             assert.deepStrictEqual(received, [FIRST, SECOND, SECOND]);

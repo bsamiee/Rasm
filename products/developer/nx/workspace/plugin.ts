@@ -38,7 +38,7 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, options, unregistered, executor, nxExecutor, targetName, targetGlob, toolTarget, toolGlob, upgrade, readJson, readProjectName, readDeclaredTargets, workspaceRoot }) {
         const rootFile = ['package.json', 'project.json'].find((candidate) => configFiles.includes(candidate));
         const rootMissed = rootFile !== undefined && missed.includes(rootFile);
-        const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootMissed)), () => []);
+        const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* rootMissed ? Effect.asSome(glob(ROOT_GLOBS)) : Effect.succeedNone, () => []);
         const mise = UndefinedOr.map(
             MISE_LAYOUTS.find(({ config }) => miseFiles.includes(config)),
             (layout) => ({ ...layout, dir: posix.dirname(layout.config), stem: posix.basename(layout.config, '.toml') }),
@@ -203,12 +203,11 @@ const plugin = Plugin({
                 ({ task: { id }, status, code }) => Console.log(`::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`),
                 { discard: true },
             );
-            yield* Effect.when(
-                Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') }).pipe(
+            if (results.some(({ status, task: { target, projectRoot } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache')) {
+                yield* Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') }).pipe(
                     Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
-                ),
-                Effect.succeed(results.some(({ status, task: { target, projectRoot } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache')),
-            );
+                );
+            }
         }),
     },
 });

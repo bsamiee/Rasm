@@ -66,7 +66,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                     .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
                     .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
                 const uxp = Record.get(UXP, row.product);
-                const stated = yield* dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.when(Effect.succeed(Option.isSome(uxp) || !plugged)));
+                const stated = yield* Option.isSome(uxp) || !plugged ? Effect.asSome(dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }))) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));

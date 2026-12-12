@@ -50,10 +50,18 @@ const bench = executor(
         const projectFile = resolve(root, project);
         const artifactsDir = resolve(root, outputDir);
         const { diagnostic, configuration, rhinoArgs } = PROFILES[profile];
-        yield* NxError.of({ _tag: 'Refused', detail: 'benchmark baseline gates require the complete canonical run without forwarded arguments' }, node.name).pipe(Effect.when(Effect.succeed(!diagnostic && Array.isReadonlyArrayNonEmpty(words))));
-        yield* NxError.of({ _tag: 'Refused', detail: 'Diagnostic profiles cannot update canonical baselines' }, node.name).pipe(Effect.when(Effect.succeed(diagnostic && updateBaseline)));
-        yield* NxError.of({ _tag: 'Refused', detail: 'Headless and Interface configurations belong to the Rhino MSBuild host' }, node.name).pipe(Effect.when(Effect.succeed(benchHost !== 'rhino' && (profile === 'headless' || profile === 'interface'))));
-        yield* NxError.of({ _tag: 'Refused', detail: 'Rhino uses its MSBuild host configuration, without the headless disassembly or SIMD jobs' }, node.name).pipe(Effect.when(Effect.succeed(benchHost === 'rhino' && (profile === 'analysis' || profile === 'simd'))));
+        if (!diagnostic && Array.isReadonlyArrayNonEmpty(words)) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'benchmark baseline gates require the complete canonical run without forwarded arguments' }, node.name);
+        }
+        if (diagnostic && updateBaseline) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'Diagnostic profiles cannot update canonical baselines' }, node.name);
+        }
+        if (benchHost !== 'rhino' && (profile === 'headless' || profile === 'interface')) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'Headless and Interface configurations belong to the Rhino MSBuild host' }, node.name);
+        }
+        if (benchHost === 'rhino' && (profile === 'analysis' || profile === 'simd')) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'Rhino uses its MSBuild host configuration, without the headless disassembly or SIMD jobs' }, node.name);
+        }
         yield* fs.makeDirectory(artifactsDir, { recursive: true });
         const output = yield* fs.makeTempDirectory({ directory: artifactsDir, prefix: 'run-' });
         const reports = (yield* Effect.forEach(
@@ -62,7 +70,9 @@ const bench = executor(
                 const folder = join(output, framework);
                 yield* fs.makeDirectory(folder, { recursive: true });
                 const buildArgs = [projectFile, '--configuration', configuration, '--framework', framework];
-                yield* run(['dotnet', 'build', ...buildArgs, '-warnAsError'], { cwd: dirname(projectFile), stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(Effect.succeed(!noBuild)));
+                if (!noBuild) {
+                    yield* run(['dotnet', 'build', ...buildArgs, '-warnAsError'], { cwd: dirname(projectFile), stdout: 'inherit', stderr: 'inherit' });
+                }
                 yield* run(['dotnet', 'run', '--no-build', '--project', ...buildArgs, '--', '--artifacts', folder, '--exporters', 'fulljson', ...(benchHost === 'rhino' ? rhinoArgs : []), ...words], {
                     cwd: dirname(projectFile),
                     env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile === 'default' ? (benchHost ?? 'headless') : profile },
@@ -82,10 +92,12 @@ const bench = executor(
             Option.map((findings) => NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet reported execution errors', findings }, suiteName)),
             Effect.transposeOption,
         );
-        yield* Effect.filterOrFail(Effect.succeed(decoded.benchmarks), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'BenchmarkDotNet benchmark entries' }, suiteName));
+        if (!Array.isReadonlyArrayNonEmpty(decoded.benchmarks)) {
+            return yield* NxError.of({ _tag: 'Missing', expected: 'BenchmarkDotNet benchmark entries' }, suiteName);
+        }
         const policy = new Policy({ alpha, minDeltaRatio, noiseFloorNs, tailRatio, allocTolerance, allocToleranceBytes });
-        yield* Effect.when(
-            Effect.gen(function* () {
+        if (!diagnostic) {
+            yield* Effect.gen(function* () {
                 const baselineFile = Suite.resolvePath({ directory: join(root, baselinesDir), ecosystem, suite: suiteName });
                 const timestamp = DateTime.formatIso(yield* DateTime.now);
                 const commit = yield* run(['git', 'rev-parse', 'HEAD'], { cwd: root }).pipe(
@@ -94,9 +106,8 @@ const bench = executor(
                 );
                 const candidate = new Suite({ ...decoded, host: { platform, arch, ...decoded.host, ...(commit.length > 0 && { commit }), capturedAt: timestamp } });
                 yield* BenchGate.run({ root, policy, baselineFile, candidate, ledgerPath, updateBaseline, forceBaselineReset });
-            }),
-            Effect.succeed(!diagnostic),
-        );
+            });
+        }
     },
 );
 

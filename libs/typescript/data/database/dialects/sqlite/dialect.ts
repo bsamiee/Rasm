@@ -174,14 +174,15 @@ const sqliteDialect = <const F extends boolean = true>(
         },
         transactional,
         open: (sql) =>
-            sql`PRAGMA auto_vacuum = INCREMENTAL`.pipe(
-                Effect.andThen(sql`VACUUM`),
-                Effect.when(readAutoVacuum(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('stale')))),
-                Effect.andThen(sql`PRAGMA incremental_vacuum`),
-                Effect.andThen(sql`PRAGMA synchronous = NORMAL`),
-                Effect.andThen(sql`PRAGMA optimize = 0x10002`),
-                Effect.when(Effect.succeed(persisted)),
-            ),
+            persisted
+                ? sql`PRAGMA auto_vacuum = INCREMENTAL`.pipe(
+                      Effect.andThen(sql`VACUUM`),
+                      Effect.when(readAutoVacuum(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('stale')))),
+                      Effect.andThen(sql`PRAGMA incremental_vacuum`),
+                      Effect.andThen(sql`PRAGMA synchronous = NORMAL`),
+                      Effect.andThen(sql`PRAGMA optimize = 0x10002`),
+                  )
+                : Effect.void,
         rows: {
             element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
             valueSource,

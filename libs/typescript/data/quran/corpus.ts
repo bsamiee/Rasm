@@ -85,7 +85,9 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
             const named = Array.dedupeWith(surahs, sameNumber);
             const numbers = named.map(Struct.get('number'));
             const orphans = Array.difference(ayahsBySurah.keys(), numbers);
-            yield* Effect.when(SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) }), Effect.succeed(Array.isReadonlyArrayNonEmpty(orphans)));
+            if (Array.isReadonlyArrayNonEmpty(orphans)) {
+                return yield* SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) });
+            }
             return yield* Schema.decodeEffect(Corpus)({
                 ...Record.getSomes({ riwayah: csv.riwayah }),
                 surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({
@@ -181,7 +183,9 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         return Effect.gen({ self: this }, function* () {
             const { text } = yield* this.ayah(reference);
             const [annotations, edition] = yield* Effect.all([Corpus.#annotations, this.#edition]);
-            yield* Effect.when(QuranError.of({ _tag: 'Mismatched', expected: annotations.edition.sha256, actual: edition }, 'tajweed edition sha256'), Effect.succeed(edition !== annotations.edition.sha256));
+            if (edition !== annotations.edition.sha256) {
+                return yield* QuranError.of({ _tag: 'Mismatched', expected: annotations.edition.sha256, actual: edition }, 'tajweed edition sha256');
+            }
             const [end, starts] = Array.mapAccum(Array.fromIterable(text), 0, (offset, point) => [offset + point.length, offset] as const);
             const offsets = Array.append(starts, end);
             return yield* Effect.forEach(Record.get(annotations.spans, formatSurahAyah(reference)).pipe(Option.getOrElse(Array.empty)), ([start, finish, rule]) =>

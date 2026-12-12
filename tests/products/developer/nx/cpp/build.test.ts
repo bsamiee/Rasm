@@ -22,7 +22,10 @@ const nestedRelease = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ d
 
 describe('build', () => {
     it('selects and rehashes build when module it includes from outside its CMake tree changes, and skips when sibling project changes its list file', async ({ workspace }) => {
-        const [project, target, module, sibling] = ['fixture_tool', 'build', 'common/settings.cmake', 'nested/proj/sibling/CMakeLists.txt'];
+        const project = 'fixture_tool';
+        const target = 'build';
+        const module = 'common/settings.cmake';
+        const sibling = 'nested/proj/sibling/CMakeLists.txt';
         const graph = await configuredGraph(
             workspace.write({
                 ...nested,

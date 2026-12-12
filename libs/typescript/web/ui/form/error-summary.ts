@@ -21,11 +21,6 @@ const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: Field.Path } 
 
 const lines = (issue: SchemaIssue.Issue): readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] => Array.dedupe(formatter(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)), message })));
 
-const at = (issue: SchemaIssue.Issue, path: readonly PropertyKey[]): readonly string[] =>
-    lines(issue)
-        .filter((line) => Equal.equals(line.path, path))
-        .map(Struct.get('message'));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ErrorSummary = Object.assign(
@@ -65,7 +60,13 @@ const ErrorSummary = Object.assign(
                 );
         },
     }),
-    { lines, at },
+    {
+        lines,
+        at: (issue: SchemaIssue.Issue, path: readonly PropertyKey[]): readonly string[] =>
+            lines(issue)
+                .filter((line) => Equal.equals(line.path, path))
+                .map(Struct.get('message')),
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

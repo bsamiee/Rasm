@@ -123,7 +123,8 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
         { case: 'report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/u },
     ])('rejects $case after a successful process and a valid sibling report', async ({ report, projectName = 'application', error }, { trxWorkspace }) => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
-        const [first, second] = [join(fixture.path, 'first.trx'), join(fixture.path, 'second.trx')];
+        const first = join(fixture.path, 'first.trx');
+        const second = join(fixture.path, 'second.trx');
         writeFileSync(first, trx());
         if (report !== undefined) {
             writeFileSync(second, report);

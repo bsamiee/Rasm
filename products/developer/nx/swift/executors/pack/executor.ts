@@ -78,19 +78,21 @@ const pack = executor(
             : Effect.gen(function* () {
                   const staging = yield* fs.makeTempDirectoryScoped();
                   const keyPath = join(staging, 'AuthKey.p8');
-                  const [committed, generated] = [join(root, DEFAULT_EXPORT_OPTIONS_PATH), join(staging, 'ExportOptions.plist')];
-                  const submitArgs = yield* (notary._tag === 'Ready' ? Option.some(notary) : Option.none()).pipe(
-                      Option.map(({ secret, id, issuer }) => fs.writeFileString(keyPath, secret, { mode: 0o600 }).pipe(Effect.as(['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', id, '--issuer', issuer] as const))),
-                      Effect.transposeOption,
-                  );
+                  const committed = join(root, DEFAULT_EXPORT_OPTIONS_PATH);
+                  const generated = join(staging, 'ExportOptions.plist');
+                  const submitArgs = notary._tag === 'Ready' ? Option.some(['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', notary.id, '--issuer', notary.issuer] as const) : Option.none();
+                  if (notary._tag === 'Ready') {
+                      yield* fs.writeFileString(keyPath, notary.secret, { mode: 0o600 });
+                  }
                   const missingNotary = notary._tag === 'Missing' ? notary.missing.join(', ') : '';
                   const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
-                  const exportPlist = yield* Effect.when(
-                      exportOptions === undefined
-                          ? Effect.flatMap(fs.exists(committed), (present) => (present ? Effect.succeed(committed) : Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated)))
-                          : Effect.succeed(resolve(root, exportOptions)),
-                      Effect.succeed(release && exports.length > 0),
-                  );
+                  const exportPlist = yield* release && exports.length > 0
+                      ? Effect.asSome(
+                            exportOptions === undefined
+                                ? Effect.flatMap(fs.exists(committed), (present) => (present ? Effect.succeed(committed) : Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated)))
+                                : Effect.succeed(resolve(root, exportOptions)),
+                        )
+                      : Effect.succeedNone;
                   yield* Effect.forEach(
                       exports,
                       Effect.fnUntraced(function* ({ archive, outputDir, run: archiveRun }, index) {
@@ -99,8 +101,13 @@ const pack = executor(
                               ? Effect.filterOrFail(fs.exists(archivePath), Function.identity, () => new Cause.NoSuchElementError(`Archive ${archivePath} is absent; build with -c release first`))
                               : runSanitized(archive === undefined ? ([...archiveRun, '-archivePath', archivePath] as const) : archiveRun, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
                           const application = (yield* run(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archivePath, 'Info.plist')], { cwd: root })).stdout.trim();
-                          const [folder, bundle, name] = [resolve(root, outputDir), basename(application), basename(application, extname(application))];
-                          const [image, zip, exported, volume] = [join(folder, `${name}.dmg`), join(folder, `${name}.zip`), join(staging, `export-${index}`), join(staging, `volume-${index}`, name)];
+                          const folder = resolve(root, outputDir);
+                          const bundle = basename(application);
+                          const name = basename(application, extname(application));
+                          const image = join(folder, `${name}.dmg`);
+                          const zip = join(folder, `${name}.zip`);
+                          const exported = join(staging, `export-${index}`);
+                          const volume = join(staging, `volume-${index}`, name);
                           yield* fs.makeDirectory(folder, { recursive: true });
                           yield* Effect.all([fs.remove(image, { force: true }), fs.remove(zip, { force: true })], { concurrency: 'unbounded', discard: true });
                           yield* Option.match(exportPlist, {
@@ -130,14 +137,18 @@ const pack = executor(
                       products,
                       Effect.fnUntraced(function* ({ run: buildRun, executable, sign, folder }, index) {
                           yield* Effect.forEach(Array.fromNullishOr(buildRun), (argv) => runSanitized(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-                          const [outDir, base] = [resolve(root, folder), basename(executable)];
-                          const [signed, zip] = [join(staging, `product-${index}`, base), join(outDir, `${base}.zip`)];
+                          const outDir = resolve(root, folder);
+                          const base = basename(executable);
+                          const signed = join(staging, `product-${index}`, base);
+                          const zip = join(outDir, `${base}.zip`);
                           yield* fs.makeDirectory(outDir, { recursive: true });
                           yield* fs.remove(zip, { force: true });
                           yield* run(['ditto', resolve(root, executable), signed], { cwd: root });
                           yield* inherit([...sign, '--sign', ...(Option.isNone(submitArgs) ? (['Apple Development'] as const) : (['Developer ID Application', '--timestamp'] as const)), signed]);
                           yield* inherit(['ditto', '-c', '-k', signed, zip, ...words]);
-                          yield* submitArgs.pipe(Option.match({ onNone: () => Console.log(`skipped notarization of ${zip}: ${missingNotary} not set`), onSome: (submit) => inherit([...submit, zip]) }), Effect.when(Effect.succeed(release)));
+                          if (release) {
+                              yield* submitArgs.pipe(Option.match({ onNone: () => Console.log(`skipped notarization of ${zip}: ${missingNotary} not set`), onSome: (submit) => inherit([...submit, zip]) }));
+                          }
                       }),
                       { discard: true },
                   );

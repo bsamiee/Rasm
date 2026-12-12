@@ -35,7 +35,7 @@ const track = Effect.fnUntraced(function* <A, R>({ schema, changes, uri, ...desc
     const record = <E extends Error>(at: string, read: Effect.Effect<A, E>) =>
         read.pipe(
             Effect.tap((value) => SubscriptionRef.update(store, (entries) => HashMap.set(entries, at, { read, value }))),
-            Effect.tapError((error) => store.pipe(SubscriptionRef.update(HashMap.remove(at)), Effect.when(Effect.succeed(Cause.isNoSuchElementError(error))))),
+            Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? store.pipe(SubscriptionRef.update(HashMap.remove(at))) : Effect.void)),
         );
     yield* changes.pipe(
         Stream.mapEffect(() => SubscriptionRef.get(store)),

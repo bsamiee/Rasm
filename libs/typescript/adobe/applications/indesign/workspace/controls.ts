@@ -4,7 +4,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import type { UxpPlugin } from '@rasm/uxp/plugin';
 import type { Event, Panel } from 'adobe:indesign';
-import { Array, Effect, Equal, Formatter, Match, Option, Predicate, pipe, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, Equal, Formatter, Match, Option, pipe, Predicate, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { type DefaultTreeAdapterMap, defaultTreeAdapter, html, parseFragment } from 'parse5';
 import { events } from '#/events';
 import { InDesign } from '#/scripting/application';
@@ -29,8 +29,8 @@ const Controls = {
             const { panels, menuActions } = app;
             const areaAt = (named: string) => Array.append(menuRoot, [menuActions.constructorName, named] as const);
             const levelAt = (named: string) => Array.append(areaAt(named), ['menu' satisfies InterfaceDescription['containers'][number]['kind'], named] as const);
-            return yield* Option.match(Option.fromUndefinedOr(within), {
-                onNone: () =>
+            return yield* UndefinedOr.match(within, {
+                onUndefined: () =>
                     Effect.try({
                         try: () =>
                             InterfaceDescription.make({
@@ -59,7 +59,7 @@ const Controls = {
                             }),
                         catch: ObjectModelError.refused('panels and menu areas'),
                     }),
-                onSome: Effect.fnUntraced(function* (locator) {
+                onDefined: Effect.fnUntraced(function* (locator) {
                     const [, area] = Array.lastNonEmpty(locator);
                     yield* Option.liftPredicate(area, (named) => !Equal.equals(locator, areaAt(named))).pipe(
                         Option.map((named) => SearchError.of({ subject: 'menu area', query: Option.some(named), candidates: Array.dedupe(menuActions.everyItem().area) })),
@@ -120,7 +120,7 @@ const Controls = {
                             (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(Properties.unavailable(action, 'checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
                         ),
-                        Effect.flatMap((action) => Effect.when(Effect.try({ try: action.invoke.bind(action), catch: refused }), Effect.succeed(to === undefined || to !== action.checked))),
+                        Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
                     ),
                 ),
                 Match.orElse(() => SearchError.of({ subject: 'control of the workspace', query: Option.some(text) })),

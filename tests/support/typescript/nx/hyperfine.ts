@@ -112,7 +112,9 @@ const hyperfine = Effect.fnUntraced(function* <E = never, R = never>(spec: {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const work = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-' });
-    const [perf, events, exported] = [path.join(work, 'perf'), path.join(work, 'trace.json'), path.join(work, 'hyperfine.json')];
+    const perf = path.join(work, 'perf');
+    const events = path.join(work, 'trace.json');
+    const exported = path.join(work, 'hyperfine.json');
     const command = [execPath, WorkspaceEnv.nx, ...spec.args] as const;
     const runEnv = WorkspaceEnv.clean(spec.variables);
     const label = spec.label ?? spec.args.join(' ');
@@ -142,7 +144,9 @@ const hyperfine = Effect.fnUntraced(function* <E = never, R = never>(spec: {
         onEmpty: () => Option.none(),
         onNonEmpty: (failed) => Option.some(NxError.of({ _tag: 'Refused', detail: 'hyperfine recorded non-zero exit status', findings: Array.map(failed, ({ exit_code }) => `exit_code=${exit_code}`) }, label)),
     }).pipe(Effect.transposeOption);
-    yield* Effect.when(NxError.of({ _tag: 'Mismatch', field: 'hyperfine sample count', expected: `${spec.runs.minRuns} or more`, actual: `${decoded.measurements.length}` }, label), Effect.succeed(decoded.measurements.length < spec.runs.minRuns));
+    if (decoded.measurements.length < spec.runs.minRuns) {
+        return yield* NxError.of({ _tag: 'Mismatch', field: 'hyperfine sample count', expected: `${spec.runs.minRuns} or more`, actual: `${decoded.measurements.length}` }, label);
+    }
     const priorNodeOptions = Option.getOrUndefined(Record.get(runEnv, 'NODE_OPTIONS'));
     const profileEnv =
         spec.profileDir === undefined
@@ -194,22 +198,23 @@ const hyperfine = Effect.fnUntraced(function* <E = never, R = never>(spec: {
     };
 }, Effect.scoped);
 
-const metrics = ({ measurements, wallClockSamples }: Effect.Success<ReturnType<typeof hyperfine>>, extra: Record.ReadonlyRecord<string, MetricSeries> = {}): Record.ReadonlyRecord<string, MetricSeries> => ({
-    wall_clock: { samples: wallClockSamples, unit: 's', budget: 'latency' },
-    ...Record.fromEntries(
-        Record.toEntries(OptionalMetrics).flatMap(([metric, { name, unit, budget }]) =>
-            extractValues(measurements, (row) => row[metric]).pipe(
-                Option.map((samples) => [name, { samples, unit, budget }] as const),
-                Option.toArray,
-            ),
-        ),
-    ),
-    ...extra,
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Hyperfine = { run: hyperfine, metrics };
+const Hyperfine = {
+    run: hyperfine,
+    metrics: ({ measurements, wallClockSamples }: Effect.Success<ReturnType<typeof hyperfine>>, extra: Record.ReadonlyRecord<string, MetricSeries> = {}): Record.ReadonlyRecord<string, MetricSeries> => ({
+        wall_clock: { samples: wallClockSamples, unit: 's', budget: 'latency' },
+        ...Record.fromEntries(
+            Record.toEntries(OptionalMetrics).flatMap(([metric, { name, unit, budget }]) =>
+                extractValues(measurements, (row) => row[metric]).pipe(
+                    Option.map((samples) => [name, { samples, unit, budget }] as const),
+                    Option.toArray,
+                ),
+            ),
+        ),
+        ...extra,
+    }),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

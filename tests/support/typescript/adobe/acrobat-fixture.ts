@@ -20,7 +20,11 @@ const AcrobatFixture = {
     build: Effect.fn('AcrobatFixture.build')(function* (kind: keyof typeof SPECS) {
         const spec = SPECS[kind];
         const { pages, rowsPerPage, annotsPerPage, seed } = spec;
-        const [catalog, pageTree, font, outlines, form] = [1, 2, 3, 4, 5] as const;
+        const catalog = 1;
+        const pageTree = 2;
+        const font = 3;
+        const outlines = 4;
+        const form = 5;
         const objectsPerPage = 4 + rowsPerPage * 2 + annotsPerPage;
         const pageId = (index: number) => form + 1 + index * objectsPerPage;
         const pagesOf = Array.makeBy(pages, pageId);
@@ -32,7 +36,9 @@ const AcrobatFixture = {
             `<< /Fields [${refs(pagesOf.map((id) => id + 2))}] /DR << /Font << /Helv ${font} 0 R >> >> /DA (/Helv 10 Tf 0 g) /NeedAppearances true >>`,
             ...pagesOf.flatMap((page, pageIdx) => {
                 const pageNum = pageIdx + 1;
-                const [content, group, bookmark] = [page + 1, page + 2, page + 3] as const;
+                const content = page + 1;
+                const group = page + 2;
+                const bookmark = page + 3;
                 const rowIds = Array.makeBy(rowsPerPage, (i) => page + 4 + i * 2);
                 const annotIds = Array.makeBy(annotsPerPage, (i) => page + 4 + rowsPerPage * 2 + i);
                 const stream = `BT /F1 12 Tf 72 764 Td (Adobe Benchmark Form Page ${pad2(pageNum)} / ${pad2(pages)}) Tj ET`;

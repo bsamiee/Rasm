@@ -62,7 +62,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             endpoint,
             abortUpload,
             get: (key: string, options: Parameters<Backend['get']>[1] = {}) =>
-                Effect.when(ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)(), Effect.succeed(Option.fromUndefinedOr(options.range).pipe(Option.exists(Predicate.not(Schema.is(ByteRange)))))).pipe(
+                (Option.fromUndefinedOr(options.range).pipe(Option.exists(Predicate.not(Schema.is(ByteRange)))) ? ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)() : Effect.void).pipe(
                     Effect.andThen(get(key, options)),
                     Effect.map(({ info, stream }) => ({ info, stream, bytes: Stream.mkUint8Array(stream) })),
                 ),

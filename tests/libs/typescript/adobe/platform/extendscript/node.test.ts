@@ -251,7 +251,8 @@ it.effect(
     'attaches the image when the cache lacks a declaration file, and fails with the error the attach raised',
     Effect.fnUntraced(function* () {
         const [fs, requested] = yield* Effect.all([FileSystem.FileSystem, Ref.make<readonly (readonly string[])[]>([])]);
-        const [folder, refused] = [yield* fs.makeTempDirectoryScoped(), PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })];
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const refused = PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' });
         const spawner = ChildProcessSpawner.make((command) => requested.pipe(Ref.update(Array.append(commandLine(command))), Effect.andThen(refused)));
         const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.flip);
         assert.strictEqual(failed, refused);

@@ -60,13 +60,13 @@ const nativeProfile = Effect.fnUntraced(function* (command: ChildProcess.Command
         [Effect.all({ stdout: handle.stdout.pipe(Stream.decodeText, Stream.mkString), stderr: handle.stderr.pipe(Stream.decodeText, Stream.mkString), status: handle.exitStatus }, { concurrency: 'unbounded' }), discover.pipe(Effect.repeat({ schedule: Schedule.spaced('25 millis'), until: (running) => !running }))],
         { concurrency: 'unbounded' },
     );
-    yield* Effect.filterOrFail(
-        Effect.succeed(result.status),
-        (status) => status._tag === 'Exited' && status.code === 0,
-        () => NxError.of({ _tag: 'Refused', detail: 'profiled Nx process failed', findings: [result.stderr] }, label),
-    );
+    if (!(result.status._tag === 'Exited' && result.status.code === 0)) {
+        return yield* NxError.of({ _tag: 'Refused', detail: 'profiled Nx process failed', findings: [result.stderr] }, label);
+    }
     const samples = yield* Fiber.joinAll((yield* Ref.get(captured)).map(Struct.get('fiber')));
-    yield* Effect.when(NxError.of({ _tag: 'Missing', expected: 'native daemon profile' }, label), Effect.succeed(daemonData !== undefined && !samples.some(({ role }) => role === 'daemon')));
+    if (daemonData !== undefined && !samples.some(({ role }) => role === 'daemon')) {
+        return yield* NxError.of({ _tag: 'Missing', expected: 'native daemon profile' }, label);
+    }
     return { stdout: result.stdout, nativeSamples: samples };
 }, Effect.scoped);
 

@@ -26,7 +26,8 @@ describe('docker upgrade', () => {
         { case: 'digest', service: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', listed: ['17.2', '17.3'], moved: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', asked: [] },
         { case: 'registry port and no tag', service: 'localhost:5000/app', listed: ['5000/app', '6000/app'], moved: 'localhost:5000/app', asked: [] },
     ])('moves an image to the newest tag regctl lists in its form, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
-        const [file, recorded] = [join(workspace.root, 'stack/package.json'), join(workspace.root, 'asked')];
+        const file = join(workspace.root, 'stack/package.json');
+        const recorded = join(workspace.root, 'asked');
         const graph = await workspace.write({ 'stack/package.json': manifest(service), asked: '' }).graph(docker);
         Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')}` });
 

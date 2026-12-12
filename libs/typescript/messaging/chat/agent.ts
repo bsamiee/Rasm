@@ -44,102 +44,101 @@ const degradeContent = ({ capabilities, limits, platform }: ChatAdapter.Descript
     };
 };
 
-const hydratePrompt = Effect.fn('Agent.hydratePrompt')(function* (
-    thread: ChatThread.ChatThread,
-    options: {
-        readonly system?: string | undefined;
-        readonly maxMessages?: number | undefined;
-        readonly from?: string | undefined;
-        readonly includeOpener?: boolean | undefined;
-        readonly fallbackMessages?: readonly ChatMessage.ChatMessage[] | undefined;
-        readonly attachments?: { readonly maxBytes: number; readonly maxFiles?: number | undefined; readonly accept?: ((attachment: ChatMessage.Attachment) => boolean) | undefined } | undefined;
-        readonly formatUserMessage?: ((message: ChatMessage.ChatMessage) => string) | undefined;
-    } = {},
-) {
-    const { system, from, maxMessages = 50, includeOpener = true, fallbackMessages = [], attachments, formatUserMessage = ({ author: { id, name = id }, text }) => (String.isNonEmpty(name) ? `[${name}]: ${text}` : text) } = options;
-    const chat = yield* Chat.Chat;
-    const { capabilities } = yield* chat.descriptor(thread.platform);
-    const source = capabilities.has('history') ? ('history' as const) : ('fallback' as const);
-    const collected = yield* source === 'history' ? Effect.map(chat.history(thread, { direction: 'backward', from }).pipe(Stream.take(maxMessages), Stream.runCollect), Array.reverse) : Effect.succeed(fallbackMessages);
-    const opener = yield* includeOpener && capabilities.has('opener') ? chat.opener(thread) : Effect.succeedNone;
-    const messages = [...Array.fromOption(opener).filter((root) => !collected.some(({ id }) => id === root.id)), ...collected];
-    const budget = yield* Ref.make(attachments?.maxFiles ?? Infinity);
-    const hydrateFiles = UndefinedOr.match(attachments, {
-        onUndefined: () => () => Effect.succeed<[never[], never[]]>([[], []]),
-        onDefined: ({ maxBytes, accept = Function.constTrue }) =>
-            Effect.partition((attachment: ChatMessage.Attachment) =>
-                Match.value(attachment).pipe(
-                    Match.when(Function.constant(!capabilities.has('download')), () => Effect.fail({ _tag: 'Unsupported' as const })),
-                    Match.when(Predicate.not(accept), () => Effect.fail({ _tag: 'Filtered' as const })),
-                    Match.when({ size: Number.isGreaterThan(maxBytes) }, () => Effect.fail({ _tag: 'TooLarge' as const })),
-                    Match.orElse(() => Ref.getAndUpdate(budget, Number.decrement).pipe(Effect.filterOrFail(Number.isGreaterThan(0), () => ({ _tag: 'OverLimit' as const })))),
-                    Effect.andThen(() => Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(Effect.mapError((error) => ({ _tag: 'Failed' as const, error })))),
-                    Effect.mapBoth({
-                        onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }),
-                        onFailure: (reason) => ({ attachment, reason }),
-                    }),
-                ),
-            ),
-    });
-    const hydrated = yield* Effect.forEach(
-        messages,
-        Match.type<ChatMessage.ChatMessage>().pipe(
-            Match.when({ author: { isSelf: true } }, ({ text }) => Effect.succeed([Prompt.assistantMessage({ content: [Prompt.textPart({ text })] }), []] as const)),
-            Match.orElse((message) => Effect.map(hydrateFiles(message.attachments), ([files, refused]) => [Prompt.userMessage({ content: [...[Prompt.textPart({ text: formatUserMessage(message) })].filter(({ text }) => String.isNonEmpty(text) || files.length === 0), ...files] }), refused] as const)),
-        ),
-    );
-    const [turns, skipped] = Array.unzip(hydrated);
-    return {
-        prompt: Prompt.fromMessages([...Array.fromNullishOr(system).map((content) => Prompt.systemMessage({ content })), ...turns]),
-        messages,
-        source,
-        skippedAttachments: skipped.flat(),
-    };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const approve = ChatInteraction.button('tool_approve', { label: 'Approve', style: 'primary', value: Decision.mapFields(Struct.pick(['approvalId'])) });
 const reject = ChatInteraction.button('tool_reject', { label: 'Reject', style: 'danger', value: approve.value });
 const actions = (approvalId: string, labels?: { readonly approve?: string | undefined; readonly reject?: string | undefined }) => [approve.of({ approvalId }, { label: labels?.approve }), reject.of({ approvalId }, { label: labels?.reject })] as const;
 
-const Approval = {
-    Payload: approve.value,
-    Decision,
-    approve,
-    reject,
-    actions,
-    toPromptMessage: (decision: Decision) => Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(Struct.pick(decision, ['approvalId', 'approved', 'reason']))] }),
-    postRequest: Effect.fn('Agent.Approval.postRequest')(function* (
-        thread: ChatThread.ChatThread,
-        request: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
-            readonly toolName?: string | undefined;
-            readonly summary?: string | undefined;
-            readonly labels?: Parameters<typeof actions>[1];
-            readonly edit?: { readonly messageId: string; readonly markdownPrefix?: string | undefined } | undefined;
-        },
-    ) {
-        const chat = yield* Chat.Chat;
-        const descriptor = yield* chat.descriptor(thread.platform);
-        const subject = UndefinedOr.match(request.toolName, { onUndefined: () => `Tool call \`${request.toolCallId}\``, onDefined: (name) => `Tool \`${name}\` (\`${request.toolCallId}\`)` });
-        const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
-        const { degraded, ...rendered } = degradeContent(descriptor, { markdown: [...Array.fromNullishOr(edit?.markdownPrefix), `${subject} requires approval.`, ...Array.fromNullishOr(request.summary)].join('\n\n'), actions: actions(request.approvalId, request.labels) });
-        const messageId = yield* UndefinedOr.match(edit, {
-            onUndefined: () => Effect.map(chat.post(thread, rendered), ({ id }) => id),
-            onDefined: ({ messageId: id }) => Effect.as(chat.edit(thread, id, rendered), id),
-        });
-        return { messageId, degraded };
-    }),
-    group: <R = never>(onDecision: (decision: Decision) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
-        const group = ChatInteraction.group(approve, reject);
-        return { group, layer: group.toLayer(Record.map({ [approve.id]: true, [reject.id]: false }, (approved) => (click: ChatInteraction.Click<Pick<Decision, 'approvalId'>>) => onDecision({ ...click.value, approved, ...Struct.pick(click, ['userId', 'thread', 'messageId']) }))) };
-    },
-};
-
 const Agent = {
-    Approval,
+    Approval: {
+        Payload: approve.value,
+        Decision,
+        approve,
+        reject,
+        actions,
+        toPromptMessage: (decision: Decision) => Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart(Struct.pick(decision, ['approvalId', 'approved', 'reason']))] }),
+        postRequest: Effect.fn('Agent.Approval.postRequest')(function* (
+            thread: ChatThread.ChatThread,
+            request: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
+                readonly toolName?: string | undefined;
+                readonly summary?: string | undefined;
+                readonly labels?: Parameters<typeof actions>[1];
+                readonly edit?: { readonly messageId: string; readonly markdownPrefix?: string | undefined } | undefined;
+            },
+        ) {
+            const chat = yield* Chat.Chat;
+            const descriptor = yield* chat.descriptor(thread.platform);
+            const subject = UndefinedOr.match(request.toolName, { onUndefined: () => `Tool call \`${request.toolCallId}\``, onDefined: (name) => `Tool \`${name}\` (\`${request.toolCallId}\`)` });
+            const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
+            const { degraded, ...rendered } = degradeContent(descriptor, { markdown: [...Array.fromNullishOr(edit?.markdownPrefix), `${subject} requires approval.`, ...Array.fromNullishOr(request.summary)].join('\n\n'), actions: actions(request.approvalId, request.labels) });
+            const messageId = yield* UndefinedOr.match(edit, {
+                onUndefined: () => Effect.map(chat.post(thread, rendered), ({ id }) => id),
+                onDefined: ({ messageId: id }) => Effect.as(chat.edit(thread, id, rendered), id),
+            });
+            return { messageId, degraded };
+        }),
+        group: <R = never>(onDecision: (decision: Decision) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
+            const group = ChatInteraction.group(approve, reject);
+            return { group, layer: group.toLayer(Record.map({ [approve.id]: true, [reject.id]: false }, (approved) => (click: ChatInteraction.Click<Pick<Decision, 'approvalId'>>) => onDecision({ ...click.value, approved, ...Struct.pick(click, ['userId', 'thread', 'messageId']) }))) };
+        },
+    },
     degradeContent,
-    hydratePrompt,
+    hydratePrompt: Effect.fn('Agent.hydratePrompt')(function* (
+        thread: ChatThread.ChatThread,
+        options: {
+            readonly system?: string | undefined;
+            readonly maxMessages?: number | undefined;
+            readonly from?: string | undefined;
+            readonly includeOpener?: boolean | undefined;
+            readonly fallbackMessages?: readonly ChatMessage.ChatMessage[] | undefined;
+            readonly attachments?: { readonly maxBytes: number; readonly maxFiles?: number | undefined; readonly accept?: ((attachment: ChatMessage.Attachment) => boolean) | undefined } | undefined;
+            readonly formatUserMessage?: ((message: ChatMessage.ChatMessage) => string) | undefined;
+        } = {},
+    ) {
+        const { system, from, maxMessages = 50, includeOpener = true, fallbackMessages = [], attachments, formatUserMessage = ({ author: { id, name = id }, text }) => (String.isNonEmpty(name) ? `[${name}]: ${text}` : text) } = options;
+        const chat = yield* Chat.Chat;
+        const { capabilities } = yield* chat.descriptor(thread.platform);
+        const source = capabilities.has('history') ? ('history' as const) : ('fallback' as const);
+        const collected = yield* source === 'history' ? Effect.map(chat.history(thread, { direction: 'backward', from }).pipe(Stream.take(maxMessages), Stream.runCollect), Array.reverse) : Effect.succeed(fallbackMessages);
+        const opener = yield* includeOpener && capabilities.has('opener') ? chat.opener(thread) : Effect.succeedNone;
+        const messages = [...Array.fromOption(opener).filter((root) => !collected.some(({ id }) => id === root.id)), ...collected];
+        const budget = yield* Ref.make(attachments?.maxFiles ?? Infinity);
+        const hydrateFiles = UndefinedOr.match(attachments, {
+            onUndefined: () => () => Effect.succeed<[never[], never[]]>([[], []]),
+            onDefined: ({ maxBytes, accept = Function.constTrue }) =>
+                Effect.partition((attachment: ChatMessage.Attachment) =>
+                    Match.value(attachment).pipe(
+                        Match.when(
+                            () => !capabilities.has('download'),
+                            () => Effect.fail({ _tag: 'Unsupported' as const }),
+                        ),
+                        Match.when(Predicate.not(accept), () => Effect.fail({ _tag: 'Filtered' as const })),
+                        Match.when({ size: Number.isGreaterThan(maxBytes) }, () => Effect.fail({ _tag: 'TooLarge' as const })),
+                        Match.orElse(() => Ref.getAndUpdate(budget, Number.decrement).pipe(Effect.filterOrFail(Number.isGreaterThan(0), () => ({ _tag: 'OverLimit' as const })))),
+                        Effect.andThen(() => Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(Effect.mapError((error) => ({ _tag: 'Failed' as const, error })))),
+                        Effect.mapBoth({
+                            onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }),
+                            onFailure: (reason) => ({ attachment, reason }),
+                        }),
+                    ),
+                ),
+        });
+        const hydrated = yield* Effect.forEach(
+            messages,
+            Match.type<ChatMessage.ChatMessage>().pipe(
+                Match.when({ author: { isSelf: true } }, ({ text }) => Effect.succeed([Prompt.assistantMessage({ content: [Prompt.textPart({ text })] }), []] as const)),
+                Match.orElse((message) => Effect.map(hydrateFiles(message.attachments), ([files, refused]) => [Prompt.userMessage({ content: [...[Prompt.textPart({ text: formatUserMessage(message) })].filter(({ text }) => String.isNonEmpty(text) || files.length === 0), ...files] }), refused] as const)),
+            ),
+        );
+        const [turns, skipped] = Array.unzip(hydrated);
+        return {
+            prompt: Prompt.fromMessages([...Array.fromNullishOr(system).map((content) => Prompt.systemMessage({ content })), ...turns]),
+            messages,
+            source,
+            skippedAttachments: skipped.flat(),
+        };
+    }),
     streamReply: Effect.fnUntraced(function* <Tools extends Record<string, Tool.Any>, Mode extends Response.ToolParametersMode = 'decoded', E = never, R = never, RPart = never>(
         thread: ChatThread.ChatThread,
         parts: Stream.Stream<Response.StreamPart<Tools, Mode>, E, R>,

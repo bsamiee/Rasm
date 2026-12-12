@@ -170,7 +170,7 @@ const assemble = (scope: Scope, parts: readonly { readonly laid: Laid; readonly 
 };
 const token = (scope: Scope, text: string, transform = scope.style.transform) => {
     const mapped = TextTransform.of(text, [{ span: Span.of(text), style: { transform, language: scope.style.language } }]).text;
-    const shaped = ShapedText.of(scope.table.face, ShapedText.Run.make({ text: mapped, direction: Option.liftPredicate(scope.direction, () => [...mapped].length === 1) }), CharacterStyle.make({ ...scope.style, size: scope.size, direction: Option.none() }));
+    const shaped = ShapedText.of(scope.table.face, ShapedText.Run.make({ text: mapped, direction: [...mapped].length === 1 ? Option.some(scope.direction) : Option.none() }), CharacterStyle.make({ ...scope.style, size: scope.size, direction: Option.none() }));
     const glyphs = shaped.placed(Point.zero).map(({ glyph, pen, xOffset, yOffset }) => ({ glyph, x: pen.x + xOffset, y: pen.y + yOffset, size: scope.size }));
     const ink = Option.getOrElse(shaped.extents(), () => Box.zero);
     return blank({
@@ -315,7 +315,9 @@ const limits = (scope: Scope, base: Element, scripts: Record<keyof typeof SIDES,
 const radical = (scope: Scope, base: Element, index: Option.Option<Element>): Laid => {
     const inner = deeper(scope, 0, { mathStyle: scope.mathStyle, mathShift: 'compact' });
     const body = lay(base, inner);
-    const [gap, rule, extra] = [read(scope, STYLES[scope.mathStyle].radicalGap), read(scope, 'RADICAL_RULE_THICKNESS'), read(scope, 'RADICAL_EXTRA_ASCENDER')];
+    const gap = read(scope, STYLES[scope.mathStyle].radicalGap);
+    const rule = read(scope, 'RADICAL_RULE_THICKNESS');
+    const extra = read(scope, 'RADICAL_EXTRA_ASCENDER');
     const sign = token(scope, '√');
     const surd = Option.match(lone(sign.glyphs), { onNone: () => sign, onSome: (glyph) => stretched(scope, glyph, { axis: 'vertical', size: rule + gap + body.ascent + body.descent }) });
     const ascent = body.ascent + gap + rule + extra;
@@ -333,7 +335,8 @@ const radical = (scope: Scope, base: Element, index: Option.Option<Element>): La
         onNone: () => root,
         onSome: (element) => {
             const degree = lay(element, deeper(inner, 2));
-            const [before, after] = [Math.max(0, read(scope, 'RADICAL_KERN_BEFORE_DEGREE')), Math.max(-degree.width, read(scope, 'RADICAL_KERN_AFTER_DEGREE'))];
+            const before = Math.max(0, read(scope, 'RADICAL_KERN_BEFORE_DEGREE'));
+            const after = Math.max(-degree.width, read(scope, 'RADICAL_KERN_AFTER_DEGREE'));
             const raise = scope.table.constants.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT * (root.ascent + root.descent);
             return assemble(
                 scope,
@@ -416,7 +419,8 @@ const lay = (element: Element, scope: Scope): Laid =>
             const bottom = lay(denominator, { ...inner, mathShift: 'compact' });
             const width = Math.max(top.width, bottom.width);
             const rule = Math.max(0, Option.match(thickness, { onNone: () => read(scope, 'FRACTION_RULE_THICKNESS'), onSome: Number.multiply(scope.size) }));
-            const [axisHeight, names] = [read(scope, 'AXIS_HEIGHT'), STYLES[scope.mathStyle]];
+            const axisHeight = read(scope, 'AXIS_HEIGHT');
+            const names = STYLES[scope.mathStyle];
             const lacking = Math.max(0, read(scope, names.stackGap) - (read(scope, names.bottom) - bottom.ascent + read(scope, names.top) - top.descent));
             const { up, down, bars } =
                 rule > 0

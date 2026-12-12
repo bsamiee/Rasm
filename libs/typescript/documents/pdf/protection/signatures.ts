@@ -204,7 +204,7 @@ const Signatures = {
                           onNone: () => Effect.succeed('Modification' as const),
                           onSome: Effect.fnUntraced(function* ([before, after]) {
                               const [{ DSS: held, ...prior }, { DSS: store, ...next }] = yield* Effect.all([catalog(before), catalog(after)]);
-                              const compared = yield* Effect.when(Effect.all([Comparison.text(before, after), Comparison.structure(before, after)]), Effect.succeed(store !== undefined && !Equal.equals(held, store) && Equal.equals(prior, next)));
+                              const compared = yield* store !== undefined && !Equal.equals(held, store) && Equal.equals(prior, next) ? Effect.asSome(Effect.all([Comparison.text(before, after), Comparison.structure(before, after)])) : Effect.succeedNone;
                               return Option.exists(compared, ([changes, { pages, differences }]) => Array.isReadonlyArrayEmpty(changes) && Array.isReadonlyArrayEmpty(differences) && pages.before === pages.after) ? ('ValidationData' as const) : ('Modification' as const);
                           }),
                       }),

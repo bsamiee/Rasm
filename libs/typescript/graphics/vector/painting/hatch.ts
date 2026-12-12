@@ -115,7 +115,8 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                         const extent = reach(along);
                         const spread = reach(across);
                         const steps: readonly [number, number] = [spread.low / offset.y, spread.high / offset.y];
-                        const [first, last] = [Math.ceil(Array.min(steps, Number.Order)), Math.floor(Array.max(steps, Number.Order))];
+                        const first = Math.ceil(Array.min(steps, Number.Order));
+                        const last = Math.floor(Array.max(steps, Number.Order));
                         const chords = region.clip(
                             Path.fromPolygons(
                                 last < first
@@ -141,7 +142,8 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                                         return Match.value(dash).pipe(
                                             Match.when(0, () => (Number.between(begin, { minimum: from - Numerical.GEOMETRIC_EPSILON, maximum: until + Numerical.GEOMETRIC_EPSILON }) ? [[at(begin), at(begin)]] : [])),
                                             Match.when(Number.isGreaterThan(0), () => {
-                                                const [low, high] = [Math.max(begin, from), Math.min(begin + dash, until)];
+                                                const low = Math.max(begin, from);
+                                                const high = Math.min(begin + dash, until);
                                                 return high - low > Numerical.GEOMETRIC_EPSILON ? [[at(low), at(high)]] : [];
                                             }),
                                             Match.orElse(() => []),

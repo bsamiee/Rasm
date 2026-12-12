@@ -26,7 +26,9 @@ const cacheSuite = {
             ...Array.fromNullishOr(invalidation.minLeafCacheHitRatePct < MIN_LEAF_CACHE_HIT_RATE ? `leaf hit rate ${invalidation.minLeafCacheHitRatePct}% < ${MIN_LEAF_CACHE_HIT_RATE}%` : undefined),
             ...invalidation.results.filter(({ probe, totalTasks, affectedTasks }) => totalTasks === 0 || (Predicate.isTagged(probe, 'LeafSource') && affectedTasks === 0)).map(({ probe }) => `${probe.file}: empty task selection`),
         ];
-        yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'cache invalidation invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'cache:invalidation-matrix'), Effect.succeed(Array.isReadonlyArrayNonEmpty(findings)));
+        if (Array.isReadonlyArrayNonEmpty(findings)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'cache invalidation invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'cache:invalidation-matrix');
+        }
         const config = yield* configCache(context);
         const nodeCompileCacheFiles = yield* compileCache();
         const affectedCacheEntries = yield* affectedCache(context, probes);

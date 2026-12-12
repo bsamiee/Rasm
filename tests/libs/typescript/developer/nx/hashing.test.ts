@@ -158,7 +158,8 @@ describe('cache passes', () => {
         { location: 'shared', directory: (root: string) => join(root, 'tmp/project-graph-cache'), written: [true, false, false] },
         { location: 'relative', directory: () => 'tmp/project-graph-cache', written: [false, true, true] },
     ])('keeps cache entries for each Nx context root under a $location data directory, skipping disk writes on warm hits', async ({ directory, written }, { workspace }) => {
-        const [first, second] = [join(workspace.root, 'first'), join(workspace.root, 'second')];
+        const first = join(workspace.root, 'first');
+        const second = join(workspace.root, 'second');
         workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'first/tool.lock': '1', 'second/nx.json': '{}', 'second/read.txt': 'second', 'second/tool.lock': '1' });
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', directory(workspace.root));
         const read = reading(['tool.lock']).createNodes?.[1];

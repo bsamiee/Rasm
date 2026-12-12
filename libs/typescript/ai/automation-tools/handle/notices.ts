@@ -90,7 +90,7 @@ const Notices = {
                     ? Event.InstanceEvent.fields.change.matchOrElse(
                           change,
                           {
-                              opened: (opening) => Option.liftPredicate(notify(), () => WINDOWED(opening.kind) && !stated(opening.container, sequence)),
+                              opened: (opening) => (WINDOWED(opening.kind) && !stated(opening.container, sequence) ? Option.some(notify()) : Option.none()),
                               closed: (closing) => {
                                   const drives = ({ holds }: Target) =>
                                       holds.some((each) =>
@@ -112,11 +112,11 @@ const Notices = {
                               },
                               prompting: () => Option.some(notify()),
                               consenting: () => Option.some(notify()),
-                              hidden: () => Option.liftPredicate(notify(), () => narrated && !targets.some(({ holds }) => holds.some((each) => each._tag === 'Launching' && each.instance === instance))),
-                              status: ({ status }) => Option.liftPredicate(notify({ key: instance }), () => Option.isSome(stalled) !== Instance.State.Status.isAnyOf(['unresponsive'])(status)),
-                              announced: () => Option.liftPredicate(notify(), () => narrated),
-                              reported: () => Option.liftPredicate(notify(), () => Option.isSome(stalled)),
-                              sampled: () => Option.liftPredicate(notify(), () => Option.isSome(stalled)),
+                              hidden: () => (narrated && !targets.some(({ holds }) => holds.some((each) => each._tag === 'Launching' && each.instance === instance)) ? Option.some(notify()) : Option.none()),
+                              status: ({ status }) => (Option.isSome(stalled) === Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.none() : Option.some(notify({ key: instance }))),
+                              announced: () => (narrated ? Option.some(notify()) : Option.none()),
+                              reported: () => (Option.isSome(stalled) ? Option.some(notify()) : Option.none()),
+                              sampled: () => (Option.isSome(stalled) ? Option.some(notify()) : Option.none()),
                               exited: ({ termination }) => {
                                   const left = { state: termination.reportPending === true ? state : Context.add(state, Target, target.without([instance])) };
                                   return Option.some(target.quitting(instance) ? left : notify({ ...left, key: instance }, targets.some((each) => each.quitting(instance)) ? { otherAgent: true } : {}));

@@ -7,7 +7,9 @@ import { Host } from '#/host';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { collection, dom, hosted, hostModules, object, requested } = Host;
+const { collection, dom, hosted, object, requested } = Host;
+const { default: fs } = await import('adobe:fs');
+const { default: uxp } = await import('adobe:uxp');
 const { preflight } = await import('@rasm/indesign/preflight');
 const { render } = await import('@rasm/indesign/render');
 const { Handlers } = await import('@rasm/indesign/requests/handlers');
@@ -35,7 +37,7 @@ const preflightHost = (rows: unknown, wait: () => void = () => undefined) => {
 const withReadFile =
     (readFileSync: (file: string) => Uint8Array) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(Effect.provideService(UxpHost, hostModules), UxpHostFixture.withHostRequire({ fs: { readFileSync } }));
+        effect.pipe(Effect.provideService(UxpHost, { uxp, fs }), UxpHostFixture.withHostRequire({ fs: { readFileSync } }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

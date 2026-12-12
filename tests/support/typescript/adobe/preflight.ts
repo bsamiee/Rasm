@@ -43,7 +43,9 @@ const Preflight = {
             ...Option.match(commit, { onNone: () => ({}), onSome: (value) => ({ commit: value }) }),
             capturedAt: DateTime.formatIso(now),
         };
-        yield* new Cause.IllegalArgumentError(`${host} host preflight failed: modal dialog active or host unresponsive`).pipe(Effect.when(Effect.succeed(!Option.exists(probe, Schema.is(ReadyProbe)))));
+        if (!Option.exists(probe, Schema.is(ReadyProbe))) {
+            return yield* new Cause.IllegalArgumentError(`${host} host preflight failed: modal dialog active or host unresponsive`);
+        }
         return {
             session,
             provenance,

@@ -134,17 +134,13 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             adoptOrFail: (stack: DisposableStack, ref: bigint, call: Parameters<Ffi['Service']['failPosix']>[0]) => Effect.fromOption(adopt(stack, ref), (): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', ...call, description: 'CoreFoundation returned a null reference' })),
             readValue,
             createValue,
-            readDictionary: (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) =>
-                Effect.succeed(ref).pipe(
-                    Effect.filterOrFail(
-                        (held) => held !== 0n && functions.CFGetTypeID(held) === dictionaryType,
-                        () => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' }),
-                    ),
-                    Effect.map((held) => {
-                        const names: ReadonlyMap<string, string> = new Map(Record.toEntries(keys).map(([name, raw]) => [raw, name] as const));
-                        return Record.mapKeys(readRecord(held), (raw) => names.get(raw) ?? raw);
-                    }),
-                ),
+            readDictionary: Effect.fnUntraced(function* (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) {
+                if (ref === 0n || functions.CFGetTypeID(ref) !== dictionaryType) {
+                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' });
+                }
+                const names: ReadonlyMap<string, string> = new Map(Record.toEntries(keys).map(([name, raw]) => [raw, name] as const));
+                return Record.mapKeys(readRecord(ref), (raw) => names.get(raw) ?? raw);
+            }),
             readBundle: (path: string) =>
                 Effect.sync(() => {
                     using stack = new DisposableStack();
@@ -221,12 +217,10 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
                 const [result = 0n] = out.result;
                 const error = adopt(stack, out.error[0] ?? 0n);
                 adopt(stack, result);
-                return yield* Effect.succeed(result).pipe(
-                    Effect.filterOrFail(
-                        () => status === sdk.enumerations.OSStatus.errSecSuccess,
-                        () => Ffi.failStatus(sdk.enumerations.OSStatus, status, { ...call, ...Record.getSomes({ description: describe(error).pipe(Option.orElse(() => readCopied(functions.SecCopyErrorMessageString(status, null), readString))) }) }),
-                    ),
-                );
+                if (status !== sdk.enumerations.OSStatus.errSecSuccess) {
+                    return yield* Ffi.failStatus(sdk.enumerations.OSStatus, status, { ...call, ...Record.getSomes({ description: describe(error).pipe(Option.orElse(() => readCopied(functions.SecCopyErrorMessageString(status, null), readString))) }) });
+                }
+                return result;
             }),
         };
     }),

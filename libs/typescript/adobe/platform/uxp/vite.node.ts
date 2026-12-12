@@ -124,7 +124,9 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                                     ),
                                 { concurrency: 'unbounded' },
                             );
-                            yield* Effect.when(new Cause.UnknownError(flagged, flagged.map(({ drawing, species, findings }) => `${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`).join('\n')), Effect.succeed(Array.isArrayNonEmpty(flagged)));
+                            if (Array.isArrayNonEmpty(flagged)) {
+                                return yield* new Cause.UnknownError(flagged, flagged.map(({ drawing, species, findings }) => `${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`).join('\n'));
+                            }
                             const files = yield* Effect.forEach(
                                 drawn,
                                 ({ species, stem, icon }) =>

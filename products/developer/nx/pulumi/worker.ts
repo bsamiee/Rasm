@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { paths } from '@rasm/nx/workspace/paths';
 import { isCallExpression, isExportDeclaration, isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isNamedExports, isNamedImports, isStringLiteral, type Node, SyntaxKind } from '@typescript/native/ast';
 import { API } from '@typescript/native/sync';
-import { Array, Cause, Effect, Match, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Match, Option, type Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -86,7 +86,10 @@ const handle = ({ entry, workspaceRoot, projectRoot, sdksRoot, workspacePackages
         ? Effect.gen(function* () {
               const esm = yield* Effect.fromNullishOr(resolveHook.next ?? (yield* Effect.tryPromise({ try: () => import(PROBE_SPECIFIER), catch: (cause) => new Cause.UnknownError(cause, 'Failed to initialize Node ESM resolve hook') }).pipe(Effect.map(() => resolveHook.next))));
               const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: workspaceRoot })));
-              const [workspace, project, sdks, start] = [real(workspaceRoot), real(projectRoot), UndefinedOr.map(sdksRoot, real), real(entry)];
+              const workspace = real(workspaceRoot);
+              const project = real(projectRoot);
+              const sdks = UndefinedOr.map(sdksRoot, real);
+              const start = real(entry);
               const missing = (closure: Closure, at: string): Closure =>
                   Match.value({ sdk: within(sdks)(at), self: within(project)(at) }).pipe(
                       Match.when({ sdk: true }, () => closure),
@@ -108,54 +111,51 @@ const handle = ({ entry, workspaceRoot, projectRoot, sdksRoot, workspacePackages
                       Match.orElse(() => ({ ...closure, loaded: new Set([...closure.loaded, at]), discovered: CODE_EXTENSIONS.has(extname(at)) ? [...closure.discovered, at] : closure.discovered })),
                   );
               };
-              const walk = (closure: Closure): Closure =>
-                  Array.match(closure.discovered, {
-                      onEmpty: () => closure,
-                      onNonEmpty: (files) =>
-                          walk(
-                              files.reduce<Closure>(
-                                  (held, current) =>
-                                      Result.match(CODE_EXTENSIONS.has(extname(current)) ? Result.try(() => readFileSync(current, 'utf-8')) : Result.failVoid, {
-                                          onFailure: () => held,
-                                          onSuccess: (text) => {
-                                              using retained = api.createSourceFile(current, text);
-                                              return Array.dedupe(collectSpecifiers(retained.sourceFile))
-                                                  .filter((specifier) => !isBuiltin(specifier))
-                                                  .reduce(
-                                                      (running, specifier) =>
-                                                          Option.match(resolve(specifier, current), {
-                                                              onSome: (file) => resolved(running, { file, specifier, parent: current }),
-                                                              onNone: () =>
-                                                                  Match.value({ sdk: within(sdks)(current), local: specifier.startsWith('.') || specifier.startsWith('#'), name: packageName(specifier) }).pipe(
-                                                                      Match.when({ sdk: true }, () => running),
-                                                                      Match.when({ local: true }, () => missing(running, current)),
-                                                                      Match.orElse(({ name }) =>
-                                                                          Option.match(Record.get(workspacePackages, name), {
-                                                                              onNone: () => packaged(running, specifier),
-                                                                              onSome: (root) =>
-                                                                                  Option.liftPredicate(join(root, 'package.json'), () => specifier === name).pipe(
-                                                                                      Option.flatMap((manifest) =>
-                                                                                          Option.orElse(resolve(name, manifest), () =>
-                                                                                              readManifest(manifest).pipe(
-                                                                                                  Option.filter(({ exports }) => exports === undefined),
-                                                                                                  Option.flatMap(() => resolve(root, manifest)),
-                                                                                              ),
-                                                                                          ),
-                                                                                      ),
-                                                                                      Option.match({ onNone: () => ({ ...running, needsDepBuild: true }), onSome: (file) => resolved(running, { file, specifier, parent: current }) }),
-                                                                                  ),
-                                                                          }),
-                                                                      ),
-                                                                  ),
-                                                          }),
-                                                      held,
-                                                  );
-                                          },
-                                      }),
-                                  { ...closure, discovered: [] },
-                              ),
-                          ),
-                  });
+              const followed = (closure: Closure, specifier: string, from: string): Closure => {
+                  const target = resolve(specifier, from);
+                  if (Option.isSome(target)) {
+                      return resolved(closure, { file: target.value, specifier, parent: from });
+                  }
+                  if (within(sdks)(from)) {
+                      return closure;
+                  }
+                  if (specifier.startsWith('.') || specifier.startsWith('#')) {
+                      return missing(closure, from);
+                  }
+                  const name = packageName(specifier);
+                  const root = workspacePackages[name];
+                  if (root === undefined) {
+                      return packaged(closure, specifier);
+                  }
+                  const manifest = join(root, 'package.json');
+                  const main = Option.orElse(resolve(name, manifest), () =>
+                      readManifest(manifest).pipe(
+                          Option.filter(({ exports }) => exports === undefined),
+                          Option.flatMap(() => resolve(root, manifest)),
+                      ),
+                  );
+                  return specifier === name && Option.isSome(main) ? resolved(closure, { file: main.value, specifier, parent: from }) : { ...closure, needsDepBuild: true };
+              };
+              const walk = (closure: Closure): Closure => {
+                  if (closure.discovered.length === 0) {
+                      return closure;
+                  }
+                  return walk(
+                      closure.discovered.reduce<Closure>(
+                          (held, current) => {
+                              const text = CODE_EXTENSIONS.has(extname(current)) ? Result.try(() => readFileSync(current, 'utf-8')) : Result.failVoid;
+                              if (Result.isFailure(text)) {
+                                  return held;
+                              }
+                              using retained = api.createSourceFile(current, text.success);
+                              return Array.dedupe(collectSpecifiers(retained.sourceFile))
+                                  .filter((specifier) => !isBuiltin(specifier))
+                                  .reduce((running, specifier) => followed(running, specifier, current), held);
+                          },
+                          { ...closure, discovered: [] },
+                      ),
+                  );
+              };
               const { loaded, packages, needsSelfBuild, needsDepBuild } = walk({ loaded: new Set([start]), discovered: [start], packages: new Set(), needsSelfBuild: false, needsDepBuild: false });
               return { needsSelfBuild, needsDepBuild, packages: [...packages].toSorted(), loaded: [...loaded] };
           }).pipe(Effect.scoped)

@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Deferred, Effect, Function, Option, Schema } from 'effect';
+import { Deferred, Effect, Option, Schema } from 'effect';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
 import { vi } from 'vitest';
 
@@ -56,53 +56,6 @@ class Document {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hosted = Effect.fnUntraced(function* () {
-    const ready = yield* Deferred.make<void>();
-    const cancelled = yield* Deferred.make<() => void>();
-    const listeners = new Set<Listener>();
-    const doc = new Document(41);
-    const app = { Document, Layer, SubPathInfo, PathPointInfo, documents: [doc], activeDocument: Option.getOrNull(Option.some(doc)), fonts: new Array<unknown>(), displayDialogs: 'display' };
-    const cancellation: { callback: (() => void) | undefined } = { callback: undefined };
-    const context = {
-        get onCancel() {
-            return cancellation.callback;
-        },
-        set onCancel(callback: (() => void) | undefined) {
-            cancellation.callback = callback;
-            Option.fromUndefinedOr(callback).pipe(Option.match({ onNone: Function.constVoid, onSome: (cb) => Deferred.doneUnsafe(cancelled, Effect.succeed(cb)) }));
-        },
-        hostControl: {
-            suspendHistory: vi.fn(({ documentID }: HistoryStateInfo) => Promise.resolve({ historySuspensionID: documentID + 1000 })),
-            resumeHistory: vi.fn<(_suspension: HistorySuspension, _commit: boolean) => Promise<void>>(() => Promise.resolve()),
-            registerAutoCloseDocument: vi.fn<(_documentID: number) => Promise<void>>(() => Promise.resolve()),
-        },
-    };
-    const action = {
-        batchPlay: vi.fn<(_commands: ActionDescriptor[], _options: unknown) => Promise<unknown[]>>(() => Promise.resolve([])),
-        validateReference: vi.fn<(_reference: unknown) => boolean>(() => true),
-        addNotificationListener: vi.fn<(_names: string[], _listener: Listener) => Promise<void>>((_names, listener) => {
-            listeners.add(listener);
-            Deferred.doneUnsafe(ready, Effect.void);
-            return Promise.resolve();
-        }),
-        removeNotificationListener: vi.fn<(_names: string[], _listener: Listener) => Promise<void>>((_names, listener) => {
-            listeners.delete(listener);
-            return Promise.resolve();
-        }),
-    };
-    const core = {
-        getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })),
-        executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)),
-    };
-    const module = { app, action, core };
-    yield* UxpHostFixture.stubHostRequire({ photoshop: module });
-    return { ...module, doc, context, ready, cancelled, listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
-});
-
-const requested = Schema.decodeEffect(Specifier.FromString);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const forward = (name: string) =>
@@ -117,8 +70,51 @@ const forward = (name: string) =>
         },
     );
 const Host = {
-    hosted,
-    requested,
+    hosted: Effect.fnUntraced(function* () {
+        const ready = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<() => void>();
+        const listeners = new Set<Listener>();
+        const doc = new Document(41);
+        const app = { Document, Layer, SubPathInfo, PathPointInfo, documents: [doc], activeDocument: Option.getOrNull(Option.some(doc)), fonts: new Array<unknown>(), displayDialogs: 'display' };
+        const cancellation: { callback: (() => void) | undefined } = { callback: undefined };
+        const context = {
+            get onCancel() {
+                return cancellation.callback;
+            },
+            set onCancel(callback: (() => void) | undefined) {
+                cancellation.callback = callback;
+                if (callback !== undefined) {
+                    Deferred.doneUnsafe(cancelled, Effect.succeed(callback));
+                }
+            },
+            hostControl: {
+                suspendHistory: vi.fn(({ documentID }: HistoryStateInfo) => Promise.resolve({ historySuspensionID: documentID + 1000 })),
+                resumeHistory: vi.fn<(_suspension: HistorySuspension, _commit: boolean) => Promise<void>>(() => Promise.resolve()),
+                registerAutoCloseDocument: vi.fn<(_documentID: number) => Promise<void>>(() => Promise.resolve()),
+            },
+        };
+        const action = {
+            batchPlay: vi.fn<(_commands: ActionDescriptor[], _options: unknown) => Promise<unknown[]>>(() => Promise.resolve([])),
+            validateReference: vi.fn<(_reference: unknown) => boolean>(() => true),
+            addNotificationListener: vi.fn<(_names: string[], _listener: Listener) => Promise<void>>((_names, listener) => {
+                listeners.add(listener);
+                Deferred.doneUnsafe(ready, Effect.void);
+                return Promise.resolve();
+            }),
+            removeNotificationListener: vi.fn<(_names: string[], _listener: Listener) => Promise<void>>((_names, listener) => {
+                listeners.delete(listener);
+                return Promise.resolve();
+            }),
+        };
+        const core = {
+            getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })),
+            executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)),
+        };
+        const module = { app, action, core };
+        yield* UxpHostFixture.stubHostRequire({ photoshop: module });
+        return { ...module, doc, context, ready, cancelled, listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
+    }),
+    requested: Schema.decodeEffect(Specifier.FromString),
     Document,
     Layer,
     module: {

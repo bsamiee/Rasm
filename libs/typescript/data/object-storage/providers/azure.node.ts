@@ -86,9 +86,9 @@ const Azure = Provider.layers(
                 }).pipe(
                     Effect.map((response) => ({
                         info: blobInfo(key, response),
-                        stream: Option.match(Option.fromUndefinedOr(response.readableStreamBody), {
-                            onNone: () => Stream.empty,
-                            onSome: (body) =>
+                        stream: UndefinedOr.match(response.readableStreamBody, {
+                            onUndefined: () => Stream.empty,
+                            onDefined: (body) =>
                                 Stream.fromAsyncIterable(body, fail('get', key)).pipe(
                                     Stream.map((chunk) => (Predicate.isString(chunk) ? encoder.encode(chunk) : chunk)),
                                     Stream.ensuring(Effect.sync(() => body.destroy())),

@@ -100,7 +100,10 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
     private readonly frames = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, { minimum = 0, maximum = 256 * 1024, label = 'frame' } = {}) =>
         Effect.fnUntraced({ self: this }, function* (this: Mux, buffer: Uint8Array) {
             const header = yield* gather(pull, 4, buffer);
-            const length = yield* Effect.filterOrFail(Effect.succeed(new SshReader(header).readUint32()), Number.between({ minimum, maximum }), (found) => SshError.of({ _tag: 'Protocol', detail: `${label} length ${found}` }, this.subject, found));
+            const length = new SshReader(header).readUint32();
+            if (!Number.between({ minimum, maximum })(length)) {
+                return yield* SshError.of({ _tag: 'Protocol', detail: `${label} length ${length}` }, this.subject, length);
+            }
             const packet = yield* gather(pull, 4 + length, header);
             return [packet.subarray(4, 4 + length), 4 + length === packet.length ? new Uint8Array() : packet.subarray(4 + length)] as const;
         });
@@ -194,7 +197,8 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                 remoteClosed: false,
                 pendingReply: Option.none<Deferred.Deferred<boolean, SshError>>(),
             });
-            const [writeLock, frameLock] = [Semaphore.makeUnsafe(1), Semaphore.makeUnsafe(1)];
+            const writeLock = Semaphore.makeUnsafe(1);
+            const frameLock = Semaphore.makeUnsafe(1);
             const [data, extended] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>()]);
             const sendChannel = (type: number, ...body: readonly Field[]) =>
                 TxRef.get(state).pipe(
@@ -213,7 +217,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                     const due = !current.remoteClosed && received >= wire.window / 2 ? received : 0;
                     return [due, { ...current, windowDelta: received - due }];
                 }).pipe(
-                    Effect.flatMap((due) => sendChannel(wire.message.windowAdjust, due).pipe(Effect.ignore, Effect.when(Effect.succeed(due > 0)))),
+                    Effect.flatMap((due) => (due > 0 ? sendChannel(wire.message.windowAdjust, due).pipe(Effect.ignore) : Effect.void)),
                     Effect.uninterruptible,
                 );
             yield* Stream.unfold(buffered, readMessage).pipe(
@@ -231,7 +235,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                         Eof: () => closeOutputs,
                         Close: () => Effect.all([closeOutputs, sendClose, protocol('close')], { discard: true }),
                         Exit: (message) => Deferred.succeed(status, message.status),
-                        Request: ({ wantReply }) => sendChannel(wire.message.failure).pipe(Effect.ignore, Effect.when(Effect.succeed(wantReply))),
+                        Request: ({ wantReply }) => (wantReply ? sendChannel(wire.message.failure).pipe(Effect.ignore) : Effect.void),
                         Reply: ({ ok }) => TxRef.modify(state, (current) => [current.pendingReply, { ...current, pendingReply: Option.none() }]).pipe(Effect.flatMap(Option.match({ onNone: () => protocol('unexpected reply'), onSome: Deferred.succeed(ok) }))),
                     }),
                 ),
@@ -244,21 +248,22 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             const transmitChunk = (bytes: Uint8Array) =>
                 Effect.uninterruptibleMask((restore) => {
                     const transmitFrom = (offset: number): Effect.Effect<void, SshError> =>
-                        Effect.gen(function* () {
-                            const current = yield* TxRef.get(state);
-                            const available = yield* Effect.fromResult(current.windowBytes);
-                            const size = Math.min(available, bytes.length - offset, packet);
-                            yield* size === 0 ? Effect.txRetry : TxRef.set(state, { ...current, windowBytes: Result.succeed(available - size) });
-                            return size;
-                        }).pipe(
-                            Effect.tx,
-                            restore,
-                            offset > 0 ? Effect.onInterrupt(() => Effect.andThen(sendClose, failChannel(protocol('interrupted mid-frame')))) : Function.identity,
-                            Effect.tap((size) => sendChannel(wire.message.data, bytes.subarray(offset, offset + size))),
-                            Effect.flatMap((size) => transmitFrom(offset + size)),
-                            Effect.when(Effect.succeed(offset < bytes.length)),
-                            Effect.asVoid,
-                        );
+                        (offset < bytes.length
+                            ? Effect.gen(function* () {
+                                  const current = yield* TxRef.get(state);
+                                  const available = yield* Effect.fromResult(current.windowBytes);
+                                  const size = Math.min(available, bytes.length - offset, packet);
+                                  yield* size === 0 ? Effect.txRetry : TxRef.set(state, { ...current, windowBytes: Result.succeed(available - size) });
+                                  return size;
+                              }).pipe(
+                                  Effect.tx,
+                                  restore,
+                                  offset > 0 ? Effect.onInterrupt(() => Effect.andThen(sendClose, failChannel(protocol('interrupted mid-frame')))) : Function.identity,
+                                  Effect.tap((size) => sendChannel(wire.message.data, bytes.subarray(offset, offset + size))),
+                                  Effect.flatMap((size) => transmitFrom(offset + size)),
+                              )
+                            : Effect.void
+                        ).pipe(Effect.asVoid);
                     return transmitFrom(0);
                 });
             yield* Effect.forEach(
@@ -304,7 +309,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                 ],
             );
             const signal = (name: ChildProcess.Signal) => channel.request('signal', name.replace(/^SIG/u, ''));
-            yield* Effect.addFinalizer(() => signal('SIGTERM').pipe(Effect.when(Effect.succeed(options?.closeSignal !== false && !Deferred.isDoneUnsafe(channel.status))), Effect.ignore));
+            yield* Effect.addFinalizer(() => (options?.closeSignal !== false && !Deferred.isDoneUnsafe(channel.status) ? signal('SIGTERM') : Effect.void).pipe(Effect.ignore));
             const stdinFailure = Deferred.makeUnsafe<never, E>();
             yield* Match.value(options?.stdin).pipe(
                 Match.when(Predicate.isUndefined, () => Effect.ignore(channel.eof)),
@@ -499,7 +504,8 @@ const muxReplies = new Map<number, (reader: SshReader) => MuxReply>([
     [
         wire.reply.extInfo,
         (reader) => {
-            const [status, message] = [reader.readUint32(), reader.readString()] as const;
+            const status = reader.readUint32();
+            const message = reader.readString();
             return status === 1 ? MuxReply.ExtInfo({ message }) : MuxReply.Refused({ detail: message });
         },
     ],
@@ -510,8 +516,8 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
     [
         wire.message.fail,
         (reader) => {
-            const [code, description] = [reader.readUint32(), reader.readString(), reader.readString()] as const;
-            return ChannelMessage.OpenFailure({ detail: `${code} ${description}`.trim() });
+            const code = reader.readUint32();
+            return ChannelMessage.OpenFailure({ detail: `${code} ${reader.readString()}`.trim() });
         },
     ],
     [wire.message.windowAdjust, (reader) => ChannelMessage.WindowAdjust({ bytes: reader.readUint32() })],
@@ -527,9 +533,8 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
             return Match.value(name).pipe(
                 Match.when('exit-status', () => ChannelMessage.Exit({ status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) } })),
                 Match.when('exit-signal', () => {
-                    const [raw] = [reader.readString(), reader.readUint8(), reader.readString(), reader.readString()] as const;
                     const signal = pipe(
-                        raw,
+                        reader.readString(),
                         String.split('@'),
                         Array.headNonEmpty,
                         Signal.parse,

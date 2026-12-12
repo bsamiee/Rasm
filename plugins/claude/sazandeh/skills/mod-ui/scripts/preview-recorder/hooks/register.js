@@ -23,14 +23,14 @@ async function observed($, e, next) {
             : {};
     const isAnswered = engine === undefined || !same(engine.returned, answer);
     const isFailed = links.some((link) => link.outcome !== 'returned' && link.outcome !== 'passed');
-    const isChanged = [isAnswered, isFailed, Object.keys(rewrote).length > 0].includes(true);
+    const isChanged = isAnswered || isFailed || Object.keys(rewrote).length > 0;
     if (next.origin.plugin === 'engine' && !isChanged && (isRender || e.plugin === undefined)) {
         return answer;
     }
     const site = isRender ? { component: e.component, plugin: e.plugin, requestId: e.requestId, viewport: e.viewport, props: e.props } : e;
     const body = JSON.stringify({ event: next.event, origin: next.origin.plugin, args: site, answer: isAnswered ? answer : undefined, rewrote, links }, (key, value) => (['press', 'part', 'uuid'].includes(key) ? undefined : value));
     if (isRender) {
-        const key = `${e.component}\u0000${e.plugin ?? ''}\u0000${e.requestId}`;
+        const key = JSON.stringify([e.component, e.plugin, e.requestId]);
         if (drawn.get(key) === body) {
             return answer;
         }

@@ -84,12 +84,6 @@ const pickValue: (ast: SchemaAST.AST, value: unknown, skipped?: readonly Propert
 const picked = (schema: Schema.Top, value: object, skipped: readonly PropertyKey[] = []): Record.ReadonlyRecord<string, unknown> => Option.getOrElse(Option.liftPredicate(pickValue(SchemaAST.toEncoded(schema.ast), value, skipped), isPlain), Record.empty);
 const read = <S extends Schema.Top>(schema: S, subject: string, value: () => unknown) =>
     Effect.try({ try: () => encoded(value()), catch: (cause) => (Schema.is(ObjectModelError)(cause) ? cause : ObjectModelError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
-const pick = <S extends Schema.Top>(schema: S, object: InDesignDOMObject<unknown>, supplied: () => Record.ReadonlyRecord<string, unknown> = Record.empty) =>
-    read(
-        schema,
-        object.toSpecifier(),
-        flow(supplied, (given) => ({ ...picked(schema, object, Record.keys(given)), ...given })),
-    );
 
 // --- [READS]
 
@@ -108,25 +102,6 @@ const unavailable = Match.fn((object: InDesignDOMObject<unknown>, field: string,
     ),
     Match.option,
 );
-const all = Effect.fnUntraced(function* (object: InDesignDOMObject<unknown>) {
-    const { fields } = (yield* InDesign).declaration(object.constructorName);
-    const specifier = object.toSpecifier();
-    return yield* Option.match(unavailable(object, PROPERTIES, 'read'), {
-        onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: ObjectModelError.refused(`${specifier} ${PROPERTIES}`) }),
-        onSome: () =>
-            Effect.all(Record.filterMap(fields, ({ collection }, name) => (Option.isSome(collection) || Option.isSome(unavailable(object, name, 'read')) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: ObjectModelError.refused(`${specifier} ${name}`) }))))),
-    });
-});
-const saved = (object: InDesignDOMObject<unknown>) =>
-    InDesign.useSync(({ declaration }) =>
-        Record.filterMap(declaration(object.constructorName).fields, ({ settable }, name) =>
-            settable && name !== PROPERTIES && Option.isNone(unavailable(object, name, 'read')) ? Result.try((): unknown => Reflect.get(object, name)).pipe(Result.filterOrFail(Predicate.not(InDesign.nothing), Function.constVoid)) : Result.failVoid,
-        ),
-    );
-const file = (owner: InDesignDOMObject<unknown>, field: string) =>
-    InDesign.use(({ app, ScriptLanguage }) => Effect.try({ try: (): unknown => app.doScript('var value = resolve(arguments[0])[arguments[1]]; value === null ? null : value.fsName', ScriptLanguage.JAVASCRIPT, [owner.toSpecifier(), field]), catch: ObjectModelError.refused(`${owner.toSpecifier()} ${field}`) })).pipe(
-        Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String)), Effect.orDie)),
-    );
 
 // --- [WRITES]
 
@@ -172,7 +147,9 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
         Record.toEntries(values),
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
             const refused = ObjectModelError.refused(`${specifier} ${field}`);
-            yield* Effect.filterOrFail(Effect.succeed(target), Predicate.hasProperty(field), () => SearchError.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) }));
+            if (!Predicate.hasProperty(field)(target)) {
+                return yield* SearchError.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) });
+            }
             yield* unavailable(target, field, isPlain(value) ? 'read' : 'write').pipe(Option.map(refused), Effect.transposeOption);
             const held: unknown = isPlain(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(target, field), catch: refused }) : undefined;
             return yield* isPlain(value) && InDesign.domObject(held)
@@ -184,14 +161,46 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
         }),
     ).pipe(Effect.map(Array.flatten));
 });
-const write = Function.dual<
-    (values: Record.ReadonlyRecord<string, unknown>) => (target: InDesignDOMObject<unknown>) => Effect.Effect<Effect.Effect<readonly string[], ObjectModelError>, ObjectModelError | SearchError, InDesign>,
-    (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<Effect.Effect<readonly string[], ObjectModelError>, ObjectModelError | SearchError, InDesign>
->(2, (target, values) => Effect.map(decodeWrites(target, values), (writes) => accumulate(writes, ([name, written]) => Effect.as(written, name))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Properties = { encoded, read, pick, picked, all, saved, file, unavailable, member, decode, write } as const;
+const Properties = {
+    encoded,
+    read,
+    pick: <S extends Schema.Top>(schema: S, object: InDesignDOMObject<unknown>, supplied: () => Record.ReadonlyRecord<string, unknown> = Record.empty) =>
+        read(
+            schema,
+            object.toSpecifier(),
+            flow(supplied, (given) => ({ ...picked(schema, object, Record.keys(given)), ...given })),
+        ),
+    picked,
+    all: Effect.fnUntraced(function* (object: InDesignDOMObject<unknown>) {
+        const { fields } = (yield* InDesign).declaration(object.constructorName);
+        const specifier = object.toSpecifier();
+        return yield* Option.match(unavailable(object, PROPERTIES, 'read'), {
+            onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: ObjectModelError.refused(`${specifier} ${PROPERTIES}`) }),
+            onSome: () =>
+                Effect.all(Record.filterMap(fields, ({ collection }, name) => (Option.isSome(collection) || Option.isSome(unavailable(object, name, 'read')) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: ObjectModelError.refused(`${specifier} ${name}`) }))))),
+        });
+    }),
+    saved: (object: InDesignDOMObject<unknown>) =>
+        InDesign.useSync(({ declaration }) =>
+            Record.filterMap(declaration(object.constructorName).fields, ({ settable }, name) =>
+                settable && name !== PROPERTIES && Option.isNone(unavailable(object, name, 'read')) ? Result.try((): unknown => Reflect.get(object, name)).pipe(Result.filterOrFail(Predicate.not(InDesign.nothing), Function.constVoid)) : Result.failVoid,
+            ),
+        ),
+    file: (owner: InDesignDOMObject<unknown>, field: string) =>
+        InDesign.use(({ app, ScriptLanguage }) => Effect.try({ try: (): unknown => app.doScript('var value = resolve(arguments[0])[arguments[1]]; value === null ? null : value.fsName', ScriptLanguage.JAVASCRIPT, [owner.toSpecifier(), field]), catch: ObjectModelError.refused(`${owner.toSpecifier()} ${field}`) })).pipe(
+            Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String)), Effect.orDie)),
+        ),
+    unavailable,
+    member,
+    decode,
+    write: Function.dual<
+        (values: Record.ReadonlyRecord<string, unknown>) => (target: InDesignDOMObject<unknown>) => Effect.Effect<Effect.Effect<readonly string[], ObjectModelError>, ObjectModelError | SearchError, InDesign>,
+        (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<Effect.Effect<readonly string[], ObjectModelError>, ObjectModelError | SearchError, InDesign>
+    >(2, (target, values) => Effect.map(decodeWrites(target, values), (writes) => accumulate(writes, ([name, written]) => Effect.as(written, name)))),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -9,14 +9,6 @@ const elements = (array: PDFObject): readonly PDFObject[] =>
         .map((index) => array.get(index))
         .toArray();
 
-const items = (value: PDFObject): readonly PDFObject[] =>
-    Option.liftPredicate(value, (held) => !held.isNull()).pipe(
-        Option.match({
-            onNone: Array.empty,
-            onSome: (held) => (held.isArray() ? elements(held) : [held]),
-        }),
-    );
-
 const pairs = (container: PDFObject): readonly (readonly [string | number, PDFObject])[] => {
     const held: (readonly [string | number, PDFObject])[] = [];
     container.forEach((value, key) => {
@@ -25,24 +17,7 @@ const pairs = (container: PDFObject): readonly (readonly [string | number, PDFOb
     return held;
 };
 
-const entries = (container: PDFObject): readonly (readonly [string, PDFObject])[] => pairs(container).map(([key, value]) => [`${key}`, value] as const);
-
-const names = (array: PDFObject): readonly string[] => elements(array).map((item) => item.asName());
-
 const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredicate(value, (held) => !held.isNull());
-
-const text = (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isString()).pipe(Option.map((held) => held.asString()));
-
-const named = (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isName()).pipe(Option.map((held) => held.asName()));
-
-const ensure = (owner: PDFObject, key: string, make: () => PDFObject): PDFObject =>
-    present(owner.get(key)).pipe(
-        Option.getOrElse(() => {
-            const made = make();
-            owner.put(key, made);
-            return made;
-        }),
-    );
 
 const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [number, PDFObject])[] => {
     const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
@@ -64,7 +39,31 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PdfObject = { elements, items, pairs, entries, names, present, text, named, ensure, numberTree } as const;
+const PdfObject = {
+    elements,
+    items: (value: PDFObject): readonly PDFObject[] =>
+        Option.liftPredicate(value, (held) => !held.isNull()).pipe(
+            Option.match({
+                onNone: Array.empty,
+                onSome: (held) => (held.isArray() ? elements(held) : [held]),
+            }),
+        ),
+    pairs,
+    entries: (container: PDFObject): readonly (readonly [string, PDFObject])[] => pairs(container).map(([key, value]) => [`${key}`, value] as const),
+    names: (array: PDFObject): readonly string[] => elements(array).map((item) => item.asName()),
+    present,
+    text: (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isString()).pipe(Option.map((held) => held.asString())),
+    named: (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isName()).pipe(Option.map((held) => held.asName())),
+    ensure: (owner: PDFObject, key: string, make: () => PDFObject): PDFObject =>
+        present(owner.get(key)).pipe(
+            Option.getOrElse(() => {
+                const made = make();
+                owner.put(key, made);
+                return made;
+            }),
+        ),
+    numberTree,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -23,23 +23,24 @@ const assets = Table.make(
         },
     },
 );
-const catalog = Catalog.make({ tables: [documents, assets], retired: ['reconcile_revision', 'owner'] });
-const generatedPaths = Statement.csv(assets.jsonPaths.map((path) => Statement.fragment([Statement.parameter(path)])));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const guardStorage = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.catchIf(
-        effect,
-        (error): error is Extract<E, SqlError.SqlError | Schema.SchemaError | ObjectStorageError> => Predicate.isTagged(error, 'SqlError') || Predicate.isTagged(error, 'SchemaError') || Predicate.isTagged(error, 'ObjectStorageError'),
-        (error) => Cause.fail(error).pipe(Effect.logError, Effect.andThen(HttpApiError.ServiceUnavailable.make())),
-    );
-const references = (sql: SqlClient.SqlClient, source: Statement.Fragment = sql`${sql(documents.name)}`) => sql`SELECT d.state, j.value AS asset_id, j.fullkey, j.json -> j.path AS placement
-    FROM ${source} d, json_tree(d.body) j WHERE j.key = 'assetId' AND j.type = 'text'`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Tables = { assets, catalog, documents, generatedPaths, guardStorage, references, UploadAttempt } as const;
+const Tables = {
+    assets,
+    catalog: Catalog.make({ tables: [documents, assets], retired: ['reconcile_revision', 'owner'] }),
+    documents,
+    generatedPaths: Statement.csv(assets.jsonPaths.map((path) => Statement.fragment([Statement.parameter(path)]))),
+    guardStorage: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.catchIf(
+            effect,
+            (error): error is Extract<E, SqlError.SqlError | Schema.SchemaError | ObjectStorageError> => Predicate.isTagged(error, 'SqlError') || Predicate.isTagged(error, 'SchemaError') || Predicate.isTagged(error, 'ObjectStorageError'),
+            (error) => Cause.fail(error).pipe(Effect.logError, Effect.andThen(HttpApiError.ServiceUnavailable.make())),
+        ),
+    references: (sql: SqlClient.SqlClient, source: Statement.Fragment = sql`${sql(documents.name)}`) => sql`SELECT d.state, j.value AS asset_id, j.fullkey, j.json -> j.path AS placement
+    FROM ${source} d, json_tree(d.body) j WHERE j.key = 'assetId' AND j.type = 'text'`,
+    UploadAttempt,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

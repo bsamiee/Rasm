@@ -146,8 +146,8 @@ const loadTime = Clock.Clock.defaultValue().currentTimeMillisUnsafe();
 const fileHashes = new Map<string, string | null>();
 const fileImports = new Map<string, readonly (readonly [specifier: string, file: string])[]>();
 const realpaths = new Map<string, string>();
-const manifests = new Map<string, string | undefined>();
-const resolvedTargets = new Map<string, Result.Result<string, string | undefined>>();
+const manifests = new Map<string, Map<string, string | undefined>>();
+const resolvedTargets = new Map<string, Map<string, Result.Result<string, string | undefined>>>();
 const sourceGroupHashes = new Map<string, Promise<string>>();
 const listingGlobs = new Map<string, Promise<readonly string[]>>();
 const installedHashes = new Map<string, string>();
@@ -167,34 +167,24 @@ const realpathMemo = (at: string): string => {
     return freshOnDisk() ? read() : realpaths.getOrInsertComputed(at, read);
 };
 
-const manifestMemo = (specifier: string | URL, file: string): string | undefined => (freshOnDisk() ? paths.findManifest(specifier, file) : manifests.getOrInsertComputed(`${Predicate.isString(specifier) ? specifier : specifier.href}\0${file}`, () => paths.findManifest(specifier, file)));
+const manifestMemo = (specifier: string, file: string): string | undefined => (freshOnDisk() ? paths.findManifest(specifier, file) : manifests.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, () => paths.findManifest(specifier, file)));
 
 const batchMissing = <K, V>({ keys, keyOf, store, fetch, fallback }: { readonly keys: readonly K[]; readonly keyOf: (item: K) => string; readonly store: Map<string, Promise<V>>; readonly fetch: (missed: Array.NonEmptyReadonlyArray<K>) => Promise<readonly V[]>; readonly fallback: V }): readonly Promise<V>[] => {
-    Array.match(
-        Array.dedupeWith(
-            keys.filter((item) => !store.has(keyOf(item))),
-            (left, right) => keyOf(left) === keyOf(right),
-        ),
-        {
-            onEmpty: Function.constVoid,
-            onNonEmpty: (unique) => {
-                const pending = fetch(unique);
-                unique.forEach((item, index) => {
-                    const key = keyOf(item);
-                    store.set(
-                        key,
-                        pending
-                            .then((values) => values[index] ?? fallback)
-                            .catch((error: unknown) => {
-                                store.delete(key);
-                                throw error;
-                            }),
-                    );
-                });
-            },
-        },
-    );
-    return keys.map((item) => store.get(keyOf(item)) ?? Promise.resolve(fallback));
+    const keyed = keys.map((item) => [keyOf(item), item] as const);
+    const missed = [...new Map(keyed.filter(([key]) => !store.has(key)))];
+    const pending = Array.isArrayNonEmpty(missed) ? fetch(Array.map(missed, ([, item]) => item)) : Promise.resolve(Array.empty<V>());
+    missed.forEach(([key], index) => {
+        store.set(
+            key,
+            pending
+                .then((values) => values[index] ?? fallback)
+                .catch((error: unknown) => {
+                    store.delete(key);
+                    throw error;
+                }),
+        );
+    });
+    return keyed.map(([key]) => store.get(key) ?? Promise.resolve(fallback));
 };
 
 const toEffect = <A>(value: MaybeAsync<A>): Effect.Effect<A, Error> =>
@@ -214,14 +204,13 @@ const resolveImports: (files: readonly string[], follow: (at: string) => boolean
         const read = () => (grouped[file] ?? []).flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const));
         return fresh ? read() : fileImports.getOrInsertComputed(file, read);
     });
-    const resolutions = pairs.map(([specifier, file]) =>
-        isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(manifestMemo(specifier, file)), (manifest) => follow(manifest) || follow(realpathMemo(manifest))))
-            ? Result.fail(undefined)
-            : (() => {
-                  const resolveTarget = () => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => manifestMemo(specifier.startsWith('#') ? pathToFileURL(file) : specifier, file) });
-                  return fresh ? resolveTarget() : resolvedTargets.getOrInsertComputed(`${file}\0${specifier}`, resolveTarget);
-              })(),
-    );
+    const resolutions = pairs.map(([specifier, file]) => {
+        if (isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(manifestMemo(specifier, file)), (manifest) => follow(manifest) || follow(realpathMemo(manifest))))) {
+            return Result.fail(undefined);
+        }
+        const resolveTarget = () => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => manifestMemo(specifier.startsWith('#') ? pathToFileURL(file).href : specifier, file) });
+        return fresh ? resolveTarget() : resolvedTargets.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, resolveTarget);
+    });
     const [modules, unresolved] = Array.partition(resolutions, (entry) => entry);
     const next = Array.dedupe(modules).filter((at) => isAbsolute(at) && follow(at) && !seen.has(at));
     const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathMemo(at)));
@@ -236,7 +225,7 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
             const fresh = freshOnDisk();
             const sourcePromises = batchMissing({
                 keys: nonEmpty.map(Struct.get('sources')),
-                keyOf: (sources) => `${workspaceRoot}\0${sources.join('\0')}`,
+                keyOf: (sources) => hashArray([...sources]),
                 store: fresh ? new Map<string, Promise<string>>() : sourceGroupHashes,
                 fetch: (groups) =>
                     hashMultiGlobWithWorkspaceContext(
@@ -247,7 +236,7 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
             });
             const listingPromises = batchMissing({
                 keys: nonEmpty.flatMap(Struct.get('listings')),
-                keyOf: (pattern) => `${workspaceRoot}\0${pattern}`,
+                keyOf: Function.identity,
                 store: fresh ? new Map<string, Promise<readonly string[]>>() : listingGlobs,
                 fetch: (patterns) => multiGlobWithWorkspaceContext(workspaceRoot, [...patterns]),
                 fallback: Array.empty<string>(),
@@ -255,7 +244,7 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
             const precomputed = nonEmpty.map(({ installed, environment, executables = [] }) => {
                 const computeInstalled = () => hashObject(installed.map((at) => [at, hashFileMemo(at)]));
                 return {
-                    installedHash: fresh ? computeInstalled() : installedHashes.getOrInsertComputed(installed.join('\0'), computeInstalled),
+                    installedHash: fresh ? computeInstalled() : installedHashes.getOrInsertComputed(hashArray([...installed]), computeInstalled),
                     envHash: hashObject(
                         environment.flatMap((name): readonly (readonly [string, string | null])[] =>
                             name.endsWith('*')
@@ -289,7 +278,7 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
                                   hashObject(
                                       executables.map((cmd) => {
                                           const resolveExecutable = () => whichModule.default.sync(cmd, { nothrow: true });
-                                          const resolved = fresh ? resolveExecutable() : executablePaths.getOrInsertComputed(`${env['PATH'] ?? ''}\0${cmd}`, resolveExecutable);
+                                          const resolved = fresh ? resolveExecutable() : executablePaths.getOrInsertComputed(cmd, resolveExecutable);
                                           return [cmd, resolved === null ? null : [resolved, hashFileMemo(resolved)]] as const;
                                       }),
                                   ),
@@ -302,12 +291,6 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
     });
 
 const extendDependencies = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
-
-const readOptional = (file: string) =>
-    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-        Effect.asSome,
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-    );
 
 const joinLists = (earlier: Record.ReadonlyRecord<string, unknown>, later: Record.ReadonlyRecord<string, unknown>, stated: readonly Record.ReadonlyRecord<string, unknown>[] = [earlier, later]) =>
     Record.filter(
@@ -487,13 +470,9 @@ const createPlugin = <Options, Encoded>(
                         const keyFor = (file: string) => hashObject({ file, options: raw ?? {}, workspaceRoot });
                         return digestPromise
                             .then((digest) => {
-                                Option.match(
-                                    Option.liftPredicate(digest, () => !fresh),
-                                    {
-                                        onNone: Function.constVoid,
-                                        onSome: ({ files: read, code }) => codeDigests.set(spec.module ?? pluginName, { files: read, code }),
-                                    },
-                                );
+                                if (!fresh) {
+                                    codeDigests.set(spec.module ?? pluginName, { files: digest.files, code: digest.code });
+                                }
                                 const current = fresh ? digest.files.every((file) => UndefinedOr.map(UndefinedOr.liftThrowable((at: string) => statSync(at))(file), ({ mtimeMs }) => Math.floor(mtimeMs) <= loadTime) ?? false) : true;
                                 const candidates = current ? files.flatMap((file) => Array.fromNullishOr(cache.get(keyFor(file))?.find((entry) => entry.code === digest.code)).map((entry) => ({ file, entry }))) : [];
                                 return computeStamps(workspaceRoot, candidates.map(Struct.get('entry'))).then((stamps) => {
@@ -518,13 +497,9 @@ const createPlugin = <Options, Encoded>(
                                     files.filter((file) => !hits.has(file)),
                                     {
                                         onEmpty: () => {
-                                            Option.fromUndefinedOr(digest.writeDigest).pipe(
-                                                Option.filter(() => getDaemonClientEnvGeneration() === envGeneration),
-                                                Option.match({
-                                                    onNone: Function.constVoid,
-                                                    onSome: (write) => write(),
-                                                }),
-                                            );
+                                            if (getDaemonClientEnvGeneration() === envGeneration) {
+                                                digest.writeDigest?.();
+                                            }
                                             return hitResults;
                                         },
                                         onNonEmpty: (missed) =>
@@ -676,7 +651,8 @@ const createPlugin = <Options, Encoded>(
                                                             onNone: () => target,
                                                             onSome: (earlier): TargetConfiguration => {
                                                                 const combined = mergeTargetConfigurations(target, earlier, undefined, undefined, undefined, false);
-                                                                const [baseOptions, ownOptions] = [Predicate.isObject(earlier.options) ? earlier.options : {}, Predicate.isObject(target.options) ? target.options : {}];
+                                                                const baseOptions = Predicate.isObject(earlier.options) ? earlier.options : {};
+                                                                const ownOptions = Predicate.isObject(target.options) ? target.options : {};
                                                                 const configured = { ...earlier.configurations, ...target.configurations };
                                                                 const technologies = Array.dedupe([...(earlier.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
                                                                 return {
@@ -693,7 +669,8 @@ const createPlugin = <Options, Encoded>(
                                                                                 configurations: Record.map(configured, (_, configuration) => {
                                                                                     const earlierConfiguration: unknown = earlier.configurations?.[configuration];
                                                                                     const targetConfiguration: unknown = target.configurations?.[configuration];
-                                                                                    const [before, after] = [Predicate.isObject(earlierConfiguration) ? earlierConfiguration : {}, Predicate.isObject(targetConfiguration) ? targetConfiguration : {}];
+                                                                                    const before = Predicate.isObject(earlierConfiguration) ? earlierConfiguration : {};
+                                                                                    const after = Predicate.isObject(targetConfiguration) ? targetConfiguration : {};
                                                                                     return { ...before, ...after, ...joinLists({ ...baseOptions, ...Record.filter(before, Predicate.isNotNullish) }, { ...ownOptions, ...Record.filter(after, Predicate.isNotNullish) }, [before, after]) };
                                                                                 }),
                                                                             }),
@@ -907,7 +884,14 @@ const createPlugin = <Options, Encoded>(
 
 type Plugin<Options> = PluginContext<Options>;
 
-const Plugin = Object.assign(createPlugin, { extendDependencies, readOptional });
+const Plugin = Object.assign(createPlugin, {
+    extendDependencies,
+    readOptional: (file: string) =>
+        FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
+            Effect.asSome,
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        ),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

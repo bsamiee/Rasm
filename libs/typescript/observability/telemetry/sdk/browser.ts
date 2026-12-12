@@ -56,16 +56,22 @@ class BrowserTelemetry extends Context.Service<
             },
     ): Layer.Layer<BrowserTelemetry> =>
         Effect.gen(function* () {
+            const inert = Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone });
+            if (!Predicate.hasProperty(globalThis, 'document')) {
+                return inert;
+            }
             const configs = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
             const base = Option.fromUndefinedOr(options.baseUrl).pipe(Option.flatMap(parseUrl));
-            yield* Effect.logWarning('invalid browser OTLP baseUrl').pipe(Effect.annotateLogs({ baseUrl: options.baseUrl }), Effect.when(Effect.succeed(options.baseUrl !== undefined && Option.isNone(base))));
+            if (options.baseUrl !== undefined && Option.isNone(base)) {
+                yield* Effect.logWarning('invalid browser OTLP baseUrl').pipe(Effect.annotateLogs({ baseUrl: options.baseUrl }));
+            }
             const endpoints = yield* Effect.all(
                 Record.map(configs, (config, signal) =>
                     Match.value(config).pipe(
                         Match.when(false, () => Effect.succeedNone),
                         Match.when({ url: Match.string }, ({ url }) => {
                             const parsed = parseUrl(url).pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname}${search}`));
-                            return Effect.logWarning('invalid browser OTLP signal url').pipe(Effect.annotateLogs({ signal, url }), Effect.when(Effect.succeed(Option.isNone(parsed))), Effect.as(parsed));
+                            return (Option.isNone(parsed) ? Effect.logWarning('invalid browser OTLP signal url').pipe(Effect.annotateLogs({ signal, url })) : Effect.void).pipe(Effect.as(parsed));
                         }),
                         Match.orElse(() => Effect.succeed(base.pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname.replace(/\/+$/u, '')}/v1/${signal}${search}`)))),
                     ),
@@ -74,270 +80,265 @@ class BrowserTelemetry extends Context.Service<
             const logs = activeSignal(configs.logs, endpoints.logs);
             const traces = activeSignal(configs.traces, endpoints.traces);
             const metrics = activeSignal(configs.metrics, endpoints.metrics);
-            return yield* Effect.gen(function* () {
-                const signals = { logs: Option.isSome(logs), traces: Option.isSome(traces) };
-                const state = MutableRef.make<Lifecycle>(Lifecycle.Disabled());
-                const flushTimeout = options.flushTimeout ?? Duration.seconds(2);
-                const shutdownTimeout = options.shutdownTimeout ?? Duration.seconds(3);
-                const exportUrls = Array.dedupe(Array.getSomes(Record.values(endpoints)));
-                const sessionConfig = Option.liftPredicate(options.session, (value) => value !== false).pipe(Option.filter(() => signals.logs || signals.traces || options.session !== undefined));
-                const [detector, sessionMod, documents, instrumentations] = yield* Effect.all(
-                    [
-                        loadOptional(() => import('@opentelemetry/browser-sdk/browser-detector'), '@opentelemetry/browser-sdk/browser-detector'),
-                        sessionConfig.pipe(
-                            Option.map(() => loadOptional(() => import('@opentelemetry/browser-sdk/session'), '@opentelemetry/browser-sdk/session')),
-                            Effect.transposeOption,
-                            Effect.map(Option.flatten),
-                        ),
-                        Option.liftPredicate(options.document, (config) => config !== false).pipe(
-                            Option.filter(() => signals.logs || signals.traces),
-                            Option.map((config) =>
-                                loadOptional(() => import('@opentelemetry/browser-sdk/document'), '@opentelemetry/browser-sdk/document').pipe(
-                                    Effect.map(
-                                        Option.map(({ createDocumentLogRecordProcessor, createDocumentSpanProcessor, createLocationDocumentProvider }) => {
-                                            const provider = createLocationDocumentProvider(config);
-                                            return { logs: [createDocumentLogRecordProcessor(provider)], traces: [createDocumentSpanProcessor(provider)] };
-                                        }),
-                                    ),
-                                ),
-                            ),
-                            Effect.transposeOption,
-                            Effect.map(Option.flatten),
-                        ),
-                        Effect.filterMapEffect(
-                            Option.liftPredicate(options.instrumentations ?? {}, (settings) => settings !== false).pipe(
-                                Option.toArray,
-                                Array.flatMap((settings) =>
-                                    Struct.keys(INSTRUMENTATIONS)
-                                        .filter((key) => signals[INSTRUMENTATIONS[key].signal] && settings[key] !== false && (settings[key] !== undefined || INSTRUMENTATIONS[key].enabled))
-                                        .map((key) => ({ key, config: settings[key] })),
-                                ),
-                            ),
-                            <K extends keyof typeof INSTRUMENTATIONS>({ key, config }: { readonly key: K; readonly config: InstrumentationConfigs[K] }) => {
-                                const rows: { readonly [P in keyof typeof INSTRUMENTATIONS]: { readonly signal: keyof typeof CLAIMS; readonly start: (config: InstrumentationConfigs[P], exportUrls: readonly string[]) => Effect.Effect<Instrumentation, Cause.UnknownError> } } = INSTRUMENTATIONS;
-                                return rows[key].start(config, exportUrls).pipe(
-                                    Effect.map((instance) => ({ signal: rows[key].signal, instance })),
-                                    Effect.tapError(Effect.logWarning),
-                                    Effect.annotateLogs({ instrumentation: key }),
-                                    Effect.result,
-                                );
-                            },
-                            { concurrency: 'unbounded' },
-                        ),
-                    ],
-                    { concurrency: 'unbounded' },
-                );
-                const session = Option.map(Option.all({ config: sessionConfig, mod: sessionMod }), ({ config, mod }) => {
-                    const manager = mod.createSessionManager({
-                        sessionIdGenerator: config?.idGenerator ?? mod.createDefaultSessionIdGenerator(),
-                        sessionStore: config?.store ?? mod.createLocalStorageSessionStore(),
-                        ...Record.map(Record.getSomes({ maxDuration: durationIn(config?.maxDuration), inactivityTimeout: durationIn(config?.inactivityTimeout) }), Duration.toSeconds),
-                    });
-                    const provider = {
-                        getSessionId: () =>
-                            Option.some(manager).pipe(
-                                Option.filter(() => state.pipe(MutableRef.get, Lifecycle.$is('Enabled'))),
-                                Option.flatMapNullishOr((active) => active.getSessionId()),
-                                Option.getOrNull,
-                            ),
-                    };
-                    const pending = MutableRef.make(Option.none<Promise<void>>());
-                    return {
-                        start: Effect.tryPromise({
-                            try: () =>
-                                pending.pipe(
-                                    MutableRef.get,
-                                    Option.getOrElse(() => {
-                                        const run = manager.start().finally(() => {
-                                            MutableRef.set(pending, Option.none());
-                                            Array.of(manager)
-                                                .filter(() => state.pipe(MutableRef.get, Predicate.not(Predicate.or(Lifecycle.$is('Starting'), Lifecycle.$is('Enabled')))))
-                                                .forEach((stopped) => stopped.shutdown());
-                                        });
-                                        MutableRef.set(pending, Option.some(run));
-                                        return run;
+            if (Option.isNone(logs) && Option.isNone(traces) && Option.isNone(metrics)) {
+                return inert;
+            }
+            const signals = { logs: Option.isSome(logs), traces: Option.isSome(traces) };
+            const state = MutableRef.make<Lifecycle>(Lifecycle.Disabled());
+            const flushTimeout = options.flushTimeout ?? Duration.seconds(2);
+            const shutdownTimeout = options.shutdownTimeout ?? Duration.seconds(3);
+            const exportUrls = Array.dedupe(Array.getSomes(Record.values(endpoints)));
+            const sessionConfig = Option.liftPredicate(options.session, (value) => value !== false).pipe(Option.filter(() => signals.logs || signals.traces || options.session !== undefined));
+            const [detector, sessionMod, documents, instrumentations] = yield* Effect.all(
+                [
+                    loadOptional(() => import('@opentelemetry/browser-sdk/browser-detector'), '@opentelemetry/browser-sdk/browser-detector'),
+                    sessionConfig.pipe(
+                        Option.map(() => loadOptional(() => import('@opentelemetry/browser-sdk/session'), '@opentelemetry/browser-sdk/session')),
+                        Effect.transposeOption,
+                        Effect.map(Option.flatten),
+                    ),
+                    Option.liftPredicate(options.document, (config) => config !== false).pipe(
+                        Option.filter(() => signals.logs || signals.traces),
+                        Option.map((config) =>
+                            loadOptional(() => import('@opentelemetry/browser-sdk/document'), '@opentelemetry/browser-sdk/document').pipe(
+                                Effect.map(
+                                    Option.map(({ createDocumentLogRecordProcessor, createDocumentSpanProcessor, createLocationDocumentProvider }) => {
+                                        const provider = createLocationDocumentProvider(config);
+                                        return { logs: [createDocumentLogRecordProcessor(provider)], traces: [createDocumentSpanProcessor(provider)] };
                                     }),
                                 ),
-                            catch: (cause) => new Cause.UnknownError(cause, 'browser session manager start failed'),
-                        }).pipe(Effect.ignore({ log: 'Warn' }), Effect.interruptible, Effect.timeoutOption(flushTimeout)),
-                        stop: Effect.sync(() => {
-                            manager.shutdown();
-                        }),
-                        sessionId: Effect.sync(() => Option.fromNullishOr(provider.getSessionId())),
-                        processors: { logs: [mod.createSessionLogRecordProcessor(provider)], traces: [mod.createSessionSpanProcessor(provider)] },
-                    };
-                });
-                const detected = Record.fromEntries([...detector.pipe(Option.map(Struct.get('browserDetector')), Option.toArray), ...(options.resourceDetectors ?? [])].flatMap((source) => Record.toEntries(source.detect().attributes ?? {})));
-                const resource = { ...options.resource, attributes: { ...detected, ...options.resource.attributes } };
-                const contexts = [...session.pipe(Option.map(Struct.get('processors')), Option.toArray), ...Option.toArray(documents)];
-                const sdkConfig = <Processor, Config extends NonNullable<RootConfig['exportConfig']> & { readonly processors?: Processor[] | undefined }>(config: Config, url: Option.Option<string>, shared: readonly Processor[]) => ({
-                    resourceAttributes: Resource.configToAttributes(resource),
-                    ...Struct.pick(options, ['setGlobals', 'logLevel', 'batchProcessorConfig']),
-                    ...Struct.omit(config, ['url', 'headers']),
-                    processors: [...shared, ...(config.processors ?? [])],
-                    ...url.pipe(
-                        Option.map((target) => ({ url: target, headers: { ...options.headers, ...config.headers } })),
-                        Option.bindTo('exportConfig'),
-                        Option.getOrUndefined,
+                            ),
+                        ),
+                        Effect.transposeOption,
+                        Effect.map(Option.flatten),
                     ),
+                    Effect.filterMapEffect(
+                        Option.liftPredicate(options.instrumentations ?? {}, (settings) => settings !== false).pipe(
+                            Option.toArray,
+                            Array.flatMap((settings) =>
+                                Struct.keys(INSTRUMENTATIONS)
+                                    .filter((key) => signals[INSTRUMENTATIONS[key].signal] && settings[key] !== false && (settings[key] !== undefined || INSTRUMENTATIONS[key].enabled))
+                                    .map((key) => ({ key, config: settings[key] })),
+                            ),
+                        ),
+                        <K extends keyof typeof INSTRUMENTATIONS>({ key, config }: { readonly key: K; readonly config: InstrumentationConfigs[K] }) => {
+                            const rows: { readonly [P in keyof typeof INSTRUMENTATIONS]: { readonly signal: keyof typeof CLAIMS; readonly start: (config: InstrumentationConfigs[P], exportUrls: readonly string[]) => Effect.Effect<Instrumentation, Cause.UnknownError> } } = INSTRUMENTATIONS;
+                            return rows[key].start(config, exportUrls).pipe(
+                                Effect.map((instance) => ({ signal: rows[key].signal, instance })),
+                                Effect.tapError(Effect.logWarning),
+                                Effect.annotateLogs({ instrumentation: key }),
+                                Effect.result,
+                            );
+                        },
+                        { concurrency: 'unbounded' },
+                    ),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            const session = Option.map(Option.all({ config: sessionConfig, mod: sessionMod }), ({ config, mod }) => {
+                const manager = mod.createSessionManager({
+                    sessionIdGenerator: config?.idGenerator ?? mod.createDefaultSessionIdGenerator(),
+                    sessionStore: config?.store ?? mod.createLocalStorageSessionStore(),
+                    ...Record.map(Record.getSomes({ maxDuration: durationIn(config?.maxDuration), inactivityTimeout: durationIn(config?.inactivityTimeout) }), Duration.toSeconds),
                 });
-                const [loggerProvider, tracing] = yield* Effect.all(
-                    [
-                        logs.pipe(
-                            Option.map((config) =>
-                                loadOptional(() => Promise.all([import('@opentelemetry/browser-sdk/logs'), import('@opentelemetry/sdk-logs')]), '@opentelemetry/browser-sdk/logs').pipe(
-                                    Effect.flatMap(
-                                        Option.match({
-                                            onNone: () => Effect.succeedNone,
-                                            onSome: ([{ startLogsSdk }, { LoggerProvider }]) =>
-                                                acquireSdk(
-                                                    'logs',
-                                                    () => {
-                                                        const sdk = startLogsSdk(sdkConfig(config, endpoints.logs, contexts.flatMap(Struct.get('logs'))));
-                                                        return { ...sdk, provider: Option.liftPredicate(sdk.loggerProvider, (provider) => provider instanceof LoggerProvider) };
-                                                    },
-                                                    shutdownTimeout,
-                                                ),
-                                        }),
-                                    ),
-                                ),
-                            ),
-                            Effect.transposeOption,
-                            Effect.map(Option.flatten),
+                const provider = {
+                    getSessionId: () =>
+                        Option.some(manager).pipe(
+                            Option.filter(() => state.pipe(MutableRef.get, Lifecycle.$is('Enabled'))),
+                            Option.flatMapNullishOr((active) => active.getSessionId()),
+                            Option.getOrNull,
                         ),
-                        traces.pipe(
-                            Option.map((config) =>
-                                loadOptional(() => Promise.all([import('@opentelemetry/browser-sdk/traces'), import('@opentelemetry/sdk-trace')]), '@opentelemetry/browser-sdk/traces').pipe(
-                                    Effect.flatMap(
-                                        Option.match({
-                                            onNone: () => Effect.succeedNone,
-                                            onSome: ([{ startTracesSdk }, { TracerProvider }]) =>
-                                                acquireSdk(
-                                                    'traces',
-                                                    () => {
-                                                        const sdk = startTracesSdk(sdkConfig(config, endpoints.traces, contexts.flatMap(Struct.get('traces'))));
-                                                        return { ...sdk, provider: Option.all({ tracerProvider: Option.liftPredicate(sdk.tracerProvider, (provider) => provider instanceof TracerProvider), propagator: Option.fromUndefinedOr(sdk.propagator) }) };
-                                                    },
-                                                    shutdownTimeout,
-                                                ),
-                                        }),
-                                    ),
-                                ),
-                            ),
-                            Effect.transposeOption,
-                            Effect.map(Option.flatten),
-                        ),
-                    ],
-                    { concurrency: 'unbounded' },
-                );
-                const reader = yield* Option.all({ url: endpoints.metrics, config: metrics }).pipe(
-                    Option.map(({ url, config }) =>
-                        loadOptional(() => Promise.all([import('@opentelemetry/sdk-metrics'), import('@opentelemetry/exporter-metrics-otlp-http')]), '@opentelemetry/exporter-metrics-otlp-http').pipe(
-                            Effect.map(
-                                Option.map(([{ PeriodicExportingMetricReader }, { OTLPMetricExporter }]) => {
-                                    const interval = durationIn(config.interval);
-                                    const timeout = durationIn(config.timeout).pipe(Option.map(Duration.min(Option.getOrElse(interval, Function.constant(Duration.infinity)))));
-                                    return {
-                                        config,
-                                        reader: new PeriodicExportingMetricReader({
-                                            exporter: new OTLPMetricExporter({ url, headers: { ...options.headers, ...config.headers } }),
-                                            ...Record.map(Record.getSomes({ exportIntervalMillis: interval, exportTimeoutMillis: timeout }), Duration.toMillis),
-                                        }),
-                                    };
+                };
+                const pending = MutableRef.make(Option.none<Promise<void>>());
+                return {
+                    start: Effect.tryPromise({
+                        try: () =>
+                            pending.pipe(
+                                MutableRef.get,
+                                Option.getOrElse(() => {
+                                    const run = manager.start().finally(() => {
+                                        MutableRef.set(pending, Option.none());
+                                        Array.of(manager)
+                                            .filter(() => state.pipe(MutableRef.get, Predicate.not(Predicate.or(Lifecycle.$is('Starting'), Lifecycle.$is('Enabled')))))
+                                            .forEach((stopped) => stopped.shutdown());
+                                    });
+                                    MutableRef.set(pending, Option.some(run));
+                                    return run;
                                 }),
                             ),
+                        catch: (cause) => new Cause.UnknownError(cause, 'browser session manager start failed'),
+                    }).pipe(Effect.ignore({ log: 'Warn' }), Effect.interruptible, Effect.timeoutOption(flushTimeout)),
+                    stop: Effect.sync(() => {
+                        manager.shutdown();
+                    }),
+                    sessionId: Effect.sync(() => Option.fromNullishOr(provider.getSessionId())),
+                    processors: { logs: [mod.createSessionLogRecordProcessor(provider)], traces: [mod.createSessionSpanProcessor(provider)] },
+                };
+            });
+            const detected = Record.fromEntries([...detector.pipe(Option.map(Struct.get('browserDetector')), Option.toArray), ...(options.resourceDetectors ?? [])].flatMap((source) => Record.toEntries(source.detect().attributes ?? {})));
+            const resource = { ...options.resource, attributes: { ...detected, ...options.resource.attributes } };
+            const contexts = [...session.pipe(Option.map(Struct.get('processors')), Option.toArray), ...Option.toArray(documents)];
+            const sdkConfig = <Processor, Config extends NonNullable<RootConfig['exportConfig']> & { readonly processors?: Processor[] | undefined }>(config: Config, url: Option.Option<string>, shared: readonly Processor[]) => ({
+                resourceAttributes: Resource.configToAttributes(resource),
+                ...Struct.pick(options, ['setGlobals', 'logLevel', 'batchProcessorConfig']),
+                ...Struct.omit(config, ['url', 'headers']),
+                processors: [...shared, ...(config.processors ?? [])],
+                ...url.pipe(
+                    Option.map((target) => ({ url: target, headers: { ...options.headers, ...config.headers } })),
+                    Option.bindTo('exportConfig'),
+                    Option.getOrUndefined,
+                ),
+            });
+            const [loggerProvider, tracing] = yield* Effect.all(
+                [
+                    logs.pipe(
+                        Option.map((config) =>
+                            loadOptional(() => Promise.all([import('@opentelemetry/browser-sdk/logs'), import('@opentelemetry/sdk-logs')]), '@opentelemetry/browser-sdk/logs').pipe(
+                                Effect.flatMap(
+                                    Option.match({
+                                        onNone: () => Effect.succeedNone,
+                                        onSome: ([{ startLogsSdk }, { LoggerProvider }]) =>
+                                            acquireSdk(
+                                                'logs',
+                                                () => {
+                                                    const sdk = startLogsSdk(sdkConfig(config, endpoints.logs, contexts.flatMap(Struct.get('logs'))));
+                                                    return { ...sdk, provider: Option.liftPredicate(sdk.loggerProvider, (provider) => provider instanceof LoggerProvider) };
+                                                },
+                                                shutdownTimeout,
+                                            ),
+                                    }),
+                                ),
+                            ),
+                        ),
+                        Effect.transposeOption,
+                        Effect.map(Option.flatten),
+                    ),
+                    traces.pipe(
+                        Option.map((config) =>
+                            loadOptional(() => Promise.all([import('@opentelemetry/browser-sdk/traces'), import('@opentelemetry/sdk-trace')]), '@opentelemetry/browser-sdk/traces').pipe(
+                                Effect.flatMap(
+                                    Option.match({
+                                        onNone: () => Effect.succeedNone,
+                                        onSome: ([{ startTracesSdk }, { TracerProvider }]) =>
+                                            acquireSdk(
+                                                'traces',
+                                                () => {
+                                                    const sdk = startTracesSdk(sdkConfig(config, endpoints.traces, contexts.flatMap(Struct.get('traces'))));
+                                                    return { ...sdk, provider: Option.all({ tracerProvider: Option.liftPredicate(sdk.tracerProvider, (provider) => provider instanceof TracerProvider), propagator: Option.fromUndefinedOr(sdk.propagator) }) };
+                                                },
+                                                shutdownTimeout,
+                                            ),
+                                    }),
+                                ),
+                            ),
+                        ),
+                        Effect.transposeOption,
+                        Effect.map(Option.flatten),
+                    ),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            const reader = yield* Option.all({ url: endpoints.metrics, config: metrics }).pipe(
+                Option.map(({ url, config }) =>
+                    loadOptional(() => Promise.all([import('@opentelemetry/sdk-metrics'), import('@opentelemetry/exporter-metrics-otlp-http')]), '@opentelemetry/exporter-metrics-otlp-http').pipe(
+                        Effect.map(
+                            Option.map(([{ PeriodicExportingMetricReader }, { OTLPMetricExporter }]) => {
+                                const interval = durationIn(config.interval);
+                                const timeout = durationIn(config.timeout).pipe(Option.map(Duration.min(Option.getOrElse(interval, Function.constant(Duration.infinity)))));
+                                return {
+                                    config,
+                                    reader: new PeriodicExportingMetricReader({
+                                        exporter: new OTLPMetricExporter({ url, headers: { ...options.headers, ...config.headers } }),
+                                        ...Record.map(Record.getSomes({ exportIntervalMillis: interval, exportTimeoutMillis: timeout }), Duration.toMillis),
+                                    }),
+                                };
+                            }),
                         ),
                     ),
-                    Effect.transposeOption,
-                    Effect.map(Option.flatten),
-                );
-                const started = { logs: Option.isSome(loggerProvider), traces: Option.isSome(tracing) };
-                const enabled = [...instrumentations.filter(({ signal }) => started[signal]).map(Struct.get('instance')), ...(options.extraInstrumentations ?? []).filter(() => started.logs || started.traces)];
-                const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...loggerProvider.pipe(Option.bindTo('loggerProvider'), Option.getOrUndefined) };
-                const flushTargets = [...Option.toArray(loggerProvider), ...tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray), ...reader.pipe(Option.map(Struct.get('reader')), Option.toArray)];
-                const gate = yield* Semaphore.make(1);
-                const toggle = (run: (target: Instrumentation) => void, message: string) =>
-                    Effect.forEach(
-                        enabled,
-                        (target) =>
-                            Effect.try({
-                                try: () => {
-                                    run(target);
-                                },
-                                catch: (cause) => new Cause.UnknownError(cause, message),
-                            }).pipe(Effect.annotateLogs({ instrumentation: target.instrumentationName }), Effect.ignore({ log: 'Warn' })),
-                        { discard: true },
-                    );
-                const stop = Effect.fnUntraced(
-                    function* (next: Data.TaggedEnum.Value<Lifecycle, 'Disabled' | 'Closed'>) {
-                        const previous = MutableRef.getAndSet(state, next);
-                        yield* toggle((target) => target.disable(), 'browser instrumentation disable failed').pipe(Effect.andThen(session.pipe(Option.map(Struct.get('stop')), Effect.transposeOption)), Effect.when(Effect.succeed(Lifecycle.$is('Enabled')(previous))));
-                    },
-                    Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
-                    Effect.uninterruptible,
-                    gate.withPermit,
-                    Effect.asVoid,
-                );
-                const service = {
-                    enable: Effect.gen(function* () {
-                        MutableRef.set(state, Lifecycle.Starting());
-                        yield* session.pipe(Option.map(Struct.get('start')), Effect.transposeOption);
-                        MutableRef.set(state, Lifecycle.Enabled());
-                        yield* toggle((target) => target.enable(deps), 'browser instrumentation enable failed');
-                    }).pipe(Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Lifecycle.$is('Disabled')))), Effect.uninterruptible, gate.withPermit, Effect.asVoid),
-                    disable: stop(Lifecycle.Disabled()),
-                    flush: Effect.forEach(flushTargets, (target) => Effect.tryPromise({ try: () => target.forceFlush(), catch: (cause) => new Cause.UnknownError(cause, 'browser telemetry flush failed') }).pipe(Effect.ignore), { concurrency: 'unbounded', discard: true }).pipe(
-                        Effect.timeoutOption(flushTimeout),
-                        Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
-                        Effect.asVoid,
-                    ),
-                    sessionId: session.pipe(Option.map(Struct.get('sessionId')), Option.getOrElse(Function.constant(Effect.succeedNone))),
-                };
-                yield* Effect.addFinalizer(() => stop(Lifecycle.Closed()));
-                yield* service.enable.pipe(Effect.when(Effect.succeed(options.enabled !== false)));
-                yield* Effect.gen(function* () {
-                    const run = Effect.runForkWith(yield* Effect.context<never>());
-                    const signal = yield* Effect.abortSignal;
-                    document.addEventListener(
-                        'visibilitychange',
-                        () => {
-                            run(service.flush.pipe(Effect.when(Effect.succeed(document.visibilityState === 'hidden'))), { signal });
-                        },
-                        { signal },
-                    );
-                }).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(flushTargets))));
-                return Layer.mergeAll(
-                    Layer.succeed(BrowserTelemetry, service),
-                    ...tracing.pipe(
-                        Option.map(({ tracerProvider }) => Layer.provide(OtelTracer.layer, Layer.succeed(OtelTracer.OtelTracerProvider, tracerProvider))),
-                        Option.toArray,
-                    ),
-                    ...loggerProvider.pipe(
-                        Option.map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
-                        Option.toArray,
-                    ),
-                    ...reader.pipe(
-                        Option.map((current) => Layer.provide(OtelMetrics.layer(Function.constant(current.reader), { temporality: current.config.temporality, shutdownTimeout }), Resource.layer(resource))),
-                        Option.toArray,
-                    ),
-                    ...reader.pipe(
-                        Option.filter(({ config }) => config.runtime !== false),
-                        Option.as(Metric.enableRuntimeMetricsLayer),
-                        Option.toArray,
-                    ),
-                );
-            }).pipe(Effect.when(Effect.succeed(Option.isSome(logs) || Option.isSome(traces) || Option.isSome(metrics))));
-        }).pipe(
-            Effect.when(Effect.sync(() => Predicate.hasProperty(globalThis, 'document'))),
-            Effect.map(
-                Function.flow(
-                    Option.flatten,
-                    Option.getOrElse(() => Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone })),
                 ),
-            ),
-            Layer.unwrap,
-            (exporters) => LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }),
-        );
+                Effect.transposeOption,
+                Effect.map(Option.flatten),
+            );
+            const started = { logs: Option.isSome(loggerProvider), traces: Option.isSome(tracing) };
+            const enabled = [...instrumentations.filter(({ signal }) => started[signal]).map(Struct.get('instance')), ...(options.extraInstrumentations ?? []).filter(() => started.logs || started.traces)];
+            const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...loggerProvider.pipe(Option.bindTo('loggerProvider'), Option.getOrUndefined) };
+            const flushTargets = [...Option.toArray(loggerProvider), ...tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray), ...reader.pipe(Option.map(Struct.get('reader')), Option.toArray)];
+            const gate = yield* Semaphore.make(1);
+            const toggle = (run: (target: Instrumentation) => void, message: string) =>
+                Effect.forEach(
+                    enabled,
+                    (target) =>
+                        Effect.try({
+                            try: () => {
+                                run(target);
+                            },
+                            catch: (cause) => new Cause.UnknownError(cause, message),
+                        }).pipe(Effect.annotateLogs({ instrumentation: target.instrumentationName }), Effect.ignore({ log: 'Warn' })),
+                    { discard: true },
+                );
+            const stop = Effect.fnUntraced(
+                function* (next: Data.TaggedEnum.Value<Lifecycle, 'Disabled' | 'Closed'>) {
+                    const previous = MutableRef.getAndSet(state, next);
+                    if (Lifecycle.$is('Enabled')(previous)) {
+                        yield* toggle((target) => target.disable(), 'browser instrumentation disable failed').pipe(Effect.andThen(session.pipe(Option.map(Struct.get('stop')), Effect.transposeOption)));
+                    }
+                },
+                Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
+                Effect.uninterruptible,
+                gate.withPermit,
+                Effect.asVoid,
+            );
+            const service = {
+                enable: Effect.gen(function* () {
+                    MutableRef.set(state, Lifecycle.Starting());
+                    yield* session.pipe(Option.map(Struct.get('start')), Effect.transposeOption);
+                    MutableRef.set(state, Lifecycle.Enabled());
+                    yield* toggle((target) => target.enable(deps), 'browser instrumentation enable failed');
+                }).pipe(Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Lifecycle.$is('Disabled')))), Effect.uninterruptible, gate.withPermit, Effect.asVoid),
+                disable: stop(Lifecycle.Disabled()),
+                flush: Effect.forEach(flushTargets, (target) => Effect.tryPromise({ try: () => target.forceFlush(), catch: (cause) => new Cause.UnknownError(cause, 'browser telemetry flush failed') }).pipe(Effect.ignore), { concurrency: 'unbounded', discard: true }).pipe(
+                    Effect.timeoutOption(flushTimeout),
+                    Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
+                    Effect.asVoid,
+                ),
+                sessionId: session.pipe(Option.map(Struct.get('sessionId')), Option.getOrElse(Function.constant(Effect.succeedNone))),
+            };
+            yield* Effect.addFinalizer(() => stop(Lifecycle.Closed()));
+            if (options.enabled !== false) {
+                yield* service.enable;
+            }
+            if (Array.isReadonlyArrayNonEmpty(flushTargets)) {
+                const run = Effect.runForkWith(yield* Effect.context<never>());
+                const signal = yield* Effect.abortSignal;
+                document.addEventListener(
+                    'visibilitychange',
+                    () => {
+                        run(document.visibilityState === 'hidden' ? service.flush : Effect.void, { signal });
+                    },
+                    { signal },
+                );
+            }
+            return Layer.mergeAll(
+                Layer.succeed(BrowserTelemetry, service),
+                ...tracing.pipe(
+                    Option.map(({ tracerProvider }) => Layer.provide(OtelTracer.layer, Layer.succeed(OtelTracer.OtelTracerProvider, tracerProvider))),
+                    Option.toArray,
+                ),
+                ...loggerProvider.pipe(
+                    Option.map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
+                    Option.toArray,
+                ),
+                ...reader.pipe(
+                    Option.map((current) => Layer.provide(OtelMetrics.layer(Function.constant(current.reader), { temporality: current.config.temporality, shutdownTimeout }), Resource.layer(resource))),
+                    Option.toArray,
+                ),
+                ...reader.pipe(
+                    Option.filter(({ config }) => config.runtime !== false),
+                    Option.as(Metric.enableRuntimeMetricsLayer),
+                    Option.toArray,
+                ),
+            );
+        }).pipe(Layer.unwrap, (exporters) => LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -402,8 +403,10 @@ const acquireSdk = <Provider>(signal: keyof typeof CLAIMS, start: () => { readon
         Effect.gen(function* () {
             const { sdk, release } = OtelRuntime.claim(CLAIMS[signal], start);
             const stop = OtelRuntime.shutdown(sdk, shutdownTimeout, `browser ${signal} telemetry`).pipe(Effect.ensuring(Effect.sync(release)));
-            yield* Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop), Effect.when(Effect.succeed(Option.isNone(sdk.provider))));
-            return { provider: sdk.provider, stop: stop.pipe(Effect.when(Effect.succeed(Option.isSome(sdk.provider)))) };
+            if (Option.isNone(sdk.provider)) {
+                yield* Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop));
+            }
+            return { provider: sdk.provider, stop: Option.isSome(sdk.provider) ? stop : Effect.void };
         }),
         Struct.get('stop'),
     ).pipe(Effect.map(Struct.get('provider')));

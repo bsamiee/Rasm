@@ -39,11 +39,12 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                     return { length, item, all: Iterable.take(Iterable.makeBy(item), length) };
                 });
                 const scan = (path: Array.NonEmptyReadonlyArray<O>, wanted: { readonly field: string; readonly text: string }): Option.Option<unknown> =>
-                    Iterable.findFirst(read(path[0]).all, (each) =>
-                        Option.liftPredicate(each, () => Option.contains(formatKey(readProperty(each, wanted.field)), wanted.text)).pipe(
-                            Option.orElse(() => Option.liftPredicate(each, (held): held is O => nested && Predicate.isObjectKeyword(held) && path.every((owner) => owner !== held)).pipe(Option.flatMap((held) => scan([held, ...path], wanted)))),
-                        ),
-                    );
+                    Iterable.findFirst(read(path[0]).all, (each) => {
+                        if (Option.contains(formatKey(readProperty(each, wanted.field)), wanted.text)) {
+                            return Option.some(each);
+                        }
+                        return Option.liftPredicate(each, (held): held is O => nested && Predicate.isObjectKeyword(held) && path.every((owner) => owner !== held)).pipe(Option.flatMap((held) => scan([held, ...path], wanted)));
+                    });
                 return {
                     ...shared,
                     find: (owner: O, selector: typeof Specifier.Selector.Type) =>

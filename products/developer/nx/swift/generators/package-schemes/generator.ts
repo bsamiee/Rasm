@@ -99,8 +99,10 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
                             );
                       return { id, name, container, entry };
                   });
-              const [start, end] = [events.findIndex((event) => event._tag === 'StartElement' && event.name === 'BuildActionEntries') + 1, events.findIndex((event) => event._tag === 'EndElement' && event.name === 'BuildActionEntries')];
-              const [lead, trail] = [events.slice(start, start + 1).filter(Predicate.isTagged('Text')), events.slice(end - 1, end).filter(Predicate.isTagged('Text'))];
+              const start = events.findIndex((event) => event._tag === 'StartElement' && event.name === 'BuildActionEntries') + 1;
+              const end = events.findIndex((event) => event._tag === 'EndElement' && event.name === 'BuildActionEntries');
+              const lead = events.slice(start, start + 1).filter(Predicate.isTagged('Text'));
+              const trail = events.slice(end - 1, end).filter(Predicate.isTagged('Text'));
               const restated = listed.flatMap(({ name, container, entry }) => [
                   ...lead,
                   ...Xml.toEvents(entry).map((event) => (event._tag === 'StartElement' && event.name === 'BuildableReference' ? { ...event, attributes: { ...event.attributes, BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: container } } : event)),
@@ -125,13 +127,13 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
                   const next = [...tests.map(({ id, name, container }) => stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }), ...foreign];
                   return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ at, next }];
               });
-              const [open, close] = [events.at(start - 1), events.at(end)];
+              const open = events.at(start - 1);
+              const close = events.at(end);
               const [currentEntriesXml, nextEntriesXml] = yield* open !== undefined && close !== undefined ? Effect.all([serializeEvents(events.slice(start - 1, end + 1)), serializeEvents([open, ...restated, ...trail, close])], { concurrency: 'unbounded' }) : Effect.succeed(['', 'next'] as const);
               const stale = currentEntriesXml !== nextEntriesXml;
-              yield* serializeEvents(schemed).pipe(
-                  Effect.map((next) => tree.write(file, next)),
-                  Effect.when(Effect.succeed(stale)),
-              );
+              if (stale) {
+                  yield* serializeEvents(schemed).pipe(Effect.map((next) => tree.write(file, next)));
+              }
               updates.forEach(({ at, next }) => updateJson(tree, at, (raw: object) => ({ ...raw, testTargets: next })));
               return [...(stale ? [file] : []), ...updates.map(Struct.get('at'))];
           })

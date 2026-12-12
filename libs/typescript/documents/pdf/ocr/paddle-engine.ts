@@ -31,7 +31,10 @@ const decodeLines = (held: readonly (readonly Pick<DocumentItem, 'text' | 'box' 
                 Option.getOrElse(() => extents(Point.of(Math.round(Math.cos(rotation * DEGREES)), Math.round(Math.sin(rotation * DEGREES))))),
             );
             const corner = (forward: number, down: number) => Point.add(center, Point.add(Point.scale(along, (forward * length) / 2), Point.scale(Point.perpendicular(along), (down * thickness) / 2)));
-            const [upperLeft, upperRight, lowerLeft, lowerRight] = [corner(-1, -1), corner(1, -1), corner(-1, 1), corner(1, 1)] as const;
+            const upperLeft = corner(-1, -1);
+            const upperRight = corner(1, -1);
+            const lowerLeft = corner(-1, 1);
+            const lowerRight = corner(1, 1);
             const graphemes = Recognition.graphemes(text);
             return Array.isReadonlyArrayNonEmpty(graphemes)
                 ? Array.groupWith(graphemes, (next, head) => SPACE.test(next.text) === SPACE.test(head.text))

@@ -7,10 +7,6 @@ import { DocumentFile } from '#/document-file.node';
 import { Paddle } from '#/ocr/paddle.node';
 import { DocumentWorker } from '#/worker/document-worker';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const spawn = () => new Worker(new URL(import.meta.url));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
@@ -22,7 +18,7 @@ if (import.meta.main) {
     );
 }
 
-const Runner = { spawn } as const;
+const Runner = { spawn: () => new Worker(new URL(import.meta.url)) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

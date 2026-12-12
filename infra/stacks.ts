@@ -62,14 +62,15 @@ const stacks = Command.make(
         );
         const groups = yield* process.cwd() === import.meta.dirname ? programs : hosted;
         const selected = groups.map((group) => group.filter(({ stackName }) => Option.match(stack, { onNone: () => true, onSome: (name) => name === stackName })));
-        yield* Effect.when(
-            InfraError.of(
+        if (selected.flat().length === 0) {
+            return yield* InfraError.of(
                 { _tag: 'Missing', available: groups.flat().map(Struct.get('stackName')) },
                 Option.getOrElse(stack, () => process.cwd()),
-            ),
-            Effect.succeed(selected.flat().length === 0),
-        );
-        yield* Effect.when(fs.makeDirectory(localBackend, { recursive: true }), Effect.succeed(Option.isNone(deploy)));
+            );
+        }
+        if (Option.isNone(deploy)) {
+            yield* fs.makeDirectory(localBackend, { recursive: true });
+        }
         yield* Effect.forEach(
             operations[operation].reversed ? selected.toReversed() : selected,
             flow(

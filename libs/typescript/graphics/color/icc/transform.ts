@@ -1,5 +1,5 @@
 import { type ColorSpace, spaces } from 'colorjs.io/fn';
-import { Array, Data, Formatter, Match, Option, Result, Schema } from 'effect';
+import { Array, Data, Formatter, Match, Option, Result, Schema, UndefinedOr } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -97,7 +97,7 @@ class IccTransform implements Disposable {
         Result.gen(function* () {
             const [first, ...rest] = yield* Result.all(Array.map(profiles, (profile) => profile.engine()));
             const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
-            const marks = Option.match(Option.fromUndefinedOr(gamut), { onNone: (): Marks => ({}), onSome: marksOf });
+            const marks = UndefinedOr.match(gamut, { onUndefined: (): Marks => ({}), onDefined: marksOf });
             return yield* IccTransform.#make(
                 (dataFormat) =>
                     Result.try({
@@ -169,9 +169,9 @@ class IccTransform implements Disposable {
                     ),
                 ),
             );
-            const plan = yield* Option.match(Option.fromUndefinedOr(output), {
-                onNone: () => preserved(layout.channels),
-                onSome: IccTransform.Alpha.$match({
+            const plan = yield* UndefinedOr.match(output, {
+                onUndefined: () => preserved(layout.channels),
+                onDefined: IccTransform.Alpha.$match({
                     Added: () => Raster.Channels.matchOrElse(layout.channels, { Opaque: () => Result.succeed({ channels: LAYOUT.Straight, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type) => lut.array<Uint8ClampedArray | Uint16Array>(data, false, true) }) }, preserved),
                     Flattened: ({ background }) =>
                         Raster.Channels.matchOrElse(layout.channels, { Opaque: preserved }, (channels) =>

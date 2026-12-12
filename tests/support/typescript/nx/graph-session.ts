@@ -123,7 +123,9 @@ class GraphSession extends Schema.Class<GraphSession, { readonly brand: unique s
             const daemon = yield* this.daemonInfo();
             const before = yield* ProcessTree.read;
             const workers = this.workers(before);
-            yield* Effect.when(run([execPath, WorkspaceEnv.nx, 'reset', '--onlyDaemon'], { env: WorkspaceEnv.clean({ ...this.variables, NX_DAEMON: 'true' }), extendEnv: false }), Effect.succeed(Option.isSome(daemon)));
+            if (Option.isSome(daemon)) {
+                yield* run([execPath, WorkspaceEnv.nx, 'reset', '--onlyDaemon'], { env: WorkspaceEnv.clean({ ...this.variables, NX_DAEMON: 'true' }), extendEnv: false });
+            }
             const pids = new Set([...workers.map(Struct.get('pid')), ...Option.toArray(daemon)]);
             return yield* ProcessTree.read.pipe(
                 Effect.map((tree) => tree.processes.filter(({ pid }) => pids.has(pid)).concat(this.workers(tree).filter(({ pid }) => !pids.has(pid)))),

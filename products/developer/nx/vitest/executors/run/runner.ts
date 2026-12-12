@@ -34,9 +34,9 @@ const runGroup = Effect.fnUntraced(
             },
             catch: (cause) => new Cause.UnknownError(cause, `${config} does not prepare Vitest`),
         });
-        yield* new Cause.IllegalArgumentError('cannot update benchmark baseline during a partial filtered Vitest run').pipe(
-            Effect.when(Effect.succeed(fullBenchmark && (Array.isReadonlyArrayNonEmpty(filter) || options.testNamePattern !== undefined || options.changed !== undefined || options.related !== undefined || options.shard !== undefined || options.lastFailed === true))),
-        );
+        if (fullBenchmark && (Array.isReadonlyArrayNonEmpty(filter) || options.testNamePattern !== undefined || options.changed !== undefined || options.related !== undefined || options.shard !== undefined || options.lastFailed === true)) {
+            return yield* new Cause.IllegalArgumentError('cannot update benchmark baseline during a partial filtered Vitest run');
+        }
         const named = new Map(group.flatMap((task) => task.options.projects.filter(String.isNonEmpty).flatMap((name) => variants.map((variant) => [`${name}${variant}`, task] as const))));
         const vitest = yield* Effect.tryPromise({
             try: () =>

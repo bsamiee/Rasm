@@ -11,28 +11,6 @@ const Located = Schema.fromJsonString(Path);
 
 const FieldEvents = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Left: {} });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const Focus = Command.make('Field.focus', { args: { ref: Renderer.Ref, path: Path } }, ({ ref, path }) =>
-    Renderer.Refs.use((refs) => refs.lookup(ref)).pipe(
-        Effect.map(
-            flow(
-                Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelectorAll')),
-                Option.flatMap((scope) => Array.findFirst(scope.querySelectorAll<HTMLElement>('[data-field-path]'), (control) => Option.exists(Schema.decodeUnknownOption(Located)(control.dataset['fieldPath']), (at) => Equal.equals(at, path)))),
-            ),
-        ),
-        Effect.flatMap((target) =>
-            Html.Host.useSync((host) =>
-                Option.map(target, (control) => {
-                    host.focus(control, { preventScroll: true });
-                    host.scrollIntoView(control.closest('[data-field]') ?? control, { block: 'nearest' });
-                }),
-            ),
-        ),
-        Effect.as(Component.noop),
-    ),
-);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Field = Object.assign(
@@ -79,7 +57,28 @@ const Field = Object.assign(
             });
         },
     }),
-    { Path, Focus },
+    {
+        Path,
+        Focus: Command.make('Field.focus', { args: { ref: Renderer.Ref, path: Path } }, ({ ref, path }) =>
+            Renderer.Refs.use((refs) => refs.lookup(ref)).pipe(
+                Effect.map(
+                    flow(
+                        Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelectorAll')),
+                        Option.flatMap((scope) => Array.findFirst(scope.querySelectorAll<HTMLElement>('[data-field-path]'), (control) => Option.exists(Schema.decodeUnknownOption(Located)(control.dataset['fieldPath']), (at) => Equal.equals(at, path)))),
+                    ),
+                ),
+                Effect.flatMap((target) =>
+                    Html.Host.useSync((host) =>
+                        Option.map(target, (control) => {
+                            host.focus(control, { preventScroll: true });
+                            host.scrollIntoView(control.closest('[data-field]') ?? control, { block: 'nearest' });
+                        }),
+                    ),
+                ),
+                Effect.as(Component.noop),
+            ),
+        ),
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

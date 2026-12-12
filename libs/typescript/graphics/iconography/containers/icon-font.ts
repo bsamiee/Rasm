@@ -41,7 +41,9 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
             Effect.fnUntraced(function* ([name, ink]: readonly [string, Ink]) {
                 const decoded = yield* Schema.decodeEffect(Name)(name).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'glyph', value: name }, name)));
                 const components = codePoints(decoded).length;
-                yield* Effect.when(IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: COMPONENTS }, name), Effect.succeed(components > COMPONENTS));
+                if (components > COMPONENTS) {
+                    return yield* IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: COMPONENTS }, name);
+                }
                 const codepoint = yield* Record.get(codepoints, name).pipe(
                     Option.map((value) => Schema.decodeEffect(Codepoint)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'codepoint', value: `${value}` }, name)))),
                     Effect.transposeOption,
@@ -53,7 +55,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
                         Stroke: ({ path, stroke }) => ({ region: stroke.outline(path), role: 'stroke' as const }),
                     });
                     return Ink.Paint.match(layer.paint, {
-                        Current: () => Effect.when(IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant: 'opacity' }, name), Effect.succeed(layer.opacity < 1)).pipe(Effect.as({ key: Option.none<Entry>(), region })),
+                        Current: () => (layer.opacity < 1 ? IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant: 'opacity' }, name) : Effect.void).pipe(Effect.as({ key: Option.none<Entry>(), region })),
                         Part: (part) => Effect.succeed({ key: Option.some(Entry.Part({ name: part.name, role, opacity: layer.opacity })), region }),
                         Fixed: ({ color }) => Effect.succeed({ key: Option.some(Entry.Fixed({ color, opacity: layer.opacity })), region }),
                         Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant: kind }, name),
@@ -80,7 +82,9 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
             }));
             return [next + own.length, { ...icon, glyph: base + index, own, layers }] as const;
         });
-        yield* Effect.when(IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: GLYPHS }, family), Effect.succeed(count > GLYPHS));
+        if (count > GLYPHS) {
+            return yield* IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: GLYPHS }, family);
+        }
         const { themes, schemes } = Match.value(theme).pipe(
             Match.when(Schema.is(Theme), (one) => ({ themes: Array.of(one), schemes: [] })),
             Match.orElse((pair) => ({ themes: Struct.keys(Theme.Schemes.fields).map((scheme) => pair[scheme]), schemes: Struct.keys(Theme.Schemes.fields) })),

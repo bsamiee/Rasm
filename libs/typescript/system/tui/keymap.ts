@@ -1,6 +1,6 @@
 import type { Keymap, KeymapEvent, ReactiveMatcher } from '@opentui/keymap';
 import { registerEmacsBindings, registerEnabledFields, registerEscapeClearsPendingSequence, registerMetadataFields, registerModBindings } from '@opentui/keymap/addons';
-import { Array, Context, Effect, Equal, Function, Layer, Option, Predicate, Schema } from 'effect';
+import { Array, Context, Effect, Equal, Function, Layer, Option, Predicate, Schema, UndefinedOr } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
 
@@ -119,27 +119,24 @@ class KeyMap extends Context.Service<
                         registerMetadataFields(keymap),
                         registerEnabledFields(keymap),
                         keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
-                        keymap.registerBindingFields({ typing: (value, context) => Option.liftPredicate(value, (held) => held !== true).pipe(Option.match({ onNone: Function.constVoid, onSome: () => context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe }) })) }),
-                        keymap.appendBindingTransformer((binding, context) =>
-                            Option.liftPredicate(binding, (held) => held['typing'] === true).pipe(
-                                Option.match({
-                                    onNone: Function.constVoid,
-                                    onSome: (held) => {
-                                        context.skipOriginal();
-                                        context.add({ ...held, typing: !held.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
-                                    },
-                                }),
-                            ),
-                        ),
+                        keymap.registerBindingFields({
+                            typing: (value, context) => {
+                                if (value !== true) {
+                                    context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe });
+                                }
+                            },
+                        }),
+                        keymap.appendBindingTransformer((binding, context) => {
+                            if (binding['typing'] === true) {
+                                context.skipOriginal();
+                                context.add({ ...binding, typing: !binding.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
+                            }
+                        }),
                         keymap.intercept('key:after', ({ handled, focused, consume }) => {
-                            Option.liftPredicate(consume, () => !handled && focused === null && !holds(Option.none())).pipe(
-                                Option.match({
-                                    onNone: Function.constVoid,
-                                    onSome: (stop) => {
-                                        stop({ preventDefault: true, stopPropagation: true });
-                                    },
-                                }),
-                            );
+                            const stop = !handled && focused === null && !holds(Option.none()) ? Option.some(consume) : Option.none();
+                            if (Option.isSome(stop)) {
+                                stop.value({ preventDefault: true, stopPropagation: true });
+                            }
                         }),
                         keymap.on('state', publish),
                         keymap.on('pendingSequence', publish),
@@ -202,7 +199,7 @@ class KeyMap extends Context.Service<
     static readonly subscribe = <const Rows extends readonly Row[]>(rows: Rows, priority: (typeof PRIORITY)[number] = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
         Subscription.direct(
             '@rasm/tui/KeyMap',
-            [priority, ...rows.flatMap(({ on, desc, id, category, enabled }) => [Option.match(Option.fromUndefinedOr(on), { onNone: () => null, onSome: (held) => (Predicate.isString(held) ? held : held.chord) }), desc ?? null, id ?? null, category ?? null, enabled ?? null])],
+            [priority, ...rows.flatMap(({ on, desc, id, category, enabled }) => [UndefinedOr.match(on, { onUndefined: () => null, onDefined: (held) => (Predicate.isString(held) ? held : held.chord) }), desc ?? null, id ?? null, category ?? null, enabled ?? null])],
             rows,
             (context, { drawn, emit, enter }) => {
                 const keymap = Context.get(context, KeyMap);
@@ -210,7 +207,7 @@ class KeyMap extends Context.Service<
                     scope: Context.get(context, KeyMap.Scope),
                     priority,
                     rows: rows.map((row: Row, index) => ({
-                        keys: Option.match(Option.fromUndefinedOr(row.on), { onNone: () => [], onSome: (held) => (Predicate.isString(held) ? keymap.keys(held) : [held.chord]) }),
+                        keys: UndefinedOr.match(row.on, { onUndefined: () => [], onDefined: (held) => (Predicate.isString(held) ? keymap.keys(held) : [held.chord]) }),
                         desc: row.desc,
                         command: Option.map(
                             Option.liftPredicate(row, (held): held is Extract<Row, { readonly id: string }> => held.id !== undefined),
@@ -219,10 +216,10 @@ class KeyMap extends Context.Service<
                         run: () => {
                             const live = drawn();
                             enter((latest) => {
-                                Array.get(latest, index).pipe(
-                                    Option.filter(() => live),
-                                    Option.match({ onNone: Function.constVoid, onSome: ({ message }) => emit(message) }),
-                                );
+                                const chosen = latest[index];
+                                if (live && chosen !== undefined) {
+                                    emit(chosen.message);
+                                }
                             });
                             return live;
                         },

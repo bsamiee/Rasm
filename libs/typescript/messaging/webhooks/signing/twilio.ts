@@ -87,12 +87,7 @@ const prepareMessage = ({ method, url, headers, body }: { readonly method: strin
               catch: () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'body'),
           })
         : Array.match(url.searchParams.getAll('bodySHA256'), {
-              onEmpty: () =>
-                  Result.liftPredicate(
-                      { data: encoder.encode(url.href), digest: Option.none<Uint8Array>() },
-                      () => String.toUpperCase(method) === 'GET' && body.length === 0,
-                      () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'),
-                  ),
+              onEmpty: () => (String.toUpperCase(method) === 'GET' && body.length === 0 ? Result.succeed({ data: encoder.encode(url.href), digest: Option.none<Uint8Array>() }) : Result.fail(HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),
               onNonEmpty: (digests) =>
                   Result.liftPredicate(digests, Predicate.isTupleOf(1), () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256')).pipe(
                       Result.flatMap(([hex]) => Result.liftPredicate(hex, String.isNonEmpty, () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),

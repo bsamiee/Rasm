@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaAST, Struct } from 'effect';
+import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaAST, Struct, UndefinedOr } from 'effect';
 import { Items, ObjectView, Slice } from '#/inspection/views';
 import { preflight } from '#/preflight';
 import { FindChangeMode } from '#/search/mode';
@@ -126,22 +126,20 @@ const annotateAst = (ast: SchemaAST.AST, tree: DescriptionTree): SchemaAST.AST =
                 ),
         ),
         Match.tag('Arrays', (node): SchemaAST.AST =>
-            Option.fromUndefinedOr(branch.$).pipe(
-                Option.match({
-                    onNone: () => new SchemaAST.Arrays(node.isMutable, node.elements, node.rest, annotations, node.checks, encoding, node.context, node.encodingChecks),
-                    onSome: (item) =>
-                        new SchemaAST.Arrays(
-                            node.isMutable,
-                            node.elements.map((el) => annotateAst(el, item)),
-                            node.rest.map((rest) => annotateAst(rest, item)),
-                            annotations,
-                            node.checks,
-                            encoding,
-                            node.context,
-                            node.encodingChecks,
-                        ),
-                }),
-            ),
+            UndefinedOr.match(branch.$, {
+                onUndefined: () => new SchemaAST.Arrays(node.isMutable, node.elements, node.rest, annotations, node.checks, encoding, node.context, node.encodingChecks),
+                onDefined: (item) =>
+                    new SchemaAST.Arrays(
+                        node.isMutable,
+                        node.elements.map((el) => annotateAst(el, item)),
+                        node.rest.map((rest) => annotateAst(rest, item)),
+                        annotations,
+                        node.checks,
+                        encoding,
+                        node.context,
+                        node.encodingChecks,
+                    ),
+            }),
         ),
         Match.tag(
             'Declaration',

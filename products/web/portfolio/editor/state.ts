@@ -24,18 +24,6 @@ const RequestError = Schema.TaggedUnion({
 
 const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnum({ Loading: {}, Loaded: loaded, Failed: { error: RequestError } });
 
-const Tab = Schema.Literals(['entries', 'files', 'profile']);
-
-const EntryField = Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']);
-
-const ProfileField = Schema.Literals(['name', 'introduction', 'email']);
-
-const Workspace = Schema.TaggedUnion({
-    Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
-    Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
-    Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
-});
-
 const UploadDestination = Schema.TaggedUnion({
     Library: {},
     Hero: {},
@@ -109,75 +97,23 @@ const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effec
         Effect.provide(FetchHttpClient.layer),
     );
 
-const LoadDraft = Command.make('Editor.LoadDraft', { args: {} }, () =>
-    request(
-        (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { portfolio: body.portfolio, saved: body.portfolio, assets: body.assets, revision: headers['draft-etag'] } })),
-        (error) => DraftLoad.Failed({ error }),
-    ),
-);
-
-const SaveDraft = Command.make('Editor.SaveDraft', { args: Struct.omit(SaveDraftOutcome.cases.Saved.fields, ['_tag']) }, ({ portfolio, assets, revision, publish }) =>
-    request(
-        (api) =>
-            Schema.encodeEffect(Portfolio)(portfolio).pipe(
-                Effect.flatMap((payload) => (publish ? api.documents.publish : api.documents.save)({ payload, headers: { 'if-match': revision } })),
-                Effect.map(({ headers }) => SaveDraftOutcome.Saved({ portfolio, assets, revision: headers['draft-etag'], publish })),
-            ),
-        (error) => SaveDraftOutcome.Failed({ error, portfolio }),
-    ),
-);
-
-const DeleteAsset = Command.make('Editor.DeleteAsset', { args: { id: Asset.Id } }, ({ id }) =>
-    request(
-        (api) => Effect.as(api.assets.delete({ params: { id } }), DeleteAssetOutcome.cases.Deleted.make({ id })),
-        (error) => DeleteAssetOutcome.cases.Failed.make({ error }),
-    ),
-);
-
-const LoadRecovery = Command.make('Editor.LoadRecovery', { args: {} }, () =>
-    request(
-        (api) => Effect.map(api.assets.recovery({}), (uploads) => RecoveryLoad.Loaded({ uploads })),
-        (error) => RecoveryLoad.Failed({ error }),
-    ),
-);
-
-const DiscardUpload = Command.make('Editor.DiscardUpload', { args: { upload: Api.Recovery } }, ({ upload }) =>
-    request(
-        (api) => Effect.as(api.assets.discard({ params: { id: upload.id } }), DiscardUploadOutcome.cases.Discarded.make({ upload })),
-        (error) => DiscardUploadOutcome.cases.Failed.make({ upload, error }),
-    ),
-);
-
-const entered = (input: string) => Option.getOrUndefined(Option.liftPredicate(input, String.isNonEmpty));
-
 const updatePortfolio =
     (update: (portfolio: Portfolio) => Portfolio) =>
     (draft: Draft): Draft => ({ ...draft, portfolio: update(draft.portfolio) });
 
-const updateEntry = (id: (typeof Portfolio.Entry)['Type']['id'], update: (entry: (typeof Portfolio.Entry)['Type']) => (typeof Portfolio.Entry)['Type']) =>
-    updatePortfolio(
-        Optic.id<Portfolio>()
-            .key('entries')
-            .modify(Array.map((item) => (item.id === id ? update(item) : item))),
-    );
-
-const updateHero = (placement: typeof Placement.Type | undefined) => updatePortfolio(Optic.replace(Optic.id<Portfolio>().optionalKey('hero'), placement));
-
-const destinationKey = UploadDestination.match({ Library: () => 'library', Hero: () => 'hero', Entry: ({ id }) => id });
-
 const isPendingUpload = ({ status }: UploadItem): boolean => !UploadStatus.guards.Done(status);
-
-const pendingAsset = (status: typeof UploadStatus.Type) => UploadStatus.matchOrElse(status, { Uploading: ({ asset }) => Option.some(asset), Saving: ({ asset }) => Option.some(asset), Failed: ({ asset }) => Option.fromNullOr(asset) }, Option.none);
-
-const isPendingHero = (uploads: readonly UploadItem[], excludeId?: string): boolean => uploads.some((item) => item.id !== excludeId && isPendingUpload(item) && item.destination._tag === 'Hero');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EditorState = {
-    Tab,
-    EntryField,
-    ProfileField,
-    Workspace,
+    Tab: Schema.Literals(['entries', 'files', 'profile']),
+    EntryField: Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']),
+    ProfileField: Schema.Literals(['name', 'introduction', 'email']),
+    Workspace: Schema.TaggedUnion({
+        Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
+        Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
+        Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
+    }),
     RequestError,
     Draft,
     DraftLoad,
@@ -189,19 +125,53 @@ const EditorState = {
     SaveDraftOutcome,
     DeleteAssetOutcome,
     DiscardUploadOutcome,
-    LoadDraft,
-    SaveDraft,
-    DeleteAsset,
-    LoadRecovery,
-    DiscardUpload,
-    entered,
-    updateEntry,
+    LoadDraft: Command.make('Editor.LoadDraft', { args: {} }, () =>
+        request(
+            (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { portfolio: body.portfolio, saved: body.portfolio, assets: body.assets, revision: headers['draft-etag'] } })),
+            (error) => DraftLoad.Failed({ error }),
+        ),
+    ),
+    SaveDraft: Command.make('Editor.SaveDraft', { args: Struct.omit(SaveDraftOutcome.cases.Saved.fields, ['_tag']) }, ({ portfolio, assets, revision, publish }) =>
+        request(
+            (api) =>
+                Schema.encodeEffect(Portfolio)(portfolio).pipe(
+                    Effect.flatMap((payload) => (publish ? api.documents.publish : api.documents.save)({ payload, headers: { 'if-match': revision } })),
+                    Effect.map(({ headers }) => SaveDraftOutcome.Saved({ portfolio, assets, revision: headers['draft-etag'], publish })),
+                ),
+            (error) => SaveDraftOutcome.Failed({ error, portfolio }),
+        ),
+    ),
+    DeleteAsset: Command.make('Editor.DeleteAsset', { args: { id: Asset.Id } }, ({ id }) =>
+        request(
+            (api) => Effect.as(api.assets.delete({ params: { id } }), DeleteAssetOutcome.cases.Deleted.make({ id })),
+            (error) => DeleteAssetOutcome.cases.Failed.make({ error }),
+        ),
+    ),
+    LoadRecovery: Command.make('Editor.LoadRecovery', { args: {} }, () =>
+        request(
+            (api) => Effect.map(api.assets.recovery({}), (uploads) => RecoveryLoad.Loaded({ uploads })),
+            (error) => RecoveryLoad.Failed({ error }),
+        ),
+    ),
+    DiscardUpload: Command.make('Editor.DiscardUpload', { args: { upload: Api.Recovery } }, ({ upload }) =>
+        request(
+            (api) => Effect.as(api.assets.discard({ params: { id: upload.id } }), DiscardUploadOutcome.cases.Discarded.make({ upload })),
+            (error) => DiscardUploadOutcome.cases.Failed.make({ upload, error }),
+        ),
+    ),
+    entered: (input: string) => Option.getOrUndefined(Option.liftPredicate(input, String.isNonEmpty)),
+    updateEntry: (id: (typeof Portfolio.Entry)['Type']['id'], update: (entry: (typeof Portfolio.Entry)['Type']) => (typeof Portfolio.Entry)['Type']) =>
+        updatePortfolio(
+            Optic.id<Portfolio>()
+                .key('entries')
+                .modify(Array.map((item) => (item.id === id ? update(item) : item))),
+        ),
     updatePortfolio,
-    updateHero,
-    destinationKey,
+    updateHero: (placement: typeof Placement.Type | undefined) => updatePortfolio(Optic.replace(Optic.id<Portfolio>().optionalKey('hero'), placement)),
+    destinationKey: UploadDestination.match({ Library: () => 'library', Hero: () => 'hero', Entry: ({ id }) => id }),
     isPendingUpload,
-    pendingAsset,
-    isPendingHero,
+    pendingAsset: (status: typeof UploadStatus.Type) => UploadStatus.matchOrElse(status, { Uploading: ({ asset }) => Option.some(asset), Saving: ({ asset }) => Option.some(asset), Failed: ({ asset }) => Option.fromNullOr(asset) }, Option.none),
+    isPendingHero: (uploads: readonly UploadItem[], excludeId?: string): boolean => uploads.some((item) => item.id !== excludeId && isPendingUpload(item) && item.destination._tag === 'Hero'),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

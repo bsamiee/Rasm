@@ -6,7 +6,7 @@ import { stderr } from 'node:process';
 import docker from '@rasm/nx-docker';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Function, Option, Record, String } from 'effect';
+import { Effect, Formatter, Record } from 'effect';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { describe, expect, vi } from 'vitest';
 
@@ -92,7 +92,15 @@ describe('engine project', () => {
         const graph = await workspace.write(HOSTED).graph(docker);
 
         const task = await workspace.execute(runCommands, { graph, project: 'docker', target: 'serve' }, { args: ['--verbose'] });
-        await Effect.runPromise(Effect.callback<void>((resume) => task.onOutput((output) => Option.liftPredicate(output, String.includes('Docker Engine ready')).pipe(Option.match({ onNone: Function.constVoid, onSome: () => resume(Effect.void) })))));
+        await Effect.runPromise(
+            Effect.callback<void>((resume) =>
+                task.onOutput((output) => {
+                    if (output.includes('Docker Engine ready')) {
+                        resume(Effect.void);
+                    }
+                }),
+            ),
+        );
         await task.kill();
         reaped(home);
 
@@ -109,10 +117,9 @@ describe('engine project', () => {
         const graph = await workspace.write(HOSTED).graph(docker);
 
         await workspace.execute(clean, { graph, project: 'docker', target: 'clean', configuration });
-        Option.match(
-            Option.liftPredicate(join(workspace.root, '.cache/colima'), () => leased),
-            { onNone: Function.constVoid, onSome: reaped },
-        );
+        if (leased) {
+            reaped(join(workspace.root, '.cache/colima'));
+        }
 
         expect(readFileSync(recorded, 'utf-8').trimEnd().split('\n')).toStrictEqual(steps);
     });

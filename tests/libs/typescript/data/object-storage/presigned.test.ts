@@ -11,7 +11,10 @@ import { GenericContainer, Wait } from 'testcontainers';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const credentials = { accessKeyId: 'storage-access', secretAccessKey: 'storage-secret' } as const;
-const [bucket, region, port, mime] = ['objects', 'us-east-1', 9000, 'video/mp4'] as const;
+const bucket = 'objects';
+const region = 'us-east-1';
+const port = 9000;
+const mime = 'video/mp4';
 const encoder = new TextEncoder();
 const uploaded = /<UploadId>(?<id>[^<]+)<\/UploadId>/u;
 const listed = /<PartNumber>(?<part>\d+)<\/PartNumber>/gu;
@@ -38,11 +41,11 @@ const served = Layer.unwrap(
             Effect.promise(() => new GenericContainer(containers.rustfs).withEnvironment({ RUSTFS_ACCESS_KEY: credentials.accessKeyId, RUSTFS_SECRET_KEY: credentials.secretAccessKey, RUSTFS_CONSOLE_ENABLE: 'false' }).withExposedPorts(port).withWaitStrategy(Wait.forHttp('/health/ready', port)).start()),
         );
         const endpoint = `http://${container.getHost()}:${container.getMappedPort(port)}`;
-        yield* Effect.acquireUseRelease(
+        const client = yield* Effect.acquireRelease(
             Effect.sync(() => new S3Client({ endpoint, region, credentials, forcePathStyle: true })),
-            (client) => Effect.promise(() => client.send(new CreateBucketCommand({ Bucket: bucket }))),
-            (client) => Effect.sync(() => client.destroy()),
+            (opened) => Effect.sync(() => opened.destroy()),
         );
+        yield* Effect.promise(() => client.send(new CreateBucketCommand({ Bucket: bucket })));
         return Layer.merge(S3.env(bucket).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ AWS_ENDPOINT_URL_S3: endpoint, AWS_REGION: region, AWS_ACCESS_KEY_ID: credentials.accessKeyId, AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey })))), FetchHttpClient.layer);
     }),
 );
@@ -51,10 +54,8 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
     it.effect(
         'stores the body of a presigned upload sent with its stated headers, and refuses a second upload to its key and a body of another size',
         Effect.fnUntraced(function* () {
-            const [first, second] = [
-                { method: 'PUT', key: 'media/first.mp4' },
-                { method: 'PUT', key: 'media/second.mp4' },
-            ] as const;
+            const first = { method: 'PUT', key: 'media/first.mp4' } as const;
+            const second = { method: 'PUT', key: 'media/second.mp4' } as const;
             const outcomes = {
                 accepted: yield* sent(first, 21, body(21)),
                 repeated: yield* sent(first, 21, body(21).toReversed()),

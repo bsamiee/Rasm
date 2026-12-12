@@ -30,7 +30,8 @@ describe('checker targets', () => {
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
-        const [firstCheck, firstTest] = [await check({ graph, project: 'library', target: 'check' }), await workspace.run({ graph, project: 'library', target: 'test' })];
+        const firstCheck = await check({ graph, project: 'library', target: 'check' });
+        const firstTest = await workspace.run({ graph, project: 'library', target: 'test' });
         const second = repeats ? [await check({ graph, project: 'library', target: 'check' }), await workspace.run({ graph, project: 'library', target: 'test' }).then(({ success }) => success)] : [];
         const kept = workspace.files('.venv');
 
@@ -45,7 +46,8 @@ describe('checker targets', () => {
         uv.lock(workspace, { ...uv.workspace(['mypy']), ...DECLARING, ...IMPORTING });
         const graph = await workspace.graph(python, options);
 
-        const [declaring, importing] = [await check({ graph, project: 'declaring', target: 'check' }), await check({ graph, project: 'importing', target: 'check' })];
+        const declaring = await check({ graph, project: 'declaring', target: 'check' });
+        const importing = await check({ graph, project: 'importing', target: 'check' });
 
         expect([declaring, importing]).toStrictEqual([true, false]);
     });

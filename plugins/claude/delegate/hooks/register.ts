@@ -240,7 +240,7 @@ function register(on: On) {
                                         fresh,
                                         Effect.fnUntraced(function* ({ file, size }) {
                                             const relative = path.relative(parsed.cwd, file);
-                                            const facts = Option.match(yield* Effect.when(fs.readFileString(file), Effect.succeed(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes))), {
+                                            const facts = Option.match(yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, {
                                                 onNone: Array.empty,
                                                 onSome: (text) =>
                                                     Match.value({ held: Option.getOrUndefined(Schema.decodeOption(FieldsJson)(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(

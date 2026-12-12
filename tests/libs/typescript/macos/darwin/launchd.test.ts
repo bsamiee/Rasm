@@ -6,7 +6,7 @@ import { assertInstanceOf } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Launchd } from '@rasm/darwin/launchd';
-import { Config, ConfigProvider, Duration, Effect, FileSystem, Function, Option, PlatformError, Record, Schema } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FileSystem, Option, PlatformError, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -174,7 +174,9 @@ describe('Darwin launchd', () => {
                 (fd) =>
                     Effect.sync(() => {
                         const held = Option.liftThrowable(fstatSync)(fd);
-                        Option.match(held, { onNone: Function.constVoid, onSome: () => closeSync(fd) });
+                        if (Option.isSome(held)) {
+                            closeSync(fd);
+                        }
                     }),
             );
             const { service, activation, free, allocated } = yield* fixture({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/fixture/first' }, Second: { SockPathName: '/fixture/second' } } } });

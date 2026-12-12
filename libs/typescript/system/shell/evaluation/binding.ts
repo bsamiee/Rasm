@@ -1,4 +1,4 @@
-import { Data, HashSet, Option } from 'effect';
+import { Data, HashSet, Option, UndefinedOr } from 'effect';
 import { Origin } from '#/evaluation/origin';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -23,7 +23,7 @@ const Binding = {
     $match,
     from: (text: Option.Option<string>, origins?: Iterable<Origin>): Binding =>
         Option.match(text, {
-            onNone: () => Binding.Unknown({ origins: Option.match(Option.fromUndefinedOr(origins), { onNone: HashSet.empty, onSome: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }),
+            onNone: () => Binding.Unknown({ origins: UndefinedOr.match(origins, { onUndefined: HashSet.empty, onDefined: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }),
             onSome: (value) => Binding.Known({ value }),
         }),
     known: (held: Binding): Option.Option<string> => (held._tag === 'Known' ? Option.some(held.value) : Option.none()),

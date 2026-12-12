@@ -6,10 +6,6 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Editing = Schema.Struct({ edit: Schema.Literal('true') }).pipe(Schema.fromURLSearchParams);
-
-const DialogPhase = Schema.Literals(['idle', 'open', 'closed']);
-
 class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: Portfolio.Data, session: Session.State })) {}
 
 const Shared = Schema.Struct({ ...Bootstrap.fields, reducedMotion: Schema.Boolean });
@@ -29,28 +25,34 @@ const key = Component.sharedKey({
     receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
 });
 
-const Provider = Html.component({
-    name: 'Site',
-    props: Shared,
-    model: Schema.Struct({}),
-    message: SharedMessage,
-    events: SharedMessage,
-    shares: {
-        key,
-        schema: Shared,
-        value: ({ props }) => props,
-        receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
-    },
-}).make({
-    init: () => ({}),
-    update: {
-        PublishedRevised: ($, message) => $.set($.model).emit(message),
-        SetPreview: ($, message) => $.set($.model).emit(message),
-        ClosedEditor: ($) => $.set($.model).emit(SharedMessage.ClosedEditor()),
-    },
-});
-
-const SiteState = { Bootstrap, DialogPhase, Editing, Shared, SharedMessage, key, Provider } as const;
+const SiteState = {
+    Bootstrap,
+    DialogPhase: Schema.Literals(['idle', 'open', 'closed']),
+    Editing: Schema.Struct({ edit: Schema.Literal('true') }).pipe(Schema.fromURLSearchParams),
+    Shared,
+    SharedMessage,
+    key,
+    Provider: Html.component({
+        name: 'Site',
+        props: Shared,
+        model: Schema.Struct({}),
+        message: SharedMessage,
+        events: SharedMessage,
+        shares: {
+            key,
+            schema: Shared,
+            value: ({ props }) => props,
+            receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
+        },
+    }).make({
+        init: () => ({}),
+        update: {
+            PublishedRevised: ($, message) => $.set($.model).emit(message),
+            SetPreview: ($, message) => $.set($.model).emit(message),
+            ClosedEditor: ($) => $.set($.model).emit(SharedMessage.ClosedEditor()),
+        },
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

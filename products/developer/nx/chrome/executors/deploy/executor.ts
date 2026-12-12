@@ -73,7 +73,9 @@ const deploy = executor(
                     yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(ZipArchive.read(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
                     const page = yield* DevTools.open(WebStore.dashboard);
                     const publisher = yield* Effect.fromOption(Option.fromNullishOr(DevTools.pattern.exec(page.url)?.pathname.groups['publisher']), () => new Cause.NoSuchElementError(`${WebStore.dashboard} lands on ${page.url}, which names no publisher`));
-                    yield* Effect.when(Cause.done(`would create an item from ${archive} at ${page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`), Effect.succeed(listing.item === undefined && dryRun));
+                    if (listing.item === undefined && dryRun) {
+                        return yield* Cause.done(`would create an item from ${archive} at ${page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`);
+                    }
                     const item =
                         listing.item ??
                         (yield* page.press('button', 'Add a new item', { _tag: 'Present', value: DevTools.modal }).pipe(
@@ -133,9 +135,15 @@ const deploy = executor(
                     ]
                         .filter(({ names }) => Array.isReadonlyArrayNonEmpty(names))
                         .map(({ names, said, why }) => `${said} ${names.join(', ')}, which ${why}`);
-                    yield* Effect.when(new Cause.NoSuchElementError(`${WebStore.dashboard} ${refused.join(', and ')}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(refused)));
-                    yield* Effect.when(Cause.done(`${item} lists what ${storeFile} and the store images state, so nothing is submitted`), Effect.succeed(!Option.contains(DevTools.status([...listed, ...policy]), 'Draft') && listing.item !== undefined && Array.isReadonlyArrayEmpty(planned)));
-                    yield* Effect.when(Cause.done([...planned.flatMap(({ changes }) => changes).map(({ said }) => `would ${said}`), `would submit ${item} for review`].join('\n')), Effect.succeed(dryRun));
+                    if (Array.isReadonlyArrayNonEmpty(refused)) {
+                        return yield* new Cause.NoSuchElementError(`${WebStore.dashboard} ${refused.join(', and ')}`);
+                    }
+                    if (!Option.contains(DevTools.status([...listed, ...policy]), 'Draft') && listing.item !== undefined && Array.isReadonlyArrayEmpty(planned)) {
+                        return yield* Cause.done(`${item} lists what ${storeFile} and the store images state, so nothing is submitted`);
+                    }
+                    if (dryRun) {
+                        return yield* Cause.done([...planned.flatMap(({ changes }) => changes).map(({ said }) => `would ${said}`), `would submit ${item} for review`].join('\n'));
+                    }
                     yield* Effect.forEach(
                         planned,
                         Effect.fnUntraced(function* ({ tab, changes }) {

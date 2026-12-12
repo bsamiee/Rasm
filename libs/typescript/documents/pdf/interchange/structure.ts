@@ -2,7 +2,7 @@ import type { ContentOperation, Op } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Equal, Function, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, Effect, Equal, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { Text } from '#/content/text';
@@ -444,14 +444,9 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
             });
             Document.indices(document).forEach((index) => {
                 const leaf = document.findPage(index);
-                Option.liftPredicate(leaf, (held) => !holders.has(held.asIndirect())).pipe(
-                    Option.match({
-                        onNone: Function.constVoid,
-                        onSome: (held) => {
-                            held.delete('StructParents');
-                        },
-                    }),
-                );
+                if (!holders.has(leaf.asIndirect())) {
+                    leaf.delete('StructParents');
+                }
                 PdfObject.items(leaf.get('Annots'))
                     .filter((annotation) => !keyed.has(annotation.asIndirect()))
                     .forEach((annotation) => {
@@ -583,235 +578,6 @@ const mark = Effect.fnUntraced(function* (document: PDFDocument, { index, bytes 
     });
 }, Effect.scoped);
 
-const autotag = Effect.fn('Structure.autotag')(function* (document: PDFDocument, { resolution, languages }: { readonly resolution: number; readonly languages: readonly Intl.Locale[] }) {
-    const mupdf = yield* Document.mupdf;
-    const { ContentStreamParser, PdfDict, PdfNumber, ops } = yield* Libpdf.engine;
-    const recognizer = yield* Recognizer;
-    const roots = yield* read(document);
-    const opener = (tag: string, mcid: number): Uint8Array => ops.beginMarkedContentProps(tag, PdfDict.of({ MCID: PdfNumber.of(mcid) })).toBytes();
-    const parse = Effect.fnUntraced(function* (index: number) {
-        const subject = `page ${index + 1} marked content`;
-        const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
-        const { bytes, operations } = yield* Effect.try({
-            try: () => {
-                PdfObject.items(document.findPage(index).get('Contents')).forEach((stream) => {
-                    buffer.writeLine('');
-                    buffer.writeBuffer(stream.readStream());
-                });
-                const source = buffer.asUint8Array().slice();
-                const parser = new ContentStreamParser(source);
-                return {
-                    bytes: source,
-                    operations: Iterator.from(parser)
-                        .map((operation) => ({ operation, end: parser.tokenizer.position }))
-                        .toArray(),
-                };
-            },
-            catch: PdfError.from(MALFORMED, subject),
-        });
-        const [walked, found] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
-            const [next, span] = Option.fromUndefinedOr(STEPS.get(operation.operator)).pipe(Option.match({ onNone: () => [walk, Option.none<Span>()] as const, onSome: (step) => step(walk, operation, end) }));
-            return [{ ...next, cursor: end }, span];
-        });
-        yield* Effect.fail(PdfError.of(MALFORMED, subject)).pipe(Effect.when(Effect.succeed(walked.unbalanced || walked.depth !== 0)));
-        return { index, bytes, spans: walked.tagged ? [] : Array.getSomes(found) };
-    }, Effect.scoped);
-    const geometric = (index: number) => Text.extract({ document, index }, { order: 'Geometric' });
-    const targets = yield* Effect.forEach(
-        (yield* Effect.forEach(Document.indices(document), parse)).filter(({ spans }) => Array.isArrayNonEmpty(spans)),
-        Effect.fnUntraced(function* ({ index, ...parsed }) {
-            const pixmap = yield* Raster.render({ document, index }, { resolution, colorSpace: 'RGB' });
-            const recognition = yield* Effect.flatMap(Raster.bitmap(pixmap), (bitmap) => recognizer.recognize(bitmap, { languages }));
-            const layout = yield* geometric(index);
-            const { words } = layout.hasText() ? { words: 0 } : yield* TextLayer.write(document, index, { recognition, resolution });
-            const [{ bytes, spans }, { blocks }] = words > 0 ? yield* Effect.all([parse(index), geometric(index)]) : [parsed, layout];
-            const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
-            const { x, y } = Document.boundaries(yield* Document.page(document, index)).CropBox;
-            const placed = Transform.make({ a: scale, b: 0, c: 0, d: scale, e: x, f: y });
-            return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => placed.applyBox(bounds)) }))) };
-        }, Effect.scoped),
-    );
-    const units = targets.flatMap(({ index, spans }) => spans.map((_, local) => ({ index, local })));
-    const measured = yield* Array.match(units, {
-        onEmpty: () => Effect.succeed(new Map<number, Box>()),
-        onNonEmpty: Effect.fnUntraced(function* (all) {
-            const copy = yield* Document.open(yield* Document.save(document));
-            yield* Effect.forEach(targets, (target) =>
-                mark(
-                    copy,
-                    target,
-                    target.spans.map((span, local) => ({ span, open: opener('Span', local) })),
-                ),
-            );
-            yield* write(
-                copy,
-                Array.map(all, ({ index, local }) => create(standard('Span'), [Content.make({ page: index, mcid: local, stream: Option.none() })])),
-            );
-            const layouts = yield* Effect.forEach(targets, ({ index }) => Text.extract({ document: copy, index }, { order: 'Structure' }));
-            return new Map(
-                layouts.flatMap(({ blocks }) =>
-                    blocks.filter(Text.Layout.Block.guards.Text).flatMap(({ structure }) =>
-                        Array.head(structure).pipe(
-                            Option.map(({ index, bounds }) => [index, bounds] as const),
-                            Option.toArray,
-                        ),
-                    ),
-                ),
-            );
-        }),
-    });
-    const centers = Map.groupBy(
-        units.flatMap((unit, global) =>
-            Option.fromUndefinedOr(measured.get(global)).pipe(
-                Option.map((bounds) => ({ ...unit, center: bounds.center })),
-                Option.toArray,
-            ),
-        ),
-        ({ index }) => index,
-    );
-    const recognized = targets
-        .flatMap((target) =>
-            Option.fromUndefinedOr(centers.get(target.index)).pipe(
-                Option.map((texts) => ({ target, texts })),
-                Option.toArray,
-            ),
-        )
-        .map(({ target, texts }) => {
-            const content = texts
-                .map((unit) => ({
-                    ...unit,
-                    rank: Array.findFirstIndex(target.blocks, ({ bounds }) => bounds.containsPoint(unit.center)).pipe(Option.getOrElse(() => target.blocks.length)),
-                    region: Array.findFirst(target.regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(unit.center))),
-                }))
-                .filter(({ region }) => !Option.exists(region, ({ block }) => Recognition.Block.guards.Artifact(block)))
-                .map((unit, mcid) => ({ ...unit, mcid }));
-            const [held, loose] = Array.partition(content, (unit) => unit.region.pipe(Option.match({ onNone: () => Result.fail(unit), onSome: (region) => Result.succeed({ ...unit, region }) })));
-            const owners = Map.groupBy(held, ({ region }) => region);
-            const groups = Array.sortWith(
-                [
-                    ...target.recognition.blocks.flatMap((block) => {
-                        const owned = target.regions.filter((region) => region.block === block).map((region) => owners.get(region) ?? []);
-                        return Array.match(owned.flat(), {
-                            onEmpty: () => [],
-                            onNonEmpty: (all) => [
-                                {
-                                    rank: Array.min(
-                                        Array.map(all, ({ rank }) => rank),
-                                        Order.Number,
-                                    ),
-                                    block,
-                                    owned,
-                                },
-                            ],
-                        });
-                    }),
-                    ...Map.groupBy(loose, ({ rank }) => rank)
-                        .entries()
-                        .map(([rank, line]) => ({ rank, block: Recognition.Block.cases.Paragraph.make({ lines: [] }), owned: [line] })),
-                ],
-                ({ rank }) => rank,
-                Order.Number,
-            );
-            return { target, content, groups };
-        });
-    const [, built] = Array.mapAccum(
-        recognized.flatMap(({ target, groups }) => groups.map((group) => ({ ...group, index: target.index }))),
-        roots.pipe(
-            Option.flatMap((held) => Array.last(flatten(held).flatMap(({ role: resolved }) => resolved.pipe(Option.filter(Role.guards.Heading), Option.toArray)))),
-            Option.match({ onNone: () => 0, onSome: ({ level }) => level }),
-        ),
-        (before, { index, block, owned }) => {
-            const level = Recognition.Block.guards.Heading(block) ? Math.min(block.level, before + 1) : before;
-            const contents = owned.map((held) => held.map(({ mcid }) => Content.make({ page: index, mcid, stream: Option.none() })));
-            return [
-                level,
-                {
-                    index,
-                    element: Recognition.Block.matchOrElse(
-                        block,
-                        {
-                            Heading: () => create(Role.cases.Heading.make({ level }), contents.flat()),
-                            List: () =>
-                                create(
-                                    standard('L'),
-                                    contents.map((item) => create(standard('LI'), [create(standard('LBody'), item)])),
-                                ),
-                            Table: ({ cells }) =>
-                                create(
-                                    standard('Table'),
-                                    Map.groupBy(
-                                        Array.sort(
-                                            Array.zipWith(cells, contents, (cell, kids) => ({ ...cell, kids })),
-                                            Order.Struct({ row: Order.Number, column: Order.Number }),
-                                        ),
-                                        ({ row }) => row,
-                                    )
-                                        .values()
-                                        .map((row) =>
-                                            create(
-                                                standard('TR'),
-                                                row.map(({ header, rowSpan, columnSpan, kids }) =>
-                                                    create(standard(header ? 'TH' : 'TD'), kids, {
-                                                        attributes: [
-                                                            Attribute.make({
-                                                                owner: 'Table',
-                                                                values: Record.getSomes<string, Value>({ Scope: Option.some(Name.make({ name: 'Column' })).pipe(Option.filter(() => header)), RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1), ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1) }),
-                                                            }),
-                                                        ].filter(({ values }) => !Record.isEmptyRecord(values)),
-                                                    }),
-                                                ),
-                                            ),
-                                        )
-                                        .toArray(),
-                                ),
-                            Formula: ({ latex }) => create(standard('Formula'), contents.flat(), { alt: latex }),
-                        },
-                        () => create(standard('P'), contents.flat()),
-                    ),
-                },
-            ] as const;
-        },
-    );
-    const elements = Map.groupBy(built, ({ index }) => index);
-    yield* Effect.forEach(
-        recognized,
-        ({ target, content }) => {
-            const openers = new Map(
-                flatten((elements.get(target.index) ?? []).map(Struct.get('element'))).flatMap(({ name, kids }) =>
-                    kids.filter(Node.guards.Content).flatMap(({ mcid }) =>
-                        Array.get(content, mcid).pipe(
-                            Option.map(({ local }) => [local, opener(name, mcid)] as const),
-                            Option.toArray,
-                        ),
-                    ),
-                ),
-            );
-            return mark(
-                document,
-                target,
-                target.spans.map((span, local) => ({ span, open: openers.get(local) ?? ops.beginMarkedContent('Artifact').toBytes() })),
-            );
-        },
-        { discard: true },
-    );
-    yield* Option.liftPredicate(built.map(Struct.get('element')), Array.isArrayNonEmpty).pipe(
-        Option.map((ours) =>
-            write(
-                document,
-                Option.match(roots, {
-                    onNone: () => Array.of(create(standard('Document'), ours)),
-                    onSome: (held) =>
-                        Array.findFirstIndex(held, ({ role: resolved }) => Option.exists(resolved, Equal.equals(standard('Document')))).pipe(
-                            Option.match({ onNone: () => Array.appendAll(held, ours), onSome: (at) => Array.map(held, (root, index) => (index === at ? Element.make({ ...root, kids: [...root.kids, ...ours] }) : root)) }),
-                        ),
-                }),
-            ),
-        ),
-        Effect.transposeOption,
-    );
-    return { pages: recognized.map(({ target }) => target.index) };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Structure = {
@@ -824,7 +590,236 @@ const Structure = {
     Dictionary,
     read,
     write,
-    autotag,
+    autotag: Effect.fn('Structure.autotag')(function* (document: PDFDocument, { resolution, languages }: { readonly resolution: number; readonly languages: readonly Intl.Locale[] }) {
+        const mupdf = yield* Document.mupdf;
+        const { ContentStreamParser, PdfDict, PdfNumber, ops } = yield* Libpdf.engine;
+        const recognizer = yield* Recognizer;
+        const roots = yield* read(document);
+        const opener = (tag: string, mcid: number): Uint8Array => ops.beginMarkedContentProps(tag, PdfDict.of({ MCID: PdfNumber.of(mcid) })).toBytes();
+        const parse = Effect.fnUntraced(function* (index: number) {
+            const subject = `page ${index + 1} marked content`;
+            const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
+            const { bytes, operations } = yield* Effect.try({
+                try: () => {
+                    PdfObject.items(document.findPage(index).get('Contents')).forEach((stream) => {
+                        buffer.writeLine('');
+                        buffer.writeBuffer(stream.readStream());
+                    });
+                    const source = buffer.asUint8Array().slice();
+                    const parser = new ContentStreamParser(source);
+                    return {
+                        bytes: source,
+                        operations: Iterator.from(parser)
+                            .map((operation) => ({ operation, end: parser.tokenizer.position }))
+                            .toArray(),
+                    };
+                },
+                catch: PdfError.from(MALFORMED, subject),
+            });
+            const [walked, found] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
+                const [next, span] = UndefinedOr.match(STEPS.get(operation.operator), { onUndefined: () => [walk, Option.none<Span>()] as const, onDefined: (step) => step(walk, operation, end) });
+                return [{ ...next, cursor: end }, span];
+            });
+            if (walked.unbalanced || walked.depth !== 0) {
+                return yield* PdfError.of(MALFORMED, subject);
+            }
+            return { index, bytes, spans: walked.tagged ? [] : Array.getSomes(found) };
+        }, Effect.scoped);
+        const geometric = (index: number) => Text.extract({ document, index }, { order: 'Geometric' });
+        const targets = yield* Effect.forEach(
+            (yield* Effect.forEach(Document.indices(document), parse)).filter(({ spans }) => Array.isArrayNonEmpty(spans)),
+            Effect.fnUntraced(function* ({ index, ...parsed }) {
+                const pixmap = yield* Raster.render({ document, index }, { resolution, colorSpace: 'RGB' });
+                const recognition = yield* Effect.flatMap(Raster.bitmap(pixmap), (bitmap) => recognizer.recognize(bitmap, { languages }));
+                const layout = yield* geometric(index);
+                const { words } = layout.hasText() ? { words: 0 } : yield* TextLayer.write(document, index, { recognition, resolution });
+                const [{ bytes, spans }, { blocks }] = words > 0 ? yield* Effect.all([parse(index), geometric(index)]) : [parsed, layout];
+                const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
+                const { x, y } = Document.boundaries(yield* Document.page(document, index)).CropBox;
+                const placed = Transform.make({ a: scale, b: 0, c: 0, d: scale, e: x, f: y });
+                return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => placed.applyBox(bounds)) }))) };
+            }, Effect.scoped),
+        );
+        const units = targets.flatMap(({ index, spans }) => spans.map((_, local) => ({ index, local })));
+        const measured = yield* Array.match(units, {
+            onEmpty: () => Effect.succeed(new Map<number, Box>()),
+            onNonEmpty: Effect.fnUntraced(function* (all) {
+                const copy = yield* Document.open(yield* Document.save(document));
+                yield* Effect.forEach(targets, (target) =>
+                    mark(
+                        copy,
+                        target,
+                        target.spans.map((span, local) => ({ span, open: opener('Span', local) })),
+                    ),
+                );
+                yield* write(
+                    copy,
+                    Array.map(all, ({ index, local }) => create(standard('Span'), [Content.make({ page: index, mcid: local, stream: Option.none() })])),
+                );
+                const layouts = yield* Effect.forEach(targets, ({ index }) => Text.extract({ document: copy, index }, { order: 'Structure' }));
+                return new Map(
+                    layouts.flatMap(({ blocks }) =>
+                        blocks.filter(Text.Layout.Block.guards.Text).flatMap(({ structure }) =>
+                            Array.head(structure).pipe(
+                                Option.map(({ index, bounds }) => [index, bounds] as const),
+                                Option.toArray,
+                            ),
+                        ),
+                    ),
+                );
+            }),
+        });
+        const centers = Map.groupBy(
+            units.flatMap((unit, global) =>
+                Option.fromUndefinedOr(measured.get(global)).pipe(
+                    Option.map((bounds) => ({ ...unit, center: bounds.center })),
+                    Option.toArray,
+                ),
+            ),
+            ({ index }) => index,
+        );
+        const recognized = targets
+            .flatMap((target) =>
+                Option.fromUndefinedOr(centers.get(target.index)).pipe(
+                    Option.map((texts) => ({ target, texts })),
+                    Option.toArray,
+                ),
+            )
+            .map(({ target, texts }) => {
+                const content = texts
+                    .map((unit) => ({
+                        ...unit,
+                        rank: Array.findFirstIndex(target.blocks, ({ bounds }) => bounds.containsPoint(unit.center)).pipe(Option.getOrElse(() => target.blocks.length)),
+                        region: Array.findFirst(target.regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(unit.center))),
+                    }))
+                    .filter(({ region }) => !Option.exists(region, ({ block }) => Recognition.Block.guards.Artifact(block)))
+                    .map((unit, mcid) => ({ ...unit, mcid }));
+                const [held, loose] = Array.partition(content, (unit) => unit.region.pipe(Option.match({ onNone: () => Result.fail(unit), onSome: (region) => Result.succeed({ ...unit, region }) })));
+                const owners = Map.groupBy(held, ({ region }) => region);
+                const groups = Array.sortWith(
+                    [
+                        ...target.recognition.blocks.flatMap((block) => {
+                            const owned = target.regions.filter((region) => region.block === block).map((region) => owners.get(region) ?? []);
+                            return Array.match(owned.flat(), {
+                                onEmpty: () => [],
+                                onNonEmpty: (all) => [
+                                    {
+                                        rank: Array.min(
+                                            Array.map(all, ({ rank }) => rank),
+                                            Order.Number,
+                                        ),
+                                        block,
+                                        owned,
+                                    },
+                                ],
+                            });
+                        }),
+                        ...Map.groupBy(loose, ({ rank }) => rank)
+                            .entries()
+                            .map(([rank, line]) => ({ rank, block: Recognition.Block.cases.Paragraph.make({ lines: [] }), owned: [line] })),
+                    ],
+                    ({ rank }) => rank,
+                    Order.Number,
+                );
+                return { target, content, groups };
+            });
+        const [, built] = Array.mapAccum(
+            recognized.flatMap(({ target, groups }) => groups.map((group) => ({ ...group, index: target.index }))),
+            roots.pipe(
+                Option.flatMap((held) => Array.last(flatten(held).flatMap(({ role: resolved }) => resolved.pipe(Option.filter(Role.guards.Heading), Option.toArray)))),
+                Option.match({ onNone: () => 0, onSome: ({ level }) => level }),
+            ),
+            (before, { index, block, owned }) => {
+                const level = Recognition.Block.guards.Heading(block) ? Math.min(block.level, before + 1) : before;
+                const contents = owned.map((held) => held.map(({ mcid }) => Content.make({ page: index, mcid, stream: Option.none() })));
+                return [
+                    level,
+                    {
+                        index,
+                        element: Recognition.Block.matchOrElse(
+                            block,
+                            {
+                                Heading: () => create(Role.cases.Heading.make({ level }), contents.flat()),
+                                List: () =>
+                                    create(
+                                        standard('L'),
+                                        contents.map((item) => create(standard('LI'), [create(standard('LBody'), item)])),
+                                    ),
+                                Table: ({ cells }) =>
+                                    create(
+                                        standard('Table'),
+                                        Map.groupBy(
+                                            Array.sort(
+                                                Array.zipWith(cells, contents, (cell, kids) => ({ ...cell, kids })),
+                                                Order.Struct({ row: Order.Number, column: Order.Number }),
+                                            ),
+                                            ({ row }) => row,
+                                        )
+                                            .values()
+                                            .map((row) =>
+                                                create(
+                                                    standard('TR'),
+                                                    row.map(({ header, rowSpan, columnSpan, kids }) =>
+                                                        create(standard(header ? 'TH' : 'TD'), kids, {
+                                                            attributes: [
+                                                                Attribute.make({
+                                                                    owner: 'Table',
+                                                                    values: Record.getSomes<string, Value>({ Scope: Option.some(Name.make({ name: 'Column' })).pipe(Option.filter(() => header)), RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1), ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1) }),
+                                                                }),
+                                                            ].filter(({ values }) => !Record.isEmptyRecord(values)),
+                                                        }),
+                                                    ),
+                                                ),
+                                            )
+                                            .toArray(),
+                                    ),
+                                Formula: ({ latex }) => create(standard('Formula'), contents.flat(), { alt: latex }),
+                            },
+                            () => create(standard('P'), contents.flat()),
+                        ),
+                    },
+                ] as const;
+            },
+        );
+        const elements = Map.groupBy(built, ({ index }) => index);
+        yield* Effect.forEach(
+            recognized,
+            ({ target, content }) => {
+                const openers = new Map(
+                    flatten((elements.get(target.index) ?? []).map(Struct.get('element'))).flatMap(({ name, kids }) =>
+                        kids.filter(Node.guards.Content).flatMap(({ mcid }) =>
+                            Array.get(content, mcid).pipe(
+                                Option.map(({ local }) => [local, opener(name, mcid)] as const),
+                                Option.toArray,
+                            ),
+                        ),
+                    ),
+                );
+                return mark(
+                    document,
+                    target,
+                    target.spans.map((span, local) => ({ span, open: openers.get(local) ?? ops.beginMarkedContent('Artifact').toBytes() })),
+                );
+            },
+            { discard: true },
+        );
+        yield* Option.liftPredicate(built.map(Struct.get('element')), Array.isArrayNonEmpty).pipe(
+            Option.map((ours) =>
+                write(
+                    document,
+                    Option.match(roots, {
+                        onNone: () => Array.of(create(standard('Document'), ours)),
+                        onSome: (held) =>
+                            Array.findFirstIndex(held, ({ role: resolved }) => Option.exists(resolved, Equal.equals(standard('Document')))).pipe(
+                                Option.match({ onNone: () => Array.appendAll(held, ours), onSome: (at) => Array.map(held, (root, index) => (index === at ? Element.make({ ...root, kids: [...root.kids, ...ours] }) : root)) }),
+                            ),
+                    }),
+                ),
+            ),
+            Effect.transposeOption,
+        );
+        return { pages: recognized.map(({ target }) => target.index) };
+    }),
     elements: Optic.makeOptional<Array.NonEmptyReadonlyArray<Element>, readonly Own[]>(
         (roots) => Result.succeed(flatten(roots).map((node) => Struct.omit(node, ['kids']))),
         (replaced, roots) => (replaced.length === flatten(roots).length ? Result.succeed(Array.mapAccum(roots, replaced, rebuilt)[1]) : Result.fail(new SchemaIssue.InvalidValue({ message: `${flatten(roots).length} elements, got ${replaced.length}` }, replaced))),

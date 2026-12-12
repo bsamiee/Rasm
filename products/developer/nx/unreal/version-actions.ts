@@ -20,7 +20,7 @@ const UnrealVersionActions: versionActions['Class'] = versionActions({
         const written = { VersionName: version, Version: manifest.Version + 1 };
         const updated = Record.reduce(written, text, (edited, value, field) => applyEdits(edited, modify(edited, [field], value, {})));
         const reread = yield* decode({ text: updated, file });
-        yield* Effect.forEach(Struct.keys(written), (field) => NxError.of({ _tag: 'Mismatch', field, expected: `${written[field]}`, actual: `${reread[field]}` }, file).pipe(Effect.when(Effect.succeed(reread[field] !== written[field]))), { discard: true });
+        yield* Effect.forEach(Struct.keys(written), (field) => (reread[field] === written[field] ? Effect.void : NxError.of({ _tag: 'Mismatch', field, expected: `${written[field]}`, actual: `${reread[field]}` }, file)), { discard: true });
         return updated;
     }),
 });

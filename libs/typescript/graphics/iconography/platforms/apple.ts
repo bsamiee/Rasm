@@ -1,7 +1,7 @@
 import { Color } from '@rasm/color/color';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, Equivalence, Filter, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, Filter, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { IconographyError } from '#/errors';
 import type { Icon } from '#/icon';
@@ -127,7 +127,9 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const ink = yield* (yield* Renderer).ink(icon);
         const scale = extent / ink.canvas.width;
         const widths = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map(({ stroke: { width } }) => width));
-        yield* Effect.when(IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject), Effect.succeed(widths.length > 1));
+        if (widths.length > 1) {
+            return yield* IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject);
+        }
         const weighted = Option.match(Array.head(widths), { onNone: () => ink, onSome: (reference) => ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / reference })) });
         const schemes = Option.map(Option.fromUndefinedOr(theme), (given) => schemed(given, isTheme));
         const toned = yield* Effect.forEach(weighted.layers, (layer) => {
@@ -157,7 +159,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         });
         return IconComposer.make({
             document: {
-                ...Option.match(Option.fromUndefinedOr(background), { onNone: () => ({}), onSome: (given) => fills(schemed(given, isColor)) }),
+                ...UndefinedOr.match(background, { onUndefined: () => ({}), onDefined: (given) => fills(schemed(given, isColor)) }),
                 groups: [
                     {
                         layers: Array.reverse(assets).map(({ stem, file, tone }) => ({

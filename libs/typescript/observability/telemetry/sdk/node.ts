@@ -10,7 +10,7 @@ import type { ConfigurationModel, MetricProducerConfigModel } from '@opentelemet
 import type { IMetricReader, PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import type { StartSdkFromConfigOptions, StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
@@ -71,7 +71,7 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
                     .forEach((oldest) => {
                         seen.delete(oldest);
                     });
-                run(Effect.logWithLevel(severity)(message, ...args).pipe(Effect.when(Effect.succeed(fresh))));
+                run(fresh ? Effect.logWithLevel(severity)(message, ...args) : Effect.void);
             });
             const priorDiag = OtelRuntime.readGlobal('diag');
             const { sdk, owned, release } = OtelRuntime.claim({ ...launch.signals, ...Struct.pick(OtelRuntime.slots, ['propagation', 'context']) }, launch.start);
@@ -79,7 +79,7 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
             const stop = (activeDiag: unknown) =>
                 OtelRuntime.shutdown(sdk, launch.shutdownTimeout, 'OpenTelemetry SDK').pipe(
                     Effect.ensuring(Effect.sync(release)),
-                    Effect.ensuring(Effect.sync(() => Option.match(Option.fromUndefinedOr(priorDiag), { onNone: () => diag.disable(), onSome: (logger) => OtelRuntime.writeGlobal('diag', logger) })).pipe(Effect.when(Effect.sync(() => activeDiag !== undefined && OtelRuntime.readGlobal('diag') === activeDiag)))),
+                    Effect.ensuring(Effect.sync(() => UndefinedOr.match(priorDiag, { onUndefined: () => diag.disable(), onDefined: (logger) => OtelRuntime.writeGlobal('diag', logger) })).pipe(Effect.when(Effect.sync(() => activeDiag !== undefined && OtelRuntime.readGlobal('diag') === activeDiag)))),
                 );
             return yield* Option.match(
                 Option.liftPredicate(
@@ -92,7 +92,7 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
                         Effect.sync(() => {
                             diag.setLogger(diagnostics, { logLevel: launch.diagLevel(), suppressOverrideMessage: true });
                             return stop(OtelRuntime.readGlobal('diag'));
-                        }).pipe(Effect.tap(() => Effect.when(launch.metricsStarted, Effect.succeed(Array.contains(keys, 'metrics'))))),
+                        }).pipe(Effect.tap(() => (Array.contains(keys, 'metrics') ? launch.metricsStarted : Effect.void))),
                 },
             );
         }),
@@ -208,15 +208,9 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
                     Option.map((writeLine) =>
                         Logger.make((entry: Logger.Options<unknown>) => {
                             const formatted = record.log(entry);
-                            Option.match(
-                                Option.liftPredicate(entry.logLevel, (level): level is LogLevel.Severity => level !== 'All' && level !== 'None'),
-                                {
-                                    onNone: Function.constVoid,
-                                    onSome: (severity) => {
-                                        writeLine(formatted.scope ?? resource.serviceName, severity, () => LogRecord.formatText(formatted));
-                                    },
-                                },
-                            );
+                            if (entry.logLevel !== 'All' && entry.logLevel !== 'None') {
+                                writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
+                            }
                         }),
                     ),
                 ),
@@ -227,8 +221,8 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
         ),
         Layer.provideMerge(
             LogRecord.layer(
-                Option.match(Option.fromUndefinedOr(getStringFromEnv('OTEL_CONFIG_FILE')), {
-                    onNone: Effect.fnUntraced(function* () {
+                UndefinedOr.match(getStringFromEnv('OTEL_CONFIG_FILE'), {
+                    onUndefined: Effect.fnUntraced(function* () {
                         const { instrumentations, ...overrides } = options.sdk ?? {};
                         const resourceContext = yield* Layer.build(Resource.layerEmpty);
                         const metricsSdk = importModule(() => import('@opentelemetry/sdk-metrics'), 'OpenTelemetry metric readers');
@@ -289,9 +283,9 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
                             });
                             return yield* activeSignalsLayer(options, instrumentations);
                         }).pipe(Effect.tapError(() => Effect.forEach(built, ({ reader }) => OtelRuntime.shutdown(reader, shutdownTimeout, 'OpenTelemetry metric reader'), { concurrency: 'unbounded', discard: true })));
-                        return yield* launch.pipe(Effect.when(Effect.succeed(Record.some(active, Function.identity) || metricReaders.length > 0)), Effect.map(Option.getOrElse(() => Layer.empty)));
+                        return yield* Record.some(active, Function.identity) || metricReaders.length > 0 ? launch : Effect.succeed(Layer.empty);
                     }),
-                    onSome: Effect.fnUntraced(function* (configFile: string) {
+                    onDefined: Effect.fnUntraced(function* (configFile: string) {
                         const [local, [{ startNodeSdk }, { config }, { mergeResourceAttributesConfig }], resourceContext] = yield* Effect.all(
                             [Effect.context<never>(), importModule(() => Promise.all([import('@opentelemetry/sdk-node'), import('@opentelemetry/api-config'), import('@opentelemetry/sdk-config')]), 'OpenTelemetry SDK packages for config file'), Layer.build(Resource.layerEmpty)],
                             { concurrency: 'unbounded' },
@@ -350,7 +344,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
                             }),
                         );
                         const model = yield* Effect.fromOption(MutableRef.get(inspected), () => new Cause.UnknownError(configFile, 'OpenTelemetry config file failed to load, SDK disabled'));
-                        return yield* Effect.andThen(started, activeSignalsLayer(options, options.sdk?.instrumentations)).pipe(Effect.when(Effect.succeed(model.disabled !== true)), Effect.map(Option.getOrElse(() => Layer.empty)));
+                        return yield* model.disabled === true ? Effect.succeed(Layer.empty) : Effect.andThen(started, activeSignalsLayer(options, options.sdk?.instrumentations));
                     }),
                 }).pipe(
                     Effect.catch((error) => warnFailure(error).pipe(Effect.as(Layer.empty))),
@@ -363,76 +357,78 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
     );
 };
 
-const layerFromConfig = Effect.fnUntraced(function* (options: Omit<NodeOptions, 'file'> & { readonly target: typeof LogTarget.Type; readonly file?: string | undefined; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined }): Effect.fn.Return<Layer.Layer<never>> {
-    const { resource, target, level, filter, file, rotation, ...rest } = options;
-    const settings = yield* Effect.all(
-        {
-            level: Config.schema(Level, 'level').pipe(Config.option, Config.nested('log')),
-            filter: Config.Record(Schema.String, Level, 'filter', { trim: true }).pipe(Config.option, Config.nested('log')),
-            target: Config.schema(LogTarget, 'target').pipe(Config.option, Config.nested('log')),
-            size: Config.schema(RotatingFile.Size, 'size').pipe(Config.option, Config.nested('log')),
-            age: Config.schema(RotatingFile.Age, 'age').pipe(Config.option, Config.nested('log')),
-            backups: Config.schema(RotatingFile.Backups, 'backups').pipe(Config.option, Config.nested('log')),
-        },
-        { mode: 'result' },
-    );
-    const directory = process.platform === 'darwin' ? Effect.map(UserDirectories.make().home, (home) => join(home, 'Library', 'Logs', resource.serviceName)) : UserDirectories.make().state(resource.serviceName);
-    const destination = yield* {
-        stderr: Effect.succeed({}),
-        file: Option.match(Option.fromUndefinedOr(file), {
-            onSome: Effect.succeed,
-            onNone: () =>
-                directory.pipe(
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.provideService(directory, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, HOME: homedir(), USERPROFILE: homedir() } }))),
-                    Effect.orDie,
-                    Effect.map((folder) => join(folder, `${resource.serviceName}.log`)),
-                ),
-        }).pipe(
-            Effect.map((path) => ({
-                file: {
-                    path,
-                    rotation: {
-                        ...rotation,
-                        size: settings.size.pipe(
-                            Result.getOrElse(Option.none),
-                            Option.getOrElse(() => rotation?.size),
-                        ),
-                        age: settings.age.pipe(
-                            Result.getOrElse(Option.none),
-                            Option.getOrElse(() => rotation?.age),
-                        ),
-                        backups: settings.backups.pipe(
-                            Result.getOrElse(Option.none),
-                            Option.getOrElse(() => rotation?.backups),
-                        ),
+const NodeTelemetry = {
+    layer,
+    layerFromConfig: Effect.fnUntraced(function* (options: Omit<NodeOptions, 'file'> & { readonly target: typeof LogTarget.Type; readonly file?: string | undefined; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined }): Effect.fn.Return<Layer.Layer<never>> {
+        const { resource, target, level, filter, file, rotation, ...rest } = options;
+        const settings = yield* Effect.all(
+            {
+                level: Config.schema(Level, 'level').pipe(Config.option, Config.nested('log')),
+                filter: Config.Record(Schema.String, Level, 'filter', { trim: true }).pipe(Config.option, Config.nested('log')),
+                target: Config.schema(LogTarget, 'target').pipe(Config.option, Config.nested('log')),
+                size: Config.schema(RotatingFile.Size, 'size').pipe(Config.option, Config.nested('log')),
+                age: Config.schema(RotatingFile.Age, 'age').pipe(Config.option, Config.nested('log')),
+                backups: Config.schema(RotatingFile.Backups, 'backups').pipe(Config.option, Config.nested('log')),
+            },
+            { mode: 'result' },
+        );
+        const directory = process.platform === 'darwin' ? Effect.map(UserDirectories.make().home, (home) => join(home, 'Library', 'Logs', resource.serviceName)) : UserDirectories.make().state(resource.serviceName);
+        const destination = yield* {
+            stderr: Effect.succeed({}),
+            file: UndefinedOr.match(file, {
+                onDefined: Effect.succeed,
+                onUndefined: () =>
+                    directory.pipe(
+                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.provideService(directory, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, HOME: homedir(), USERPROFILE: homedir() } }))),
+                        Effect.orDie,
+                        Effect.map((folder) => join(folder, `${resource.serviceName}.log`)),
+                    ),
+            }).pipe(
+                Effect.map((path) => ({
+                    file: {
+                        path,
+                        rotation: {
+                            ...rotation,
+                            size: settings.size.pipe(
+                                Result.getOrElse(Option.none),
+                                Option.getOrElse(() => rotation?.size),
+                            ),
+                            age: settings.age.pipe(
+                                Result.getOrElse(Option.none),
+                                Option.getOrElse(() => rotation?.age),
+                            ),
+                            backups: settings.backups.pipe(
+                                Result.getOrElse(Option.none),
+                                Option.getOrElse(() => rotation?.backups),
+                            ),
+                        },
                     },
-                },
-            })),
-        ),
-    }[settings.target.pipe(Result.getOrElse(Option.none), Option.getOrElse(Function.constant(target)))];
-    return Effect.forEach(
-        Record.toEntries(Record.filterMap(settings, (result: Result.Result<unknown, Config.ConfigError>) => Result.flip(result))),
-        Effect.fnUntraced(function* ([setting, error]) {
-            const value = yield* Effect.option(Config.String(setting).pipe(Config.nested('log')));
-            yield* Effect.annotateLogs(Effect.logWarning('setting value unrecognized, default kept', Cause.fail(error)), { variable: `log.${setting}`, ...Record.getSomes({ value }) });
-        }),
-        { discard: true },
-    ).pipe(
-        Effect.andThen(Effect.addFinalizer((exit) => Effect.logInfo('process interrupted').pipe(Effect.when(Effect.sync(() => isInterrupted(exit)))))),
-        Layer.effectDiscard,
-        Layer.provideMerge(
-            layer({
-                ...rest,
-                ...destination,
-                resource,
-                level: level ?? settings.level.pipe(Result.getOrElse(Option.none), Option.getOrElse(References.MinimumLogLevel.defaultValue)),
-                filter: { ...filter, ...settings.filter.pipe(Result.getOrElse(Option.none), Option.getOrElse(Record.empty<string, LogLevel.LogLevel>)) },
+                })),
+            ),
+        }[settings.target.pipe(Result.getOrElse(Option.none), Option.getOrElse(Function.constant(target)))];
+        return Effect.forEach(
+            Record.toEntries(Record.filterMap(settings, (result: Result.Result<unknown, Config.ConfigError>) => Result.flip(result))),
+            Effect.fnUntraced(function* ([setting, error]) {
+                const value = yield* Effect.option(Config.String(setting).pipe(Config.nested('log')));
+                yield* Effect.annotateLogs(Effect.logWarning('setting value unrecognized, default kept', Cause.fail(error)), { variable: `log.${setting}`, ...Record.getSomes({ value }) });
             }),
-        ),
-    );
-}, Layer.unwrap);
-
-const NodeTelemetry = { layer, layerFromConfig, teardown: ((exit, onExit) => (isInterrupted(exit) ? onExit(0) : Runtime.defaultTeardown(exit, onExit))) satisfies Runtime.Teardown } as const;
+            { discard: true },
+        ).pipe(
+            Effect.andThen(Effect.addFinalizer((exit) => Effect.logInfo('process interrupted').pipe(Effect.when(Effect.sync(() => isInterrupted(exit)))))),
+            Layer.effectDiscard,
+            Layer.provideMerge(
+                layer({
+                    ...rest,
+                    ...destination,
+                    resource,
+                    level: level ?? settings.level.pipe(Result.getOrElse(Option.none), Option.getOrElse(References.MinimumLogLevel.defaultValue)),
+                    filter: { ...filter, ...settings.filter.pipe(Result.getOrElse(Option.none), Option.getOrElse(Record.empty<string, LogLevel.LogLevel>)) },
+                }),
+            ),
+        );
+    }, Layer.unwrap),
+    teardown: ((exit, onExit) => (isInterrupted(exit) ? onExit(0) : Runtime.defaultTeardown(exit, onExit))) satisfies Runtime.Teardown,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

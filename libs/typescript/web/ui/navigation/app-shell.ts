@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Option, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { SkipLink } from '#/navigation/skip-link';
@@ -10,7 +10,7 @@ const Sticky = Mount.make('AppShellSticky', {}, (node: HTMLElement) =>
         Effect.sync(() => {
             const observer = new ResizeObserver((entries) => {
                 entries.forEach(({ borderBoxSize }) => {
-                    Option.match(Array.head(borderBoxSize), { onNone: Function.constVoid, onSome: ({ blockSize }) => node.parentElement?.style.setProperty('--app-shell-sticky', `${blockSize}px`) });
+                    node.parentElement?.style.setProperty('--app-shell-sticky', `${borderBoxSize[0]?.blockSize ?? 0}px`);
                 });
             });
             observer.observe(node);

@@ -34,7 +34,9 @@ const bench = executor(
     }),
     function* ({ config, projects, attachmentsDir, outputDir, suiteArtifactsDir, baselinesDir, ecosystem, ledgerPath, rounds, alpha, minDeltaRatio, noiseFloorNs, tailRatio, allocTolerance, allocToleranceBytes, updateBaseline, forceBaselineReset, smoke, __unparsed__: words }, { root, project, targetName = 'bench' }) {
         const suiteName = project.name.replace(/^@/u, '').replaceAll('/', '-');
-        yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for benchmark baseline update' }, project.name).pipe(Effect.when(Effect.succeed(!smoke && updateBaseline && baselinesDir === undefined)));
+        if (!smoke && updateBaseline && baselinesDir === undefined) {
+            yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for benchmark baseline update' }, project.name);
+        }
         const artifactDirectory = Option.fromUndefinedOr(suiteArtifactsDir).pipe(Option.map((dir) => join(root, dir)));
         const request = Request.make({
             root,
@@ -54,7 +56,9 @@ const bench = executor(
                     Array.findFirst(results, ({ task }) => task === request.group[0].id),
                     () => NxError.of({ _tag: 'Missing', expected: 'Vitest benchmark task result' }, suiteName),
                 );
-                yield* NxError.of({ _tag: 'Refused', detail: result.terminalOutput || 'Vitest benchmark failed' }, project.name).pipe(Effect.when(Effect.succeed(!result.success)));
+                if (!result.success) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: result.terminalOutput || 'Vitest benchmark failed' }, project.name);
+                }
                 const measured = new Suite({ ecosystem, suite: suiteName, benchmarks: result.benchmarks ?? [], ...(result.host !== undefined && { host: result.host }) });
                 const candidate = yield* Option.match(artifactDirectory, {
                     onNone: () => Effect.succeed(measured),

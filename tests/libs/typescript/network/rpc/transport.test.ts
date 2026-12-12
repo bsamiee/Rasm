@@ -58,7 +58,11 @@ const dialing = Effect.fnUntraced(function* (
         readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization>;
     } = {},
 ) {
-    const [dials, read, opened, notices, closes] = [yield* Ref.make(0), yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Queue.unbounded<string>(), MutableRef.make<readonly Promise<unknown>[]>([])];
+    const dials = yield* Ref.make(0);
+    const read = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    const notices = yield* Queue.unbounded<string>();
+    const closes = MutableRef.make<readonly Promise<unknown>[]>([]);
     const sockets = Layer.succeed(Socket.WebSocketConstructor)((url) => {
         const socket = new globalThis.WebSocket(url, { headers: { origin: ORIGIN } });
         MutableRef.update(closes, Array.append(once(socket, 'close')));
@@ -94,9 +98,13 @@ const makeResponder = Effect.fnUntraced(function* (answer: (n: number) => string
     const spawn = Effect.gen(function* () {
         const count = yield* Ref.updateAndGet(spawns, Number.increment);
         const [requests, exit] = yield* Effect.all([Queue.unbounded<unknown, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
-        yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(requests)), Effect.forkScoped, Effect.when(Effect.succeed(count === 1)));
+        if (count === 1) {
+            yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(requests)), Effect.forkScoped);
+        }
         const parser = RpcSerialization.ndjson.makeUnsafe();
-        yield* Deferred.succeed(restarted, undefined).pipe(Effect.when(Effect.succeed(count === 2)));
+        if (count === 2) {
+            yield* Deferred.succeed(restarted, undefined);
+        }
         return {
             stdin: Sink.forEach((bytes: Uint8Array) => Queue.offerAll(requests, parser.decode(bytes))),
             stdout: Stream.fromQueue(requests).pipe(
@@ -199,7 +207,7 @@ describe(Peer.listen, () => {
                 origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }),
                 peer: Identity,
                 key: Struct.get('name'),
-                authorize: (req) => RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH).pipe(Effect.when(Effect.succeed(!Option.contains(Headers.get(req.headers, 'x-token'), 'valid'))), Effect.asVoid),
+                authorize: (req) => (Option.contains(Headers.get(req.headers, 'x-token'), 'valid') ? Effect.void : RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH)).pipe(Effect.asVoid),
                 onConnect: (peer) =>
                     peer.client.instance().pipe(
                         Effect.flatMap((value) => Deferred.succeed(greeted, value)),

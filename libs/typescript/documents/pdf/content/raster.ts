@@ -39,62 +39,60 @@ class Bitmap extends Schema.Opaque<Bitmap>()(
 
 const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, Pam: {} });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const list = (document: PDFDocument, index: number, { annotations }: Pick<Page, 'annotations'> = {}) => Effect.flatMap(Document.page(document, index), (page) => Document.acquire(() => page.toDisplayList(annotations), `page ${index + 1} display list`));
-
-const render = Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: Options) {
-    const { resolution, colorSpace, alpha } = yield* Schema.decodeEffect(Options)(options);
-    const mupdf = yield* Document.mupdf;
-    const scale = mupdf.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);
-    const space = SPACES[colorSpace](mupdf.ColorSpace);
-    return yield* (
-        'document' in source
-            ? Effect.flatMap(Document.page(source.document, source.index), (page) => Document.acquire(() => page.toPixmap(scale, space, alpha, source.annotations, source.usage, source.box), `page ${source.index + 1} raster`))
-            : Document.acquire(() => source.toPixmap(scale, space, alpha), 'display list raster')
-    ).pipe(Effect.tap((pixmap) => Effect.sync(() => pixmap.setResolution(resolution, resolution))));
-});
-
-const bitmap = Effect.fn('Raster.bitmap')(function* (pixmap: Pixmap) {
-    const mupdf = yield* Document.mupdf;
-    const rgb = yield* Document.acquire(() => pixmap.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, true), 'RGB bitmap');
-    const width = rgb.getWidth();
-    const height = rgb.getHeight();
-    const stride = rgb.getStride();
-    const components = rgb.getNumberOfComponents();
-    const alpha = rgb.getAlpha() !== 0;
-    const samples = rgb.getPixels();
-    const scales = alpha ? Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0))) : undefined;
-    return Bitmap.make({
-        data: Uint8ClampedArray.from({ length: width * height * RGBA.length }, (_, index) => {
-            const channel = index % RGBA.length;
-            const pixel = (index - channel) / RGBA.length;
-            const at = Math.floor(pixel / width) * stride + (pixel % width) * components;
-            const opacity = scales === undefined ? OPAQUE : (samples[at + components - 1] ?? 0);
-            const sample = samples[at + channel] ?? 0;
-            const factor = scales === undefined ? 1 : (scales[opacity] ?? 0);
-            return channel === RGBA.length - 1 ? opacity : sample * factor;
-        }),
-        width,
-        height,
-        resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() },
-    });
-}, Effect.scoped);
-
-const encode = (pixmap: Pixmap, format: typeof Format.Type): Effect.Effect<Uint8Array, PdfError> =>
-    Effect.try({
-        try: () =>
-            Format.match(format, {
-                Png: () => pixmap.asPNG(),
-                Jpeg: ({ quality }) => pixmap.asJPEG(quality, true),
-                Pam: () => pixmap.asPAM(),
-            }),
-        catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${format._tag} encoding`),
-    });
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Raster = { Options, Bitmap, Format, list, render, bitmap, encode } as const;
+const Raster = {
+    Options,
+    Bitmap,
+    Format,
+    list: (document: PDFDocument, index: number, { annotations }: Pick<Page, 'annotations'> = {}) => Effect.flatMap(Document.page(document, index), (page) => Document.acquire(() => page.toDisplayList(annotations), `page ${index + 1} display list`)),
+    render: Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: Options) {
+        const { resolution, colorSpace, alpha } = yield* Schema.decodeEffect(Options)(options);
+        const mupdf = yield* Document.mupdf;
+        const scale = mupdf.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);
+        const space = SPACES[colorSpace](mupdf.ColorSpace);
+        return yield* (
+            'document' in source
+                ? Effect.flatMap(Document.page(source.document, source.index), (page) => Document.acquire(() => page.toPixmap(scale, space, alpha, source.annotations, source.usage, source.box), `page ${source.index + 1} raster`))
+                : Document.acquire(() => source.toPixmap(scale, space, alpha), 'display list raster')
+        ).pipe(Effect.tap((pixmap) => Effect.sync(() => pixmap.setResolution(resolution, resolution))));
+    }),
+    bitmap: Effect.fn('Raster.bitmap')(function* (pixmap: Pixmap) {
+        const mupdf = yield* Document.mupdf;
+        const rgb = yield* Document.acquire(() => pixmap.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, true), 'RGB bitmap');
+        const width = rgb.getWidth();
+        const height = rgb.getHeight();
+        const stride = rgb.getStride();
+        const components = rgb.getNumberOfComponents();
+        const alpha = rgb.getAlpha() !== 0;
+        const samples = rgb.getPixels();
+        const scales = alpha ? Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0))) : undefined;
+        return Bitmap.make({
+            data: Uint8ClampedArray.from({ length: width * height * RGBA.length }, (_, index) => {
+                const channel = index % RGBA.length;
+                const pixel = (index - channel) / RGBA.length;
+                const at = Math.floor(pixel / width) * stride + (pixel % width) * components;
+                const opacity = scales === undefined ? OPAQUE : (samples[at + components - 1] ?? 0);
+                const sample = samples[at + channel] ?? 0;
+                const factor = scales === undefined ? 1 : (scales[opacity] ?? 0);
+                return channel === RGBA.length - 1 ? opacity : sample * factor;
+            }),
+            width,
+            height,
+            resolution: { x: pixmap.getXResolution(), y: pixmap.getYResolution() },
+        });
+    }, Effect.scoped),
+    encode: (pixmap: Pixmap, format: typeof Format.Type): Effect.Effect<Uint8Array, PdfError> =>
+        Effect.try({
+            try: () =>
+                Format.match(format, {
+                    Png: () => pixmap.asPNG(),
+                    Jpeg: ({ quality }) => pixmap.asJPEG(quality, true),
+                    Pam: () => pixmap.asPAM(),
+                }),
+            catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${format._tag} encoding`),
+        }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

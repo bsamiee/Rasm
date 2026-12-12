@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Finding } from '#/conformance/finding';
 import { Kura } from '#/conformance/kura';
 
@@ -41,24 +41,21 @@ class Report extends Schema.Class<Report, { readonly brand: unique symbol }>('Re
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const run = Effect.fn('Preflight.run')(function* (bytes: Uint8Array, profile: Profile, { pages, ...options }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[]; readonly password?: string } = {}) {
-    const kura = yield* Kura;
-    const text = yield* Schema.encodeEffect(Profile.json)(profile).pipe(Effect.orDie);
-    const { findings } = yield* kura.check(bytes, Option.none(), { ...Struct.renameKeys(options, { variables: 'vars' }), profile: text });
-    return Report.make({
-        profile,
-        findings: Option.match(Option.fromUndefinedOr(pages), {
-            onNone: () => findings,
-            onSome: (selected) => findings.filter((finding) => Array.isReadonlyArrayEmpty(finding.pages) || Array.isReadonlyArrayNonEmpty(Array.intersection(finding.pages, selected))),
-        }),
-    });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Preflight = { Profile, Report, run } as const;
+const Preflight = {
+    Profile,
+    Report,
+    run: Effect.fn('Preflight.run')(function* (bytes: Uint8Array, profile: Profile, { pages, ...options }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[]; readonly password?: string } = {}) {
+        const kura = yield* Kura;
+        const text = yield* Schema.encodeEffect(Profile.json)(profile).pipe(Effect.orDie);
+        const { findings } = yield* kura.check(bytes, Option.none(), { ...Struct.renameKeys(options, { variables: 'vars' }), profile: text });
+        return Report.make({
+            profile,
+            findings: UndefinedOr.match(pages, { onUndefined: () => findings, onDefined: (selected) => findings.filter((finding) => Array.isReadonlyArrayEmpty(finding.pages) || Array.isReadonlyArrayNonEmpty(Array.intersection(finding.pages, selected))) }),
+        });
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

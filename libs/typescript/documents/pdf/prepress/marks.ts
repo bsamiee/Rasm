@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Effect, Function, Option, Record, Result, Struct } from 'effect';
+import { Effect, Option, Record, Result, Struct } from 'effect';
 import type { PageBox, PDFDocument } from 'mupdf';
 import { buildPrinterMarksOps, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
 import { Document } from '#/document';
@@ -47,65 +47,58 @@ const boxes = (media: Box, print: PrintOptions, tagged?: Parameters<typeof valid
         }),
     );
 
-const add = Effect.fn('Marks.add')(function* (document: PDFDocument, { bleed, ...options }: PrinterMarksOptions & { readonly bleed?: number } = {}) {
-    const catalog = document.getTrailer().get('Root');
-    const registration = PdfObject.entries(catalog.get('OutputIntents'))
-        .map(([, intent]) => intent.get('DestOutputProfile', 'N'))
-        .filter((components) => components.isNumber())
-        .every((components) => components.asNumber() === REGISTRATION.CSReg[3].C1.length);
-    const artifact = catalog.get('MarkInfo', 'Marked').asBoolean();
-    yield* Effect.forEach(
-        Document.indices(document),
-        Effect.fnUntraced(function* (index) {
-            const page = yield* Document.page(document, index).pipe(Effect.catchTag('NoSuchElementError', Effect.die));
-            const subject = `page ${index + 1} printer's marks`;
-            const object = page.getObject();
-            const [a, b, c, d, e, f] = page.getTransform();
-            const user = yield* Effect.fromOption(Transform.make({ a, b, c, d, e, f }).inverse(), () => PdfError.of({ _tag: 'Malformed' }, subject));
-            const read = (box: PageBox) => user.applyBox(Document.box.get(page.getBounds(box)));
-            const media = read('MediaBox');
-            const derived = yield* Effect.fromOption(Option.fromUndefinedOr(bleed), () => PdfError.of({ _tag: 'Missing' }, `${subject} TrimBox`)).pipe(
-                Effect.flatMap((inset) => Effect.fromResult(boxes(media, { bleed: inset }))),
-                Effect.when(Effect.sync(() => object.getInheritable('TrimBox').isNull())),
-            );
-            const trim = Option.match(derived, { onNone: () => read('TrimBox'), onSome: Struct.get('TrimBox') });
-            const operators = yield* Effect.try({
-                try: () => buildPrinterMarksOps([trim.minX - media.minX, trim.minY - media.minY, trim.maxX - media.minX, trim.maxY - media.minY], media.width, media.height, options, registration, artifact),
-                catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject),
-            });
-            yield* Effect.try({
-                try: () => {
-                    const resources = object.getInheritable('Resources');
-                    const contents = object.get('Contents');
-                    const origin = [1, 0, 0, 1, media.minX, media.minY].map((operand) => document.newReal(operand).toString()).join(' ');
-                    Option.match(derived, {
-                        onNone: Function.constVoid,
-                        onSome: (written) => {
-                            Record.toEntries(Struct.pick(written, ['TrimBox', 'BleedBox'])).forEach(([box, bounds]) => {
-                                object.put(box, Document.box.set(bounds));
-                            });
-                        },
-                    });
-                    object.put('Contents', [document.addStream('q\n', {}), ...PdfObject.items(contents).filter((stream) => stream.isStream()), document.addStream(`\nQ\nq ${origin} cm\n${operators}\nQ\n`, {})]);
-                    Option.liftPredicate(resources, (inherited) => registration && inherited.get('ColorSpace', 'CSReg').isNull()).pipe(
-                        Option.match({
-                            onNone: Function.constVoid,
-                            onSome: (inherited) => {
-                                object.put('Resources', { ...Record.fromEntries(PdfObject.entries(inherited)), ColorSpace: { ...Record.fromEntries(PdfObject.entries(inherited.get('ColorSpace'))), ...REGISTRATION } });
-                            },
-                        }),
-                    );
-                },
-                catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject),
-            });
-        }, Effect.scoped),
-        { discard: true },
-    );
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Marks = { boxes, add } as const;
+const Marks = {
+    boxes,
+    add: Effect.fn('Marks.add')(function* (document: PDFDocument, { bleed, ...options }: PrinterMarksOptions & { readonly bleed?: number } = {}) {
+        const catalog = document.getTrailer().get('Root');
+        const registration = PdfObject.entries(catalog.get('OutputIntents'))
+            .map(([, intent]) => intent.get('DestOutputProfile', 'N'))
+            .filter((components) => components.isNumber())
+            .every((components) => components.asNumber() === REGISTRATION.CSReg[3].C1.length);
+        const artifact = catalog.get('MarkInfo', 'Marked').asBoolean();
+        yield* Effect.forEach(
+            Document.indices(document),
+            Effect.fnUntraced(function* (index) {
+                const page = yield* Document.page(document, index).pipe(Effect.catchTag('NoSuchElementError', Effect.die));
+                const subject = `page ${index + 1} printer's marks`;
+                const object = page.getObject();
+                const [a, b, c, d, e, f] = page.getTransform();
+                const user = yield* Effect.fromOption(Transform.make({ a, b, c, d, e, f }).inverse(), () => PdfError.of({ _tag: 'Malformed' }, subject));
+                const read = (box: PageBox) => user.applyBox(Document.box.get(page.getBounds(box)));
+                const media = read('MediaBox');
+                const derived = yield* Effect.fromOption(Option.fromUndefinedOr(bleed), () => PdfError.of({ _tag: 'Missing' }, `${subject} TrimBox`)).pipe(
+                    Effect.flatMap((inset) => Effect.fromResult(boxes(media, { bleed: inset }))),
+                    Effect.when(Effect.sync(() => object.getInheritable('TrimBox').isNull())),
+                );
+                const trim = Option.match(derived, { onNone: () => read('TrimBox'), onSome: Struct.get('TrimBox') });
+                const operators = yield* Effect.try({
+                    try: () => buildPrinterMarksOps([trim.minX - media.minX, trim.minY - media.minY, trim.maxX - media.minX, trim.maxY - media.minY], media.width, media.height, options, registration, artifact),
+                    catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject),
+                });
+                yield* Effect.try({
+                    try: () => {
+                        const resources = object.getInheritable('Resources');
+                        const contents = object.get('Contents');
+                        const origin = [1, 0, 0, 1, media.minX, media.minY].map((operand) => document.newReal(operand).toString()).join(' ');
+                        if (Option.isSome(derived)) {
+                            Record.toEntries(Struct.pick(derived.value, ['TrimBox', 'BleedBox'])).forEach(([box, bounds]) => {
+                                object.put(box, Document.box.set(bounds));
+                            });
+                        }
+                        object.put('Contents', [document.addStream('q\n', {}), ...PdfObject.items(contents).filter((stream) => stream.isStream()), document.addStream(`\nQ\nq ${origin} cm\n${operators}\nQ\n`, {})]);
+                        if (registration && resources.get('ColorSpace', 'CSReg').isNull()) {
+                            object.put('Resources', { ...Record.fromEntries(PdfObject.entries(resources)), ColorSpace: { ...Record.fromEntries(PdfObject.entries(resources.get('ColorSpace'))), ...REGISTRATION } });
+                        }
+                    },
+                    catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject),
+                });
+            }, Effect.scoped),
+            { discard: true },
+        );
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

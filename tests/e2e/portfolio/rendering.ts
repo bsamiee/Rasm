@@ -27,39 +27,6 @@ const section = { id: '6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', kind: 'image', nam
 const room = { id: '5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e', kind: 'image', name: 'reading-room.png', mime: 'image/png', size: PIXEL.length, width: 1200, height: 1800 } as const;
 const panorama = { id: '8a4f2c6e-1b3d-4e5f-a7c9-0d2e4f6a8b1c', kind: 'image', name: 'harbour-panorama.png', mime: 'image/png', size: PIXEL.length, width: 4000, height: 1000 } as const;
 const drawings = { id: '1d3f5b7a-9c2e-4a6b-8d0f-2b4c6e8a0c1e', kind: 'pdf', name: 'drawing-set.pdf', mime: 'application/pdf', size: SHEET.length, pages: [{ width: 842, height: 595 }] } as const;
-const content = {
-    files: [
-        { asset: section, bytes: PIXEL },
-        { asset: room, bytes: PIXEL },
-        { asset: panorama, bytes: PIXEL },
-        { asset: drawings, bytes: SHEET },
-    ],
-    portfolio: {
-        name: 'Studio Rasm',
-        introduction: 'Housing, civic buildings, and studies of timber construction.',
-        hero: { kind: 'image', assetId: room.id, role: 'photograph', alt: 'Reading room', framing: { mode: 'cover', x: 20, y: 80 } },
-        entries: [
-            {
-                id: '7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f',
-                kind: 'project',
-                title: 'Harbour Library',
-                compositions: [
-                    ...(['left', 'center', 'right'] as const).flatMap((align, column) => (['full', 'medium', 'small'] as const).map((scale, row) => ({ id: `4c0d1e2f-5a6b-4c7d-8e9f-0000000000${column}${row}`, items: [{ kind: 'image', assetId: panorama.id, role: 'drawing' }], scale, align }))),
-                    {
-                        id: '4c0d1e2f-5a6b-4c7d-8e9f-000000000030',
-                        items: [
-                            { kind: 'image', assetId: section.id, role: 'drawing' },
-                            { kind: 'image', assetId: room.id, role: 'photograph', framing: { mode: 'contain' } },
-                        ],
-                    },
-                ],
-            },
-            { id: '0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d', kind: 'study', title: 'Timber Joints' },
-            { id: '3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04', kind: 'project', title: 'Quay Pavilion', compositions: [{ id: '4c0d1e2f-5a6b-4c7d-8e9f-000000000040', items: [{ kind: 'pdf', assetId: drawings.id, page: 1 }] }] },
-            { id: '9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15', kind: 'project', title: 'Tide Archive', cover: { kind: 'image', assetId: section.id, role: 'drawing' } },
-        ],
-    },
-} as const satisfies Published;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -99,7 +66,9 @@ const docked = () => {
 
 const sequenced = () => {
     const editor = document.querySelector('[role="dialog"]');
-    const [list, composing, toggle] = [editor?.querySelector('[role="list"][aria-label="Harbour Library compositions"]'), editor?.querySelector('.composition-editor'), editor?.querySelector('[aria-label="Choose composition"]')];
+    const list = editor?.querySelector('[role="list"][aria-label="Harbour Library compositions"]');
+    const composing = editor?.querySelector('.composition-editor');
+    const toggle = editor?.querySelector('[aria-label="Choose composition"]');
     return list === null || list === undefined || composing === null || composing === undefined || toggle === null || toggle === undefined
         ? null
         : { list: list.checkVisibility(), toggle: toggle.checkVisibility(), beside: list.checkVisibility() && composing.getBoundingClientRect().left >= list.getBoundingClientRect().right };
@@ -357,7 +326,8 @@ const drawn = {
                 width: DESKTOP,
                 read: () => {
                     const editor = document.querySelector('[role="dialog"]');
-                    const [create, named] = [[...(editor?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'New project'), editor?.querySelector('input[name="name"]')];
+                    const create = [...(editor?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'New project');
+                    const named = editor?.querySelector('input[name="name"]');
                     return create === undefined ? null : { entries: create.checkVisibility(), profile: named?.checkVisibility() === true };
                 },
                 expected: { entries: true, profile: false },
@@ -459,14 +429,48 @@ const drawn = {
     },
 } as const;
 
-const visit = async (page: Page, { path, width, act }: Rendering) => {
-    page.setDefaultTimeout(10_000);
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(path);
-    await act?.(page);
-};
-
-const Rendering = { content, visit, cases: Record.toEntries(drawn).flatMap(([viewer, { path, rows }]) => rows.map((row): Rendering => ({ ...row, viewer, path }))) } as const;
+const Rendering = {
+    content: {
+        files: [
+            { asset: section, bytes: PIXEL },
+            { asset: room, bytes: PIXEL },
+            { asset: panorama, bytes: PIXEL },
+            { asset: drawings, bytes: SHEET },
+        ],
+        portfolio: {
+            name: 'Studio Rasm',
+            introduction: 'Housing, civic buildings, and studies of timber construction.',
+            hero: { kind: 'image', assetId: room.id, role: 'photograph', alt: 'Reading room', framing: { mode: 'cover', x: 20, y: 80 } },
+            entries: [
+                {
+                    id: '7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f',
+                    kind: 'project',
+                    title: 'Harbour Library',
+                    compositions: [
+                        ...(['left', 'center', 'right'] as const).flatMap((align, column) => (['full', 'medium', 'small'] as const).map((scale, row) => ({ id: `4c0d1e2f-5a6b-4c7d-8e9f-0000000000${column}${row}`, items: [{ kind: 'image', assetId: panorama.id, role: 'drawing' }], scale, align }))),
+                        {
+                            id: '4c0d1e2f-5a6b-4c7d-8e9f-000000000030',
+                            items: [
+                                { kind: 'image', assetId: section.id, role: 'drawing' },
+                                { kind: 'image', assetId: room.id, role: 'photograph', framing: { mode: 'contain' } },
+                            ],
+                        },
+                    ],
+                },
+                { id: '0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d', kind: 'study', title: 'Timber Joints' },
+                { id: '3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04', kind: 'project', title: 'Quay Pavilion', compositions: [{ id: '4c0d1e2f-5a6b-4c7d-8e9f-000000000040', items: [{ kind: 'pdf', assetId: drawings.id, page: 1 }] }] },
+                { id: '9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15', kind: 'project', title: 'Tide Archive', cover: { kind: 'image', assetId: section.id, role: 'drawing' } },
+            ],
+        },
+    } as const satisfies Published,
+    visit: async (page: Page, { path, width, act }: Rendering) => {
+        page.setDefaultTimeout(10_000);
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(path);
+        await act?.(page);
+    },
+    cases: Record.toEntries(drawn).flatMap(([viewer, { path, rows }]) => rows.map((row): Rendering => ({ ...row, viewer, path }))),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

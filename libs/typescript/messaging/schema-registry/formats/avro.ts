@@ -11,57 +11,53 @@ type AvroSchemaInput = Parameters<typeof avro.Type.forSchema>[0];
 
 const toSchemaInfo = (input: AvroSchemaInput, options: ConfluentCodec = {}) => ConfluentCodec.toSchemaInfo(AVRO_TYPE)(input, options);
 
-const schema = <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: Partial<ForSchemaOptions> & { readonly writerSchema?: AvroSchemaInput; readonly domainSchema?: S } = {}): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> => {
-    const reader = avro.Type.forSchema(input, options);
-    const resolver = Option.fromUndefinedOr(options.writerSchema).pipe(
-        Option.map((writer) => avro.Type.forSchema(writer, options)),
-        Option.filter((writer) => !reader.equals(writer)),
-        Option.map((writer) => reader.createResolver(writer)),
-        Option.getOrUndefined,
-    );
-    return Schema.Uint8Array.pipe(
-        Schema.decodeTo(Schema.Unknown, {
-            decode: ConfluentCodec.tryTransform((bytes: Uint8Array): unknown => reader.fromBuffer(bytes, resolver)),
-            encode: SchemaGetter.transformEffect((value: unknown, parseOptions) => {
-                const issues: SchemaIssue.Issue[] = [];
-                return Effect.try({
-                    try: () => {
-                        reader.isValid(value, {
-                            errorHook: (path, invalid, type) => {
-                                issues.push(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions)));
-                            },
-                        });
-                        return Array.match(issues, {
-                            onEmpty: () => Result.succeed(reader.toBuffer(value)),
-                            onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)),
-                        });
-                    },
-                    catch: (cause) => (Schema.isSchemaError(cause) ? cause.issue : new SchemaIssue.InvalidValue({ message: Formatter.format(cause) }, value, parseOptions)),
-                }).pipe(Effect.flatMap(Effect.fromResult));
-            }),
-        }),
-        Schema.decodeTo(options.domainSchema ?? Schema.Unknown),
-    );
-};
-
-const codec = <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: ConfluentCodec & AvroSerdeConfig & { readonly domainSchema?: S } = {}) =>
-    toSchemaInfo(input, options).pipe(
-        Effect.fromResult,
-        Effect.flatMap((schemaInfo) =>
-            ConfluentCodec.codec({
-                message: options.domainSchema ?? Schema.Unknown,
-                schemaInfo,
-                Serializer: AvroSerializer,
-                Deserializer: AvroDeserializer,
-                options,
-            }),
-        ),
-    );
-
 const AvroFormat = {
     toSchemaInfo,
-    schema,
-    codec,
+    schema: <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: Partial<ForSchemaOptions> & { readonly writerSchema?: AvroSchemaInput; readonly domainSchema?: S } = {}): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> => {
+        const reader = avro.Type.forSchema(input, options);
+        const resolver = Option.fromUndefinedOr(options.writerSchema).pipe(
+            Option.map((writer) => avro.Type.forSchema(writer, options)),
+            Option.filter((writer) => !reader.equals(writer)),
+            Option.map((writer) => reader.createResolver(writer)),
+            Option.getOrUndefined,
+        );
+        return Schema.Uint8Array.pipe(
+            Schema.decodeTo(Schema.Unknown, {
+                decode: ConfluentCodec.tryTransform((bytes: Uint8Array): unknown => reader.fromBuffer(bytes, resolver)),
+                encode: SchemaGetter.transformEffect((value: unknown, parseOptions) => {
+                    const issues: SchemaIssue.Issue[] = [];
+                    return Effect.try({
+                        try: () => {
+                            reader.isValid(value, {
+                                errorHook: (path, invalid, type) => {
+                                    issues.push(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions)));
+                                },
+                            });
+                            return Array.match(issues, {
+                                onEmpty: () => Result.succeed(reader.toBuffer(value)),
+                                onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)),
+                            });
+                        },
+                        catch: (cause) => (Schema.isSchemaError(cause) ? cause.issue : new SchemaIssue.InvalidValue({ message: Formatter.format(cause) }, value, parseOptions)),
+                    }).pipe(Effect.flatMap(Effect.fromResult));
+                }),
+            }),
+            Schema.decodeTo(options.domainSchema ?? Schema.Unknown),
+        );
+    },
+    codec: <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: ConfluentCodec & AvroSerdeConfig & { readonly domainSchema?: S } = {}) =>
+        toSchemaInfo(input, options).pipe(
+            Effect.fromResult,
+            Effect.flatMap((schemaInfo) =>
+                ConfluentCodec.codec({
+                    message: options.domainSchema ?? Schema.Unknown,
+                    schemaInfo,
+                    Serializer: AvroSerializer,
+                    Deserializer: AvroDeserializer,
+                    options,
+                }),
+            ),
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

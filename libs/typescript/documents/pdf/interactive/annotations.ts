@@ -1,7 +1,7 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, DateTime, Effect, Function, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Quad as Corners } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -296,168 +296,156 @@ const entries = Effect.fnUntraced(function* (page: PDFPage, index: number, engin
     );
 });
 
-const list = Effect.fn('Annotations.list')(function* (document: PDFDocument, index: number) {
-    const engine = yield* Document.mupdf;
-    const held = yield* entries(yield* Document.page(document, index), index, engine);
-    return held.map(([, annotation]) => annotation);
-}, Effect.scoped);
-
-const add = Effect.fn('Annotations.add')(function* (document: PDFDocument, { page: index, group }: { readonly page: number; readonly group?: PDFObject }, annotation: typeof Annotation.Type) {
-    const valid = yield* Schema.decodeEffect(Schema.toType(Annotation))(annotation);
-    const written: Partial<Values> = valid;
-    const engine = yield* Document.mupdf;
-    const page = yield* Document.page(document, index);
-    yield* Effect.try({
-        try: () => {
-            const target = page.createAnnotation(valid._tag);
-            Struct.keys(ACCESS).forEach(<K extends keyof Values>(key: K) => {
-                Option.fromUndefinedOr(written[key]).pipe(
-                    Option.match({
-                        onNone: Function.constVoid,
-                        onSome: (value) => {
-                            ACCESS[key].write(target, value, engine);
-                        },
-                    }),
-                );
-            });
-            Option.fromUndefinedOr(group).pipe(
-                Option.match({
-                    onNone: Function.constVoid,
-                    onSome: (held) => {
-                        target.getObject().put('OC', held);
-                    },
-                }),
-            );
-            target.update();
-        },
-        catch: PdfError.from(ENGINE, `page ${index + 1} ${valid._tag} annotation`),
-    });
-}, Effect.scoped);
-
-const remove = Effect.fn('Annotations.remove')(function* (document: PDFDocument, index: number, predicate: (annotation: typeof Annotation.Type) => boolean) {
-    const engine = yield* Document.mupdf;
-    const page = yield* Document.page(document, index);
-    const doomed = (yield* entries(page, index, engine)).filter(([, annotation]) => predicate(annotation));
-    yield* Effect.try({
-        try: () => {
-            doomed.forEach(([target]) => {
-                page.deleteAnnotation(target);
-            });
-        },
-        catch: PdfError.from(ENGINE, `page ${index + 1} annotation removal`),
-    });
-    return doomed.length;
-}, Effect.scoped);
-
-const redact = Effect.fn('Annotations.redact')(function* (
-    document: PDFDocument,
-    index: number,
-    { areas, blackBoxes, images, lineArt, text: glyphs }: { readonly areas: Array.NonEmptyReadonlyArray<Box>; readonly blackBoxes?: boolean; readonly images?: keyof typeof IMAGES; readonly lineArt?: keyof typeof LINE_ART; readonly text?: keyof typeof TEXT },
-) {
-    const engine = yield* Document.mupdf;
-    const page = yield* Document.page(document, index);
-    yield* Effect.try({
-        try: () => {
-            const target = page.createAnnotation('Redact');
-            target.setRect(Document.box.set(Array.reduce(Array.tailNonEmpty(areas), Array.headNonEmpty(areas), (held, area) => held.union(area))));
-            target.setQuadPoints(areas.map((area) => corners(Quad.fromBox(area))));
-            target.applyRedaction(blackBoxes === undefined ? undefined : Number.Number(blackBoxes), images === undefined ? undefined : IMAGES[images](engine.PDFPage), lineArt === undefined ? undefined : LINE_ART[lineArt](engine.PDFPage), glyphs === undefined ? undefined : TEXT[glyphs](engine.PDFPage));
-        },
-        catch: PdfError.from(ENGINE, `page ${index + 1} redaction`),
-    });
-}, Effect.scoped);
-
-const stamp = Effect.fn('Annotations.stamp')(function* (document: PDFDocument, pages: readonly number[], { behind = false, group, ...request }: Stamping & { readonly behind?: boolean; readonly group?: PDFObject }) {
-    const { content, placement, opacity = 1 } = yield* Schema.decodeEffect(Schema.toType(Stamping))(request);
-    const drawing = PdfError.from(ENGINE, 'stamp drawing');
-    const engine = yield* Document.mupdf;
-    const targets = yield* Effect.forEach(pages, (index) => Document.page(document, index));
-    const buffer = yield* Document.acquire(() => new engine.Buffer(), 'stamp buffer');
-    const writer = yield* Document.acquire(() => new engine.DocumentWriter(buffer, 'pdf', ''), 'stamp writer');
-    const device = yield* Document.acquire(() => writer.beginPage([0, 0, placement.width, placement.height]), 'stamp page');
-    yield* Content.match(content, {
-        Image: Effect.fnUntraced(function* ({ bytes }) {
-            const image = yield* Document.acquire(() => new engine.Image(bytes), 'stamp image', { _tag: 'Malformed' });
-            const natural = { width: image.getWidth() / image.getXResolution(), height: image.getHeight() / image.getYResolution() };
-            const scale = Math.min(placement.width / natural.width, placement.height / natural.height);
-            yield* Effect.try({
-                try: () => device.fillImage(image, [natural.width * scale, 0, 0, natural.height * scale, (placement.width - natural.width * scale) / 2, (placement.height - natural.height * scale) / 2], opacity),
-                catch: drawing,
-            });
-        }),
-        Text: Effect.fnUntraced(function* ({ text: shown, font, size, program, color: paint = [0] as const }) {
-            const face = yield* Document.acquire(() => (program === undefined ? new engine.Font(font) : new engine.Font(font, program)), `font ${font}`, program === undefined ? { _tag: 'Missing' } : { _tag: 'Malformed' });
-            const glyphs = yield* Document.acquire(() => new engine.Text(), 'stamp text');
-            yield* Effect.try({
-                try: () => {
-                    glyphs.showString(face, [size, 0, 0, -size, 0, 0], shown);
-                    const { center } = Document.box.get(glyphs.getBounds(null, engine.Matrix.identity));
-                    device.fillText(glyphs, engine.Matrix.translate(placement.width / 2 - center.x, placement.height / 2 - center.y), SPACES[paint.length](engine.ColorSpace), [...paint], opacity);
-                },
-                catch: drawing,
-            });
-        }),
-    });
-    yield* Effect.try({
-        try: () => {
-            writer.endPage();
-            writer.close();
-        },
-        catch: drawing,
-    });
-    const source = yield* Document.page(yield* Document.open(buffer.asUint8Array().slice()), 0);
-    const form = yield* Effect.try({
-        try: () => {
-            const owner = source.getObject();
-            return document.addStream(owner.get('Contents').readStream(), {
-                Type: 'XObject',
-                Subtype: 'Form',
-                BBox: document.graftObject(owner.get('MediaBox')),
-                Resources: document.graftObject(owner.get('Resources')),
-                ...(group === undefined ? {} : { OC: group }),
-            });
-        },
-        catch: PdfError.from(ENGINE, 'stamp form'),
-    });
-    yield* Effect.forEach(
-        targets,
-        Effect.fnUntraced(function* (target) {
-            const placing = PdfError.from(ENGINE, 'stamp placement');
-            const xobjects = yield* Effect.try({
-                try: () => {
-                    const resources = PdfObject.ensure(target.getObject(), 'Resources', () => document.newDictionary());
-                    return PdfObject.ensure(resources, 'XObject', () => document.newDictionary());
-                },
-                catch: placing,
-            });
-            const taken = new Set(PdfObject.entries(xobjects).map(([key]) => key));
-            const name = yield* Effect.fromOption(
-                Array.findFirst(
-                    Array.range(0, taken.size).map((ordinal) => `Stamp${ordinal}`),
-                    (candidate) => !taken.has(candidate) || xobjects.get(candidate).asIndirect() === form.asIndirect(),
-                ),
-            ).pipe(Effect.orDie);
-            yield* Effect.try({
-                try: () => {
-                    const owner = target.getObject();
-                    const existing = PdfObject.items(owner.get('Contents'));
-                    const matrix = engine.Matrix.concat(engine.Matrix.concat(source.getTransform(), engine.Matrix.translate(placement.x, placement.y)), engine.Matrix.invert(target.getTransform()));
-                    const drawn = document.addStream(`q ${matrix.join(' ')} cm /${name} Do Q`, {});
-                    xobjects.put(name, form);
-                    owner.put('Contents', behind ? [drawn, ...existing] : [document.addStream('q', {}), ...existing, document.addStream('Q', {}), drawn]);
-                },
-                catch: placing,
-            });
-        }),
-        { discard: true },
-    );
-}, Effect.scoped);
-
-const flatten = (document: PDFDocument, { annotations, widgets }: { readonly annotations?: boolean; readonly widgets?: boolean } = {}): Effect.Effect<void, PdfError> => Effect.try({ try: () => document.bake(annotations, widgets), catch: PdfError.from(ENGINE, 'annotation flattening') });
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Annotations = { Annotation, Content, list, add, remove, redact, stamp, flatten } as const;
+const Annotations = {
+    Annotation,
+    Content,
+    list: Effect.fn('Annotations.list')(function* (document: PDFDocument, index: number) {
+        const engine = yield* Document.mupdf;
+        const held = yield* entries(yield* Document.page(document, index), index, engine);
+        return held.map(([, annotation]) => annotation);
+    }, Effect.scoped),
+    add: Effect.fn('Annotations.add')(function* (document: PDFDocument, { page: index, group }: { readonly page: number; readonly group?: PDFObject }, annotation: typeof Annotation.Type) {
+        const valid = yield* Schema.decodeEffect(Schema.toType(Annotation))(annotation);
+        const written: Partial<Values> = valid;
+        const engine = yield* Document.mupdf;
+        const page = yield* Document.page(document, index);
+        yield* Effect.try({
+            try: () => {
+                const target = page.createAnnotation(valid._tag);
+                Struct.keys(ACCESS).forEach(<K extends keyof Values>(key: K) => {
+                    const value: Values[K] | undefined = written[key];
+                    if (value !== undefined) {
+                        ACCESS[key].write(target, value, engine);
+                    }
+                });
+                if (group !== undefined) {
+                    target.getObject().put('OC', group);
+                }
+                target.update();
+            },
+            catch: PdfError.from(ENGINE, `page ${index + 1} ${valid._tag} annotation`),
+        });
+    }, Effect.scoped),
+    remove: Effect.fn('Annotations.remove')(function* (document: PDFDocument, index: number, predicate: (annotation: typeof Annotation.Type) => boolean) {
+        const engine = yield* Document.mupdf;
+        const page = yield* Document.page(document, index);
+        const doomed = (yield* entries(page, index, engine)).filter(([, annotation]) => predicate(annotation));
+        yield* Effect.try({
+            try: () => {
+                doomed.forEach(([target]) => {
+                    page.deleteAnnotation(target);
+                });
+            },
+            catch: PdfError.from(ENGINE, `page ${index + 1} annotation removal`),
+        });
+        return doomed.length;
+    }, Effect.scoped),
+    redact: Effect.fn('Annotations.redact')(function* (
+        document: PDFDocument,
+        index: number,
+        { areas, blackBoxes, images, lineArt, text: glyphs }: { readonly areas: Array.NonEmptyReadonlyArray<Box>; readonly blackBoxes?: boolean; readonly images?: keyof typeof IMAGES; readonly lineArt?: keyof typeof LINE_ART; readonly text?: keyof typeof TEXT },
+    ) {
+        const engine = yield* Document.mupdf;
+        const page = yield* Document.page(document, index);
+        yield* Effect.try({
+            try: () => {
+                const target = page.createAnnotation('Redact');
+                target.setRect(Document.box.set(Array.reduce(Array.tailNonEmpty(areas), Array.headNonEmpty(areas), (held, area) => held.union(area))));
+                target.setQuadPoints(areas.map((area) => corners(Quad.fromBox(area))));
+                target.applyRedaction(blackBoxes === undefined ? undefined : Number.Number(blackBoxes), images === undefined ? undefined : IMAGES[images](engine.PDFPage), lineArt === undefined ? undefined : LINE_ART[lineArt](engine.PDFPage), glyphs === undefined ? undefined : TEXT[glyphs](engine.PDFPage));
+            },
+            catch: PdfError.from(ENGINE, `page ${index + 1} redaction`),
+        });
+    }, Effect.scoped),
+    stamp: Effect.fn('Annotations.stamp')(function* (document: PDFDocument, pages: readonly number[], { behind = false, group, ...request }: Stamping & { readonly behind?: boolean; readonly group?: PDFObject }) {
+        const { content, placement, opacity = 1 } = yield* Schema.decodeEffect(Schema.toType(Stamping))(request);
+        const drawing = PdfError.from(ENGINE, 'stamp drawing');
+        const engine = yield* Document.mupdf;
+        const targets = yield* Effect.forEach(pages, (index) => Document.page(document, index));
+        const buffer = yield* Document.acquire(() => new engine.Buffer(), 'stamp buffer');
+        const writer = yield* Document.acquire(() => new engine.DocumentWriter(buffer, 'pdf', ''), 'stamp writer');
+        const device = yield* Document.acquire(() => writer.beginPage([0, 0, placement.width, placement.height]), 'stamp page');
+        yield* Content.match(content, {
+            Image: Effect.fnUntraced(function* ({ bytes }) {
+                const image = yield* Document.acquire(() => new engine.Image(bytes), 'stamp image', { _tag: 'Malformed' });
+                const natural = { width: image.getWidth() / image.getXResolution(), height: image.getHeight() / image.getYResolution() };
+                const scale = Math.min(placement.width / natural.width, placement.height / natural.height);
+                yield* Effect.try({
+                    try: () => device.fillImage(image, [natural.width * scale, 0, 0, natural.height * scale, (placement.width - natural.width * scale) / 2, (placement.height - natural.height * scale) / 2], opacity),
+                    catch: drawing,
+                });
+            }),
+            Text: Effect.fnUntraced(function* ({ text: shown, font, size, program, color: paint = [0] as const }) {
+                const face = yield* Document.acquire(() => (program === undefined ? new engine.Font(font) : new engine.Font(font, program)), `font ${font}`, program === undefined ? { _tag: 'Missing' } : { _tag: 'Malformed' });
+                const glyphs = yield* Document.acquire(() => new engine.Text(), 'stamp text');
+                yield* Effect.try({
+                    try: () => {
+                        glyphs.showString(face, [size, 0, 0, -size, 0, 0], shown);
+                        const { center } = Document.box.get(glyphs.getBounds(null, engine.Matrix.identity));
+                        device.fillText(glyphs, engine.Matrix.translate(placement.width / 2 - center.x, placement.height / 2 - center.y), SPACES[paint.length](engine.ColorSpace), [...paint], opacity);
+                    },
+                    catch: drawing,
+                });
+            }),
+        });
+        yield* Effect.try({
+            try: () => {
+                writer.endPage();
+                writer.close();
+            },
+            catch: drawing,
+        });
+        const source = yield* Document.page(yield* Document.open(buffer.asUint8Array().slice()), 0);
+        const form = yield* Effect.try({
+            try: () => {
+                const owner = source.getObject();
+                return document.addStream(owner.get('Contents').readStream(), {
+                    Type: 'XObject',
+                    Subtype: 'Form',
+                    BBox: document.graftObject(owner.get('MediaBox')),
+                    Resources: document.graftObject(owner.get('Resources')),
+                    ...(group === undefined ? {} : { OC: group }),
+                });
+            },
+            catch: PdfError.from(ENGINE, 'stamp form'),
+        });
+        yield* Effect.forEach(
+            targets,
+            Effect.fnUntraced(function* (target) {
+                const placing = PdfError.from(ENGINE, 'stamp placement');
+                const xobjects = yield* Effect.try({
+                    try: () => {
+                        const resources = PdfObject.ensure(target.getObject(), 'Resources', () => document.newDictionary());
+                        return PdfObject.ensure(resources, 'XObject', () => document.newDictionary());
+                    },
+                    catch: placing,
+                });
+                const taken = new Set(PdfObject.entries(xobjects).map(([key]) => key));
+                const name = yield* Effect.fromOption(
+                    Array.findFirst(
+                        Array.range(0, taken.size).map((ordinal) => `Stamp${ordinal}`),
+                        (candidate) => !taken.has(candidate) || xobjects.get(candidate).asIndirect() === form.asIndirect(),
+                    ),
+                ).pipe(Effect.orDie);
+                yield* Effect.try({
+                    try: () => {
+                        const owner = target.getObject();
+                        const existing = PdfObject.items(owner.get('Contents'));
+                        const matrix = engine.Matrix.concat(engine.Matrix.concat(source.getTransform(), engine.Matrix.translate(placement.x, placement.y)), engine.Matrix.invert(target.getTransform()));
+                        const drawn = document.addStream(`q ${matrix.join(' ')} cm /${name} Do Q`, {});
+                        xobjects.put(name, form);
+                        owner.put('Contents', behind ? [drawn, ...existing] : [document.addStream('q', {}), ...existing, document.addStream('Q', {}), drawn]);
+                    },
+                    catch: placing,
+                });
+            }),
+            { discard: true },
+        );
+    }, Effect.scoped),
+    flatten: (document: PDFDocument, { annotations, widgets }: { readonly annotations?: boolean; readonly widgets?: boolean } = {}): Effect.Effect<void, PdfError> => Effect.try({ try: () => document.bake(annotations, widgets), catch: PdfError.from(ENGINE, 'annotation flattening') }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

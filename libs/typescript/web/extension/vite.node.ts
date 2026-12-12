@@ -79,21 +79,6 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 
 const ManifestModule = Schema.Struct({ default: Manifest });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const entries = Effect.fnUntraced(function* (root: string) {
-    return yield* Option.match(yield* Manifest.inspect(root), {
-        onNone: () => Effect.succeedNone,
-        onSome: Effect.fnUntraced(function* ({ chunks }) {
-            const config = yield* Effect.tryPromise({ try: () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), catch: ExtensionError.from({ _tag: 'Unreadable' }, root) });
-            const [resolveId, environment] = [createIdResolver(config), new BuildEnvironment('client', config)];
-            return yield* Effect.forEach(chunks, ({ id }) => Effect.tryPromise({ try: () => resolveId(environment, join(root, id)), catch: ExtensionError.from({ _tag: 'Unreadable' }, id) }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
-                concurrency: 'unbounded',
-            });
-        }, Effect.asSome),
-    });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const chromeExtension = Object.assign(
@@ -205,7 +190,21 @@ const chromeExtension = Object.assign(
             },
         ],
     }),
-    { entries },
+    {
+        entries: Effect.fnUntraced(function* (root: string) {
+            return yield* Option.match(yield* Manifest.inspect(root), {
+                onNone: () => Effect.succeedNone,
+                onSome: Effect.fnUntraced(function* ({ chunks }) {
+                    const config = yield* Effect.tryPromise({ try: () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), catch: ExtensionError.from({ _tag: 'Unreadable' }, root) });
+                    const resolveId = createIdResolver(config);
+                    const environment = new BuildEnvironment('client', config);
+                    return yield* Effect.forEach(chunks, ({ id }) => Effect.tryPromise({ try: () => resolveId(environment, join(root, id)), catch: ExtensionError.from({ _tag: 'Unreadable' }, id) }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
+                        concurrency: 'unbounded',
+                    });
+                }, Effect.asSome),
+            });
+        }),
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

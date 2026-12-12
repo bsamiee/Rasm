@@ -25,11 +25,9 @@ const affectedCache = Effect.fnUntraced(function* ({ graph, nxJson, mode, profil
     const fs = yield* FileSystem.FileSystem;
     const leafs = probes.filter((probe): probe is Extract<(typeof probes)[number], { readonly _tag: 'LeafSource' }> => Predicate.isTagged(probe, 'LeafSource'));
     const supported = leafs.filter(({ project }) => Option.match(Schema.decodeUnknownOption(Platforms)(graph.nodes[project]?.data.metadata?.['platforms']), { onNone: () => true, onSome: (platforms) => platforms.includes(platform) }));
-    yield* Effect.filterOrFail(
-        Effect.succeed(supported),
-        (selected) => selected.some(({ ecosystem }) => ecosystem === 'typescript'),
-        () => NxError.of({ _tag: 'Missing', expected: 'supported leaf cache workloads including TypeScript' }, 'cache:affected'),
-    );
+    if (!supported.some(({ ecosystem }) => ecosystem === 'typescript')) {
+        return yield* NxError.of({ _tag: 'Missing', expected: 'supported leaf cache workloads including TypeScript' }, 'cache:affected');
+    }
     const pairs = yield* Effect.forEach(
         supported,
         Effect.fnUntraced(function* ({ project, file, ecosystem }) {
@@ -72,7 +70,9 @@ const affectedCache = Effect.fnUntraced(function* ({ graph, nxJson, mode, profil
                     },
                 });
                 const trace = yield* Effect.fromOption(measured.trace, () => NxError.of({ _tag: 'Missing', expected: 'affected task cache trace' }, name));
-                yield* Effect.when(NxError.of({ _tag: 'Mismatch', field: 'task cache trace', expected: `${outcome === 'hit' ? 1 : 0}/1 cache hits`, actual: `${trace.cacheHits}/${trace.cacheableCount}` }, name), Effect.succeed(trace.cacheableCount !== 1 || trace.cacheHits !== (outcome === 'hit' ? 1 : 0)));
+                if (trace.cacheableCount !== 1 || trace.cacheHits !== (outcome === 'hit' ? 1 : 0)) {
+                    return yield* NxError.of({ _tag: 'Mismatch', field: 'task cache trace', expected: `${outcome === 'hit' ? 1 : 0}/1 cache hits`, actual: `${trace.cacheHits}/${trace.cacheableCount}` }, name);
+                }
                 return {
                     sample: Sample.of(measured.wallClockSamples),
                     entry: { name, digest: measured.digest, metrics: Hyperfine.metrics(measured, { cache_hits: { samples: [trace.cacheHits], polarity: outcome === 'hit' ? 'higher' : 'lower', budget: 'ceiling' }, cacheable_count: { samples: [trace.cacheableCount], budget: 'ceiling' } }) } satisfies BenchmarkEntry,
@@ -80,10 +80,9 @@ const affectedCache = Effect.fnUntraced(function* ({ graph, nxJson, mode, profil
             });
             const [hit, miss] = yield* Effect.all([measure('hit', args), measure('miss', [...args, '--skip-nx-cache'])]);
             const comparison = hit.sample.compare(miss.sample);
-            yield* Effect.when(
-                NxError.of({ _tag: 'Refused', detail: 'cache hit and miss timing did not separate', findings: [`hit=${comparison.baselineMedian}s`, `miss=${comparison.candidateMedian}s`, `p=${comparison.pValue}`] }, 'cache:affected'),
-                Effect.succeed(mode !== 'smoke' && mode !== 'profile' && ecosystem === 'typescript' && (comparison.shift <= 0 || comparison.pValue >= 0.01)),
-            );
+            if (mode !== 'smoke' && mode !== 'profile' && ecosystem === 'typescript' && (comparison.shift <= 0 || comparison.pValue >= 0.01)) {
+                return yield* NxError.of({ _tag: 'Refused', detail: 'cache hit and miss timing did not separate', findings: [`hit=${comparison.baselineMedian}s`, `miss=${comparison.candidateMedian}s`, `p=${comparison.pValue}`] }, 'cache:affected');
+            }
             return [hit.entry, miss.entry];
         }, Effect.scoped),
     );

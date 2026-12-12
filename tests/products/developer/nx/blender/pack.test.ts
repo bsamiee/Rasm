@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Option, type Record, Schema } from 'effect';
+import { type Record, Schema, UndefinedOr } from 'effect';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -83,7 +83,7 @@ describe('@rasm/nx-blender:pack', () => {
         const macosSha = createHash('sha256').update(macosBytes).digest('hex');
         const served: Record.ReadonlyRecord<string, Buffer> = { '/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl': linuxBytes, '/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl': macosBytes };
         const serve = vi.fn<RequestListener>((request, response) => {
-            Option.match(Option.fromUndefinedOr(served[request.url ?? '']), { onNone: () => response.writeHead(404).end(), onSome: (bytes) => response.end(bytes) });
+            UndefinedOr.match(served[request.url ?? ''], { onUndefined: () => response.writeHead(404).end(), onDefined: (bytes) => response.end(bytes) });
         });
         const server = createServer(serve).listen(0, '127.0.0.1');
         onTestFinished(() => {

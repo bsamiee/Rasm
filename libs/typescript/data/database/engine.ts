@@ -201,11 +201,11 @@ class Engine extends Context.Service<
                 ),
             remove: (where: WhereRules) => Effect.andThen(Engine.Writes, sql`DELETE FROM ${table} WHERE ${predicate(where)} RETURNING ${projection()}`),
             search: (searchable: Option.Option.Value<Table['search']>, { text, limit, marks }: { readonly text: string; readonly limit: number; readonly marks?: { readonly open: string; readonly close: string } | undefined }) =>
-                Engine.Search.use((search) => search(context, { searchable, text, pattern: `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks: Option.fromUndefinedOr(marks), limit })).pipe(
-                    Effect.map(Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight }))),
-                    Effect.when(Effect.succeed(String.hasNonWhitespace(text))),
-                    Effect.map(Option.getOrElse(Array.empty)),
-                ),
+                String.hasNonWhitespace(text)
+                    ? Engine.Search.use((search) => search(context, { searchable, text, pattern: `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks: Option.fromUndefinedOr(marks), limit })).pipe(
+                          Effect.map(Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight }))),
+                      )
+                    : Effect.sync(Array.empty),
         };
     });
 }

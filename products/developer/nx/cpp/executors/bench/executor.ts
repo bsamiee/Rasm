@@ -38,9 +38,15 @@ const runBench = executor(
         const cwd = join(context.root, tree);
         const stdio = { stdout: 'inherit', stderr: 'inherit' } as const;
         const filtered = words.some((word) => /^--benchmark_filter(?:=|$)/u.test(word));
-        yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial --benchmark_filter run' }, context.project.name).pipe(Effect.when(Effect.succeed(!smoke && updateBaseline && filtered)));
-        yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a smoke run' }, context.project.name).pipe(Effect.when(Effect.succeed(smoke && updateBaseline)));
-        yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, context.project.name).pipe(Effect.when(Effect.succeed(updateBaseline && baselinesDir === undefined)));
+        if (!smoke && updateBaseline && filtered) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial --benchmark_filter run' }, context.project.name);
+        }
+        if (smoke && updateBaseline) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a smoke run' }, context.project.name);
+        }
+        if (updateBaseline && baselinesDir === undefined) {
+            yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, context.project.name);
+        }
         yield* Effect.forEach(
             presets,
             Effect.fnUntraced(function* ({ configure, build }) {
@@ -69,7 +75,9 @@ const runBench = executor(
                         onNonEmpty: (findings) => Option.some(NxError.of({ _tag: 'Refused', detail: 'benchmark reported execution errors', findings }, name)),
                     },
                 ).pipe(Effect.transposeOption);
-                yield* Effect.filterOrFail(Effect.succeed(candidate.benchmarks), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'benchmark iteration entries' }, name));
+                if (!Array.isReadonlyArrayNonEmpty(candidate.benchmarks)) {
+                    return yield* NxError.of({ _tag: 'Missing', expected: 'benchmark iteration entries' }, name);
+                }
                 const baselineDir = smoke ? undefined : baselinesDir;
                 yield* Option.fromUndefinedOr(baselineDir).pipe(
                     Option.map((dir) => BenchGate.run({ root: context.root, policy, baselineFile: Suite.resolvePath({ directory: join(context.root, dir), suite: name }), candidate, ledgerPath, updateBaseline, forceBaselineReset })),

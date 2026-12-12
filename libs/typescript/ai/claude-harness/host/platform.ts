@@ -43,12 +43,12 @@ class TimeSlicedScheduler extends Scheduler.MixedScheduler {
 
 const unsupportedOption = (module: string, method: string, option: string) => PlatformError.badArgument({ module, method, description: `unsupported option: ${option}` });
 const revealWord = Match.type<CommandLine.Word>().pipe(Match.when(Redacted.isRedacted, Redacted.value<string>), Match.orElse(Function.identity<string>));
-const joinPath = (folder: string, name: string) => Boolean.match(folder === '', { onTrue: () => name, onFalse: () => `${folder.replace(/\/$/u, '')}/${name}` });
+const joinPath = (folder: string, name: string) => (folder === '' ? name : `${folder.replace(/\/$/u, '')}/${name}`);
 const decodeBytesPiece = (piece: Partial<HttpStreamChunk>) => UndefinedOr.match(piece.base64, { onUndefined: () => ENCODER.encode(piece.text), onDefined: Uint8Array.fromBase64 });
-const encodeBytes = (bytes: Uint8Array): EncodedBody => Boolean.match(bytes.byteLength === 0, { onTrue: () => ({}), onFalse: () => ({ body: { base64: bytes.toBase64() } }) });
+const encodeBytes = (bytes: Uint8Array): EncodedBody => (bytes.byteLength === 0 ? {} : { body: { base64: bytes.toBase64() } });
 const notFound = (method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method, pathOrDescriptor });
-const tolerate = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => Boolean.match(force, { onFalse: () => effect, onTrue: () => Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) });
-const toFileInfo = ({ kind, mtimeMs, size }: FsStat, link: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: Boolean.match(link, { onTrue: () => 'SymbolicLink', onFalse: () => KINDS[kind] }), mtime: Option.map(DateTime.make(mtimeMs), DateTime.toDateUtc), size: ByteSize.bytes(size) });
+const tolerate = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) : effect);
+const toFileInfo = ({ kind, mtimeMs, size }: FsStat, link: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: link ? 'SymbolicLink' : KINDS[kind], mtime: Option.map(DateTime.make(mtimeMs), DateTime.toDateUtc), size: ByteSize.bytes(size) });
 const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Effect<Option.Option<Queue.Queue<Uint8Array, PlatformError.PlatformError | Cause.Done>>, PlatformError.PlatformError> =>
     Match.value(output).pipe(
         Match.whenOr(undefined, 'pipe', () => Effect.asSome(Queue.unbounded<Uint8Array, PlatformError.PlatformError | Cause.Done>())),
@@ -71,7 +71,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         Effect.flatMap(list(folder), (entries) =>
             Effect.forEach(entries, ({ name, kind, isLink }) => {
                 const relative = joinPath(prefix, name);
-                return Boolean.match(!isLink && kind === 'dir', { onTrue: () => Effect.map(walkDirectory(joinPath(folder, name), relative), Array.prepend(relative)), onFalse: () => Effect.succeed([relative]) });
+                return !isLink && kind === 'dir' ? Effect.map(walkDirectory(joinPath(folder, name), relative), Array.prepend(relative)) : Effect.succeed([relative]);
             }).pipe(Effect.map(Array.flatten)),
         );
     const writeData = (path: string, payload: string | FsBytes, options?: Parameters<FileSystem.FileSystem['writeFile']>[2]) =>
@@ -88,27 +88,24 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             force,
         );
     const removeTree = (target: string, { isLink, kind }: Pick<FsStat, 'isLink' | 'kind'>, force: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
-        Boolean.match(!isLink && kind === 'dir', { onFalse: () => removeOne(target, force), onTrue: () => tolerate(list(target).pipe(Effect.flatMap(Effect.forEach((entry) => removeTree(joinPath(target, entry.name), entry, force), { discard: true })), Effect.andThen(removeOne(target, force))), force) });
+        !isLink && kind === 'dir' ? tolerate(list(target).pipe(Effect.flatMap(Effect.forEach((entry) => removeTree(joinPath(target, entry.name), entry, force), { discard: true })), Effect.andThen(removeOne(target, force))), force) : removeOne(target, force);
     const readFileBytes = (path: string) => Stream.paginate(0, (offset) => Effect.map(readChunk(path, { offset, length: CHUNK_LIMIT }), (piece) => [[piece], Option.liftPredicate(piece.byteLength, Number.isGreaterThanOrEqualTo(CHUNK_LIMIT)).pipe(Option.map(Number.sum(offset)))] as const)).pipe(Stream.mkUint8Array);
     const baseFs = FileSystem.make({
         ...Record.map(Struct.Record(['chmod', 'chown', 'link', 'makeDirectory', 'makeTempDirectory', 'makeTempDirectoryScoped', 'makeTempFile', 'makeTempFileScoped', 'readLink', 'symlink', 'truncate', 'utimes'], 'FileSystem'), (module, method) => () => unsupportedOption(module, method, method)),
         access: (path, options) =>
-            Boolean.match(options?.readable === true || options?.writable === true, {
-                onTrue: () => unsupportedOption('FileSystem', 'access', 'readable or writable check'),
-                onFalse: () => HostCall.platform('fs.exists', path, () => $.fs.exists(path)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => notFound('access', path))),
-            }).pipe(Effect.asVoid),
+            (options?.readable === true || options?.writable === true ? unsupportedOption('FileSystem', 'access', 'readable or writable check') : HostCall.platform('fs.exists', path, () => $.fs.exists(path)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => notFound('access', path)))).pipe(Effect.asVoid),
         copy: () => unsupportedOption('FileSystem', 'copy', 'recursive copy'),
         copyFile: (fromPath, toPath) => HostCall.platform('fs.copy', fromPath, () => $.fs.copy(fromPath, toPath)),
         lstat: (path) => Effect.map(stat(path), (info) => toFileInfo(info, info.isLink)),
         open: () => unsupportedOption('FileSystem', 'open', 'file descriptor'),
-        readDirectory: (path, options) => Boolean.match(options?.recursive === true, { onFalse: () => Effect.map(list(path), Array.map(Struct.get('name'))), onTrue: () => walkDirectory(path, '') }),
-        readDirectoryEntries: (path) => Effect.map(list(path), (entries) => entries.map(({ name, kind, isLink }) => ({ name, type: Boolean.match(isLink, { onTrue: () => 'SymbolicLink', onFalse: () => KINDS[kind] }) }))),
-        readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => Boolean.match(kind === 'file', { onTrue: () => readFileBytes(path), onFalse: () => readChunk(path, {}) })),
+        readDirectory: (path, options) => (options?.recursive === true ? walkDirectory(path, '') : Effect.map(list(path), Array.map(Struct.get('name')))),
+        readDirectoryEntries: (path) => Effect.map(list(path), (entries) => entries.map(({ name, kind, isLink }) => ({ name, type: isLink ? 'SymbolicLink' : KINDS[kind] }))),
+        readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => (kind === 'file' ? readFileBytes(path) : readChunk(path, {}))),
         realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => UndefinedOr.match(realPath, { onUndefined: () => notFound('realPath', path), onDefined: Effect.succeed })),
         remove: (path, options) => {
             const target = path.replace(/(?<=.)\/+$/su, '');
             const force = options?.force === true;
-            return Boolean.match(options?.recursive === true, { onFalse: () => removeOne(target, force), onTrue: () => tolerate(stat(target).pipe(Effect.flatMap((info) => removeTree(target, info, force))), force) });
+            return options?.recursive === true ? tolerate(stat(target).pipe(Effect.flatMap((info) => removeTree(target, info, force))), force) : removeOne(target, force);
         },
         rename: (oldPath, newPath) => HostCall.platform('fs.rename', oldPath, () => $.fs.rename(oldPath, newPath)),
         stat: (path) =>
@@ -147,14 +144,21 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             );
             const pieces = yield* Effect.tryPromise({ try: () => globalThis.Array.fromAsync(feed, decodeBytesPiece), catch: transportError });
             const { status, headers } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
-            return HttpClientResponse.fromWeb(request, yield* Effect.try({ try: () => new Response(Boolean.match(NULL_BODY_STATUSES.has(status), { onTrue: Function.constNull, onFalse: () => Bytes.concat(pieces) }), { status, headers }), catch: transportError }));
+            return HttpClientResponse.fromWeb(request, yield* Effect.try({ try: () => new Response(NULL_BODY_STATUSES.has(status) ? Function.constNull() : Bytes.concat(pieces), { status, headers }), catch: transportError }));
         }, Effect.scoped),
     );
     const spawner = ChildProcessSpawner.make(
         Effect.fnUntraced(function* (command: ChildProcess.Command) {
-            const { command: program, args, options } = yield* Effect.succeed(command).pipe(Effect.filterOrFail(ChildProcess.isStandardCommand, () => unsupportedOption('ChildProcess', 'spawn', 'pipeline')));
-            yield* Effect.when(unsupportedOption('ChildProcess', 'spawn', 'shell'), Effect.succeed((options.shell ?? false) !== false));
-            yield* Effect.when(unsupportedOption('ChildProcess', 'spawn', 'descriptors past stderr'), Effect.succeed(options.additionalFds !== undefined));
+            if (!ChildProcess.isStandardCommand(command)) {
+                return yield* unsupportedOption('ChildProcess', 'spawn', 'pipeline');
+            }
+            const { command: program, args, options } = command;
+            if ((options.shell ?? false) !== false) {
+                return yield* unsupportedOption('ChildProcess', 'spawn', 'shell');
+            }
+            if (options.additionalFds !== undefined) {
+                return yield* unsupportedOption('ChildProcess', 'spawn', 'descriptors past stderr');
+            }
             const config = Match.value(options.stdin).pipe(
                 Match.when(Predicate.hasProperty('stream'), (stdin) => stdin),
                 Match.orElse((stream) => ({ stream, endOnDone: true })),
@@ -172,23 +176,24 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             const { token, pid } = yield* Effect.acquireRelease(
                 HostCall.platform('process.open', program, () =>
                     $.process.open({
-                        ...Boolean.match(options.env !== undefined && options.extendEnv !== true, {
-                            onTrue: () => ({ argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] }),
-                            onFalse: () => ({ argv: Array.match(Record.keys(unset), { onEmpty: () => words, onNonEmpty: (names) => ['env', ...names.flatMap((name) => ['-u', name]), '--', ...words] }), env: set }),
-                        }),
+                        ...(options.env !== undefined && options.extendEnv !== true
+                            ? { argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] }
+                            : { argv: Array.match(Record.keys(unset), { onEmpty: () => words, onNonEmpty: (names) => ['env', ...names.flatMap((name) => ['-u', name]), '--', ...words] }), env: set }),
                         ...UndefinedOr.map(options.cwd, (cwd) => ({ cwd })),
                     }),
                 ),
                 (opened) => Effect.ignore(HostCall.platform('process.close', program, () => $.process.close({ token: opened.token }))),
             );
             const send = (bytes: Uint8Array) =>
-                Effect.forEach(
-                    Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
-                    (slice) => HostCall.platform('process.send', program, () => $.process.send({ token, base64: slice.toBase64() })),
-                    { discard: true },
-                ).pipe(Effect.when(Effect.succeed(bytes.byteLength > 0)));
+                bytes.byteLength > 0
+                    ? Effect.forEach(
+                          Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
+                          (slice) => HostCall.platform('process.send', program, () => $.process.send({ token, base64: slice.toBase64() })),
+                          { discard: true },
+                      )
+                    : Effect.void;
             const endInput = Effect.ignore(HostCall.platform('process.end', program, () => $.process.end({ token })));
-            const endOnDone = Effect.when(endInput, Effect.succeed(config.endOnDone ?? true));
+            const endOnDone = (config.endOnDone ?? true) ? endInput : Effect.void;
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
             const running = exit.pipe(Deferred.isDone, Effect.map(Boolean.not));
             const signalChild = (signal: ChildSignal['signal']) => HostCall.platform('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
@@ -228,7 +233,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                     Match.when(Stream.isStream, (stream) =>
                         Stream.runForEach(stream, send).pipe(
                             Effect.ensuring(endOnDone),
-                            Effect.catchCause((cause) => exit.pipe(Deferred.failCause(cause), Effect.when(Effect.succeed(!Cause.hasInterruptsOnly(cause))))),
+                            Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : exit.pipe(Deferred.failCause(cause)))),
                             Effect.forkScoped({ startImmediately: true }),
                             Effect.as(Sink.drain),
                         ),
@@ -250,7 +255,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 ...baseFs,
                 readFileString: (path, encoding) =>
                     UndefinedOr.match(encoding, {
-                        onUndefined: () => Effect.flatMap(stat(path), ({ kind, size }) => Boolean.match(kind !== 'file' || size <= CHUNK_LIMIT, { onTrue: () => HostCall.platform('fs.read', path, () => $.fs.read(path)), onFalse: () => Effect.map(readFileBytes(path), (bytes) => new TextDecoder().decode(bytes)) })),
+                        onUndefined: () => Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? HostCall.platform('fs.read', path, () => $.fs.read(path)) : Effect.map(readFileBytes(path), (bytes) => new TextDecoder().decode(bytes)))),
                         onDefined: (label) => baseFs.readFileString(path, label),
                     }),
                 writeFileString: (path, data, options) => writeData(path, data, options),

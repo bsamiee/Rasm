@@ -26,7 +26,9 @@ const Memory = {
                     put: Effect.fnUntraced(function* (key, stream, options) {
                         const bytes = yield* Stream.mkUint8Array(stream);
                         const [hash, lastModified] = yield* Effect.all([digester.digest(Digest.sha256, bytes), DateTime.now]);
-                        yield* Effect.when(ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(Provider.preconditionFails(Option.map(Record.get(objects, key), Struct.get('info')), options)));
+                        if (Provider.preconditionFails(Option.map(Record.get(objects, key), Struct.get('info')), options)) {
+                            return yield* ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)();
+                        }
                         const digest = Base64.encode(hash);
                         const info = { key, size: ByteSize.bytes(bytes.byteLength), contentType: options.contentType, etag: `"${digest}"`, lastModified, contentEncoding: options.contentEncoding, digest, metadata: options.metadata };
                         Reflect.defineProperty(objects, key, {

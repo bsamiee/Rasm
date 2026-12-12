@@ -101,15 +101,14 @@ describe('ProductRegistry.fromInstallations', () => {
             const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const file = path.join(yield* files.makeTempDirectoryScoped(), 'hdpim.db');
             const rows = yield* Schema.encodeEffect(Json)(REGISTRY);
-            yield* Effect.when(
-                Effect.sync(() => {
+            if (registered) {
+                yield* Effect.sync(() => {
                     using database = new DatabaseSync(file);
                     database.exec('CREATE TABLE product_installation_info (SAPCode, ProductVersion, ProcessorFamily, Status, PRIMARY KEY (SAPCode, ProductVersion, ProcessorFamily)); CREATE TABLE product_installation_meta_info (SAPCode, ProductVersion, ProcessorFamily, Key, Value)');
                     database.prepare("INSERT OR IGNORE INTO product_installation_info SELECT value ->> 0, value ->> 1, '64Bit', 1 FROM json_each(?)").run(rows);
                     database.prepare("INSERT INTO product_installation_meta_info SELECT value ->> 0, value ->> 1, '64Bit', value ->> 2, value ->> 3 FROM json_each(?)").run(rows);
-                }),
-                Effect.succeed(registered),
-            );
+                });
+            }
             const products = yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, file);
             assert.deepStrictEqual(
                 products.map(({ url, product, channel, version, build, urlSchemes }) => [url.pathname, product, Option.getOrUndefined(channel), Option.getOrUndefined(version), Option.getOrUndefined(build), Option.getOrUndefined(urlSchemes)]),

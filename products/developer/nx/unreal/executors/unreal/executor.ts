@@ -9,7 +9,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/workspace/paths';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Option, PathFilter, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, PathFilter, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Engine } from '#/engine';
@@ -72,7 +72,9 @@ const unreal = executor(
                 yield* Effect.forEach(
                     natives,
                     Effect.fnUntraced(function* ({ at, configuration, tree, installed }) {
-                        const [prefix, build, cmake] = [join(dir, at, engine.host), yield* fs.makeTempDirectoryScoped(), { ...shell, cwd: join(root, tree), env: variables }];
+                        const prefix = join(dir, at, engine.host);
+                        const build = yield* fs.makeTempDirectoryScoped();
+                        const cmake = { ...shell, cwd: join(root, tree), env: variables };
                         yield* fs.remove(prefix, { recursive: true, force: true });
                         yield* run(['cmake', '--preset', configuration, '-B', build], cmake);
                         yield* run(['cmake', '--build', build, '--preset', configuration], cmake);
@@ -99,61 +101,64 @@ const unreal = executor(
                 const index = yield* fs.readFileString(join(reports, 'index.json')).pipe(Effect.flatMap(Schema.decodeEffect(Report)), Effect.result);
                 const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
                 const after = yield* crashes;
-                yield* NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]).pipe(
-                    Effect.when(Effect.succeed(failing.length > 0 || Result.isFailure(execution) || Result.isFailure(index))),
-                );
+                if (failing.length > 0 || Result.isFailure(execution) || Result.isFailure(index)) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]);
+                }
             }),
             { discard: true },
         );
-        const archives = yield* Effect.gen(function* () {
-            const at = posix.dirname(descriptor);
-            const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
-            const uncopyrighted = yield* Effect.filter(
-                sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
-                (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
-                { concurrency: 'unbounded' },
-            );
-            const { FilterPlugin } = yield* Schema.decodeEffect(Filter)(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
-            const folders = Record.keys(manifest.nx.packages).map(normalizePath);
-            const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
-            const stated = [
-                ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
-                ...manifest.Modules.filter(({ PlatformAllowList, PlatformDenyList }) => PlatformAllowList === undefined && PlatformDenyList === undefined).map(({ Name }) => `module ${Name} lists no platforms (Fab 4.3.6.b)`),
-                ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
-                ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
-                ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
-                ...folders.filter((folder) => !paths.isContained(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
-            ];
-            return yield* Effect.forEach(
-                engines,
-                Effect.fnUntraced(function* ({ version, host }) {
-                    const [written, packaging] = [join(yield* fs.makeTempDirectoryScoped(), base), resolve(root, builds, version, name)];
-                    yield* fs.writeFileString(written, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
-                    const libraries = yield* Effect.forEach(folders, (within) => Effect.map(fs.glob(PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true }), { root: join(packaging, within) }), place(packaging, within)), {
-                        concurrency: 'unbounded',
-                    });
-                    const ignored = new Set(folders.map((within) => posix.join(name, within, host, '.gitignore')));
-                    const entries = new Map([...libraries.flat(), ...place(dir)(sources), [posix.join(name, base), written] as const].filter(([file]) => !ignored.has(file)));
-                    const archived = [...entries.keys()];
-                    const segments = archived.map((file) => file.split('/'));
-                    return yield* Array.match(
-                        [
-                            ...stated,
-                            ...archived.filter((file) => /\.(?:exe|msi)$/iu.test(file)).map((file) => `${file} is an .exe or .msi (Fab 4.3.6.1.e)`),
-                            ...Array.dedupe(segments.filter(([, folder, nested]) => !(folder === 'Source' && nested === 'ThirdParty')).flat())
-                                .filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))
-                                .map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
-                            ...archived.filter((file) => /^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file)).map((file) => `${file} is build output (Fab 4.3.7.3.a)`),
-                            ...Array.dedupe(segments.flatMap((segment) => segment.slice(1, -1).slice(0, 1)))
-                                .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Record.has(FilterPlugin, `/${folder}/...`)))
-                                .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
-                            ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
-                        ],
-                        { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', findings }, descriptor)) },
-                    );
-                }),
-            );
-        }).pipe(Effect.when(Effect.succeed(checkFab === true || archive !== undefined)), Effect.map(Option.getOrElse(Array.empty)));
+        const archives = yield* checkFab === true || archive !== undefined
+            ? Effect.gen(function* () {
+                  const at = posix.dirname(descriptor);
+                  const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
+                  const uncopyrighted = yield* Effect.filter(
+                      sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
+                      (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
+                      { concurrency: 'unbounded' },
+                  );
+                  const { FilterPlugin } = yield* Schema.decodeEffect(Filter)(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
+                  const folders = Record.keys(manifest.nx.packages).map(normalizePath);
+                  const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
+                  const stated = [
+                      ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
+                      ...manifest.Modules.filter(({ PlatformAllowList, PlatformDenyList }) => PlatformAllowList === undefined && PlatformDenyList === undefined).map(({ Name }) => `module ${Name} lists no platforms (Fab 4.3.6.b)`),
+                      ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
+                      ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
+                      ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
+                      ...folders.filter((folder) => !paths.isContained(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
+                  ];
+                  return yield* Effect.forEach(
+                      engines,
+                      Effect.fnUntraced(function* ({ version, host }) {
+                          const written = join(yield* fs.makeTempDirectoryScoped(), base);
+                          const packaging = resolve(root, builds, version, name);
+                          yield* fs.writeFileString(written, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
+                          const libraries = yield* Effect.forEach(folders, (within) => Effect.map(fs.glob(PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true }), { root: join(packaging, within) }), place(packaging, within)), {
+                              concurrency: 'unbounded',
+                          });
+                          const ignored = new Set(folders.map((within) => posix.join(name, within, host, '.gitignore')));
+                          const entries = new Map([...libraries.flat(), ...place(dir)(sources), [posix.join(name, base), written] as const].filter(([file]) => !ignored.has(file)));
+                          const archived = [...entries.keys()];
+                          const segments = archived.map((file) => file.split('/'));
+                          return yield* Array.match(
+                              [
+                                  ...stated,
+                                  ...archived.filter((file) => /\.(?:exe|msi)$/iu.test(file)).map((file) => `${file} is an .exe or .msi (Fab 4.3.6.1.e)`),
+                                  ...Array.dedupe(segments.filter(([, folder, nested]) => !(folder === 'Source' && nested === 'ThirdParty')).flat())
+                                      .filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))
+                                      .map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
+                                  ...archived.filter((file) => /^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file)).map((file) => `${file} is build output (Fab 4.3.7.3.a)`),
+                                  ...Array.dedupe(segments.flatMap((segment) => segment.slice(1, -1).slice(0, 1)))
+                                      .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Record.has(FilterPlugin, `/${folder}/...`)))
+                                      .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
+                                  ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
+                              ],
+                              { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', findings }, descriptor)) },
+                          );
+                      }),
+                  );
+              })
+            : Effect.sync(Array.empty);
         yield* Effect.forEach(
             Array.fromNullishOr(archive).map((within) => resolve(root, within)),
             Effect.fnUntraced(function* (folder) {

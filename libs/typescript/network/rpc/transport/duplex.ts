@@ -1,4 +1,4 @@
-import { Array, Cause, Clock, Deferred, Duration, Effect, flow, Function, Latch, Match, MutableRef, Option, Predicate, Queue, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Clock, Deferred, Duration, Effect, flow, Function, Latch, Match, MutableRef, Option, Predicate, Queue, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 
@@ -143,16 +143,16 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     const broadcastClient = (response: RpcMessage.FromServerEncoded): Effect.Effect<void> => {
         const terminalResponse = response._tag === 'Defect' || response._tag === 'ClientProtocolError';
         return Effect.sync(() => MutableRef.get(activeClientIdsRef).union(new Set(terminalResponse ? requestClientMap.values() : []))).pipe(
-            Effect.tap(() => Effect.sync(() => requestClientMap.clear()).pipe(Effect.when(Effect.succeed(terminalResponse)))),
+            Effect.tap(() => (terminalResponse ? Effect.sync(() => requestClientMap.clear()) : Effect.void)),
             Effect.flatMap(Effect.forEach((clientId) => MutableRef.get(deliverResponseRef)(clientId, response), { discard: true })),
             terminalResponse ? Effect.uninterruptible : Function.identity,
         );
     };
 
     const route = (response: RpcMessage.ResponseChunkEncoded | RpcMessage.ResponseExitEncoded): Effect.Effect<void> =>
-        Option.match(Option.fromUndefinedOr(requestClientMap.get(response.requestId)), {
-            onNone: () => broadcastClient(response),
-            onSome: (clientId) => Effect.sync(() => requestClientMap.delete(response.requestId)).pipe(Effect.when(Effect.succeed(RpcMessage.isTerminalResponse(response))), Effect.andThen(MutableRef.get(deliverResponseRef)(clientId, response))),
+        UndefinedOr.match(requestClientMap.get(response.requestId), {
+            onUndefined: () => broadcastClient(response),
+            onDefined: (clientId) => (RpcMessage.isTerminalResponse(response) ? Effect.sync(() => requestClientMap.delete(response.requestId)) : Effect.void).pipe(Effect.andThen(MutableRef.get(deliverResponseRef)(clientId, response))),
         });
 
     const receive = (decoded: Result.Result<unknown, unknown>): Effect.Effect<void, Socket.SocketError> =>
@@ -196,7 +196,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
                         onFailure: (error) => receive(Result.fail(error)),
                         onSuccess: (messages) =>
                             Effect.forEach(decodeErrors.splice(0), writeDefect, { discard: true }).pipe(
-                                Effect.andThen(Effect.when(received, Effect.succeed(Array.isReadonlyArrayNonEmpty(messages)))),
+                                Effect.andThen(Array.isReadonlyArrayNonEmpty(messages) ? received : Effect.void),
                                 Effect.andThen(
                                     Effect.forEach([...messages.map(Result.succeed), ...(Array.isReadonlyArrayNonEmpty(messages) && serialization.includesFraming ? [Result.try({ try: () => parser.decode(new Uint8Array()), catch: Function.identity })] : []).filter(Result.isFailure)], receive, { discard: true }),
                                 ),
@@ -215,9 +215,13 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
                     const wasConnected = MutableRef.get(connected);
                     const error = RpcClientError.RpcClientError.make({ reason: cause.pipe(Cause.findErrorOption, Option.match({ onSome: Struct.get('reason'), onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }) })) });
                     MutableRef.set(currentError, Option.some(error));
-                    yield* Queue.offer(disconnects, 0).pipe(Effect.when(Effect.succeed(wasConnected)));
+                    if (wasConnected) {
+                        yield* Queue.offer(disconnects, 0);
+                    }
                     yield* broadcastClient({ _tag: 'ClientProtocolError', error });
-                    yield* Effect.yieldNow.pipe(Effect.when(Effect.succeed(wasConnected)));
+                    if (wasConnected) {
+                        yield* Effect.yieldNow;
+                    }
                 }),
             ),
         ),
@@ -244,22 +248,20 @@ const attach = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote extend
     return { client, closed: transport.closed };
 });
 
-const listen = <Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = never, const Flatten extends boolean = false>(options: ConnectOptions<Local, Remote, Flatten> & { readonly onPeer?: ((connection: Duplex<Remote, Flatten>) => Effect.Effect<void, E, R>) | undefined }) =>
-    SocketServer.SocketServer.use((server) =>
-        server.run(
-            Effect.fnUntraced(function* (socket) {
-                const connection = yield* attach(socket, options, false);
-                return options.onPeer === undefined ? yield* connection.closed : yield* Effect.raceFirst(connection.closed, options.onPeer(connection).pipe(Effect.andThen(Effect.never)));
-            }, Effect.scoped),
-        ),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Duplex = {
     connect: <Local extends Rpc.Any, Remote extends Rpc.Any, const Flatten extends boolean = false>(socket: Socket.Socket, options: ConnectOptions<Local, Remote, Flatten>) => attach(socket, options, false),
     dial: <Local extends Rpc.Any, Remote extends Rpc.Any, const Flatten extends boolean = false>(options: DialOptions<Local, Remote, Flatten>) => Socket.Socket.use((socket) => attach(socket, options, true)),
-    listen,
+    listen: <Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = never, const Flatten extends boolean = false>(options: ConnectOptions<Local, Remote, Flatten> & { readonly onPeer?: ((connection: Duplex<Remote, Flatten>) => Effect.Effect<void, E, R>) | undefined }) =>
+        SocketServer.SocketServer.use((server) =>
+            server.run(
+                Effect.fnUntraced(function* (socket) {
+                    const connection = yield* attach(socket, options, false);
+                    return options.onPeer === undefined ? yield* connection.closed : yield* Effect.raceFirst(connection.closed, options.onPeer(connection).pipe(Effect.andThen(Effect.never)));
+                }, Effect.scoped),
+            ),
+        ),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

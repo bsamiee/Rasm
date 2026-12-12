@@ -95,15 +95,9 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/worker/evaluator'
                     });
                 };
                 thread.on('message', (response: WorkerResponse) => {
-                    Option.fromUndefinedOr(pending.get(response.id)).pipe(
-                        Option.match({
-                            onNone: Function.constVoid,
-                            onSome: (finish) => {
-                                pending.delete(response.id);
-                                finish(response);
-                            },
-                        }),
-                    );
+                    const finish = pending.get(response.id);
+                    pending.delete(response.id);
+                    finish?.(response);
                 });
                 thread.on('error', failAll);
                 thread.on('exit', (code) => failAll(new Error(`Evaluator worker exited with code ${code}`)));
@@ -178,130 +172,124 @@ const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, st
 
 (import.meta.main
     ? () => {
-          Option.fromNullishOr(parentPort).pipe(
-              Option.match({
-                  onNone: Function.constVoid,
-                  onSome: (port) => {
-                      const staticGraph = new Map<string, Map<string, string>>();
-                      const realpaths = new Map<string, string>();
-                      const cjsMtimes = new Map<string, { readonly mtimeMs: number; readonly envHash: string }>();
-                      const recording: { tools: Option.Option<SourceTools>; edges: ModuleEdge[]; envHash: string; entryUrl: Option.Option<string>; root: Option.Option<string> } = {
-                          tools: Option.none(),
-                          edges: [],
-                          envHash: '',
-                          entryUrl: Option.none(),
-                          root: Option.none(),
-                      };
-                      const busts = (isContained: (relativePath: string) => boolean) => (at: string) => Option.exists(recording.root, (root) => isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
+          const port = Option.fromNullishOr(parentPort);
+          if (Option.isSome(port)) {
+              const staticGraph = new Map<string, Map<string, string>>();
+              const realpaths = new Map<string, string>();
+              const cjsMtimes = new Map<string, { readonly mtimeMs: number; readonly envHash: string }>();
+              const recording: { tools: Option.Option<SourceTools>; edges: ModuleEdge[]; envHash: string; entryUrl: Option.Option<string>; root: Option.Option<string> } = {
+                  tools: Option.none(),
+                  edges: [],
+                  envHash: '',
+                  entryUrl: Option.none(),
+                  root: Option.none(),
+              };
+              const busts = (isContained: (relativePath: string) => boolean) => (at: string) => Option.exists(recording.root, (root) => isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
 
-                      port.on('message', ({ id, worker, env: stated, source, task }: WorkerRequest) => {
-                          const toolsPromise: Promise<Option.Option<SourceTools>> =
-                              source === undefined
-                                  ? Promise.resolve(Option.none())
-                                  : Option.match(recording.tools, {
-                                        onSome: (tools) => Promise.resolve(Option.some(tools)),
-                                        onNone: () =>
-                                            Promise.all([import('node:fs'), import('node:module'), import('@nx/devkit/internal'), import('#/workspace/paths')]).then(([{ realpathSync, statSync }, { createRequire, registerHooks }, { hashObject }, { paths }]) => {
-                                                const { cache } = createRequire(import.meta.url);
-                                                registerHooks({
-                                                    resolve: (specifier, context, nextResolve) => {
-                                                        const resolved = nextResolve(specifier, context);
-                                                        const fileUrl = Option.liftPredicate(resolved.url, (at) => resolved.format !== 'builtin' && at.startsWith('file:'));
-                                                        const filePath = Option.flatMap(fileUrl, Option.liftThrowable(fileURLToPath)).pipe(Option.filter(busts(paths.isContained)));
-                                                        const targetUrl = Option.map(filePath, (at) => {
-                                                            const url = new URL(resolved.url);
-                                                            const mtime = Option.liftThrowable((path: string) => statSync(path).mtimeMs)(at).pipe(Option.getOrElse(() => 0));
-                                                            const isEntry = Option.contains(recording.entryUrl, `${url.origin}${url.pathname}`);
-                                                            url.searchParams.set('evaluation', isEntry ? `${mtime}:${recording.envHash}` : `${mtime}`);
-                                                            return url.href;
-                                                        });
-                                                        const finalUrl = Option.getOrElse(targetUrl, () => resolved.url);
-                                                        recording.edges.push([finalUrl, specifier]);
-                                                        Option.match(Option.fromUndefinedOr(context.parentURL).pipe(Option.filter(() => !specifier.startsWith('file://') && !isAbsolute(specifier))), {
-                                                            onNone: Function.constVoid,
-                                                            onSome: (parentUrl) => {
-                                                                staticGraph.getOrInsertComputed(parentUrl, () => new Map()).set(finalUrl, specifier);
-                                                            },
-                                                        });
-                                                        return Option.match(targetUrl, { onNone: () => resolved, onSome: (url) => ({ ...resolved, url }) });
-                                                    },
+              port.value.on('message', ({ id, worker, env: stated, source, task }: WorkerRequest) => {
+                  const toolsPromise: Promise<Option.Option<SourceTools>> =
+                      source === undefined
+                          ? Promise.resolve(Option.none())
+                          : Option.match(recording.tools, {
+                                onSome: (tools) => Promise.resolve(Option.some(tools)),
+                                onNone: () =>
+                                    Promise.all([import('node:fs'), import('node:module'), import('@nx/devkit/internal'), import('#/workspace/paths')]).then(([{ realpathSync, statSync }, { createRequire, registerHooks }, { hashObject }, { paths }]) => {
+                                        const { cache } = createRequire(import.meta.url);
+                                        registerHooks({
+                                            resolve: (specifier, context, nextResolve) => {
+                                                const resolved = nextResolve(specifier, context);
+                                                const fileUrl = Option.liftPredicate(resolved.url, (at) => resolved.format !== 'builtin' && at.startsWith('file:'));
+                                                const filePath = Option.flatMap(fileUrl, Option.liftThrowable(fileURLToPath)).pipe(Option.filter(busts(paths.isContained)));
+                                                const targetUrl = Option.map(filePath, (at) => {
+                                                    const url = new URL(resolved.url);
+                                                    const mtime = Option.liftThrowable((path: string) => statSync(path).mtimeMs)(at).pipe(Option.getOrElse(() => 0));
+                                                    const isEntry = Option.contains(recording.entryUrl, `${url.origin}${url.pathname}`);
+                                                    url.searchParams.set('evaluation', isEntry ? `${mtime}:${recording.envHash}` : `${mtime}`);
+                                                    return url.href;
                                                 });
-                                                const tools: SourceTools = { cache, hashObject, realpathSync, statSync, isContained: paths.isContained };
-                                                recording.tools = Option.some(tools);
-                                                return Option.some(tools);
-                                            }),
-                                    });
+                                                const finalUrl = Option.getOrElse(targetUrl, () => resolved.url);
+                                                recording.edges.push([finalUrl, specifier]);
+                                                const parentUrl = Option.fromUndefinedOr(context.parentURL).pipe(Option.filter(() => !specifier.startsWith('file://') && !isAbsolute(specifier)));
+                                                if (Option.isSome(parentUrl)) {
+                                                    staticGraph.getOrInsertComputed(parentUrl.value, () => new Map()).set(finalUrl, specifier);
+                                                }
+                                                return Option.match(targetUrl, { onNone: () => resolved, onSome: (url) => ({ ...resolved, url }) });
+                                            },
+                                        });
+                                        const tools: SourceTools = { cache, hashObject, realpathSync, statSync, isContained: paths.isContained };
+                                        recording.tools = Option.some(tools);
+                                        return Option.some(tools);
+                                    }),
+                            });
 
-                          toolsPromise
-                              .then((tools) => Promise.all([Promise.resolve(tools), ((): Promise<{ readonly handle: (task: Record.ReadonlyRecord<string, unknown>, edges: () => readonly ModuleEdge[]) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> }> => import(worker))()] as const))
-                              .then(([tools, { handle }]) => {
-                                  Record.keys<string, unknown>(env).forEach((key) => {
-                                      Reflect.deleteProperty(env, key);
+                  toolsPromise
+                      .then((tools) => Promise.all([Promise.resolve(tools), import(worker)] as const))
+                      .then(([tools, { handle }]: readonly [Option.Option<SourceTools>, { readonly handle: (task: Record.ReadonlyRecord<string, unknown>, edges: () => readonly ModuleEdge[]) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> }]) => {
+                          Record.keys<string, unknown>(env).forEach((key) => {
+                              Reflect.deleteProperty(env, key);
+                          });
+                          Object.assign(env, stated);
+                          const edges = Option.match(Option.all({ source: Option.fromUndefinedOr(source), tools }), {
+                              onNone: () => () => {
+                                  recording.edges = [];
+                                  return Array.empty<ModuleEdge>();
+                              },
+                              onSome: ({ source: current, tools: active }) => {
+                                  const envHash = active.hashObject(stated);
+                                  const entryUrl = Option.some(pathToFileURL(current.entry).href);
+                                  Object.assign(recording, {
+                                      edges: [],
+                                      envHash,
+                                      entryUrl,
+                                      root: Option.some(realpaths.getOrInsertComputed(current.workspaceRoot, () => active.realpathSync(current.workspaceRoot))),
                                   });
-                                  Object.assign(env, stated);
-                                  const edges = Option.match(Option.all({ source: Option.fromUndefinedOr(source), tools }), {
-                                      onNone: () => () => {
-                                          recording.edges = [];
-                                          return Array.empty<ModuleEdge>();
-                                      },
-                                      onSome: ({ source: current, tools: active }) => {
-                                          const envHash = active.hashObject(stated);
-                                          const entryUrl = Option.some(pathToFileURL(current.entry).href);
-                                          Object.assign(recording, {
-                                              edges: [],
-                                              envHash,
-                                              entryUrl,
-                                              root: Option.some(realpaths.getOrInsertComputed(current.workspaceRoot, () => active.realpathSync(current.workspaceRoot))),
-                                          });
-                                          Record.keys<string, unknown>(active.cache)
-                                              .filter(busts(active.isContained))
-                                              .filter((key) => {
-                                                  const mtimeMs = Option.liftThrowable((at: string) => active.statSync(at).mtimeMs)(key).pipe(Option.getOrElse(() => -1));
-                                                  const isEntry = key === current.entry;
-                                                  const prior = cjsMtimes.get(key);
-                                                  cjsMtimes.set(key, { mtimeMs, envHash });
-                                                  return prior === undefined || prior.mtimeMs !== mtimeMs || (isEntry && prior.envHash !== envHash);
-                                              })
-                                              .forEach((key) => {
-                                                  Reflect.deleteProperty(active.cache, key);
-                                              });
-                                          const entryUrls = [pathToFileURL(current.entry).href];
-                                          return () => {
-                                              const direct = [...new Map(recording.edges.filter(([url]) => !entryUrls.includes(url)))];
-                                              const initialUrls = [...entryUrls, ...direct.map(([url]) => url)];
-                                              return [...direct, ...walkStaticGraph(staticGraph, initialUrls, new Set(initialUrls))];
-                                          };
-                                      },
-                                  });
-                                  return Promise.try(() => {
-                                      const outcome = handle({ ...source, ...task }, edges);
-                                      return Effect.isEffect(outcome) ? Effect.runPromise(outcome) : outcome;
-                                  }).then((answered) => ({ answered, edges }));
-                              })
-                              .then(({ answered, edges }) => {
-                                  port.postMessage(
-                                      {
-                                          id,
-                                          ok: true,
-                                          value: Struct.omit(answered, ['loaded']),
-                                          loaded: Array.dedupe([...(answered.loaded ?? []), ...Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)))]),
-                                      } satisfies WorkerResponse,
-                                      [],
-                                  );
-                                  return null;
-                              })
-                              .finally(() => {
-                                  recording.root = Option.none();
-                                  recording.entryUrl = Option.none();
-                              })
-                              .catch((error: unknown) => {
-                                  const fallback = Error.isError(error) ? new Error(error.message, { cause: error.stack }) : new Error(Formatter.format(error));
-                                  Result.try(() => port.postMessage({ id, ok: false, error } satisfies WorkerResponse, [])).pipe(Result.orElse(() => Result.try(() => port.postMessage({ id, ok: false, error: fallback } satisfies WorkerResponse, []))));
-                              });
+                                  Record.keys<string, unknown>(active.cache)
+                                      .filter(busts(active.isContained))
+                                      .filter((key) => {
+                                          const mtimeMs = Option.liftThrowable((at: string) => active.statSync(at).mtimeMs)(key).pipe(Option.getOrElse(() => -1));
+                                          const isEntry = key === current.entry;
+                                          const prior = cjsMtimes.get(key);
+                                          cjsMtimes.set(key, { mtimeMs, envHash });
+                                          return prior === undefined || prior.mtimeMs !== mtimeMs || (isEntry && prior.envHash !== envHash);
+                                      })
+                                      .forEach((key) => {
+                                          Reflect.deleteProperty(active.cache, key);
+                                      });
+                                  const entryUrls = [pathToFileURL(current.entry).href];
+                                  return () => {
+                                      const direct = [...new Map(recording.edges.filter(([url]) => !entryUrls.includes(url)))];
+                                      const initialUrls = [...entryUrls, ...direct.map(([url]) => url)];
+                                      return [...direct, ...walkStaticGraph(staticGraph, initialUrls, new Set(initialUrls))];
+                                  };
+                              },
+                          });
+                          return Promise.try(() => {
+                              const outcome = handle({ ...source, ...task }, edges);
+                              return Effect.isEffect(outcome) ? Effect.runPromise(outcome) : outcome;
+                          }).then((answered) => ({ answered, edges }));
+                      })
+                      .then(({ answered, edges }) => {
+                          port.value.postMessage(
+                              {
+                                  id,
+                                  ok: true,
+                                  value: Struct.omit(answered, ['loaded']),
+                                  loaded: Array.dedupe([...(answered.loaded ?? []), ...Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)))]),
+                              } satisfies WorkerResponse,
+                              [],
+                          );
+                          return null;
+                      })
+                      .finally(() => {
+                          recording.root = Option.none();
+                          recording.entryUrl = Option.none();
+                      })
+                      .catch((error: unknown) => {
+                          const fallback = Error.isError(error) ? new Error(error.message, { cause: error.stack }) : new Error(Formatter.format(error));
+                          Result.try(() => port.value.postMessage({ id, ok: false, error } satisfies WorkerResponse, [])).pipe(Result.orElse(() => Result.try(() => port.value.postMessage({ id, ok: false, error: fallback } satisfies WorkerResponse, []))));
                       });
-                  },
-              }),
-          );
+              });
+          }
       }
     : Function.constVoid)();
 

@@ -32,27 +32,26 @@ const isDirectTopicFile = (path: Path.Path, folder: string, target: string): boo
     return path.dirname(target) === folder && !base.startsWith('.') && base.endsWith('.md') && base !== Memories.indexName;
 };
 
-const syncDirty = Effect.gen(function* () {
-    const [memories, engine] = yield* Effect.all([Memories, Engine]);
-    const folder = yield* memories.resolveRoot;
-    yield* Option.map(folder, (dir) =>
-        Effect.flatMap(memories.detectDirty(dir), (dirty) =>
-            Effect.when(
-                Effect.gen(function* () {
-                    yield* memories.markTouched;
-                    const { report } = yield* memories.reindex(dir, { source: 'manual' });
-                    yield* Effect.when(engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() })), Effect.succeed(report !== ''));
-                }),
-                Effect.succeed(dirty),
-            ),
-        ),
-    ).pipe(Effect.transposeOption, Effect.asVoid);
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const indexGuard = {
-    syncDirty,
+    syncDirty: Effect.gen(function* () {
+        const [memories, engine] = yield* Effect.all([Memories, Engine]);
+        const folder = yield* memories.resolveRoot;
+        yield* Option.map(folder, (dir) =>
+            Effect.flatMap(memories.detectDirty(dir), (dirty) =>
+                dirty
+                    ? Effect.gen(function* () {
+                          yield* memories.markTouched;
+                          const { report } = yield* memories.reindex(dir, { source: 'manual' });
+                          if (report !== '') {
+                              yield* engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() }));
+                          }
+                      })
+                    : Effect.void,
+            ),
+        ).pipe(Effect.transposeOption, Effect.asVoid);
+    }),
     tools: {
         memory_remove: {
             input: Schema.Struct({
@@ -154,10 +153,9 @@ const indexGuard = {
                                     Match.when('relevant_memories', () =>
                                         Effect.gen(function* () {
                                             const stems = [...text.matchAll(RECALLED_FILE)].flatMap(({ groups }) => Option.toArray(Option.fromUndefinedOr(groups?.['stem'])));
-                                            yield* Memories.pipe(
-                                                Effect.flatMap((memories) => Effect.flatMap(memories.resolveRoot, (folder) => Option.map(folder, (dir) => memories.recordRecalls(dir, stems)).pipe(Effect.transposeOption, Effect.asVoid))),
-                                                Effect.when(Effect.succeed(e.agentId === undefined && Array.isReadonlyArrayNonEmpty(stems))),
-                                            );
+                                            if (e.agentId === undefined && Array.isReadonlyArrayNonEmpty(stems)) {
+                                                yield* Memories.pipe(Effect.flatMap((memories) => Effect.flatMap(memories.resolveRoot, (folder) => Option.map(folder, (dir) => memories.recordRecalls(dir, stems)).pipe(Effect.transposeOption, Effect.asVoid))));
+                                            }
                                             return answer;
                                         }),
                                     ),
@@ -171,23 +169,21 @@ const indexGuard = {
         'prompt.submit': (e: Frozen<Args<'prompt.submit'>>, next: NextOf<'prompt.submit'>) =>
             Effect.tap(next(e), (answer) => {
                 const isOwner = (e.origin.kind === 'composer' || e.origin.kind === 'bridge' || e.origin.kind === 'sdk') && e.isMeta !== true && e.command === undefined;
-                return Effect.when(
-                    Memories.use((m) => m.recordPromptOrigin(isOwner, e.turnId !== undefined)),
-                    Effect.succeed(answer.drop === undefined),
-                );
+                return answer.drop === undefined ? Memories.use((m) => m.recordPromptOrigin(isOwner, e.turnId !== undefined)) : Effect.void;
             }),
         'turn.start': (e: Frozen<Args<'turn.start'>>, next: NextOf<'turn.start'>) =>
-            Memories.pipe(
-                Effect.flatMap((memories) =>
-                    memories.resetTurn.pipe(
-                        Effect.andThen(memories.resolveRoot),
-                        Effect.flatMap((folder) => Option.map(folder, memories.seedSnapshot).pipe(Effect.transposeOption)),
-                    ),
-                ),
-                Effect.when(Effect.succeed(e.agentId === undefined)),
-                Effect.andThen(next(e)),
-            ),
-        'session.end': (e: Frozen<Args<'session.end'>>, next: NextOf<'session.end'>) => Effect.tap(next(e), () => Effect.when(Effect.all([Memories.use((m) => m.resetSession), Settings.use((s) => s.refresh)], { discard: true }), Effect.succeed(e.reason === 'clear' || e.reason === 'resume'))),
+            (e.agentId === undefined
+                ? Memories.pipe(
+                      Effect.flatMap((memories) =>
+                          memories.resetTurn.pipe(
+                              Effect.andThen(memories.resolveRoot),
+                              Effect.flatMap((folder) => Option.map(folder, memories.seedSnapshot).pipe(Effect.transposeOption)),
+                          ),
+                      ),
+                  )
+                : Effect.void
+            ).pipe(Effect.andThen(next(e))),
+        'session.end': (e: Frozen<Args<'session.end'>>, next: NextOf<'session.end'>) => Effect.tap(next(e), () => (e.reason === 'clear' || e.reason === 'resume' ? Effect.all([Memories.use((m) => m.resetSession), Settings.use((s) => s.refresh)], { discard: true }) : Effect.void)),
         'tool.check': {
             match: { tool: /^(?:Write|Edit)$/u },
             onError: (): EventResult<'tool.check'> => ({ decision: 'deny', reason: 'dreamweave: memory write guard failed' }),
@@ -222,9 +218,13 @@ const indexGuard = {
                                     Effect.fnUntraced(function* (held) {
                                         const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
                                         const source = Option.getOrElse(role, () => 'manual' as const);
-                                        yield* Effect.when(memories.markTouched, Effect.succeed(e.agentId === undefined));
+                                        if (e.agentId === undefined) {
+                                            yield* memories.markTouched;
+                                        }
                                         const indexed = yield* memories.reindex(held, { source });
-                                        yield* Effect.when(engine.deliver(Engine.Delivery.Transcript({ text: `memory: updated ${path.basename(target, '.md')}` })), Effect.succeed(e.agentId === undefined && source === 'manual'));
+                                        if (e.agentId === undefined && source === 'manual') {
+                                            yield* engine.deliver(Engine.Delivery.Transcript({ text: `memory: updated ${path.basename(target, '.md')}` }));
+                                        }
                                         return indexed.report;
                                     }),
                                 ),

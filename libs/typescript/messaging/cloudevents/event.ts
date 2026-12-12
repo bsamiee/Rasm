@@ -1,5 +1,5 @@
 import { ATTR_CLOUDEVENTS_EVENT_ID, ATTR_CLOUDEVENTS_EVENT_SOURCE, ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION, ATTR_CLOUDEVENTS_EVENT_SUBJECT, ATTR_CLOUDEVENTS_EVENT_TYPE } from '@opentelemetry/semantic-conventions/incubating';
-import { ByteSize, Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer } from 'effect';
+import { ByteSize, Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
@@ -37,7 +37,7 @@ const Timestamp = Schema.Union([
                         Option.flatMap(({ leap }) =>
                             DateTime.make(text.replace(':60', ':59')).pipe(
                                 Option.filter((instant) => leap === undefined || (DateTime.getPartUtc(instant, 'hour') === 23 && DateTime.getPartUtc(instant, 'minute') === 59)),
-                                Option.map(DateTime.add({ seconds: Option.match(Option.fromUndefinedOr(leap), { onNone: () => 0, onSome: () => 1 }) })),
+                                Option.map(DateTime.add({ seconds: UndefinedOr.match(leap, { onUndefined: () => 0, onDefined: () => 1 }) })),
                             ),
                         ),
                         Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'RFC 3339 timestamp' }, text, options)),

@@ -38,33 +38,7 @@ const Shape = Schema.TaggedUnion({
     Polygon: { points: Schema.Array(Point) },
 });
 
-const FillRule = Schema.Literals(['nonzero', 'evenodd']);
-
-const Join = Schema.TaggedUnion({
-    Miter: { limit: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)) },
-    Round: {},
-    Bevel: {},
-});
-
-const Cap = Schema.Literals(['butt', 'round', 'square']);
-
 const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { binary32: (reach: number): number => reach * 2 ** -24 });
-
-const Angle = Object.assign(
-    Schema.Finite.pipe(
-        Schema.decodeTo(
-            Schema.Finite,
-            SchemaTransformation.transform({
-                decode: (degrees) => degrees * DEGREE,
-                encode: (radians) =>
-                    Array.range(1, ROUND_TRIP_DIGITS)
-                        .map((digits) => Number.Number((radians / DEGREE).toPrecision(digits)))
-                        .find((degrees) => degrees * DEGREE === radians) ?? radians / DEGREE,
-            }),
-        ),
-    ),
-    { degree: DEGREE },
-);
 
 class Contour extends Schema.Opaque<Contour>()(Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean })) {}
 
@@ -75,11 +49,29 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     static readonly Segment = Segment;
     static readonly Shape = Shape;
-    static readonly FillRule = FillRule;
-    static readonly Join = Join;
-    static readonly Cap = Cap;
+    static readonly FillRule = Schema.Literals(['nonzero', 'evenodd']);
+    static readonly Join = Schema.TaggedUnion({
+        Miter: { limit: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)) },
+        Round: {},
+        Bevel: {},
+    });
+    static readonly Cap = Schema.Literals(['butt', 'round', 'square']);
     static readonly Tolerance = Tolerance;
-    static readonly Angle = Angle;
+    static readonly Angle = Object.assign(
+        Schema.Finite.pipe(
+            Schema.decodeTo(
+                Schema.Finite,
+                SchemaTransformation.transform({
+                    decode: (degrees) => degrees * DEGREE,
+                    encode: (radians) =>
+                        Array.range(1, ROUND_TRIP_DIGITS)
+                            .map((digits) => Number.Number((radians / DEGREE).toPrecision(digits)))
+                            .find((degrees) => degrees * DEGREE === radians) ?? radians / DEGREE,
+                }),
+            ),
+        ),
+        { degree: DEGREE },
+    );
     static readonly Svg = Schema.String.pipe(
         Schema.decodeTo(
             Path,
@@ -121,7 +113,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                                 const at = (angle: number) => Point.fromTuple(arcTools.arcPoint(center.x, center.y, a, b, rotation, angle));
                                 const along = (angle: number) => Point.scale(Point.fromTuple(arcTools.arcPoint(0, 0, a, b, rotation, angle + Math.PI / 2)), arm);
                                 return Array.makeBy(count, (index) => {
-                                    const [start, end] = [startAngle + index * step, startAngle + (index + 1) * step];
+                                    const start = startAngle + index * step;
+                                    const end = startAngle + (index + 1) * step;
                                     return Command.Cubic({ control1: Point.add(at(start), along(start)), control2: Point.subtract(at(end), along(end)), to: index === count - 1 ? to : at(end) });
                                 });
                             }),

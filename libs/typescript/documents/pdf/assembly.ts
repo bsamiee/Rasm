@@ -9,7 +9,6 @@ import { PdfObject } from '#/pdf-object';
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const BASE = { ON: Option.some(false), OFF: Option.some(true), Unchanged: Option.none<boolean>() } as const;
-const UNCHANGED = 'Unchanged' satisfies keyof typeof BASE;
 const SINGULAR = ['Annots', 'B', 'StructParents'] as const;
 const LISTED = ['Order', 'RBGroups', 'Locked', 'AS'] as const;
 const AGREED = ['Name', 'Creator', 'Intent', 'ListMode'] as const;
@@ -27,19 +26,16 @@ const numbers = (array: PDFObject): ReadonlySet<number> => new Set(PdfObject.ele
 
 const restore = (target: PDFObject, held: PDFObject): void => {
     PdfObject.pairs(held).forEach(([key, value]) => {
-        Option.liftPredicate(value, () => target.get(key).isNull()).pipe(
-            Option.match({
-                onNone: Function.constVoid,
-                onSome: (missing) => {
-                    target.put(key, missing);
-                },
-            }),
-        );
+        const missing = target.get(key).isNull() ? Option.some(value) : Option.none();
+        if (Option.isSome(missing)) {
+            target.put(key, missing.value);
+        }
     });
 };
 
 const configuration = (dictionary: PDFObject) => {
-    const [shown, hidden] = [numbers(dictionary.get('ON')), numbers(dictionary.get('OFF'))];
+    const shown = numbers(dictionary.get('ON'));
+    const hidden = numbers(dictionary.get('OFF'));
     const base = Option.match(Schema.decodeUnknownOption(BaseState)(dictionary.get('BaseState').asName()), { onNone: () => BASE.ON, onSome: (state) => BASE[state] });
     return { base, off: (group: PDFObject): boolean => hidden.has(group.asIndirect()) || (!shown.has(group.asIndirect()) && Option.getOrElse(base, Function.constFalse)) };
 };
@@ -57,14 +53,10 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
                     try: () => {
                         pages.forEach((index) => {
                             graft.graftPage(-1, document, index);
-                            PdfObject.present(document.findPage(index).get('Group')).pipe(
-                                Option.match({
-                                    onNone: Function.constVoid,
-                                    onSome: (group) => {
-                                        output.findPage(output.countPages() - 1).put('Group', graft.graftObject(group));
-                                    },
-                                }),
-                            );
+                            const group = PdfObject.present(document.findPage(index).get('Group'));
+                            if (Option.isSome(group)) {
+                                output.findPage(output.countPages() - 1).put('Group', graft.graftObject(group.value));
+                            }
                         });
                         return { graft, properties: document.getTrailer().get('Root', 'OCProperties') };
                     },
@@ -76,58 +68,52 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
     yield* Effect.try({
         try: () => {
             const sources = carried.filter(({ properties }) => properties.isDictionary()).map(({ graft, properties }) => ({ graft, groups: PdfObject.elements(properties.get('OCGs')), defaults: properties.get('D'), alternates: PdfObject.elements(properties.get('Configs')) }));
-            Array.match(sources, {
-                onEmpty: Function.constVoid,
-                onNonEmpty: (nonEmpty) => {
-                    const first = Array.headNonEmpty(nonEmpty);
-                    const grafted = (graft: (typeof first)['graft'], objects: readonly PDFObject[]) => objects.map((object) => graft.graftObject(object));
-                    output
-                        .getTrailer()
-                        .get('Root')
-                        .put('OCProperties', {
-                            OCGs: nonEmpty.flatMap(({ graft, groups }) => grafted(graft, groups)),
-                            D: {
-                                ...Record.fromIterableWith(
-                                    AGREED.filter((key) => nonEmpty.every(({ defaults }) => !defaults.get(key).isNull() && defaults.get(key).toString() === first.defaults.get(key).toString())),
-                                    (key) => [key, first.graft.graftObject(first.defaults.get(key))],
-                                ),
-                                ...Record.filter(
-                                    {
-                                        ...Record.fromIterableWith(LISTED, (key) => [key, nonEmpty.flatMap(({ graft, defaults }) => grafted(graft, PdfObject.elements(defaults.get(key))))]),
-                                        OFF: nonEmpty.flatMap(({ graft, groups, defaults }) => grafted(graft, groups.filter(configuration(defaults).off))),
-                                    },
-                                    Array.isReadonlyArrayNonEmpty,
-                                ),
-                            },
+            if (Array.isArrayNonEmpty(sources)) {
+                const first = Array.headNonEmpty(sources);
+                const grafted = (graft: (typeof first)['graft'], objects: readonly PDFObject[]) => objects.map((object) => graft.graftObject(object));
+                output
+                    .getTrailer()
+                    .get('Root')
+                    .put('OCProperties', {
+                        OCGs: sources.flatMap(({ graft, groups }) => grafted(graft, groups)),
+                        D: {
+                            ...Record.fromIterableWith(
+                                AGREED.filter((key) => sources.every(({ defaults }) => !defaults.get(key).isNull() && defaults.get(key).toString() === first.defaults.get(key).toString())),
+                                (key) => [key, first.graft.graftObject(first.defaults.get(key))],
+                            ),
                             ...Record.filter(
                                 {
-                                    Configs: nonEmpty.flatMap(({ graft, groups, alternates }) =>
-                                        alternates.map((dictionary) => {
-                                            const copied = graft.graftObject(dictionary);
-                                            const { base, off } = configuration(dictionary);
-                                            Option.match(base, {
-                                                onNone: Function.constVoid,
-                                                onSome: () => {
-                                                    copied.put('BaseState', UNCHANGED);
-                                                    copied.put(
-                                                        'ON',
-                                                        grafted(
-                                                            graft,
-                                                            groups.filter((group) => !off(group)),
-                                                        ),
-                                                    );
-                                                    copied.put('OFF', grafted(graft, groups.filter(off)));
-                                                },
-                                            });
-                                            return copied;
-                                        }),
-                                    ),
+                                    ...Record.fromIterableWith(LISTED, (key) => [key, sources.flatMap(({ graft, defaults }) => grafted(graft, PdfObject.elements(defaults.get(key))))]),
+                                    OFF: sources.flatMap(({ graft, groups, defaults }) => grafted(graft, groups.filter(configuration(defaults).off))),
                                 },
                                 Array.isReadonlyArrayNonEmpty,
                             ),
-                        });
-                },
-            });
+                        },
+                        ...Record.filter(
+                            {
+                                Configs: sources.flatMap(({ graft, groups, alternates }) =>
+                                    alternates.map((dictionary) => {
+                                        const copied = graft.graftObject(dictionary);
+                                        const { base, off } = configuration(dictionary);
+                                        if (Option.isSome(base)) {
+                                            copied.put('BaseState', 'Unchanged' satisfies keyof typeof BASE);
+                                            copied.put(
+                                                'ON',
+                                                grafted(
+                                                    graft,
+                                                    groups.filter((group) => !off(group)),
+                                                ),
+                                            );
+                                            copied.put('OFF', grafted(graft, groups.filter(off)));
+                                        }
+                                        return copied;
+                                    }),
+                                ),
+                            },
+                            Array.isReadonlyArrayNonEmpty,
+                        ),
+                    });
+            }
         },
         catch: PdfError.from(ENGINE, 'optional content assembly'),
     });
@@ -193,14 +179,10 @@ const Assembly = {
                 const inverse = mupdf.Matrix.invert(page.getTransform());
                 const owner = page.getObject();
                 Struct.keys(BOUNDARIES).forEach((box) => {
-                    Option.fromUndefinedOr(boundaries[box]).pipe(
-                        Option.match({
-                            onNone: Function.constVoid,
-                            onSome: (rect) => {
-                                owner.put(box, mupdf.Rect.transform(Document.box.set(rect), inverse));
-                            },
-                        }),
-                    );
+                    const rect = boundaries[box];
+                    if (rect !== undefined) {
+                        owner.put(box, mupdf.Rect.transform(Document.box.set(rect), inverse));
+                    }
                 });
             }),
         ),

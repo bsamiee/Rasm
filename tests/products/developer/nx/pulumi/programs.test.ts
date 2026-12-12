@@ -114,7 +114,8 @@ describe('Pulumi programs and the packages running them', () => {
     });
 
     it('orders and hashes the hosted program by project name even when its folder holds glob characters and Nx name differs from package name', async ({ workspace }) => {
-        const [entry, unrelated] = ['packages/[infra]/stacks.mjs', 'packages/i/stacks.mjs'];
+        const entry = 'packages/[infra]/stacks.mjs';
+        const unrelated = 'packages/i/stacks.mjs';
         const graph = await workspace
             .write({
                 ...WORKSPACES,

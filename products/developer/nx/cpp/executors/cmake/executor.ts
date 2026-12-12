@@ -27,21 +27,21 @@ const runCmake = executor(
             Effect.fnUntraced(function* ({ configure, build }) {
                 const { targets, fixesDirs } = yield* new CMakeTree({ workspaceRoot: context.root, tree }).configure(context.project.data.root, configure, owed(build !== undefined || applyFixes || commands.length > 0));
                 yield* Effect.forEach(Array.fromNullishOr(build), (held) => Effect.flatMap(targets, (names) => run(['cmake', '--build', ...held, '--target', ...names, ...owed(applyFixes || commands.length > 0)], { cwd, ...stdio })));
-                yield* Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' }).pipe(
-                    Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
-                    Effect.when(Effect.succeed(applyFixes)),
-                );
+                if (applyFixes) {
+                    yield* Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' }).pipe(
+                        Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
+                    );
+                }
                 yield* Effect.forEach(commands, (argv, index) => run([...argv, ...owed(index < commands.length - 1)], { cwd, ...stdio }));
             }),
             { ...(presets.every(({ build }) => build === undefined) && commands.length === 0 && !applyFixes && { concurrency: 'unbounded' }), discard: true },
         );
-        yield* Effect.when(
-            Effect.tryPromise({ try: () => createProjectGraphAsync(), catch: (cause) => new Cause.UnknownError(cause, 'Failed to recompute Nx project graph after CMake configure') }).pipe(
+        if (graphed) {
+            yield* Effect.tryPromise({ try: () => createProjectGraphAsync(), catch: (cause) => new Cause.UnknownError(cause, 'Failed to recompute Nx project graph after CMake configure') }).pipe(
                 Effect.map(({ nodes }) => Array.difference(Record.keys(nodes), Record.keys(context.projectGraph.nodes))),
                 Effect.filterOrFail(Array.isReadonlyArrayEmpty, (joined) => new Cause.UnknownError(joined, `${joined.join(', ')}: added to the project graph by this configure, run again to select their tasks`)),
-            ),
-            Effect.succeed(graphed),
-        );
+            );
+        }
     },
 );
 

@@ -123,7 +123,7 @@ const applications = Table.make(
     { key: ['bundle', 'language'], documents: { body: [] } },
 );
 const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: Element.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], documents: { body: [Schema.fromJsonString(Entry)] } });
-const catalog = Catalog.make({ tables: [applications, containers] });
+
 const Change = Data.taggedEnum<Change>();
 
 class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; readonly containers: Readonly<Record<string, Entry>> }> {
@@ -439,7 +439,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 
     static readonly Entry = Entry;
     static readonly Coverage = Coverage;
-    static readonly catalog = catalog;
+    static readonly catalog = Catalog.make({ tables: [applications, containers] });
     static readonly Store = Context.Service<
         InterfaceMap,
         {
@@ -463,26 +463,27 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                 const [value, next] = step(map);
                 const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) => (Option.exists(Record.get(map.containers, locator), (held) => isSameEntry(held, body)) ? Result.failVoid : Result.succeed({ bundle, language, locator, body })));
                 const writes = [...(next.application === map.application ? [] : [Table.upsert(applications, [{ bundle, language, body: next.application }])]), ...Array.match(rows, { onEmpty: () => [], onNonEmpty: (changed) => [Table.upsert(containers, changed)] })];
-                return sql.withTransaction(Effect.all(writes)).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(writes))), Effect.as([value, next] as const), Effect.provideContext(services));
+                return (Array.isReadonlyArrayNonEmpty(writes) ? sql.withTransaction(Effect.all(writes)) : Effect.void).pipe(Effect.as([value, next] as const), Effect.provideContext(services));
             });
         return {
             present: SynchronizedRef.get(state),
             observe: Effect.fn('InterfaceMap.observe')(function* (read: typeof Element.Observation.Type) {
                 const changes = yield* change((map) => map.observe(read, user));
-                yield* Effect.logDebug('interface map changed').pipe(
-                    Effect.annotateLogs({
-                        bundle,
-                        language,
-                        container: read.container,
-                        kind: read.kind,
-                        new: changes.some(({ at }) => at === read.container),
-                        ...Record.map(
-                            Array.groupBy(changes, ({ _tag }): string => _tag),
-                            Array.length,
-                        ),
-                    }),
-                    Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(changes))),
-                );
+                if (Array.isReadonlyArrayNonEmpty(changes)) {
+                    yield* Effect.logDebug('interface map changed').pipe(
+                        Effect.annotateLogs({
+                            bundle,
+                            language,
+                            container: read.container,
+                            kind: read.kind,
+                            new: changes.some(({ at }) => at === read.container),
+                            ...Record.map(
+                                Array.groupBy(changes, ({ _tag }): string => _tag),
+                                Array.length,
+                            ),
+                        }),
+                    );
+                }
             }),
             learn: (described: InterfaceDescription) => change((map) => map.learn(described)),
             prove: (proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => change((map) => [undefined, proofs.reduce((proven, proof) => proven.prove(proof), map)] as const),

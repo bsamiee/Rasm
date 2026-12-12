@@ -52,7 +52,9 @@ const pack = executor(
     }),
     function* ({ outputPath, workspace, wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path, cacheDir] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('CACHE_DIR'))]);
-        const [member, output, manifest] = [path.join(root, project.data.root), path.resolve(root, outputPath), path.join(project.data.root, Manifest.file)];
+        const member = path.join(root, project.data.root);
+        const output = path.resolve(root, outputPath);
+        const manifest = path.join(project.data.root, Manifest.file);
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* Manifest.parse(text, manifest);
         const split = Option.fromUndefinedOr(declared.platforms);
@@ -102,7 +104,9 @@ const pack = executor(
                     { concurrency: 'unbounded', discard: true },
                 );
                 const vendored = [...locals.flatMap(({ prebuilt }) => Option.toArray(prebuilt)), ...(yield* fs.glob('*.whl', { root: vendor })).map((wheel) => path.join(vendor, wheel))];
-                yield* Effect.when(uv(['run', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py')), source, ...vendored], root), Effect.succeed(Array.isReadonlyArrayNonEmpty(vendored)));
+                if (Array.isReadonlyArrayNonEmpty(vendored)) {
+                    yield* uv(['run', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py')), source, ...vendored], root);
+                }
                 const records = yield* Effect.forEach(
                     split.pipe(Option.getOrElse(() => Record.keys(PYTHON_PLATFORMS))),
                     Effect.fnUntraced(function* (platform) {

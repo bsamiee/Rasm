@@ -79,164 +79,172 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
     });
 });
 
-const pages = Effect.fn('Pdfjs.pages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
-    const malformed = PdfError.from({ _tag: 'Malformed' }, file.name);
-    const fetches = yield* FiberSet.make<void, PdfError>();
-    const fetchRange = yield* FiberSet.runtime(fetches)();
-    const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
-        requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: PdfError.from({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
-    });
-    const failed = fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt));
-    const document = yield* Effect.raceFirst(open({ range, disableAutoFetch: true, disableStream: true }, file.name), failed);
-    const [labels, proxies] = yield* Effect.raceFirst(
-        Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: malformed }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: malformed }), { concurrency })], { concurrency: 'unbounded' }),
-        failed,
-    );
-    return Array.map(proxies, (page, index) => ({
-        ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']),
-        ...pageLabel(labels, index).pipe(
-            Option.map((label) => ({ label })),
-            Option.getOrUndefined,
-        ),
-    }));
-}, Effect.scoped);
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const mount = Effect.fn('Pdfjs.mount')(function* (
-    container: HTMLDivElement,
-    options: Pick<PDFViewerOptions, 'removePageBorders' | 'annotationMode' | 'annotationEditorMode'> &
-        Pick<DocumentInitParameters, 'disableStream' | 'disableAutoFetch' | 'password' | 'enableXfa'> &
-        Partial<Pick<PDFViewer, 'scrollMode' | 'spreadMode'>> & {
-            readonly url: string;
-            readonly initialPage?: number | undefined;
-            readonly initialScale?: Snapshot['currentScaleValue'] | undefined;
-            readonly text?: keyof typeof TEXT_LAYER | undefined;
-            readonly gestures?: Gestures | undefined;
-            readonly pan?: boolean | undefined;
-        },
-) {
-    const { url, initialPage, initialScale = DEFAULTS.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
-    const unavailable = PdfError.from({ _tag: 'Unavailable' }, 'PDF viewer');
-    const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
-    const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
-    const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.from({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(
-        Effect.tapError(Effect.logWarning),
-        Effect.orElseSucceed(() => null),
-    );
-    const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
-    const panRef = yield* Ref.make(pan);
-    const eventBus = new components.EventBus();
-    const linkService = new components.PDFLinkService({ eventBus });
-    const signal = yield* Effect.abortSignal;
-    const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = {
-        container,
-        eventBus,
-        linkService,
-        findController: new components.PDFFindController({ eventBus, linkService }),
-        ...viewerOptions,
-        textLayerMode: Option.fromUndefinedOr(text).pipe(
-            Option.map((mode) => TEXT_LAYER[mode]),
-            Option.getOrUndefined,
-        ),
-        abortSignal: signal,
-    };
-    const viewer = yield* Effect.acquireRelease(
-        Effect.sync(() => new components.PDFViewer(settings)),
-        (created) => Effect.sync(() => created.setDocument(null)),
-    );
-    const resizeObserver = yield* Effect.acquireRelease(
-        Effect.sync(() => new ResizeObserver(() => Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update())),
-        (observer) => Effect.sync(() => observer.disconnect()),
-    );
-    yield* Option.fromUndefinedOr(gestures).pipe(
-        Option.map(({ wheel, bounds = DEFAULTS.bounds, drawingDelay }) => {
-            const delay = Option.fromUndefinedOr(drawingDelay).pipe(Option.map(Duration.toMillis), Option.getOrUndefined);
-            return Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/viewport'), catch: unavailable }).pipe(
-                Effect.flatMap(({ Viewport: { Action: Gesture, gestures: stream } }) =>
-                    Stream.runFoldEffect(stream(container, { wheel }), Option.none<{ readonly target: number; readonly landed: number }>, (zoom, gesture) =>
-                        Gesture.matchOrElse(
-                            gesture,
-                            {
-                                Pan: ({ delta }) => Effect.sync(() => viewer.panBy(delta.x, delta.y)).pipe(Effect.when(Ref.get(panRef)), Effect.as(zoom)),
-                                Scale: ({ factor, origin }) =>
-                                    Effect.sync(() => {
-                                        const current = viewer.currentScale;
-                                        const held = Option.filter(zoom, ({ landed }) => landed === current).pipe(
-                                            Option.map(({ target }) => target),
-                                            Option.getOrElse(() => current),
-                                        );
-                                        const target = Number.clamp(held * factor, bounds);
-                                        viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x, origin.y], Number.sum), drawingDelay: delay });
-                                        return Option.some({ target, landed: viewer.currentScale });
-                                    }),
-                            },
-                            () => Effect.succeed(zoom),
-                        ),
-                    ).pipe(Effect.forkScoped),
-                ),
-            );
-        }),
-        Effect.transposeOption,
-    );
-    eventBus.on(
-        'pagesinit',
-        () =>
-            Queue.offerAllUnsafe(
-                updates,
-                Result.try({
-                    try: () => {
-                        viewer.setPageLabels(labels);
-                        Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
-                        resizeObserver.observe(container);
-                        return Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
-                    },
-                    catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),
-                }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
+const Pdfjs = {
+    document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),
+    open,
+    pages: Effect.fn('Pdfjs.pages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
+        const malformed = PdfError.from({ _tag: 'Malformed' }, file.name);
+        const fetches = yield* FiberSet.make<void, PdfError>();
+        const fetchRange = yield* FiberSet.runtime(fetches)();
+        const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
+            requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: PdfError.from({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
+        });
+        const failed = fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt));
+        const document = yield* Effect.raceFirst(open({ range, disableAutoFetch: true, disableStream: true }, file.name), failed);
+        const [labels, proxies] = yield* Effect.raceFirst(
+            Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: malformed }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: malformed }), { concurrency })], { concurrency: 'unbounded' }),
+            failed,
+        );
+        return Array.map(proxies, (page, index) => ({
+            ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']),
+            ...pageLabel(labels, index).pipe(
+                Option.map((label) => ({ label })),
+                Option.getOrUndefined,
             ),
-        { signal },
-    );
-    ['pagechanging', 'scalechanging', 'annotationeditormodechanged'].forEach((name) =>
+        }));
+    }, Effect.scoped),
+    mount: Effect.fn('Pdfjs.mount')(function* (
+        container: HTMLDivElement,
+        options: Pick<PDFViewerOptions, 'removePageBorders' | 'annotationMode' | 'annotationEditorMode'> &
+            Pick<DocumentInitParameters, 'disableStream' | 'disableAutoFetch' | 'password' | 'enableXfa'> &
+            Partial<Pick<PDFViewer, 'scrollMode' | 'spreadMode'>> & {
+                readonly url: string;
+                readonly initialPage?: number | undefined;
+                readonly initialScale?: Snapshot['currentScaleValue'] | undefined;
+                readonly text?: keyof typeof TEXT_LAYER | undefined;
+                readonly gestures?: Gestures | undefined;
+                readonly pan?: boolean | undefined;
+            },
+    ) {
+        const { url, initialPage, initialScale = DEFAULTS.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
+        const unavailable = PdfError.from({ _tag: 'Unavailable' }, 'PDF viewer');
+        const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
+        const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
+        const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.from({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(
+            Effect.tapError(Effect.logWarning),
+            Effect.orElseSucceed(() => null),
+        );
+        const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
+        const panRef = yield* Ref.make(pan);
+        const eventBus = new components.EventBus();
+        const linkService = new components.PDFLinkService({ eventBus });
+        const signal = yield* Effect.abortSignal;
+        const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = {
+            container,
+            eventBus,
+            linkService,
+            findController: new components.PDFFindController({ eventBus, linkService }),
+            ...viewerOptions,
+            textLayerMode: Option.fromUndefinedOr(text).pipe(
+                Option.map((mode) => TEXT_LAYER[mode]),
+                Option.getOrUndefined,
+            ),
+            abortSignal: signal,
+        };
+        const viewer = yield* Effect.acquireRelease(
+            Effect.sync(() => new components.PDFViewer(settings)),
+            (created) => Effect.sync(() => created.setDocument(null)),
+        );
+        const resizeObserver = yield* Effect.acquireRelease(
+            Effect.sync(() => new ResizeObserver(() => Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update())),
+            (observer) => Effect.sync(() => observer.disconnect()),
+        );
+        yield* Option.fromUndefinedOr(gestures).pipe(
+            Option.map(({ wheel, bounds = DEFAULTS.bounds, drawingDelay }) => {
+                const delay = Option.fromUndefinedOr(drawingDelay).pipe(Option.map(Duration.toMillis), Option.getOrUndefined);
+                return Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/viewport'), catch: unavailable }).pipe(
+                    Effect.flatMap(({ Viewport: { Action: Gesture, gestures: stream } }) =>
+                        Stream.runFoldEffect(stream(container, { wheel }), Option.none<{ readonly target: number; readonly landed: number }>, (zoom, gesture) =>
+                            Gesture.matchOrElse(
+                                gesture,
+                                {
+                                    Pan: ({ delta }) => Effect.sync(() => viewer.panBy(delta.x, delta.y)).pipe(Effect.when(Ref.get(panRef)), Effect.as(zoom)),
+                                    Scale: ({ factor, origin }) =>
+                                        Effect.sync(() => {
+                                            const current = viewer.currentScale;
+                                            const held = Option.filter(zoom, ({ landed }) => landed === current).pipe(
+                                                Option.map(({ target }) => target),
+                                                Option.getOrElse(() => current),
+                                            );
+                                            const target = Number.clamp(held * factor, bounds);
+                                            viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x, origin.y], Number.sum), drawingDelay: delay });
+                                            return Option.some({ target, landed: viewer.currentScale });
+                                        }),
+                                },
+                                () => Effect.succeed(zoom),
+                            ),
+                        ).pipe(Effect.forkScoped),
+                    ),
+                );
+            }),
+            Effect.transposeOption,
+        );
         eventBus.on(
-            name,
+            'pagesinit',
             () =>
                 Queue.offerAllUnsafe(
                     updates,
-                    Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
+                    Result.try({
+                        try: () => {
+                            viewer.setPageLabels(labels);
+                            Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
+                            resizeObserver.observe(container);
+                            return Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
+                        },
+                        catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),
+                    }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
                 ),
             { signal },
-        ),
-    );
-    ['updatefindmatchescount', 'updatefindcontrolstate'].forEach((name) => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: MatchesCount }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal }));
-    eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
-    linkService.setViewer(viewer);
-    linkService.setDocument(document);
-    viewer.setDocument(document);
-    return {
-        events: Stream.fromQueue(updates),
-        dispatch: Function.flow(
-            Action.match({
-                StepScale: ({ delta }) => Effect.sync(() => viewer.updateScale({ steps: delta })),
-                SetScale: ({ value }) => Effect.sync(() => Object.assign(viewer, { currentScaleValue: value })),
-                StepPage: ({ delta }) => Effect.sync(() => (delta > 0 ? viewer.nextPage() : viewer.previousPage())),
-                GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
-                Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
-                SetPan: (action) => Ref.set(panRef, action.pan),
-                Edit: ({ editor }) =>
-                    Schema.encodeEffect(Editor)(editor).pipe(
-                        Effect.orDie,
-                        Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
+        );
+        ['pagechanging', 'scalechanging', 'annotationeditormodechanged'].forEach((name) =>
+            eventBus.on(
+                name,
+                () =>
+                    Queue.offerAllUnsafe(
+                        updates,
+                        Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
                     ),
-                Find: ({ query, kind, previous }) => Effect.sync(() => viewer.eventBus.dispatch('find', { source: viewer, query, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous })),
-                CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
-            }),
-            Effect.asVoid,
-        ),
-        save: Effect.tryPromise({ try: () => document.saveDocument(), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, url) }),
-    };
-});
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const Pdfjs = { document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))), open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue, Editor, Gestures } as const;
+                { signal },
+            ),
+        );
+        ['updatefindmatchescount', 'updatefindcontrolstate'].forEach((name) => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: MatchesCount }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal }));
+        eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
+        linkService.setViewer(viewer);
+        linkService.setDocument(document);
+        viewer.setDocument(document);
+        return {
+            events: Stream.fromQueue(updates),
+            dispatch: Function.flow(
+                Action.match({
+                    StepScale: ({ delta }) => Effect.sync(() => viewer.updateScale({ steps: delta })),
+                    SetScale: ({ value }) => Effect.sync(() => Object.assign(viewer, { currentScaleValue: value })),
+                    StepPage: ({ delta }) => Effect.sync(() => (delta > 0 ? viewer.nextPage() : viewer.previousPage())),
+                    GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
+                    Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
+                    SetPan: (action) => Ref.set(panRef, action.pan),
+                    Edit: ({ editor }) =>
+                        Schema.encodeEffect(Editor)(editor).pipe(
+                            Effect.orDie,
+                            Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
+                        ),
+                    Find: ({ query, kind, previous }) => Effect.sync(() => viewer.eventBus.dispatch('find', { source: viewer, query, type: FIND_TYPES[kind], highlightAll: true, findPrevious: previous })),
+                    CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
+                }),
+                Effect.asVoid,
+            ),
+            save: Effect.tryPromise({ try: () => document.saveDocument(), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfjs' }, url) }),
+        };
+    }),
+    Action,
+    Event,
+    Snapshot,
+    MatchesCount,
+    ScaleValue,
+    Editor,
+    Gestures,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

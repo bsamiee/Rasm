@@ -30,24 +30,22 @@ const toJsonSchema = <S extends Schema.Top>(schema: S, options: JsonOptions = {}
 
 const toSchemaInfo = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) => Result.try({ try: () => toJsonSchema(schema, options), catch: SchemaRegistryError.fromForeign(JSON_TYPE) }).pipe(Result.flatMap((document) => ConfluentCodec.toSchemaInfo(JSON_TYPE)(document, options)));
 
-const codec = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
-    toSchemaInfo(schema, options).pipe(
-        Effect.fromResult,
-        Effect.flatMap((schemaInfo) =>
-            ConfluentCodec.codec({
-                message: Schema.toCodecJson(schema),
-                schemaInfo,
-                Serializer: JsonSerializer,
-                Deserializer: JsonDeserializer,
-                options: { keywords: ['confluent:rules'], ...options },
-            }),
-        ),
-    );
-
 const JsonFormat = {
     toJsonSchema,
     toSchemaInfo,
-    codec,
+    codec: <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
+        toSchemaInfo(schema, options).pipe(
+            Effect.fromResult,
+            Effect.flatMap((schemaInfo) =>
+                ConfluentCodec.codec({
+                    message: Schema.toCodecJson(schema),
+                    schemaInfo,
+                    Serializer: JsonSerializer,
+                    Deserializer: JsonDeserializer,
+                    options: { keywords: ['confluent:rules'], ...options },
+                }),
+            ),
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

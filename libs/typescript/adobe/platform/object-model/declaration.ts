@@ -3,8 +3,6 @@ import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema,
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const TrimmedText = Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding }));
-
 const OptionalFlag = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
 const OptionalText = Schema.String.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone));
 const Named = { name: Schema.String, description: OptionalText };
@@ -54,7 +52,7 @@ const Declaration = Object.assign(Declared, {
     Field,
     Method,
     Parameter,
-    TrimmedText,
+    TrimmedText: Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding })),
     Model,
     ModelJson: Schema.fromJsonString(Model),
     catalog: <C extends typeof Declared.cases.Class.Type = never, E extends typeof Declared.cases.Enumeration.Type = never>(classes: Record.ReadonlyRecord<string, C | Function.LazyArg<C>>, enumerations: Record.ReadonlyRecord<string, E | Function.LazyArg<E>> = Record.empty()) => {

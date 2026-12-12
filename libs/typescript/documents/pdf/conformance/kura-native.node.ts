@@ -42,7 +42,7 @@ class KuraNative extends Context.Service<KuraNative, Engine & { readonly recogni
                             Match.orElse(() => Effect.succeed(Array.empty<string>())),
                         );
                     });
-                    const output = Option.liftPredicate(path.join(folder, 'output.pdf'), () => options.check !== true);
+                    const output = options.check === true ? Option.none() : Option.some(path.join(folder, 'output.pdf'));
                     const args = [...Option.match(level, { onNone: () => [], onSome: (target) => ['--level', target] }), ...switches.flat(), ...Record.collect(vars, (name, value) => ['--var', `${name}=${value}`]).flat(), yield* write('input.pdf', input), ...Option.toArray(output)];
                     const subject = CommandLine.display([program, ...args]);
                     const failed = PdfError.from({ _tag: 'Engine', engine: 'kura' }, subject);

@@ -75,7 +75,9 @@ const TuiHost = {
     ) =>
         Effect.gen(function* () {
             const { canPrompt } = yield* TerminalCapabilities.TerminalCapabilities;
-            yield* Effect.when(TuiError.of({ _tag: 'NotInteractive' }, 'terminal'), Effect.succeed(!canPrompt));
+            if (!canPrompt) {
+                return yield* TuiError.of({ _tag: 'NotInteractive' }, 'terminal');
+            }
             const { renderer, closed } = yield* TuiHost.open(config);
             yield* Effect.annotateCurrentSpan({ 'tui.terminal': renderer.capabilities?.terminal.name, 'tui.multiplexer': renderer.capabilities?.multiplexer });
             const context = yield* Layer.build(TuiHost.layer(renderer, Theme.detect(renderer, theme), { renderables, clipboard, actions }));

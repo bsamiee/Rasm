@@ -81,11 +81,7 @@ function makeStore($: EngineInterface) {
                                           Match.orElse(() => Effect.succeed(false)),
                                       ),
                               });
-                        return yield* setIf(key, lease, current.version).pipe(
-                            Effect.map(({ isSet, version }) => (isSet ? Option.some(version) : Option.none())),
-                            Effect.when(Effect.succeed(stale)),
-                            Effect.map(Option.flatten),
-                        );
+                        return yield* stale ? setIf(key, lease, current.version).pipe(Effect.map(({ isSet, version }) => (isSet ? Option.some(version) : Option.none()))) : Effect.succeedNone;
                     });
                     return claim.isSet ? Option.some(claim.version) : yield* reclaim;
                 }),

@@ -70,12 +70,13 @@ const Gcs = Provider.layers(
             }),
             put: Effect.fnUntraced(function* (key, stream, options) {
                 const file = bucket.file(key);
-                const current = yield* Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }).pipe(
-                    Effect.when(Effect.succeed(options.ifMatch !== undefined)),
+                const current = yield* (options.ifMatch === undefined ? Effect.succeedNone : Effect.asSome(Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }))).pipe(
                     Effect.map(Option.map(([metadata]) => metadata)),
                     Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
                 );
-                yield* Effect.when(ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(Provider.preconditionFails(current, options)));
+                if (Provider.preconditionFails(current, options)) {
+                    return yield* ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)();
+                }
                 yield* Stream.run(
                     stream,
                     fromWritable({

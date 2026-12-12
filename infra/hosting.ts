@@ -64,7 +64,8 @@ const containerStack = ({ app, limits, node, environment, host, owner }: { reado
             catch: InfraError.from({ _tag: 'Unloadable' }, `${node.name} Vite config`),
         });
         const server = yield* Effect.fromOption(Record.get(environments, App.bundle.environment), () => InfraError.of({ _tag: 'Missing' }, `${node.name} ${App.bundle.environment} environment`));
-        const [baseOutDir, serverOutDir] = [path.resolve(root, build.outDir), path.resolve(root, server.build.outDir)];
+        const baseOutDir = path.resolve(root, build.outDir);
+        const serverOutDir = path.resolve(root, server.build.outDir);
         const subpath = path.relative(baseOutDir, serverOutDir);
         const bundle = path.resolveWithin(baseOutDir, subpath).pipe(
             Option.filter(() => String.isNonEmpty(subpath)),

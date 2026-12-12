@@ -31,7 +31,8 @@ const Joining = {
             const type = JoiningType.forChar(character.codePointAt(0) ?? 0);
             const transparent = type === JoiningType.Transparent;
             const continuing = Option.isSome(state.open) && (transparent || (JOINS.following.has(state.previous) && JOINS.preceding.has(type)));
-            return [{ offset: state.offset + character.length, open: continuing ? state.open : Option.liftPredicate(state.offset, () => JOINING.has(type)), previous: transparent ? state.previous : type }, continuing ? Option.none() : closeJoin(state)] as const;
+            const opened = JOINING.has(type) ? Option.some(state.offset) : Option.none<number>();
+            return [{ offset: state.offset + character.length, open: continuing ? state.open : opened, previous: transparent ? state.previous : type }, continuing ? Option.none() : closeJoin(state)] as const;
         });
         return Array.getSomes([...joins, closeJoin(ending)]);
     },

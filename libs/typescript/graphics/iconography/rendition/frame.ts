@@ -32,46 +32,45 @@ const FrameUnion = Schema.TaggedUnion({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const targetWidth = (frame: Frame): Option.Option<number> =>
-    FrameUnion.match(frame, {
-        Intrinsic: () => Option.none(),
-        PixelGrid: ({ width }) => Option.some(width),
-        OpticalPad: ({ width, padding }) => Option.some(width * (1 - 2 * padding)),
-        Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) * (1 - 2 * padding)),
-        Inscribed: ({ width, radius }) => Option.some(2 * radius * width),
-    });
-
-const square = (master: Master, size: number, fit: Fit = EXACT): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size, fit }) : FrameUnion.cases.Contain.make({ width: size, height: size, fit }));
-
 const around = (center: Point, side: number): Box => Box.centered(Box.make({ ...center, width: 0, height: 0 }), side);
 
 const placed = ({ background, fit }: { readonly background?: Color; readonly fit: Fit }, { viewBox, size }: Canvas): Viewport => ({ viewBox, size, background: Option.fromUndefinedOr(background), placement: Option.some({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), fit }) });
 
-const viewport = <E, R>(frame: Frame, { viewBox, size }: Canvas, ink: Effect.Effect<Option.Option<typeof Ink.Extent.Type>, E, R>): Effect.Effect<Viewport, E, R> => {
-    const extent = Effect.map(
-        ink,
-        Option.getOrElse((): typeof Ink.Extent.Type => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 })),
-    );
-    return FrameUnion.match(frame, {
-        Intrinsic: () => Effect.succeed({ viewBox, size, background: Option.none(), placement: Option.none() }),
-        PixelGrid: (grid) => {
-            const longest = Math.max(size.width, size.height);
-            const scale = grid.width / longest;
-            return Effect.succeed(placed(grid, scale >= 1 ? { viewBox: Box.centered(viewBox, (Math.max(viewBox.width, viewBox.height) * grid.width) / (longest * Math.floor(scale))), size: { width: grid.width, height: grid.width } } : { viewBox, size: { width: size.width * scale, height: size.height * scale } }));
-        },
-        OpticalPad: (pad) => Effect.map(extent, ({ bounds, centroid }) => placed(pad, { viewBox: around(centroid, (2 * Math.max(centroid.x - bounds.minX, bounds.maxX - centroid.x, centroid.y - bounds.minY, bounds.maxY - centroid.y)) / (1 - 2 * pad.padding)), size: { width: pad.width, height: pad.width } })),
-        Contain: (contain) => {
-            const inset = 2 * contain.padding * Math.min(contain.width, contain.height);
-            const scale = Math.min((contain.width - inset) / viewBox.width, (contain.height - inset) / viewBox.height);
-            return Effect.succeed(placed(contain, { viewBox: Box.centered(viewBox, contain.width / scale, contain.height / scale), size: Struct.pick(contain, ['width', 'height']) }));
-        },
-        Inscribed: (inscribed) => Effect.map(extent, ({ centroid, radius }) => placed(inscribed, { viewBox: around(centroid, radius / inscribed.radius), size: { width: inscribed.width, height: inscribed.width } })),
-    });
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Frame = Object.assign(FrameUnion, { Fit, targetWidth, square, viewport } as const);
+const Frame = Object.assign(FrameUnion, {
+    Fit,
+    targetWidth: (frame: Frame): Option.Option<number> =>
+        FrameUnion.match(frame, {
+            Intrinsic: () => Option.none(),
+            PixelGrid: ({ width }) => Option.some(width),
+            OpticalPad: ({ width, padding }) => Option.some(width * (1 - 2 * padding)),
+            Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) * (1 - 2 * padding)),
+            Inscribed: ({ width, radius }) => Option.some(2 * radius * width),
+        }),
+    square: (master: Master, size: number, fit: Fit = EXACT): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size, fit }) : FrameUnion.cases.Contain.make({ width: size, height: size, fit })),
+    viewport: <E, R>(frame: Frame, { viewBox, size }: Canvas, ink: Effect.Effect<Option.Option<typeof Ink.Extent.Type>, E, R>): Effect.Effect<Viewport, E, R> => {
+        const extent = Effect.map(
+            ink,
+            Option.getOrElse((): typeof Ink.Extent.Type => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 })),
+        );
+        return FrameUnion.match(frame, {
+            Intrinsic: () => Effect.succeed({ viewBox, size, background: Option.none(), placement: Option.none() }),
+            PixelGrid: (grid) => {
+                const longest = Math.max(size.width, size.height);
+                const scale = grid.width / longest;
+                return Effect.succeed(placed(grid, scale >= 1 ? { viewBox: Box.centered(viewBox, (Math.max(viewBox.width, viewBox.height) * grid.width) / (longest * Math.floor(scale))), size: { width: grid.width, height: grid.width } } : { viewBox, size: { width: size.width * scale, height: size.height * scale } }));
+            },
+            OpticalPad: (pad) => Effect.map(extent, ({ bounds, centroid }) => placed(pad, { viewBox: around(centroid, (2 * Math.max(centroid.x - bounds.minX, bounds.maxX - centroid.x, centroid.y - bounds.minY, bounds.maxY - centroid.y)) / (1 - 2 * pad.padding)), size: { width: pad.width, height: pad.width } })),
+            Contain: (contain) => {
+                const inset = 2 * contain.padding * Math.min(contain.width, contain.height);
+                const scale = Math.min((contain.width - inset) / viewBox.width, (contain.height - inset) / viewBox.height);
+                return Effect.succeed(placed(contain, { viewBox: Box.centered(viewBox, contain.width / scale, contain.height / scale), size: Struct.pick(contain, ['width', 'height']) }));
+            },
+            Inscribed: (inscribed) => Effect.map(extent, ({ centroid, radius }) => placed(inscribed, { viewBox: around(centroid, radius / inscribed.radius), size: { width: inscribed.width, height: inscribed.width } })),
+        });
+    },
+} as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

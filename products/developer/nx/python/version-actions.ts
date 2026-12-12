@@ -5,7 +5,7 @@ import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/release/version-actions';
 import { run } from '@rasm/process/child/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
-import { Array, Effect, Equal, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -72,11 +72,7 @@ const decodeManifest = (text: string, { file = MANIFEST, preserved = new Set(), 
                                     !pinned && preserved.has(collection)
                                         ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${row}" in manifest "${file}". Update the range before releasing.`]
                                         : [`${head}${moved}${marker}`, moved, `${row}: excludes the released ${version} once each lower bound moves to it`];
-                                return Result.liftPredicate(
-                                    next,
-                                    () => satisfies(version, kept),
-                                    () => new SchemaIssue.InvalidValue({ message: refusal }, row, options),
-                                ).pipe(Effect.fromResult);
+                                return satisfies(version, kept) ? Effect.succeed(next) : Effect.fail(new SchemaIssue.InvalidValue({ message: refusal }, row, options));
                             },
                         }),
                     );
@@ -161,24 +157,28 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
     ),
     writeVersion: ({ text, manifest: { document } }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...document, project: { ...document.project, version } })),
     updateDependencies: ({ actions, tree, manifestsToUpdate, read }, { projectGraph, dependenciesToUpdate }) =>
-        Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependencyName, nextVersion]) => Effect.all([Effect.flatMap(Effect.fromNullishOr(projectGraph.nodes[dependencyName]), ({ data }) => read(joinPathFragments(data.root, MANIFEST))), toPep440(nextVersion)], { concurrency: 'unbounded' }), {
-            concurrency: 'unbounded',
-        }).pipe(
-            Effect.flatMap((updates) => {
-                const floors = new Map(updates.map(([{ manifest }, version]) => [manifest.name, version]));
-                const preserved = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
-                return Effect.forEach(
-                    manifestsToUpdate,
-                    Effect.fnUntraced(function* (file) {
-                        const text = yield* versionActions.readText(tree, file);
-                        const patched = patch(text, yield* decodeManifest(text, { file, preserved, floors }));
-                        return yield* Effect.sync(() => tree.write(file, patched)).pipe(Effect.as(`Updated ${floors.size} dependencies in ${file}`), Effect.when(Effect.succeed(patched !== text)), Effect.map(Option.getOrElse(() => `No dependency updates needed in ${file}`)));
-                    }),
-                );
-            }),
-            Effect.when(Effect.succeed(!Record.isEmptyReadonlyRecord(dependenciesToUpdate))),
-            Effect.map(Option.getOrElse(Array.empty<string>)),
-        ),
+        Record.isEmptyReadonlyRecord(dependenciesToUpdate)
+            ? Effect.sync(Array.empty<string>)
+            : Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependencyName, nextVersion]) => Effect.all([Effect.flatMap(Effect.fromNullishOr(projectGraph.nodes[dependencyName]), ({ data }) => read(joinPathFragments(data.root, MANIFEST))), toPep440(nextVersion)], { concurrency: 'unbounded' }), {
+                  concurrency: 'unbounded',
+              }).pipe(
+                  Effect.flatMap((updates) => {
+                      const floors = new Map(updates.map(([{ manifest }, version]) => [manifest.name, version]));
+                      const preserved = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
+                      return Effect.forEach(
+                          manifestsToUpdate,
+                          Effect.fnUntraced(function* (file) {
+                              const text = yield* versionActions.readText(tree, file);
+                              const patched = patch(text, yield* decodeManifest(text, { file, preserved, floors }));
+                              if (patched === text) {
+                                  return `No dependency updates needed in ${file}`;
+                              }
+                              tree.write(file, patched);
+                              return `Updated ${floors.size} dependencies in ${file}`;
+                          }),
+                      );
+                  }),
+              ),
 });
 
 const afterAllProjectsVersioned: ReturnType<typeof versionActions.updateLocks> = versionActions.updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);

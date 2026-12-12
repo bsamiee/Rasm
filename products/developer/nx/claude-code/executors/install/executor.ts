@@ -3,7 +3,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/workspace/paths';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
@@ -43,9 +43,9 @@ const install = executor(
             () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, `${project.name}:${targetName}`),
         );
         const { name } = yield* Effect.flatMap(fs.readFileString(path.join(root, manifest)), Schema.decodeEffect(Manifest.Named));
-        const selection = yield* Option.match(Option.fromUndefinedOr(marketplace), {
-            onNone: () => Effect.succeed([name]),
-            onSome: Effect.fnUntraced(function* (file) {
+        const selection = yield* UndefinedOr.match(marketplace, {
+            onUndefined: () => Effect.succeed([name]),
+            onDefined: Effect.fnUntraced(function* (file) {
                 const [catalog, registered] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(root, file)), Schema.decodeEffect(Marketplace.Json)), claude(Registered, 'marketplace', 'list')], { concurrency: 'unbounded' });
                 return registered.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.source(file))];
             }),
@@ -59,7 +59,8 @@ const install = executor(
             ),
             () => NxError.of({ _tag: 'Missing', expected: 'installPath' }, pluginId),
         );
-        const [folder, staged] = [posix.dirname(posix.dirname(manifest)), yield* fs.makeTempDirectoryScoped()];
+        const folder = posix.dirname(posix.dirname(manifest));
+        const staged = yield* fs.makeTempDirectoryScoped();
         yield* Effect.forEach(
             files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => paths.isContained(entry)),
             ([entry, source]) => Effect.andThen(fs.makeDirectory(path.dirname(path.join(staged, entry)), { recursive: true }), fs.copyFile(source, path.join(staged, entry))),

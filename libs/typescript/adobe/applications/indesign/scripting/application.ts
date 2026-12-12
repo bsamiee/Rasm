@@ -231,7 +231,9 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
         Effect.gen(function* () {
             const host = yield* InDesign;
             const { app, SaveOptions } = host;
-            const [opened, outcome, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | ObjectModelError>(), Effect.runSyncWith(yield* Effect.context<R>())];
+            const opened = app.documents.everyItem().id;
+            const outcome = yield* Deferred.make<A, E | ObjectModelError>();
+            const sync = Effect.runSyncWith(yield* Effect.context<R>());
             yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: ObjectModelError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
             return yield* Deferred.await(outcome).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
         });

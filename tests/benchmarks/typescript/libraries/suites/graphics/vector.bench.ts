@@ -73,7 +73,8 @@ describe('@rasm/vector', () => {
                 BenchmarkCase.sync(bench, `path.transform ${label}`, {
                     work: () => path.transform(TRANSFORM),
                     validate: (output) => {
-                        const [source, transformed] = [pathShape(path), pathShape(output)];
+                        const source = pathShape(path);
+                        const transformed = pathShape(output);
                         return (
                             Equivalence.Array(Equivalence.Struct({ closed: Equivalence.Boolean, tags: Equivalence.Array(Equivalence.String) }))(source.structure, transformed.structure) &&
                             source.points.length === transformed.points.length &&
@@ -188,7 +189,9 @@ describe('@rasm/vector', () => {
                                 Array.chunksOf(result.indices, 3)
                                     .filter(Predicate.isTupleOf(3))
                                     .map(([i, j, k]) => {
-                                        const [a, b, c] = [Array.getUnsafe(result.vertices, i), Array.getUnsafe(result.vertices, j), Array.getUnsafe(result.vertices, k)];
+                                        const a = Array.getUnsafe(result.vertices, i);
+                                        const b = Array.getUnsafe(result.vertices, j);
+                                        const c = Array.getUnsafe(result.vertices, k);
                                         return Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
                                     }),
                             ),

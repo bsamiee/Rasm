@@ -315,7 +315,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
                             Option.map((service) =>
                                 Effect.provideService(
                                     Effect.all([
-                                        Effect.when(upsert({ rows: upgraded, kept: [] }), Effect.succeed(Array.isReadonlyArrayNonEmpty(upgraded))),
+                                        Array.isReadonlyArrayNonEmpty(upgraded) ? upsert({ rows: upgraded, kept: [] }) : Effect.void,
                                         Effect.forEach(
                                             Array.getFailures(loaded),
                                             Function.flow(

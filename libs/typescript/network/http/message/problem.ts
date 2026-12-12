@@ -34,8 +34,6 @@ const blank = (literal: HttpStatus.Literal, members?: Omit<ProblemDetails.Proble
     });
 };
 
-const fromHttpSecurityError = (error: HttpSecurityError): HttpServerResponse.HttpServerResponse => blank(securityStatuses[error.reason._tag]);
-
 const respond =
     <EIn, Fail>(map: Filter.Filter<EIn, HttpServerResponse.HttpServerResponse, Fail>) =>
     <A, E extends EIn, R>(effect: Effect.Effect<A, E, R>) =>
@@ -44,9 +42,7 @@ const respond =
             Effect.catchFilter(map, Effect.succeed),
         );
 
-const middleware = <Fail>(map: Filter.Filter<unknown, HttpServerResponse.HttpServerResponse, Fail>) => HttpMiddleware.make(respond(map));
-
-const Problem = { blank, respond, middleware, fromHttpSecurityError } as const;
+const Problem = { blank, respond, middleware: <Fail>(map: Filter.Filter<unknown, HttpServerResponse.HttpServerResponse, Fail>) => HttpMiddleware.make(respond(map)), fromHttpSecurityError: (error: HttpSecurityError): HttpServerResponse.HttpServerResponse => blank(securityStatuses[error.reason._tag]) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

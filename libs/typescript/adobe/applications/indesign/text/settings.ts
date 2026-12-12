@@ -299,7 +299,8 @@ const readSettings = Effect.fnUntraced(function* (target: Placed) {
             ),
         }),
     );
-    const [{ schema }, { app }] = [sections(placed), yield* InDesign];
+    const { schema } = sections(placed);
+    const { app } = yield* InDesign;
     const holders = { paragraph: target, character: target, preferences: Option.getOrElse(InDesign.owner(target), () => app).textPreferences };
     const held = yield* Properties.read(Schema.toEncoded(schema), `settings of ${target.toSpecifier()}`, () => Record.map(schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, (row) => Properties.picked(row, holders[group]))));
     const { preferences, ...settings } = yield* Effect.orDie(Schema.decodeEffect(schema)(held));

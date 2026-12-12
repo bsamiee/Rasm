@@ -7,7 +7,7 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Array, Boolean, Context, Data, DateTime, Effect, Filter, flow, Function, HashMap, HashSet, Match, Number, Option, Order, Predicate, pipe, Record, Result, String, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Data, DateTime, Effect, Filter, flow, Function, HashMap, HashSet, Match, Number, Option, Order, pipe, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
 import type { Rpc, RpcGroup } from 'effect/rpc';
 import { AutomationToolsError } from '#/errors';
 import type { Target } from '#/target';
@@ -110,13 +110,13 @@ class InterfaceIndex extends Data.Class<{
                 onSome: ({ given, found, lost }) =>
                     Option.some(walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, given)))).pipe(
                         Option.filter(Predicate.isTupleOf(1)),
-                        Option.orElse(() => Boolean.match(lost, { onFalse: Option.none, onTrue: () => Option.some(remember(read).nodes.filter((node) => Option.contains(node.path, given) && Result.isSuccess(InterfaceIndex.open(read, node)))).pipe(Option.filter(Predicate.isTupleOf(1))) })),
+                        Option.orElse(() => (lost ? Option.some(remember(read).nodes.filter((node) => Option.contains(node.path, given) && Result.isSuccess(InterfaceIndex.open(read, node)))).pipe(Option.filter(Predicate.isTupleOf(1))) : Option.none())),
                         Option.match({ onNone: () => Result.succeed(found), onSome: ([only]) => Result.succeed(only) }),
                     ),
             }),
         );
     static readonly close = (read: InterfaceIndex, { sequence, ref, facts }: { readonly sequence: number; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }) =>
-        Boolean.match(HashMap.has(walk(read).byRef, ref) || HashMap.has(read.unvisited, ref), { onFalse: () => read, onTrue: () => reconcile(read, { stated: { sequence, elements: [] }, cause: { _tag: 'closed', ref, facts }, map: read.map, routes: HashMap.empty() }) });
+        HashMap.has(walk(read).byRef, ref) || HashMap.has(read.unvisited, ref) ? reconcile(read, { stated: { sequence, elements: [] }, cause: { _tag: 'closed', ref, facts }, map: read.map, routes: HashMap.empty() }) : read;
     static readonly lastOf = (instance: Instance['instance']) => Server.Handle.use((handle) => handle.get(Last)).pipe(Effect.map(Option.filter((read: InterfaceIndex) => read.instance === instance)));
     static readonly read = (target: Current, scope: typeof Element.ReadScope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => Element.ReadScope.matchOrElse(scope, { application: () => held }, () => InterfaceIndex.narrow(held, stated.elements)));
     static readonly fill = Effect.fnUntraced(function* (target: Current) {
@@ -144,7 +144,7 @@ class InterfaceIndex extends Data.Class<{
             }),
         );
         const tried = yield* Option.flatMap(held, (last) => Result.getSuccess(InterfaceIndex.resolve(last, at)).pipe(Option.filter(({ live }) => live))).pipe(Option.match({ onSome: (found) => Effect.succeed(Result.succeed(found)), onNone: () => Effect.map(again, (now) => InterfaceIndex.resolve(now, at)) }));
-        const pages = yield* Effect.when(InterfaceIndex.fill(target), Effect.succeed(Result.isFailure(tried) && Predicate.isString(at)));
+        const pages = yield* Result.isFailure(tried) && Predicate.isString(at) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
         return yield* Option.filter(yield* Server.Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty)).pipe(Option.match({ onNone: () => tried, onSome: (now) => InterfaceIndex.resolve(now, at) }), Effect.fromResult);
     });
 }
@@ -167,7 +167,7 @@ const flatten = (elements: readonly Element[], above: readonly string[], contain
         const { named, value } = Element.match(element, {
             container: (held): { readonly named: string | undefined; readonly value: Node['value'] } => ({ named: held.title, value: Option.none() }),
             control: (held) =>
-                Option.match(Boolean.match(held.kind === 'label', { onTrue: () => Option.liftPredicate(held.value, (text) => Predicate.isTagged(text, 'text')), onFalse: Option.none }), {
+                Option.match(held.kind === 'label' ? Option.liftPredicate(held.value, (text) => Predicate.isTagged(text, 'text')) : Option.none(), {
                     onSome: (text) => ({ named: text.value, value: Option.none() }),
                     onNone: () => ({ named: UndefinedOr.map(held.label, Struct.get('text')), value: Option.fromUndefinedOr(held.value) }),
                 }),
@@ -298,15 +298,18 @@ const reconcile = (
     { stated, cause, map, routes }: { readonly stated: typeof Element.InterfaceTree.Type; readonly cause: typeof Element.ReadScope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }; readonly map: InterfaceMap; readonly routes: InterfaceIndex['routes'] },
 ): InterfaceIndex => {
     const { nodes, byRef } = walk(before);
-    const [whole, facts, said] = [cause._tag === 'application', Option.liftPredicate(cause, (each) => each._tag === 'closed').pipe(Option.match({ onNone: Array.empty<string>, onSome: (closed) => closed.facts })), flatten(stated.elements, [], [])];
+    const whole = cause._tag === 'application';
+    const facts = Option.liftPredicate(cause, (each) => each._tag === 'closed').pipe(Option.match({ onNone: Array.empty<string>, onSome: (closed) => closed.facts }));
+    const said = flatten(stated.elements, [], []);
     const newer = (ref: number) => HashMap.get(before.snapshots, ref).pipe(Option.exists(({ sequence }) => sequence > stated.sequence));
-    const fresh = HashMap.fromIterable(said.flatMap(({ element }) => Element.matchOrElse(element, { container: (held) => Boolean.match(newer(held.ref), { onTrue: Array.empty, onFalse: () => [[held.ref, held] as const] }) }, Array.empty)));
+    const fresh = HashMap.fromIterable(said.flatMap(({ element }) => Element.matchOrElse(element, { container: (held) => (newer(held.ref) ? Array.empty() : [[held.ref, held] as const]) }, Array.empty)));
     const held = (ref: number) => HashMap.get(byRef, ref).pipe(Option.flatMap(({ element }) => Option.filter(Option.liftPredicate(element, isContainer), (version) => version.ref === ref)));
     const gone = ({ ref }: Container) => !HashMap.has(fresh, ref) && !newer(ref) && ((cause._tag === 'closed' && ref === cause.ref) || (whole && HashMap.get(before.snapshots, ref).pipe(Option.exists((read) => read.whole))));
     const host = Option.liftPredicate(cause, (each) => each._tag === 'menu').pipe(Option.flatMap(({ ref }) => HashMap.get(byRef, ref).pipe(Option.map(({ containers }) => Array.lastNonEmpty(containers).ref))));
-    const [top, rooted] = [new Set(before.tree.elements.map((root) => root.ref)), stated.elements.filter(isContainer).filter(({ ref }) => HashMap.has(fresh, ref))];
+    const top = new Set(before.tree.elements.map((root) => root.ref));
+    const rooted = stated.elements.filter(isContainer).filter(({ ref }) => HashMap.has(fresh, ref));
     const roots = new Set(rooted.map(({ ref }) => ref));
-    const adopt = (ref: number) => Boolean.match(Option.contains(host, ref), { onTrue: () => rooted.filter((root) => Option.isNone(held(root.ref))).map(graft), onFalse: Array.empty });
+    const adopt = (ref: number) => (Option.contains(host, ref) ? rooted.filter((root) => Option.isNone(held(root.ref))).map(graft) : Array.empty());
     const graft = (version: Container): Container => ({
         ...version,
         children: [...version.children.filter((child) => !isContainer(child) || HashMap.has(fresh, child.ref)).map(Element.matchOrElse({ container: graft }, Function.identity)), ...Option.match(held(version.ref), { onNone: Array.empty<Element>, onSome: ({ children }) => sift(children) }), ...adopt(version.ref)],
@@ -316,8 +319,8 @@ const reconcile = (
             fresh.pipe(
                 HashMap.get(kept.ref),
                 Option.match({
-                    onSome: (version) => Boolean.match(roots.has(version.ref) && !top.has(version.ref), { onTrue: () => [graft(version)], onFalse: Array.empty }),
-                    onNone: () => Boolean.match(gone(kept), { onTrue: () => sift(kept.children), onFalse: () => [{ ...kept, children: [...kept.children.filter(Predicate.not(isContainer)), ...sift(kept.children), ...adopt(kept.ref)] }] }),
+                    onSome: (version) => (roots.has(version.ref) && !top.has(version.ref) ? [graft(version)] : Array.empty()),
+                    onNone: () => (gone(kept) ? sift(kept.children) : [{ ...kept, children: [...kept.children.filter(Predicate.not(isContainer)), ...sift(kept.children), ...adopt(kept.ref)] }]),
                 }),
             ),
         );
@@ -326,7 +329,8 @@ const reconcile = (
             listed.filter(({ element }) => !isContainer(element)),
             ({ containers }) => Array.lastNonEmpty(containers).ref,
         );
-    const [now, was] = [owned(said), owned(nodes)];
+    const now = owned(said);
+    const was = owned(nodes);
     const versions = HashMap.toValues(fresh).map((version) => {
         const listed = Option.getOrElse(Option.fromUndefinedOr(now.get(version.ref)), Array.empty).map(({ element }) => element);
         const refs = new Set(listed.map(({ ref }) => ref));
@@ -336,7 +340,7 @@ const reconcile = (
     const dropped = nodes.filter(({ containers }) => gone(Array.lastNonEmpty(containers)));
     const complete = new Set(versions.filter(({ short }) => !short).map(({ version }) => version.locator));
     const present = new Set(said.map(({ element }) => element.ref));
-    const current = Boolean.match(whole && stated.sequence >= before.tree.sequence, { onTrue: () => stated, onFalse: () => before.tree });
+    const current = whole && stated.sequence >= before.tree.sequence ? stated : before.tree;
     return new InterfaceIndex({
         instance: before.instance,
         tree: { sequence: Number.max(before.tree.sequence, stated.sequence), elements: [...rooted.filter(({ ref }) => top.has(ref) || (Option.isNone(host) && Option.isNone(held(ref)))).map(graft), ...sift(before.tree.elements)], ...Struct.pick(current, ['pointer']) },
@@ -348,8 +352,8 @@ const reconcile = (
         unvisited: pipe(
             before.unvisited,
             HashMap.filter(({ node, gone: lost }) => Option.isNone(lost) || !complete.has(Array.lastNonEmpty(node.containers).locator)),
-            HashMap.map((lost) => Boolean.match(cause._tag === 'closed' && Option.isSome(lost.gone) && Array.lastNonEmpty(lost.node.containers).ref === cause.ref, { onTrue: () => ({ ...lost, gone: Option.some(facts) }), onFalse: () => lost })),
-            HashMap.setMany(versions.flatMap(({ short, lacking }) => lacking.map((node) => [node.element.ref, { node, gone: Boolean.match(short, { onTrue: Option.none<readonly string[]>, onFalse: () => Option.some<readonly string[]>([]) }) }] as const))),
+            HashMap.map((lost) => (cause._tag === 'closed' && Option.isSome(lost.gone) && Array.lastNonEmpty(lost.node.containers).ref === cause.ref ? { ...lost, gone: Option.some(facts) } : lost)),
+            HashMap.setMany(versions.flatMap(({ short, lacking }) => lacking.map((node) => [node.element.ref, { node, gone: short ? Option.none<readonly string[]>() : Option.some<readonly string[]>([]) }] as const))),
             HashMap.setMany(dropped.map((node) => [node.element.ref, { node, gone: Option.some(facts) }] as const)),
             HashMap.filter((_, ref) => !present.has(ref)),
         ),
@@ -373,10 +377,9 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
                 (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance: live.instance, locators })),
             ),
     });
-    yield* Effect.when(
-        maps.use(live, ({ observePointer }) => observePointer(model.pointer)),
-        Effect.succeed(whole),
-    );
+    if (whole) {
+        yield* maps.use(live, ({ observePointer }) => observePointer(model.pointer));
+    }
     const stated = { ...model, elements: Array.unionWith(model.elements, Array.drop(trees, 1).flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
     return {
         stated,

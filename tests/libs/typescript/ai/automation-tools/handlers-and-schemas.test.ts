@@ -320,7 +320,9 @@ it.effect('the later open of the same synthetic application preempts an older in
                 const selected = old ? live : newer;
                 const began = { _tag: 'launched' as const, instance: selected.instance, identifier: selected.identifier, created: true };
                 yield* launching(began);
-                yield* entered.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(release)), Effect.when(Effect.succeed(old)));
+                if (old) {
+                    yield* entered.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(release)));
+                }
                 return { ...began, state: Option.some(selected.state), opened: Option.none(), failed: [] };
             }),
         });

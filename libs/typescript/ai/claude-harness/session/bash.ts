@@ -10,10 +10,6 @@ import { HarnessError } from '#/errors';
 import { Mod } from '#/plugin/mod';
 import { Engine } from '#/session/engine';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Stamp = { readonly file: string; readonly mtime: Option.Option<Date> };
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const COLLATOR = new Intl.Collator(undefined, { numeric: true });
@@ -41,7 +37,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
         const dialects = path.join(plugin.data, 'dialect', `${plugin.pid}-${sessionId}`);
         yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(dialects, { recursive: true, force: true })));
         const probes = yield* Cache.makeWith(
-            (sources: readonly Stamp[]) =>
+            (sources: readonly { readonly file: string; readonly mtime: Option.Option<Date> }[]) =>
                 Array.match(sources, {
                     onEmpty: () => Effect.map(shell.dialect({ shell: binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
                     onNonEmpty: Effect.fnUntraced(function* (entries) {
@@ -55,7 +51,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
         );
         const readStamp = (file: string) =>
             fs.stat(file).pipe(
-                Effect.map(({ type, mtime }) => Option.liftPredicate<Stamp>({ file, mtime }, () => type === 'File')),
+                Effect.map(({ type, mtime }) => (type === 'File' ? Option.some({ file, mtime }) : Option.none())),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
             );
         const listFiles = (folder: string, pattern: string) =>

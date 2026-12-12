@@ -69,7 +69,9 @@ const plugin = Plugin({
                     onSome: ([descriptor, index]) => {
                         const { root, name, manifest } = descriptor;
                         const base = posix.basename(file);
-                        const [unreal, build, install] = [executor('unreal'), targetName('build'), targetName('install')];
+                        const unreal = executor('unreal');
+                        const build = targetName('build');
+                        const install = targetName('install');
                         const supported = Struct.keys(Engine.hosts);
                         const dependencies = uses.filter(({ user }) => user === descriptor);
                         const loaders = Array.sortWith(graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).filter(Descriptor.$is('Project')), Struct.get('file'), Order.String);

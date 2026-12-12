@@ -95,7 +95,10 @@ const RECORDS = {
     nameRecord: { platformID: 'uint16', encodingID: 'uint16', languageID: 'uint16', nameID: 'uint16', length: 'uint16', stringOffset: 'uint16' },
 } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, keyof typeof TYPES>>;
 const USAGE = { editable: 0x00_08, preview: 0x00_04, restricted: 0x00_02 } as const;
-const [NO_SUBSETTING, BITMAP_ONLY, OLDER_SIBLING_FONT_ATTRIBUTE, ELIDABLE_AXIS_VALUE_NAME] = [0x01_00, 0x02_00, 0x00_01, 0x00_02] as const;
+const NO_SUBSETTING = 0x01_00;
+const BITMAP_ONLY = 0x02_00;
+const OLDER_SIBLING_FONT_ATTRIBUTE = 0x00_01;
+const ELIDABLE_AXIS_VALUE_NAME = 0x00_02;
 const FONT_SPECIFIC_NAMES = { minimum: 256, maximum: 32_767 } as const;
 const INWARD = { left: 1, right: -1 } as const;
 const LANGUAGES = { design: 'dlng', supported: 'slng' } as const;
@@ -151,16 +154,10 @@ const FvarTable = Bytes.pipe(
         const named = size(RECORDS.instanceRecord) + axisCount * size(RECORDS.coordinate) + size(RECORDS.postScriptName) <= instanceSize;
         return positions(instanceCount, axesArrayOffset + axisCount * axisSize, instanceSize).map((at) => {
             const coordinates = at + size(RECORDS.instanceRecord);
-            const postscriptNameId = Option.liftPredicate(coordinates + axisCount * size(RECORDS.coordinate), () => named).pipe(
-                Option.map((postscript) => read(RECORDS.postScriptName, view, postscript).postScriptNameID),
-                Option.filter((id) => Names.ids.postscriptName.some((postscript) => postscript === id) || Number.between(id, FONT_SPECIFIC_NAMES)),
-            );
+            const postscriptNameId = named ? read(RECORDS.postScriptName, view, coordinates + axisCount * size(RECORDS.coordinate)).postScriptNameID : undefined;
             return {
                 subfamilyNameId: read(RECORDS.instanceRecord, view, at).subfamilyNameID,
-                ...postscriptNameId.pipe(
-                    Option.map((id) => ({ postscriptNameId: id })),
-                    Option.getOrUndefined,
-                ),
+                ...(postscriptNameId !== undefined && (Names.ids.postscriptName.some((id) => id === postscriptNameId) || Number.between(postscriptNameId, FONT_SPECIFIC_NAMES)) && { postscriptNameId }),
                 coordinates: positions(axisCount, coordinates, size(RECORDS.coordinate)).map((coordinate) => read(RECORDS.coordinate, view, coordinate).coordinate),
             };
         });

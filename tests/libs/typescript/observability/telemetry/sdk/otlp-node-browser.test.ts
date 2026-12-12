@@ -151,7 +151,7 @@ describe('Node telemetry SDK', () => {
             );
             const registered = yield* Effect.acquireRelease(
                 Effect.sync(() => logs.setGlobalLoggerProvider(replacement)),
-                (owned) => Effect.sync(() => logs.disable()).pipe(Effect.when(Effect.succeed(owned))),
+                (owned) => (owned ? Effect.sync(() => logs.disable()) : Effect.void),
             );
 
             expect(registered).toBe(true);

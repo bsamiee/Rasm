@@ -85,7 +85,9 @@ const affectedSuite = {
             ...shared.filter(({ affectedCount }) => rootConfig.affectedCount < affectedCount).map(({ file, affectedCount }) => `nx.json: ${rootConfig.affectedCount} < ${file}: ${affectedCount}`),
             ...Array.fromNullishOr(rootConfig.affectedCount === Record.size(context.graph.nodes) ? undefined : `nx.json affected ${rootConfig.affectedCount} of ${Record.size(context.graph.nodes)} projects`),
         ];
-        yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'affected selection invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'affected'), Effect.succeed(Array.isReadonlyArrayNonEmpty(findings)));
+        if (Array.isReadonlyArrayNonEmpty(findings)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'affected selection invariant failed', ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'affected');
+        }
         const results = [leaf, ...shared, rootConfig];
         return { benchmarks: results.map(Struct.get('entry')), details: results.map((result) => Struct.omit(result, ['entry'])) };
     }, Effect.scoped),

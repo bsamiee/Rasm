@@ -1,4 +1,4 @@
-import { Array, Cache, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Struct, Tuple } from 'effect';
+import { Array, Cache, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Struct, Tuple, UndefinedOr } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
@@ -101,9 +101,9 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         return {
             dialect: Effect.fn('Shell.dialect')(detect),
             read: Effect.fn('Shell.read')(function* (source: string, at: { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[] }) {
-                const pwd = yield* Option.match(Option.fromUndefinedOr(at.cwd), {
-                    onNone: () => Effect.succeedNone,
-                    onSome: Effect.fnUntraced(function* (cwd: string) {
+                const pwd = yield* UndefinedOr.match(at.cwd, {
+                    onUndefined: () => Effect.succeedNone,
+                    onDefined: Effect.fnUntraced(function* (cwd: string) {
                         const logical = Record.get(at.dialect.environment, 'PWD');
                         const [physical, resolved] = yield* Effect.all(
                             [

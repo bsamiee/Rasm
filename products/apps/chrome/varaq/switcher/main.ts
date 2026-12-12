@@ -30,8 +30,7 @@ const write = (root: ParentNode, written: Readonly<Record<string, object>>): voi
 
 const cardOf = ({ target }: Event): Element | null => (target instanceof Element ? target.closest('#cards > .card') : null);
 
-const keyboardLayout = Effect.succeed<unknown>(Reflect.get(navigator, 'keyboard')).pipe(
-    Effect.filterOrFail((keyboard): keyboard is { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> } => Predicate.hasProperty(keyboard, 'getLayoutMap') && Predicate.isFunction(keyboard.getLayoutMap)),
+const keyboardLayout = Effect.fromOption(Option.liftPredicate(Reflect.get(navigator, 'keyboard'), (keyboard: unknown): keyboard is { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> } => Predicate.hasProperty(keyboard, 'getLayoutMap') && Predicate.isFunction(keyboard.getLayoutMap))).pipe(
     Effect.flatMap((keyboard) => ExtensionError.call('keyboard layout map', () => keyboard.getLayoutMap(), { _tag: 'Unavailable' })),
     Effect.orElseSucceed(() => new Map<string, string>()),
 );

@@ -84,7 +84,8 @@ class Machine extends Data.Class<{
 
     static readonly on = (host: string, { network, hub, running = [] }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined; readonly running?: readonly types.input.ProviderRegistryAuth[] } = {}) => {
         const [name, ...labels] = String.split(host, '.');
-        const [zone, row] = [labels.join('.'), Record.get<string, Row>(Machine.hosts, host)];
+        const zone = labels.join('.');
+        const row = Record.get<string, Row>(Machine.hosts, host);
         const roles = Option.match(row, { onNone: () => [Machine.Role.Apps({ owner: Machine.local.owner })], onSome: Struct.get('roles') });
         const dialed = Option.isSome(row) ? { host: `ssh://root@${name}` } : undefined;
         const pulling = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }, ...(roles.some(Machine.Role.$is('Runner')) ? running : [])]);
@@ -205,7 +206,8 @@ class Machine extends Data.Class<{
     static readonly #storages = new WeakMap<Machine, Output<Storage>>();
     static readonly #createStorage = (machine: Machine, rows: Secrets<'installed'>) =>
         Machine.#storages.getOrInsertComputed(machine, () => {
-            const [user, key] = [secret(rows.RUSTFS_ACCESS_KEY), secret(rows.RUSTFS_SECRET_KEY)];
+            const user = secret(rows.RUSTFS_ACCESS_KEY);
+            const key = secret(rows.RUSTFS_SECRET_KEY);
             const ports = { internal: 9000, external: 7412, health: '/health/ready' } as const;
             const published = Option.match(machine.remote, {
                 onNone: () => ({ ips: output(['127.0.0.1']), address: '127.0.0.1' }),
@@ -228,7 +230,8 @@ class Machine extends Data.Class<{
             return output({ server: serving.urn.apply(() => `${published.address}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
         });
     static readonly #office = (machine: Machine) => {
-        const [name, port] = ['office', 3000] as const;
+        const name = 'office';
+        const port = 3000;
         const { address, named, labels } = machine.route(name, port);
         const serving = machine.runContainer(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pull(images.gotenberg), labels }, { dependsOn: [Machine.#proxy(machine), ...named] });
         return serving.urn.apply(() => `https://${address}`);
@@ -347,7 +350,8 @@ ENTRYPOINT ["/nx-cache-aws"]
                     Apps: (settings) => Machine.#hostApps(machine, settings, rows),
                     History: ({ name }) => {
                         const { owner } = repository;
-                        const [port, file] = [8888, '/run/password'];
+                        const port = 8888;
+                        const file = '/run/password';
                         const { address, named, labels } = machine.route(name, port);
                         const serving = machine.runContainer(
                             name,
@@ -367,7 +371,9 @@ ENTRYPOINT ["/nx-cache-aws"]
                     NixCache: ({ name, kept, repositories }) => {
                         const accountId = rows.CLOUDFLARE_ACCOUNT_ID;
                         const secrets = Record.map(Struct.pick(rows, ['NIX_CACHE_API_TOKEN', 'NIX_CACHE_DB_PASSWORD', 'NIX_CACHE_SIGNING_KEY']), (value) => secret(value));
-                        const [port, dbName, dbUser] = [5751, `${name}-db`, 'niks3'] as const;
+                        const port = 5751;
+                        const dbName = `${name}-db`;
+                        const dbUser = 'niks3';
                         const bucket = new R2Bucket(name, { accountId, name }, { protect: true });
                         const lifecycle = new R2BucketLifecycle(`${name}-lifecycle`, {
                             accountId,
@@ -463,7 +469,8 @@ ENTRYPOINT ["/nx-cache-aws"]
                             },
                             { dependsOn: [Machine.#proxy(machine), database, lifecycle, ...named] },
                         );
-                        const [hours, unit] = [Math.ceil(Duration.toHours(kept)), `niks3-gc-${name}`] as const;
+                        const hours = Math.ceil(Duration.toHours(kept));
+                        const unit = `niks3-gc-${name}`;
                         const gcRemoved = `systemctl disable --now ${unit}.timer 2>/dev/null || true; rm -f "/etc/systemd/system/${unit}.service" "/etc/systemd/system/${unit}.timer"; systemctl daemon-reload`;
                         const gcInstalled = [
                             'set -eu',
@@ -501,7 +508,10 @@ ENTRYPOINT ["/nx-cache-aws"]
                         const { runner } = repository;
                         const { url, digest } = assets['actions-runner'];
                         const drained = Duration.hours(2);
-                        const [folder, tools, unit, archive] = [`/home/${runner}/actions-runner-${label}`, `/home/${runner}/actions-tools-${label}`, `actions.runner.${label}.service`, `/tmp/actions-runner-${label}.tar.gz`];
+                        const folder = `/home/${runner}/actions-runner-${label}`;
+                        const tools = `/home/${runner}/actions-tools-${label}`;
+                        const unit = `actions.runner.${label}.service`;
+                        const archive = `/tmp/actions-runner-${label}.tar.gz`;
                         const removed = `systemctl disable --now ${unit}; rm -rf "/etc/systemd/system/${unit}" "${folder}"; systemctl daemon-reload`;
                         const register = `#!/bin/bash
 set -euo pipefail

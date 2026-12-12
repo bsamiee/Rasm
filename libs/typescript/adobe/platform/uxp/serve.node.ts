@@ -67,11 +67,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
     const closed = fail(Function.constTrue, unavailable());
     const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[1]) {
         const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<Reply, ObjectModelError>()]);
-        const reply = yield* Effect.acquireUseRelease(
-            Ref.update(pending, HashMap.set(requestId, { client, answer })),
-            () => Effect.andThen(sendPluginAction(client, message)(requestId), Deferred.await(answer)),
-            () => Ref.update(pending, HashMap.remove(requestId)),
-        );
+        const reply = yield* Ref.update(pending, HashMap.set(requestId, { client, answer })).pipe(Effect.andThen(sendPluginAction(client, message)(requestId)), Effect.andThen(Deferred.await(answer)), Effect.ensuring(Ref.update(pending, HashMap.remove(requestId))));
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: ObjectModelError.refused(`Plugin/${message.action}`) });
     });
     const attach = (client: number, app: App, message: Parameters<typeof sendPluginAction>[1]) =>
@@ -93,7 +89,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
                 yield* Effect.logInfo(`${manifest.id} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
             }).pipe(Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to load in ${app.appName}` }), FiberMap.run(loaders, id), forHost(app)),
         didRemoveRuntimeClient: ({ id, app }) => fail(({ client }) => client === id, ObjectModelError.unavailable(app.appName)()).pipe(Effect.andThen(FiberMap.remove(loaders, id)), Effect.andThen(Ref.update(sessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), forHost(app)),
-        didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => sessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`)), Effect.when(Effect.succeed(pluginId === manifest.id))),
+        didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => (pluginId === manifest.id ? sessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`))) : Effect.void),
         hostAppLog: ({ details }) => Effect.logInfo(details.message).pipe(forHost(details.appInfo)),
     });
     const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);

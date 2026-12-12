@@ -6,7 +6,7 @@ import { ExitError } from '@rasm/process/errors';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshError } from '@rasm/ssh/errors';
-import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, type PlatformError, pipe, Queue, Record, Schema, type Scope, Stream, String } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, type PlatformError, Queue, Record, Schema, type Scope, Stream, String, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
@@ -133,52 +133,50 @@ const boot = Effect.gen(function* () {
 class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
     make: Effect.gen(function* () {
         const [fs, path, spawner, http] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, HttpClient.HttpClient]);
-        const shared: SshdRuntime = yield* Option.fromUndefinedOr(inject('sshd')).pipe(
-            Option.match({
-                onSome: (held): Effect.Effect<SshdRuntime, Cause.UnknownError | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
-                    Effect.succeed({
-                        files: held.files,
-                        trusted: held.trusted,
-                        signer: held.signer,
-                        name: held.name,
-                        served: held.served,
-                        execContainer: (...words) =>
-                            postJson({ http, url: `${held.controlUrl}/exec`, reqSchema: ExecBody, body: { words }, resSchema: ExecResponse }).pipe(
-                                Effect.filterOrFail(
-                                    ({ exitCode }) => exitCode === 0,
-                                    ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
-                                ),
-                                Effect.map(({ stdout }) => stdout),
+        const shared: SshdRuntime = yield* UndefinedOr.match(inject('sshd'), {
+            onDefined: (held): Effect.Effect<SshdRuntime, Cause.UnknownError | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
+                Effect.succeed({
+                    files: held.files,
+                    trusted: held.trusted,
+                    signer: held.signer,
+                    name: held.name,
+                    served: held.served,
+                    execContainer: (...words) =>
+                        postJson({ http, url: `${held.controlUrl}/exec`, reqSchema: ExecBody, body: { words }, resSchema: ExecResponse }).pipe(
+                            Effect.filterOrFail(
+                                ({ exitCode }) => exitCode === 0,
+                                ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
                             ),
-                        execIgnore: (...words) => Effect.ignore(postJson({ http, url: `${held.controlUrl}/exec`, reqSchema: ExecBody, body: { words }, resSchema: ExecResponse })),
-                        port: Effect.acquireRelease(postJson({ http, url: `${held.controlUrl}/port/acquire`, reqSchema: EmptyBody, body: {}, resSchema: EndpointResponse }), ({ inside }) =>
-                            Effect.ignore(postJson({ http, url: `${held.controlUrl}/port/release`, reqSchema: ReleaseBody, body: { inside }, resSchema: Schema.Json })),
+                            Effect.map(({ stdout }) => stdout),
                         ),
-                    }),
-                onNone: Effect.fnUntraced(function* () {
-                    const booted = yield* boot;
-                    const freePorts = yield* Queue.bounded<number>(spare.length);
-                    yield* Queue.offerAll(freePorts, spare);
-                    return {
-                        files: booted.files,
-                        trusted: booted.trusted,
-                        signer: booted.signer,
-                        name: booted.container.getHostname(),
-                        served: booted.mappedPort(served),
-                        execContainer: (...words) =>
-                            Effect.tryPromise({ try: () => booted.container.exec([...words]), catch: (cause) => new Cause.UnknownError(cause, `the container refused ${words.join(' ')}`) }).pipe(
-                                Effect.filterOrFail(
-                                    ({ exitCode }) => exitCode === 0,
-                                    ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
-                                ),
-                                Effect.map(({ stdout }) => stdout),
-                            ),
-                        execIgnore: (...words) => Effect.ignore(Effect.promise(() => booted.container.exec([...words]))),
-                        port: Effect.acquireRelease(Queue.take(freePorts), (taken) => Queue.offer(freePorts, taken)).pipe(Effect.map(booted.mappedPort)),
-                    } satisfies SshdRuntime;
+                    execIgnore: (...words) => Effect.ignore(postJson({ http, url: `${held.controlUrl}/exec`, reqSchema: ExecBody, body: { words }, resSchema: ExecResponse })),
+                    port: Effect.acquireRelease(postJson({ http, url: `${held.controlUrl}/port/acquire`, reqSchema: EmptyBody, body: {}, resSchema: EndpointResponse }), ({ inside }) =>
+                        Effect.ignore(postJson({ http, url: `${held.controlUrl}/port/release`, reqSchema: ReleaseBody, body: { inside }, resSchema: Schema.Json })),
+                    ),
                 }),
+            onUndefined: Effect.fnUntraced(function* () {
+                const booted = yield* boot;
+                const freePorts = yield* Queue.bounded<number>(spare.length);
+                yield* Queue.offerAll(freePorts, spare);
+                return {
+                    files: booted.files,
+                    trusted: booted.trusted,
+                    signer: booted.signer,
+                    name: booted.container.getHostname(),
+                    served: booted.mappedPort(served),
+                    execContainer: (...words) =>
+                        Effect.tryPromise({ try: () => booted.container.exec([...words]), catch: (cause) => new Cause.UnknownError(cause, `the container refused ${words.join(' ')}`) }).pipe(
+                            Effect.filterOrFail(
+                                ({ exitCode }) => exitCode === 0,
+                                ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
+                            ),
+                            Effect.map(({ stdout }) => stdout),
+                        ),
+                    execIgnore: (...words) => Effect.ignore(Effect.promise(() => booted.container.exec([...words]))),
+                    port: Effect.acquireRelease(Queue.take(freePorts), (taken) => Queue.offer(freePorts, taken)).pipe(Effect.map(booted.mappedPort)),
+                } satisfies SshdRuntime;
             }),
-        );
+        });
         const scratch = Effect.acquireRelease(shared.execContainer('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => shared.execIgnore('rm', '-rf', made));
         const client = Effect.gen(function* () {
             const folder = yield* fs.makeTempDirectoryScoped();

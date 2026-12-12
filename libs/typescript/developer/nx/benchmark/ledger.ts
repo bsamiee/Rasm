@@ -17,7 +17,9 @@ const makeLedger = <Row>(codec: { readonly parse: (text: string, subject: string
         const emptyExisting = String.isEmpty(existing.trim());
         const encoded = Array.isReadonlyArrayEmpty(rows) ? '' : yield* codec.format(rows, { headers: codec.withHeader && emptyExisting, subject: filePath });
         const prefix = !emptyExisting && String.isNonEmpty(encoded) && !existing.endsWith('\n') ? '\n' : '';
-        yield* Effect.when(fs.makeDirectory(dirname(filePath), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(filePath, `${prefix}${encoded}`, { flag: emptyExisting ? 'w' : 'a' }))), Effect.succeed(String.isNonEmpty(encoded)));
+        if (String.isNonEmpty(encoded)) {
+            yield* fs.makeDirectory(dirname(filePath), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(filePath, `${prefix}${encoded}`, { flag: emptyExisting ? 'w' : 'a' })));
+        }
     }),
 });
 

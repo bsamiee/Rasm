@@ -54,12 +54,11 @@ const isStreamCodecError = (error: unknown): error is JsonArray.JsonArrayError |
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const event = EventFormat.of<CloudEvent, string>('application/cloudevents+json', { encode: Schema.encodeResult(Schema.fromJsonString(Event)), decode: Function.flow(parseJson, Result.flatMap(Schema.decodeUnknownResult(Event))) }, Option.some('cloudevents.json'));
 const batch = EventFormat.of<readonly CloudEvent[], string>('application/cloudevents-batch+json', { encode: Schema.encodeResult(Schema.fromJsonString(Batch)), decode: Function.flow(parseJson, Result.flatMap(Schema.decodeUnknownResult(Batch))) });
 
 const JsonFormat = {
     Event,
-    event,
+    event: EventFormat.of<CloudEvent, string>('application/cloudevents+json', { encode: Schema.encodeResult(Schema.fromJsonString(Event)), decode: Function.flow(parseJson, Result.flatMap(Schema.decodeUnknownResult(Event))) }, Option.some('cloudevents.json')),
     batch,
     decodeStream: <E, R>(bytes: Stream.Stream<Uint8Array, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
         bytes.pipe(

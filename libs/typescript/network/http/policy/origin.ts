@@ -30,18 +30,18 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     checkCrossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(metadata, ({ method, target, origin, 'sec-fetch-site': site }) => {
             const allowed = (HttpMethod.isHttpMethod(method) && this.safeMethods.includes(method)) || Option.exists(origin, (value) => this.#trusted.has(canonical(value))) || Option.match(site, { onSome: (value) => this.#sites[value], onNone: () => !Option.exists(origin, (value) => canonical(value) !== target) });
-            return HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);
+            return (allowed ? Effect.void : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target)).pipe(Effect.asVoid);
         });
     }
 
     checkUpgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
-        return Effect.flatMap(metadata, ({ target, origin }) => HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target).pipe(Effect.when(Effect.succeed(!Option.exists(origin, (value) => this.#trusted.has(canonical(value)) || canonical(value) === target))), Effect.asVoid));
+        return Effect.flatMap(metadata, ({ target, origin }) => (Option.exists(origin, (value) => this.#trusted.has(canonical(value)) || canonical(value) === target) ? Effect.void : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target)).pipe(Effect.asVoid));
     }
 
     checkAuthority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
             const allowed = this.#hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts?.has(host) === true || this.#hosts?.has(hostname) === true);
-            return HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Option.fromUndefinedOr(request.headers['host']) }) }, request.originalUrl).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);
+            return (allowed ? Effect.void : HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Option.fromUndefinedOr(request.headers['host']) }) }, request.originalUrl)).pipe(Effect.asVoid);
         });
     }
 }

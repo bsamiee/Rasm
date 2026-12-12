@@ -72,7 +72,8 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
 });
 const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[]) {
     const [{ add }, handle] = yield* Effect.all([ToolCall, Server.Handle]);
-    const [initial, final] = [bounds(before), bounds(state)];
+    const initial = bounds(before);
+    const final = bounds(state);
     const placement = taken.flatMap((frame, index) =>
         Array.match(source._tag === 'windows' && (frame.at === undefined || (index === taken.length - 1 && Predicate.isTupleOf(source.numbers, 1))) ? frame.windows : [], {
             onEmpty: Array.empty,
@@ -94,7 +95,7 @@ const View = {
     run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, duration, frames, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
         const target = yield* Effect.cached(Target.current);
         const read = yield* target.pipe(Effect.flatMap(InterfaceIndex.read), Effect.cached);
-        const labels = Option.toArray(yield* Effect.when(read, Effect.succeed(annotations && of !== 'document' && of !== 'object')))
+        const labels = Option.toArray(yield* annotations && of !== 'document' && of !== 'object' ? Effect.asSome(read) : Effect.succeedNone)
             .flatMap(InterfaceIndex.list)
             .flatMap(({ element }) => (element._tag === 'control' && element.frame !== undefined ? [{ frame: element.frame, label: `${element.ref}` }] : []));
         const named = Effect.fromNullishOr(id);
@@ -145,7 +146,9 @@ const View = {
                         onSome: () => show((state) => windows(state).flatMap(({ presented, number }) => (presented ? [number] : []))),
                         onNone: Effect.fnUntraced(function* () {
                             const [server, side, { add }] = yield* Effect.all([AutomationClient, Side, ToolCall]);
-                            yield* Effect.when(McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' }), Effect.succeed(duration !== undefined || text === true));
+                            if (duration !== undefined || text === true) {
+                                return yield* McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' });
+                            }
                             const { frames: taken } = yield* server.screen({ longestSide: Option.some(side) });
                             yield* Effect.forEach(Array.getSuccesses(taken), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
                             return { captures: [{ frames: taken.map(Result.map(Struct.omit(['png']))) }] };
@@ -161,7 +164,9 @@ const View = {
                         const listed = windows(each.state).flatMap(({ document, number }) => (document === held ? [number] : []));
                         return Array.match(listed, { onEmpty: Array.empty, onNonEmpty: (numbers) => [{ each, numbers }] });
                     });
-                    yield* Effect.when(AutomationError.of({ _tag: 'NotOpen' }, held), Effect.succeed(Array.isReadonlyArrayEmpty(showing)));
+                    if (Array.isReadonlyArrayEmpty(showing)) {
+                        return yield* AutomationError.of({ _tag: 'NotOpen' }, held);
+                    }
                     yield* Target.hold(showing.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
                     return { captures: yield* Effect.forEach(showing, ({ each, numbers }) => take(each, { _tag: 'windows', numbers }), { concurrency: 'unbounded' }) };
                 }),
@@ -191,14 +196,14 @@ const View = {
                     const frame = Element.matchOrElse(element, { option: Function.constUndefined }, (each) => each.frame);
                     const source = yield* Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
                         Option.map(({ number }) => whole(number)),
-                        Option.orElse(() => Option.liftPredicate(cases.element.make({ ref: element.ref }), () => container.kind !== 'statusItem' && Option.isNone(InterfaceIndex.route(index, element.ref)))),
+                        Option.orElse(() => (container.kind !== 'statusItem' && Option.isNone(InterfaceIndex.route(index, element.ref)) ? Option.some(cases.element.make({ ref: element.ref })) : Option.none())),
                         Option.orElse(() => Option.map(Option.fromUndefinedOr(frame), (region) => cases.region.make({ frame: region }))),
                         Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), front(state)]), whole)),
                         Option.filter(() => element._tag !== 'control' || frame !== undefined || container.frame === undefined),
                         Effect.fromOption(refuse),
                     );
                     const captures = [yield* take(aim.live, source)];
-                    const opened = yield* Effect.when(InterfaceIndex.read(aim, { _tag: 'menu', ref: element.ref }), Effect.succeed(element._tag === 'control' && element.opens !== undefined && container.kind !== 'statusItem'));
+                    const opened = yield* element._tag === 'control' && element.opens !== undefined && container.kind !== 'statusItem' ? Effect.asSome(InterfaceIndex.read(aim, { _tag: 'menu', ref: element.ref })) : Effect.succeedNone;
                     return { captures, elements: [...containers.filter(({ kind }) => kind === 'menu'), ...Option.toArray(opened).flatMap(({ tree }) => Array.take(tree.elements, 1))] };
                 }),
             ),

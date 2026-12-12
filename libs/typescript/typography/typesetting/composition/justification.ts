@@ -151,7 +151,8 @@ class Justification extends Data.Class<
                           discrete.reduce((prior, { capacity, take }) => {
                               const amount = (target * capacity) / total;
                               const next = take(prior, amount);
-                              const [priorWidth, nextWidth] = [widthOf(prior), widthOf(next)];
+                              const priorWidth = widthOf(prior);
+                              const nextWidth = widthOf(next);
                               const gain = sign * (nextWidth - priorWidth);
                               return gain > 0 && gain <= amount + globalThis.Number.EPSILON * (Math.abs(priorWidth) + Math.abs(nextWidth)) ? next : prior;
                           }, state),
@@ -175,9 +176,10 @@ class Justification extends Data.Class<
     }
     applyFeature(feature: Feature, limit: number) {
         const next = this.reshape({ run: { ...this.run, features: [...this.run.features, feature] } });
-        const [before, after] = [widthOf(this), widthOf(next)];
+        const before = widthOf(this);
+        const after = widthOf(next);
         const lineGain = after - before;
-        return Option.liftPredicate({ next, gain: next.shaped.advance() - this.shaped.advance(), lineGain }, () => lineGain * Math.sign(limit) > 0 && Math.abs(lineGain) <= Math.abs(limit) + globalThis.Number.EPSILON * (Math.abs(before) + Math.abs(after)));
+        return lineGain * Math.sign(limit) > 0 && Math.abs(lineGain) <= Math.abs(limit) + globalThis.Number.EPSILON * (Math.abs(before) + Math.abs(after)) ? Option.some({ next, gain: next.shaped.advance() - this.shaped.advance(), lineGain }) : Option.none();
     }
     gain(mechanism: Mechanism, width: number) {
         return new Justification({ ...this, added: { ...this.added, [mechanism]: this.added[mechanism] + width } });
@@ -341,7 +343,7 @@ const row = (index: number, kerning: number) => ({ index, length: 1, kerning, st
 const classed =
     (kind: Class) =>
     ({ face, style }: Item, before: Unit, after: Unit) =>
-        Option.liftPredicate(style.autospace.size * face.aspect('ic-width'), () => Array.contains([before.kind, after.kind], 'ideograph') && Array.contains([before.kind, after.kind], kind));
+        Array.contains([before.kind, after.kind], 'ideograph') && Array.contains([before.kind, after.kind], kind) ? Option.some(style.autospace.size * face.aspect('ic-width')) : Option.none();
 const CONTEXTS = {
     'ideograph-alpha': classed('letter'),
     'ideograph-numeric': classed('numeral'),
@@ -430,7 +432,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
             Array.contains(replaced, middle.codePoint)
                 ? Option.toArray(gap(left, right)).flatMap((width) =>
                       Array.getSomes([
-                          Option.liftPredicate(row(middle.span.start, width), () => span.contains(left.span.start)),
+                          span.contains(left.span.start) ? Option.some(row(middle.span.start, width)) : Option.none(),
                           face.advance(middle.codePoint).pipe(
                               Option.filter(() => span.contains(middle.span.start)),
                               Option.map((advance) => row(middle.span.end, -advance)),

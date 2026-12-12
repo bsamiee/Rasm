@@ -2,7 +2,7 @@ import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
-import { Array, Cause, Function, Match, Number, Option, pipe, Schema, String } from 'effect';
+import { Array, Cause, Function, Match, Number, Option, pipe, Schema, String, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Mount, UiSchema, Virtualizer } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -233,25 +233,23 @@ const component = OpenTui.component({
                       ),
                   ]),
         ];
-        return Option.fromUndefinedOr(ground).pipe(
-            Option.match({
-                onNone: () => h.box.style({ ...theme.frame({ focused, title: h.props.title, bottomTitle: Option.getOrUndefined(position) }), flexDirection: 'column', flexGrow: 1 }).children(...content),
-                onSome: (layer) => {
-                    const caption = h.text.style({ fg: theme.frame({ ground: layer, focused }).titleColor, flexShrink: 0 });
-                    return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(
-                        ...Option.fromUndefinedOr(h.props.title).pipe(
-                            Option.map((text) => caption.children(text)),
-                            Option.toArray,
-                        ),
-                        ...content,
-                        ...position.pipe(
-                            Option.map((text) => caption.children(text)),
-                            Option.toArray,
-                        ),
-                    );
-                },
-            }),
-        );
+        return UndefinedOr.match(ground, {
+            onUndefined: () => h.box.style({ ...theme.frame({ focused, title: h.props.title, bottomTitle: Option.getOrUndefined(position) }), flexDirection: 'column', flexGrow: 1 }).children(...content),
+            onDefined: (layer) => {
+                const caption = h.text.style({ fg: theme.frame({ ground: layer, focused }).titleColor, flexShrink: 0 });
+                return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(
+                    ...Option.fromUndefinedOr(h.props.title).pipe(
+                        Option.map((text) => caption.children(text)),
+                        Option.toArray,
+                    ),
+                    ...content,
+                    ...position.pipe(
+                        Option.map((text) => caption.children(text)),
+                        Option.toArray,
+                    ),
+                );
+            },
+        });
     },
 });
 

@@ -39,15 +39,23 @@ const bench = executor(
         const suiteName = suite ?? project.name;
         const outFolder = resolve(root, outputDir);
         const outFile = join(outFolder, `${suiteName}.json`);
-        yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial filtered pytest-benchmark run' }, suiteName).pipe(Effect.when(Effect.succeed(updateBaseline && (mode !== 'bench' || Array.isReadonlyArrayNonEmpty(words)))));
-        yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, suiteName).pipe(Effect.when(Effect.succeed(updateBaseline && baselinesDir === undefined)));
+        if (updateBaseline && (mode !== 'bench' || Array.isReadonlyArrayNonEmpty(words))) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial filtered pytest-benchmark run' }, suiteName);
+        }
+        if (updateBaseline && baselinesDir === undefined) {
+            yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, suiteName);
+        }
         const modes = {
             bench: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile],
             smoke: ['--benchmark-disable', '--benchmark-storage', outFolder],
             memory: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])],
         };
-        yield* Effect.when(fs.makeDirectory(outFolder, { recursive: true }), Effect.succeed(!dryRun && mode !== 'memory'));
-        yield* Effect.when(fs.remove(outFile, { force: true }), Effect.succeed(!dryRun && mode === 'bench'));
+        if (!dryRun && mode !== 'memory') {
+            yield* fs.makeDirectory(outFolder, { recursive: true });
+        }
+        if (!dryRun && mode === 'bench') {
+            yield* fs.remove(outFile, { force: true });
+        }
         yield* executor.Command.run(
             {
                 command: [
@@ -71,8 +79,8 @@ const bench = executor(
             },
             { root, cwd, dryRun, __unparsed__: words, env: { ...env, ...BENCHMARK_ENVIRONMENT } },
         );
-        yield* Effect.when(
-            Effect.gen(function* () {
+        if (!dryRun && mode === 'bench') {
+            yield* Effect.gen(function* () {
                 const candidate = yield* fs.readFileString(outFile).pipe(
                     Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))),
                     Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
@@ -82,9 +90,8 @@ const bench = executor(
                     Option.map((dir) => BenchGate.run({ root, policy, baselineFile: Suite.resolvePath({ directory: resolve(root, dir), suite: suiteName }), candidate, ledgerPath, updateBaseline, forceBaselineReset })),
                     Effect.transposeOption,
                 );
-            }),
-            Effect.succeed(!dryRun && mode === 'bench'),
-        );
+            });
+        }
     },
 );
 

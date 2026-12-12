@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
-import { Array, Effect, flow, Layer, Option, Predicate, Schema } from 'effect';
+import { Array, Effect, flow, Layer, Option, Predicate, Schema, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, UiSchema, type Validation } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -80,10 +80,10 @@ class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { a
 
 class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args: { ...Frame, ...Field, ...Check }, success: Schema.Option(Schema.String) }) {
     static readonly open = ({ label, placeholder, initial, required, rules, ...form }: Command.ArgsOf<typeof Frame & typeof Field & typeof Check>) => {
-        const shown = { ...form, ...Option.match(Option.fromUndefinedOr(initial), { onNone: () => ({}), onSome: (value) => ({ initial: { value } }) }) };
-        return Option.match(Option.fromUndefinedOr(required), {
-            onNone: () => Form.run({ ...shown, fields: { value: { label, placeholder, rules } } }).pipe(Effect.map(Option.flatMap(({ value }) => value))),
-            onSome: (message) => Form.run({ ...shown, fields: { value: { label, placeholder, rules, required: message } } }).pipe(Effect.map(Option.map(({ value }) => value))),
+        const shown = { ...form, ...UndefinedOr.match(initial, { onUndefined: () => ({}), onDefined: (value) => ({ initial: { value } }) }) };
+        return UndefinedOr.match(required, {
+            onUndefined: () => Form.run({ ...shown, fields: { value: { label, placeholder, rules } } }).pipe(Effect.map(Option.flatMap(({ value }) => value))),
+            onDefined: (message) => Form.run({ ...shown, fields: { value: { label, placeholder, rules, required: message } } }).pipe(Effect.map(Option.map(({ value }) => value))),
         });
     };
 }

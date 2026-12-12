@@ -27,7 +27,8 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
     Runtime(
         Effect.gen(function* () {
             const decoded = yield* Schema.decodeEffect(Options)(raw).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, 'Invalid generator options')));
-            const [marketplace, pluginsDir] = [paths.normalizeRoot(decoded.marketplace), paths.normalizeRoot(decoded.pluginsDir)];
+            const marketplace = paths.normalizeRoot(decoded.marketplace);
+            const pluginsDir = paths.normalizeRoot(decoded.pluginsDir);
             const held = yield* readSchema(tree, marketplace, Marketplace.Json);
             const released = Record.fromIterableBy(
                 held.plugins.filter(({ source }) => !Predicate.isString(source)),
@@ -49,13 +50,14 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 Array.groupBy(discovered, ({ row }) => row.name),
                 (entries) => entries.length > 1,
             );
-            yield* new Cause.IllegalArgumentError(Record.collect(duplicated, (name, entries) => `Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`).join('\n')).pipe(Effect.fail, Effect.when(Effect.succeed(!Record.isEmptyRecord(duplicated))));
+            if (!Record.isEmptyRecord(duplicated)) {
+                return yield* new Cause.IllegalArgumentError(Record.collect(duplicated, (name, entries) => `Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`).join('\n')).pipe(Effect.fail);
+            }
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
-            yield* Effect.when(
-                Effect.sync(() => writeJson(tree, marketplace, document)),
-                Effect.succeed(changed),
-            );
+            if (changed) {
+                yield* Effect.sync(() => writeJson(tree, marketplace, document));
+            }
             yield* Effect.tryPromise({ try: () => formatFiles(tree), catch: (cause) => new Cause.UnknownError(cause, 'Failed to format marketplace files') });
             return {
                 outOfSyncMessage: `The marketplace lists other plugins than the plugin folders under ${pluginsDir}/`,

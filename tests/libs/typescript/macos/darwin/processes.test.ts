@@ -5,7 +5,7 @@ import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
-import { ByteSize, DateTime, Duration, Effect, Function, Option } from 'effect';
+import { ByteSize, DateTime, Duration, Effect, Option } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,15 +45,10 @@ const fixture = Effect.fnUntraced(function* (options: { readonly invocation?: Bu
         const data = mib[1] === KERN_PROCARGS2 ? options.invocation : process;
         assert.deepStrictEqual([...mib], mib[1] === KERN_PROCARGS2 ? [CTL_KERN, KERN_PROCARGS2, PID] : [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]);
         length.set([BigInt(data?.byteLength ?? 0)]);
-        Option.all([Option.fromNullishOr(output), Option.fromUndefinedOr(data)]).pipe(
-            Option.match({
-                onNone: Function.constVoid,
-                onSome: ([target, bytes]) => {
-                    assertInstanceOf(target, Buffer);
-                    bytes.copy(target);
-                },
-            }),
-        );
+        if (output !== null && data !== undefined) {
+            assertInstanceOf(output, Buffer);
+            data.copy(output);
+        }
         return 0;
     });
     vi.spyOn(functions, 'proc_pidpath').mockImplementation((_pid, output) => {

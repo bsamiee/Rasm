@@ -62,13 +62,13 @@ class Catalog extends Data.Class<{
         Layer.effectDiscard(
             Effect.gen(function* () {
                 const [dialect, client] = yield* Effect.all([Engine, SqlClient.SqlClient]);
-                const undeclared = yield* Effect.fromNullishOr(dialect.role).pipe(
-                    Effect.flatMap((role) => role(client.withoutTransforms())),
-                    Effect.when(Effect.succeed(migrator !== undefined)),
+                const undeclared = yield* (migrator === undefined ? Effect.succeedNone : Effect.asSome(Effect.fromNullishOr(dialect.role).pipe(Effect.flatMap((role) => role(client.withoutTransforms()))))).pipe(
                     Effect.flatMap((role) => Catalog.reconcile(catalog, role)),
                     Effect.provide(migrator ?? Layer.empty),
                 );
-                yield* Effect.logInfo('undeclared database objects').pipe(Effect.annotateLogs(undeclared), Effect.when(Effect.succeed(Record.values(undeclared).some(Array.isReadonlyArrayNonEmpty<unknown>))));
+                if (Record.values(undeclared).some(Array.isReadonlyArrayNonEmpty<unknown>)) {
+                    yield* Effect.logInfo('undeclared database objects').pipe(Effect.annotateLogs(undeclared));
+                }
                 yield* dialect.open?.(client) ?? Effect.void;
             }),
         ).pipe(Layer.provideMerge(engine));
@@ -85,7 +85,7 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
     const stored = new Catalog(Struct.evolve(catalog, { tables: Array.map((table) => table.rename(rename)), retired: Array.map(rename) }));
     yield* Reconciliation.validate(engine, stored);
     const steps = engine.plan(client.withoutTransforms(), stored, runtime);
-    const apply = (planned: Planned) => (engine.execute?.(planned.statements) ?? client.batch(planned.statements)).pipe(Effect.when(Effect.succeed(execute)), Effect.as(planned));
+    const apply = (planned: Planned) => (execute ? (engine.execute?.(planned.statements) ?? client.batch(planned.statements)) : Effect.void).pipe(Effect.as(planned));
     const retry = (planned: Planned): ReturnType<Engine['Service']['plan']> =>
         Effect.catch(apply(planned), (failure) =>
             steps.pipe(

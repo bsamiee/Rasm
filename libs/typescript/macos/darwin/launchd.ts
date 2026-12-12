@@ -54,33 +54,23 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
         const failInvalid = ({ method, pathOrDescriptor, description, cause }: { readonly method: string; readonly pathOrDescriptor: string; readonly description: string; readonly cause?: unknown }): PlatformError.PlatformError =>
             PlatformError.systemError({ _tag: 'InvalidData', module: Launchd.key, method, pathOrDescriptor, description, ...(cause === undefined ? {} : { cause }) });
         const failNotFound = (method: string, pathOrDescriptor: string, description: string): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Launchd.key, method, pathOrDescriptor, description });
-        const activateSocket = (name: string) =>
-            Effect.fromResult(
-                Result.liftPredicate(
-                    name,
-                    (held) => !held.includes('\0'),
-                    (): PlatformError.PlatformError => PlatformError.badArgument({ module: Launchd.key, method: 'activateSocket', description: 'socket name contains NUL byte' }),
-                ),
-            ).pipe(
-                Effect.flatMap((held) =>
-                    Effect.suspend(() => {
-                        using stack = new DisposableStack();
-                        const listed = new BigUint64Array(1);
-                        const count = new BigUint64Array(1);
-                        const code = functions.launch_activate_socket(held, listed, count);
-                        const sockets = Option.liftPredicate(listed[0] ?? 0n, Predicate.isTruthy).pipe(
-                            Option.map((pointer) => Array.fromIterable(new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT)))),
-                            Option.getOrElse(Array.empty<number>),
-                        );
-                        return Effect.succeed(Option.liftPredicate(sockets, () => code === 0)).pipe(
-                            Effect.filterOrFail(
-                                () => code === 0 || code === constants.errno.ESRCH,
-                                (): PlatformError.PlatformError => failPosix({ module: Launchd.key, method: 'activateSocket', syscall: functions.launch_activate_socket.name, pathOrDescriptor: held }, code),
-                            ),
-                        );
-                    }),
-                ),
+        const activateSocket = Effect.fnUntraced(function* (name: string): Effect.fn.Return<Option.Option<readonly number[]>, PlatformError.PlatformError> {
+            if (name.includes('\0')) {
+                return yield* PlatformError.badArgument({ module: Launchd.key, method: 'activateSocket', description: 'socket name contains NUL byte' });
+            }
+            using stack = new DisposableStack();
+            const listed = new BigUint64Array(1);
+            const count = new BigUint64Array(1);
+            const code = functions.launch_activate_socket(name, listed, count);
+            const sockets = Option.liftPredicate(listed[0] ?? 0n, Predicate.isTruthy).pipe(
+                Option.map((pointer) => Array.fromIterable(new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT)))),
+                Option.getOrElse(Array.empty<number>),
             );
+            if (code !== 0 && code !== constants.errno.ESRCH) {
+                return yield* failPosix({ module: Launchd.key, method: 'activateSocket', syscall: functions.launch_activate_socket.name, pathOrDescriptor: name }, code);
+            }
+            return code === 0 ? Option.some(sockets) : Option.none();
+        });
         const { _PATH_STDPATH } = sdk.strings.paths;
         const execPath = yield* files.realPath(process.execPath);
         const job = yield* Effect.findFirstFilter(

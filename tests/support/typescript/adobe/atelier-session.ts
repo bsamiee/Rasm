@@ -6,7 +6,7 @@ import { ExtendScript } from '@rasm/extendscript/script';
 import { AlertSuppression } from '@rasm/illustrator/scripting/alert-suppression.es5';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Duration, Effect, Formatter, Number, Option, Record, Ref, Schema, String, Struct } from 'effect';
+import { Array, Duration, Effect, Formatter, Number, Option, Record, Ref, Schema, String, Struct, UndefinedOr } from 'effect';
 import { McpClient, McpProtocol, type McpSchema } from 'effect/ai';
 import { AtelierSessionError } from '#/adobe/atelier-session-error';
 import { ClockSample } from '#/adobe/clock-sample';
@@ -138,9 +138,9 @@ const AtelierSession = {
                 .trim();
             const decoded: unknown = yield* raw.isError === true
                 ? AtelierSessionError.make({ reason: { _tag: 'ToolFailed', tool: name, detail: joined || 'tool reported error' } })
-                : Option.match(Option.fromUndefinedOr(raw.structuredContent), {
-                      onSome: Effect.succeed,
-                      onNone: () => (String.isEmpty(joined) ? Effect.succeed({}) : Schema.decodeEffect(JsonText)(joined).pipe(Effect.mapError((cause) => AtelierSessionError.make({ reason: { _tag: 'Protocol', detail: `${name}: ${cause.message}` } })))),
+                : UndefinedOr.match(raw.structuredContent, {
+                      onDefined: Effect.succeed,
+                      onUndefined: () => (String.isEmpty(joined) ? Effect.succeed({}) : Schema.decodeEffect(JsonText)(joined).pipe(Effect.mapError((cause) => AtelierSessionError.make({ reason: { _tag: 'Protocol', detail: `${name}: ${cause.message}` } })))),
                   });
             yield* Option.map(Schema.decodeUnknownOption(HandleCarrier)(decoded), ({ handle: next }) => Ref.set(handleRef, Option.some(next))).pipe(Effect.transposeOption);
             return { decoded, content: raw.content };
@@ -199,7 +199,9 @@ const AtelierSession = {
                 const parsed = yield* decode(ViewReply)(decoded);
                 const image = yield* Array.findFirst(content, (block) => block.type === 'image').pipe(Effect.fromOption(() => AtelierSessionError.make({ reason: { _tag: 'Protocol', detail: `view ${specifier} did not return image data` } })));
                 const dims = yield* Option.fromUndefinedOr(parsed.object).pipe(Effect.fromOption(() => AtelierSessionError.make({ reason: { _tag: 'Protocol', detail: `view ${specifier} did not return object dimensions` } })));
-                yield* AtelierSessionError.make({ reason: { _tag: 'Protocol', detail: `view ${specifier} returned empty image or invalid dimensions` } }).pipe(Effect.when(Effect.succeed(image.data.byteLength === 0 || dims.width <= 0 || dims.height <= 0)));
+                if (image.data.byteLength === 0 || dims.width <= 0 || dims.height <= 0) {
+                    return yield* AtelierSessionError.make({ reason: { _tag: 'Protocol', detail: `view ${specifier} returned empty image or invalid dimensions` } });
+                }
                 return {
                     sample: ClockSample.make({
                         outerMs,

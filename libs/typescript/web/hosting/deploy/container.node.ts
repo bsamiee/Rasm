@@ -35,7 +35,9 @@ const planContainer = Effect.fn('planContainer')(function* ({
     };
 }) {
     yield* Schema.decodeEffect(PositivePort)(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
-    yield* HostingError.of({ _tag: 'Invalid' }, 'PORT').pipe(Effect.when(Effect.succeed(Record.has(app.env, 'PORT'))));
+    if (Record.has(app.env, 'PORT')) {
+        return yield* HostingError.of({ _tag: 'Invalid' }, 'PORT');
+    }
     const parsedVersion = yield* Schema.decodeEffect(Schema.SemVerFromString)(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'runtime.version')));
     const version = `v${SemVer.format(parsedVersion)}`;
     yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => Schema.decodeEffect(Checksum)(checksum).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `runtime.checksums.${arch}`))), { discard: true });

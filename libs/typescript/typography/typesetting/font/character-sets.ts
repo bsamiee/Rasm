@@ -32,7 +32,9 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         });
         const codespace = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.all()).iterRanges());
         const members = Record.map(sets, (set) => codespace.filter((point) => set.contains(point)).map((point) => String.fromCodePoint(point)));
-        yield* Effect.when(TypographyError.of({ _tag: 'Unsupported' }, `exemplar characters of ${language}`), Effect.succeed(Array.isReadonlyArrayEmpty(members.main)));
+        if (Array.isReadonlyArrayEmpty(members.main)) {
+            return yield* TypographyError.of({ _tag: 'Unsupported' }, `exemplar characters of ${language}`);
+        }
         const scripts = new ScriptWithExtensions().asBorrowed;
         const scriptOf = (text: string) => scripts.getScriptVal(text.codePointAt(0) ?? 0);
         const inherited = Script.Inherited.toIntegerValue();

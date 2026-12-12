@@ -64,7 +64,9 @@ const prepareClipper = async (workspace: Workspace, stated: { readonly item?: st
 const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({ onTestFinished }) => {
-        const [asked, answers, waiters] = [new Array<string>(), new Map<string, readonly Response[]>(), new Map<number, Deferred.Deferred<void>>()];
+        const asked = new Array<string>();
+        const answers = new Map<string, readonly Response[]>();
+        const waiters = new Map<number, Deferred.Deferred<void>>();
         transport.client = HttpClient.make((request, url) =>
             Effect.sync(() => {
                 const said = `${request.method} ${url.href}`;

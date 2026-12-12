@@ -238,7 +238,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             const sunPathLimit = sunPath[process.platform] ?? 0;
             assert.deepStrictEqual(
                 Option.map(read, Struct.pick(['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile'])),
-                Option.liftPredicate({ user: [user], identityfile: [file], certificatefile: [certificate], controlpath: [control], userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')] }, () => Buffer.byteLength(control) + 17 < sunPathLimit),
+                Buffer.byteLength(control) + 17 < sunPathLimit ? Option.some({ user: [user], identityfile: [file], certificatefile: [certificate], controlpath: [control], userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')] }) : Option.none(),
             );
         }),
         { arbitrary: { runs: 15, concurrency: 8, seed: 2026 } },

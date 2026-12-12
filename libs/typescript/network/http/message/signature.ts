@@ -1,4 +1,4 @@
-import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, Schema, Struct } from 'effect';
+import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
@@ -299,14 +299,7 @@ const bridge = Effect.fnUntraced(function* <A, EEffect>(operation: (run: <B>(eff
     return yield* Effect.tryPromise({
         try: (signal) => operation((effect) => runExit(effect, { signal }).then(unwrap)),
         catch: (thrown) => new Cause.UnknownError(thrown),
-    }).pipe(
-        Effect.catch(({ cause }): Effect.Effect<never, EEffect | SignatureError> =>
-            Option.match(Option.fromUndefinedOr(failed.cause), {
-                onSome: Effect.failCause,
-                onNone: () => (isSignatureError(cause) ? Effect.fail(cause) : Effect.die(cause)),
-            }),
-        ),
-    );
+    }).pipe(Effect.catch(({ cause }): Effect.Effect<never, EEffect | SignatureError> => UndefinedOr.match(failed.cause, { onDefined: Effect.failCause, onUndefined: () => (isSignatureError(cause) ? Effect.fail(cause) : Effect.die(cause)) })));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

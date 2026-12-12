@@ -203,84 +203,7 @@ const applied = ({ command }: Store, { declared: tables, retired, written = {} }
     SqlClient.SqlClient.use((sql) => Effect.tap(Catalog.reconcile(declared(tables, retired)), () => Effect.forEach(Record.toEntries(written), ([table, rows]) => command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true })));
 const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
 const refusal = (tables: Catalog['tables']) => Effect.flip(Catalog.reconcile(declared(tables))).pipe(Effect.filterOrFail(Schema.is(ReconciliationError), Function.identity), Effect.map(Struct.get('findings')));
-const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
-    it.effect.each(transitions)(
-        '$label',
-        Effect.fnUntraced(function* ({ steps, tables, stored: rows, undeclared }) {
-            const reports = yield* Effect.forEach(steps, (step) => applied(store, step));
-            assert.deepStrictEqual({ tables: yield* store.tables, stored: yield* Effect.all(Record.map(rows, (_, table) => stored(table))), undeclared: Array.lastNonEmpty(reports) }, { tables, stored: rows, undeclared });
-        }),
-    );
-    it.effect.each(refusals)(
-        'refuses $label and changes nothing',
-        Effect.fnUntraced(function* ({ declared: tables, findings }) {
-            yield* applied(store, seeded);
-            assert.deepStrictEqual({ refused: yield* refusal(tables), tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
-        }),
-    );
-    it.effect(
-        'enforces every declared column bound and refuses out-of-range values',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([bounded]));
-            const checked = yield* Effect.forEach(bounds, ({ field, accepted, refused }, index) =>
-                Effect.gen(function* () {
-                    yield* store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`);
-                    const error = yield* Effect.flip(store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: refused })}`));
-                    return { field, accepted, refused, fault: store.fault(error) };
-                }),
-            );
-            assert.deepStrictEqual({ checked, stored: yield* sql`SELECT id FROM bounded ORDER BY 1` }, { checked: bounds.map(({ field, accepted, refused }) => ({ field, accepted, refused, fault: store.check })), stored: bounds.map((_, index) => ({ id: `ok-${index}` })).toSorted((a, b) => a.id.localeCompare(b.id)) });
-        }),
-    );
-    it.effect(
-        'stores multi-member numeric and string unions in matching column types',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            const row = { id: 'a', real: 2.5, whole: 2, text: 'hello' };
-            yield* Catalog.reconcile(declared([unions]));
-            yield* store.command(sql`INSERT INTO unions ${sql.insert(row)}`);
-            const textInReal = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
-            const unsafeWhole = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: Number.MAX_SAFE_INTEGER + 1 })}`));
-            assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: store.fault(unsafeWhole), stored: yield* stored('unions') }, { textInReal: 'SqlError', unsafeWhole: store.check, stored: [row] });
-        }),
-    );
-    it.effect(
-        'plans CREATE TABLE statements for an empty store without executing them',
-        Effect.fnUntraced(function* () {
-            const { statements } = yield* Catalog.plan(declared(seeded.declared));
-            const created = statements.filter((statement) => statement.startsWith('CREATE TABLE'));
-            assert.strictEqual(created.length, 2);
-            assert.isTrue(created.some((statement) => statement.includes('people')));
-            assert.isTrue(created.some((statement) => statement.includes('pets')));
-            assert.deepStrictEqual(yield* store.tables, []);
-        }),
-    );
-    it.effect(
-        'finishes concurrent reconciles of one catalog with nothing left to plan',
-        Effect.fnUntraced(function* () {
-            const catalog = declared(seeded.declared);
-            yield* Effect.all(Array.replicate(Catalog.reconcile(catalog), 4), { concurrency: 'unbounded' });
-            assert.deepStrictEqual({ tables: yield* store.tables, pending: yield* pending(catalog) }, { tables: ['people', 'pets'], pending: { statements: [], concurrent: [] } });
-        }),
-    );
-    it.effect.prop(
-        'plans nothing after reconciling any generated catalog',
-        { shape: Sketches },
-        Effect.fnUntraced(function* ({ shape }) {
-            const catalog = declared(
-                Array.map(shape, ({ columns }, table) =>
-                    Table.make(`t${table}`, Record.fromEntries([['id', Schema.String], ...columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]] as const)]), {
-                        indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])),
-                    }),
-                ),
-            );
-            yield* Catalog.reconcile(catalog);
-            assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: quiet });
-        }),
-        { arbitrary: { runs: store.propRuns ?? 12, concurrency: store.isolated, seed: 2026 } },
-    );
-};
+
 const Store = {
     declared,
     layer:
@@ -288,7 +211,87 @@ const Store = {
         (name: string, cases: (it: Vitest.MethodsNonLive<Shared | Isolated>) => void) =>
             layer(shared, { excludeTestServices: true, concurrent })(name, (outer) => outer.layer(isolated, { buildPerTest: true })(cases)),
     pending,
-    reconciling,
+    reconciling: (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
+        it.effect.each(transitions)(
+            '$label',
+            Effect.fnUntraced(function* ({ steps, tables, stored: rows, undeclared }) {
+                const reports = yield* Effect.forEach(steps, (step) => applied(store, step));
+                assert.deepStrictEqual({ tables: yield* store.tables, stored: yield* Effect.all(Record.map(rows, (_, table) => stored(table))), undeclared: Array.lastNonEmpty(reports) }, { tables, stored: rows, undeclared });
+            }),
+        );
+        it.effect.each(refusals)(
+            'refuses $label and changes nothing',
+            Effect.fnUntraced(function* ({ declared: tables, findings }) {
+                yield* applied(store, seeded);
+                assert.deepStrictEqual({ refused: yield* refusal(tables), tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
+            }),
+        );
+        it.effect(
+            'enforces every declared column bound and refuses out-of-range values',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                yield* Catalog.reconcile(declared([bounded]));
+                const checked = yield* Effect.forEach(bounds, ({ field, accepted, refused }, index) =>
+                    Effect.gen(function* () {
+                        yield* store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`);
+                        const error = yield* Effect.flip(store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: refused })}`));
+                        return { field, accepted, refused, fault: store.fault(error) };
+                    }),
+                );
+                assert.deepStrictEqual(
+                    { checked, stored: yield* sql`SELECT id FROM bounded ORDER BY 1` },
+                    { checked: bounds.map(({ field, accepted, refused }) => ({ field, accepted, refused, fault: store.check })), stored: bounds.map((_, index) => ({ id: `ok-${index}` })).toSorted((a, b) => a.id.localeCompare(b.id)) },
+                );
+            }),
+        );
+        it.effect(
+            'stores multi-member numeric and string unions in matching column types',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                const row = { id: 'a', real: 2.5, whole: 2, text: 'hello' };
+                yield* Catalog.reconcile(declared([unions]));
+                yield* store.command(sql`INSERT INTO unions ${sql.insert(row)}`);
+                const textInReal = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
+                const unsafeWhole = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: Number.MAX_SAFE_INTEGER + 1 })}`));
+                assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: store.fault(unsafeWhole), stored: yield* stored('unions') }, { textInReal: 'SqlError', unsafeWhole: store.check, stored: [row] });
+            }),
+        );
+        it.effect(
+            'plans CREATE TABLE statements for an empty store without executing them',
+            Effect.fnUntraced(function* () {
+                const { statements } = yield* Catalog.plan(declared(seeded.declared));
+                const created = statements.filter((statement) => statement.startsWith('CREATE TABLE'));
+                assert.strictEqual(created.length, 2);
+                assert.isTrue(created.some((statement) => statement.includes('people')));
+                assert.isTrue(created.some((statement) => statement.includes('pets')));
+                assert.deepStrictEqual(yield* store.tables, []);
+            }),
+        );
+        it.effect(
+            'finishes concurrent reconciles of one catalog with nothing left to plan',
+            Effect.fnUntraced(function* () {
+                const catalog = declared(seeded.declared);
+                yield* Effect.all(Array.replicate(Catalog.reconcile(catalog), 4), { concurrency: 'unbounded' });
+                assert.deepStrictEqual({ tables: yield* store.tables, pending: yield* pending(catalog) }, { tables: ['people', 'pets'], pending: { statements: [], concurrent: [] } });
+            }),
+        );
+        it.effect.prop(
+            'plans nothing after reconciling any generated catalog',
+            { shape: Sketches },
+            Effect.fnUntraced(function* ({ shape }) {
+                const catalog = declared(
+                    Array.map(shape, ({ columns }, table) =>
+                        Table.make(`t${table}`, Record.fromEntries([['id', Schema.String], ...columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]] as const)]), {
+                            indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])),
+                        }),
+                    ),
+                );
+                yield* Catalog.reconcile(catalog);
+                assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: quiet });
+            }),
+            { arbitrary: { runs: store.propRuns ?? 12, concurrency: store.isolated, seed: 2026 } },
+        );
+    },
     refusal,
     stored,
 };

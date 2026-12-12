@@ -20,12 +20,10 @@ const compileCache = Effect.fnUntraced(function* () {
     yield* Effect.forEach([1, 2], () => run([execPath, WorkspaceEnv.nx, ...SHOW_PROJECTS], { env: WorkspaceEnv.clean(variables), extendEnv: false }), { discard: true });
     const entries = yield* fs.readDirectory(compileDir, { recursive: true });
     const files = yield* Effect.filter(entries, (entry) => fs.stat(join(compileDir, entry)).pipe(Effect.map(({ type }) => type === 'File')), { concurrency: 'unbounded' });
-    return yield* Effect.succeed(files.length).pipe(
-        Effect.filterOrFail(
-            (count) => count > 0 && count <= MAX_COMPILE_CACHE_FILES,
-            (count) => NxError.of({ _tag: 'Mismatch', field: 'compile cache files', expected: `1..${MAX_COMPILE_CACHE_FILES}`, actual: String(count) }, 'cache:node-compile-cache'),
-        ),
-    );
+    if (files.length === 0 || files.length > MAX_COMPILE_CACHE_FILES) {
+        return yield* NxError.of({ _tag: 'Mismatch', field: 'compile cache files', expected: `1..${MAX_COMPILE_CACHE_FILES}`, actual: String(files.length) }, 'cache:node-compile-cache');
+    }
+    return files.length;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

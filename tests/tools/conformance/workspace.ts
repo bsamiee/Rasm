@@ -3,7 +3,7 @@ import { conformanceRulesRunner } from '@nx/conformance/rules-runner';
 import { convertToReadOnly, convertToWritable, createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, ProjectGraphExternalNode, ProjectGraphProjectNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
-import { Effect, Formatter, Predicate, Record, Struct, UndefinedOr } from 'effect';
+import { Effect, Formatter, Predicate, Record, Struct } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ const reported =
                 writable.write(file, Predicate.isString(content) ? content : Formatter.formatJson(content));
             });
             flushChanges(writable.root, writable.listChanges());
-            UndefinedOr.map(setup, (run) => run(writable.root));
+            setup?.(writable.root);
             const { ruleResults } = yield* Effect.promise(() =>
                 conformanceRulesRunner({
                     tree: convertToReadOnly(writable),

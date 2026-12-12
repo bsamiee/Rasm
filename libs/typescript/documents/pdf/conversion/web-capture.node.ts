@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Schema } from 'effect';
+import { Context, Effect, Layer, Option, Schema, UndefinedOr } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { Page } from 'playwright-core';
 import type { Standard } from '#/conformance/standard';
@@ -66,13 +66,17 @@ class WebCapture extends Context.Service<WebCapture, { readonly print: (source: 
                         Svg: ({ svg }) => navigate(page, `data:image/svg+xml,${encodeURIComponent(svg)}`, 'SVG source'),
                     });
                     const printed = yield* Effect.tryPromise({ try: () => page.pdf({ ...options, tagged: true, outline: true }), catch: PdfError.from(ENGINE, 'print') }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
-                    return yield* Option.match(Option.fromUndefinedOr(standard), {
-                        onNone: () => Effect.succeed(printed),
-                        onSome: Effect.fnUntraced(function* (claimed) {
+                    return yield* UndefinedOr.match(standard, {
+                        onUndefined: () => Effect.succeed(printed),
+                        onDefined: Effect.fnUntraced(function* (claimed) {
                             const document = yield* Document.open(printed);
                             const { info, language } = yield* Metadata.read(document);
-                            yield* Effect.fail(PdfError.of(NONCONFORMING, 'document title')).pipe(Effect.when(Effect.succeed(info.Title === undefined)));
-                            yield* Effect.fail(PdfError.of(NONCONFORMING, 'document language')).pipe(Effect.when(Effect.succeed(Option.isNone(language))));
+                            if (info.Title === undefined) {
+                                return yield* PdfError.of(NONCONFORMING, 'document title');
+                            }
+                            if (Option.isNone(language)) {
+                                return yield* PdfError.of(NONCONFORMING, 'document language');
+                            }
                             yield* Metadata.write(document, { info, claims: [claimed], displayTitle: true });
                             return yield* Document.save(document);
                         }, Effect.scoped),

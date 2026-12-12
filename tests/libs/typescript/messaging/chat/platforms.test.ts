@@ -286,7 +286,9 @@ it.effect.each([
                     ),
             });
             const store = yield* WhatsApp.CustomerWindow.make({ storeId: 'send', enforceLocalWindow: local });
-            yield* Effect.when(store.recordInbound(thread), Effect.succeed(inbound));
+            if (inbound) {
+                yield* store.recordInbound(thread);
+            }
             yield* Option.fromUndefinedOr(fault).pipe(
                 Option.map((reason) => fake.failNext('post', reason)),
                 Effect.transposeOption,

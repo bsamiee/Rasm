@@ -214,10 +214,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 }
                 const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
                 const reason = Option.isSome(decoded.error) ? 'exception' : session.stop;
-                const hits = yield* selectFrame(0).pipe(
-                    Effect.tapError(Effect.logWarning),
-                    Effect.option,
-                    Effect.when(Effect.succeed(reason === 'breakpoint' && session.frames > 0 && !Record.isEmptyReadonlyRecord(session.breakpoints))),
+                const hits = yield* (reason === 'breakpoint' && session.frames > 0 && !Record.isEmptyReadonlyRecord(session.breakpoints) ? Effect.asSome(selectFrame(0).pipe(Effect.tapError(Effect.logWarning), Effect.option)) : Effect.succeedNone).pipe(
                     Effect.map((top) =>
                         top.pipe(
                             Option.flatten,
@@ -231,10 +228,9 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             }, withFrameLock),
             Print: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Printed)(body), requireHost]);
-                yield* Effect.when(
-                    Effect.sync(() => emit(new OutputEvent(decoded['#value'], 'console'))),
-                    Effect.succeed(!Option.exists(decoded['@engine'], (named) => named !== engine)),
-                );
+                if (!Option.exists(decoded['@engine'], (named) => named !== engine)) {
+                    yield* Effect.sync(() => emit(new OutputEvent(decoded['#value'], 'console')));
+                }
             }),
             Renamed: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { host }] = yield* Effect.all([Schema.decodeUnknownEffect(Renamed)(body), Ref.get(state)]);
@@ -243,14 +239,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     Option.map((held): Effect.Effect<unknown> =>
                         Option.match(decoded['@new'], {
                             onSome: (engine) => patch({ host: Option.some({ ...held, engine }) }),
-                            onNone: () =>
-                                Effect.andThen(
-                                    end,
-                                    Effect.when(
-                                        Effect.sync(() => emit(new TerminatedEvent())),
-                                        Effect.succeed(held.mode === 'attach'),
-                                    ),
-                                ),
+                            onNone: () => Effect.andThen(end, held.mode === 'attach' ? Effect.sync(() => emit(new TerminatedEvent())) : Effect.void),
                         }),
                     ),
                     Effect.transposeOption,
@@ -418,13 +407,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     Option.map(({ specifier, engine }) =>
                         terminateDebuggee
                             ? invoke(`halt in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, 'halt', { shutdown: true }))
-                            : Effect.andThen(
-                                  syncBreakpoints({ ...session, breakpoints: Record.empty(), caught: false }, specifier, engine),
-                                  Effect.when(
-                                      invoke(`continue in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, 'continue', { shutdown: true })),
-                                      Effect.succeed(session.frames > 0),
-                                  ),
-                              ),
+                            : Effect.andThen(syncBreakpoints({ ...session, breakpoints: Record.empty(), caught: false }, specifier, engine), session.frames > 0 ? invoke(`continue in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, 'continue', { shutdown: true })) : Effect.void),
                     ),
                     Effect.transposeOption,
                 );

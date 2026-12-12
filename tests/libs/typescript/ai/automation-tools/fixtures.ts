@@ -53,10 +53,8 @@ const Completed = Schema.Struct({ handle: Schema.optionalKey(Schema.String), com
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const container = (ref: number, locator: string, options: { readonly title: string; readonly children: readonly Element[] } & Partial<typeof Element.cases.container.Type>) => Element.cases.container.make({ ref, locator, kind: 'window', ...options });
-const control = (ref: number, locator: string, { text, ...options }: { readonly text: string } & Partial<typeof Element.cases.control.Type>) => Element.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options });
 const tree = (sequence: number, elements: readonly Element[]) => ({ sequence, elements });
-const index = (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: live.instance, tree: tree(0, elements), map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty() });
+
 const unexpected = () => Effect.die(new Error('unexpected host call'));
 
 const fixture: (options?: FixtureOptions) => Effect.Effect<
@@ -174,7 +172,16 @@ const fixture: (options?: FixtureOptions) => Effect.Effect<
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Fixtures = { fixture, container, control, tree, index, live, row, window };
+const Fixtures = {
+    fixture,
+    container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly Element[] } & Partial<typeof Element.cases.container.Type>) => Element.cases.container.make({ ref, locator, kind: 'window', ...options }),
+    control: (ref: number, locator: string, { text, ...options }: { readonly text: string } & Partial<typeof Element.cases.control.Type>) => Element.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
+    tree,
+    index: (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: live.instance, tree: tree(0, elements), map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty() }),
+    live,
+    row,
+    window,
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

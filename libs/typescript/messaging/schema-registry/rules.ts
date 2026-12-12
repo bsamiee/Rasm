@@ -41,7 +41,7 @@ class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
             (rules) =>
                 Effect.forEach([...rules.getExecutors(), ...rules.getActions()], (rule) => Effect.ignore(Effect.tryPromise({ try: () => Promise.try(() => rule.close()), catch: configuration }), { log: 'Warn' }), { concurrency: 'unbounded', discard: true }).pipe(
                     Effect.andThen(Effect.sync(() => rules.clear())),
-                    Effect.andThen(Effect.when(Effect.sync(clearKmsClients), Effect.succeed(Array.isReadonlyArrayNonEmpty(kms)))),
+                    Effect.andThen(Array.isReadonlyArrayNonEmpty(kms) ? Effect.sync(clearKmsClients) : Effect.void),
                 ),
         );
         return { registry, ruleConfig: yield* Effect.orDie(Schema.encodeEffect(RuleConfig)(ruleConfig)) };

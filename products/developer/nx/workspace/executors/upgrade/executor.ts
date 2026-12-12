@@ -28,7 +28,9 @@ const upgrade = executor(
                 const [{ stdout }, current] = yield* Effect.all([run(['mise', 'current', 'hk'], { cwd: root }), fs.readFileString(file)], { concurrency: 'unbounded' });
                 const version = SemVer.format(yield* Schema.decodeEffect(Schema.SemVerFromString)(String.trim(stdout)));
                 const updated = current.replaceAll(HK_PACKAGE, `package://github.com/jdx/hk/releases/download/v${version}/hk@${version}#`);
-                yield* Effect.when(dryRun ? Console.log(`would move ${config} to hk ${version}`) : fs.writeFileString(file, updated).pipe(Effect.andThen(Console.log(`moved ${config} to hk ${version}`))), Effect.succeed(updated !== current));
+                if (updated !== current) {
+                    yield* dryRun ? Console.log(`would move ${config} to hk ${version}`) : fs.writeFileString(file, updated).pipe(Effect.andThen(Console.log(`moved ${config} to hk ${version}`)));
+                }
             }),
             { discard: true },
         );

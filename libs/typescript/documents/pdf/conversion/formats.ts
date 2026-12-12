@@ -20,58 +20,60 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const document = Effect.fn('Formats.document')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options: Options = {}) {
-    const { layout, style, page } = yield* Schema.decodeEffect(Options)(options);
-    const mupdf = yield* Document.mupdf;
-    const output = yield* Document.acquire(() => new mupdf.Buffer(), 'conversion output');
-    const writer = yield* Document.acquire(() => new mupdf.DocumentWriter(output, 'pdf', ''), 'conversion writer');
-    yield* Effect.forEach(
-        sources,
-        Effect.fnUntraced(function* ({ bytes, media: { essence } }) {
-            const source = yield* Effect.acquireRelease(Effect.try({ try: () => mupdf.Document.openDocument(bytes, essence), catch: (cause) => PdfError.of(Schema.is(Refusal)(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : { _tag: 'Malformed' }, essence, cause) }), (opened) => Effect.sync(() => opened.destroy()));
-            yield* Effect.when(
-                PdfError.of({ _tag: 'PasswordRequired' }, essence),
-                Effect.sync(() => source.needsPassword()),
-            );
-            yield* Option.fromUndefinedOr(style).pipe(
-                Option.map(({ publisher, css }) => Effect.try({ try: () => source.style(publisher, css ?? ''), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${essence} style`) })),
-                Effect.transposeOption,
-            );
-            yield* Option.fromUndefinedOr(layout).pipe(
-                Option.map(({ size, em }) => Effect.try({ try: () => source.layout(size.width, size.height, em), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${essence} layout`) })),
-                Effect.transposeOption,
-            );
-            yield* Effect.forEach(
-                Array.allocate(source.countPages()).keys(),
-                Effect.fnUntraced(function* (index) {
-                    const subject = `${essence} page ${index + 1}`;
-                    const loaded = yield* Document.acquire(() => source.loadPage(index), subject);
-                    const bounds = Document.box.get(loaded.getBounds());
-                    const size = page?.size ?? bounds.size;
-                    const { a, b, c, d, e, f } = yield* Effect.fromOption(Transform.viewport(bounds, size, page?.alignment), () => PdfError.of({ _tag: 'Malformed' }, subject));
-                    const device = yield* Document.acquire(() => writer.beginPage([0, 0, size.width, size.height]), subject);
-                    yield* Effect.try({
-                        try: () => {
-                            loaded.run(device, [a, b, c, d, e, f]);
-                            writer.endPage();
-                        },
-                        catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject),
-                    });
-                }, Effect.scoped),
-                { discard: true },
-            );
-        }, Effect.scoped),
-        { discard: true },
-    );
-    yield* Effect.try({ try: () => writer.close(), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'conversion writer') });
-    return output.asUint8Array().slice();
-}, Effect.scoped);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Formats = { Source, Options, document } as const;
+const Formats = {
+    Source,
+    Options,
+    document: Effect.fn('Formats.document')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options: Options = {}) {
+        const { layout, style, page } = yield* Schema.decodeEffect(Options)(options);
+        const mupdf = yield* Document.mupdf;
+        const output = yield* Document.acquire(() => new mupdf.Buffer(), 'conversion output');
+        const writer = yield* Document.acquire(() => new mupdf.DocumentWriter(output, 'pdf', ''), 'conversion writer');
+        yield* Effect.forEach(
+            sources,
+            Effect.fnUntraced(function* ({ bytes, media: { essence } }) {
+                const source = yield* Effect.acquireRelease(Effect.try({ try: () => mupdf.Document.openDocument(bytes, essence), catch: (cause) => PdfError.of(Schema.is(Refusal)(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : { _tag: 'Malformed' }, essence, cause) }), (opened) =>
+                    Effect.sync(() => opened.destroy()),
+                );
+                yield* Effect.when(
+                    PdfError.of({ _tag: 'PasswordRequired' }, essence),
+                    Effect.sync(() => source.needsPassword()),
+                );
+                yield* Option.fromUndefinedOr(style).pipe(
+                    Option.map(({ publisher, css }) => Effect.try({ try: () => source.style(publisher, css ?? ''), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${essence} style`) })),
+                    Effect.transposeOption,
+                );
+                yield* Option.fromUndefinedOr(layout).pipe(
+                    Option.map(({ size, em }) => Effect.try({ try: () => source.layout(size.width, size.height, em), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${essence} layout`) })),
+                    Effect.transposeOption,
+                );
+                yield* Effect.forEach(
+                    Array.allocate(source.countPages()).keys(),
+                    Effect.fnUntraced(function* (index) {
+                        const subject = `${essence} page ${index + 1}`;
+                        const loaded = yield* Document.acquire(() => source.loadPage(index), subject);
+                        const bounds = Document.box.get(loaded.getBounds());
+                        const size = page?.size ?? bounds.size;
+                        const { a, b, c, d, e, f } = yield* Effect.fromOption(Transform.viewport(bounds, size, page?.alignment), () => PdfError.of({ _tag: 'Malformed' }, subject));
+                        const device = yield* Document.acquire(() => writer.beginPage([0, 0, size.width, size.height]), subject);
+                        yield* Effect.try({
+                            try: () => {
+                                loaded.run(device, [a, b, c, d, e, f]);
+                                writer.endPage();
+                            },
+                            catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject),
+                        });
+                    }, Effect.scoped),
+                    { discard: true },
+                );
+            }, Effect.scoped),
+            { discard: true },
+        );
+        yield* Effect.try({ try: () => writer.close(), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'conversion writer') });
+        return output.asUint8Array().slice();
+    }, Effect.scoped),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

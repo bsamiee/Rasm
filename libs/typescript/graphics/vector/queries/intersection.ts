@@ -82,21 +82,22 @@ const fold = (found: readonly Raw[], joined: Predicate.Predicate<Raw>): readonly
     return [...points, ...Array.chunksOf(bounds, 2).map((ends): Intersection => ({ _tag: 'Overlap', start: Array.headNonEmpty(ends), end: Array.lastNonEmpty(ends) }))];
 };
 
-const between = (a: Path, b: Path): readonly Intersection[] => {
-    const right = curves(b);
-    const index = SpatialIndex.of(right.map(Struct.get('box')));
-    return curves(a).flatMap((left) => Array.getSomes(index.search(left.box).map((j) => Array.get(right, j))).flatMap((other) => fold(raws(left, other), Function.constFalse)));
-};
-
-const within = (path: Path): readonly Intersection[] => {
-    const all = curves(path);
-    const index = SpatialIndex.of(all.map(Struct.get('box')));
-    return all.flatMap((a, i) => Array.getSomes(index.search(a.box, (j) => j >= i).map((j) => Array.get(all, j))).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Intersection = Object.assign(IntersectionUnion, { Location, Hit, between, within } as const);
+const Intersection = Object.assign(IntersectionUnion, {
+    Location,
+    Hit,
+    between: (a: Path, b: Path): readonly Intersection[] => {
+        const right = curves(b);
+        const index = SpatialIndex.of(right.map(Struct.get('box')));
+        return curves(a).flatMap((left) => Array.getSomes(index.search(left.box).map((j) => Array.get(right, j))).flatMap((other) => fold(raws(left, other), Function.constFalse)));
+    },
+    within: (path: Path): readonly Intersection[] => {
+        const all = curves(path);
+        const index = SpatialIndex.of(all.map(Struct.get('box')));
+        return all.flatMap((a, i) => Array.getSomes(index.search(a.box, (j) => j >= i).map((j) => Array.get(all, j))).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
+    },
+} as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

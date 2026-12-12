@@ -220,7 +220,8 @@ class Arguments extends Data.Class<{
 
     get scripts(): readonly { readonly text: Option.Option<string>; readonly shell: boolean; readonly zero: Option.Option<CommandWord>; readonly operands: readonly CommandWord[] }[] {
         return this.collect('script', 'shell').map(({ slot, words }) => {
-            const [shell, after] = [slot.roles.includes('shell'), this.follow(slot)];
+            const shell = slot.roles.includes('shell');
+            const after = this.follow(slot);
             return { text: Option.map(Option.all(words.map(({ text }) => text)), Array.join(' ')), shell, zero: Option.filter(Array.head(after), () => shell), operands: shell ? after.slice(1) : [] };
         });
     }
@@ -266,7 +267,8 @@ const uncluster = (state: Reading, spelled: CommandWord): Reading => {
                 ? Option.match(reached.read.usage.flag(`-${letter}`), {
                       onNone: () => ({ read: doubt(reached.read, { spelling: `-${letters.slice(at).join('')}`, spelled, attached: Option.none() }), open: false }),
                       onSome: (flag) => {
-                          const [lone, value] = [arities[flag.arity].attached === 0, letters.slice(at + 1).join('')];
+                          const lone = arities[flag.arity].attached === 0;
+                          const value = letters.slice(at + 1).join('');
                           const attached = Match.value({ lone, dynamic, empty: value === '' }).pipe(
                               Match.when({ lone: true }, Option.none<CommandWord>),
                               Match.when({ dynamic: true }, () => Option.some(new CommandWord({ field: spelled.field.drop(at + 2), exact: false, node: Option.none() }))),

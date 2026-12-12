@@ -3,7 +3,7 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { Field } from '@rasm/web-ui/form/field';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
-import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, Mount, type Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -374,8 +374,8 @@ const Panel = Html.component({
         LocatedField: ($, { path, snapshot }) => {
             const [first, second, third, fourth] = path;
             const composition = third === 'compositions' && Predicate.isNumber(fourth);
-            return Option.match(Option.fromUndefinedOr(first === 'entries' && Predicate.isNumber(second) ? snapshot.entries[second] : undefined), {
-                onSome: (found) =>
+            return UndefinedOr.match(first === 'entries' && Predicate.isNumber(second) ? snapshot.entries[second] : undefined, {
+                onDefined: (found) =>
                     $.evolve({
                         tab: 'entries' as const,
                         workspace: EditorState.Workspace.cases.Entry.make({ entry: found.id, composition: composition ? (found.compositions[fourth]?.id ?? null) : null }),
@@ -388,7 +388,7 @@ const Panel = Html.component({
                             Match.orElse(() => focusControl(HeadingRef)),
                         ),
                     ),
-                onNone: () =>
+                onUndefined: () =>
                     Match.value(first).pipe(
                         Match.when('entries', () => $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef))),
                         Match.when('hero', () => $.evolve({ tab: 'profile' as const }).run(focusControl(HeroHeadingRef))),

@@ -49,7 +49,7 @@ const located = (holder: () => PDFObject, at: string, name: string): readonly En
             value,
             at: here,
             dictionary,
-            annotation: Option.liftPredicate(value, () => dictionary).pipe(
+            annotation: Option.liftPredicate(value, (held) => held.isDictionary()).pipe(
                 Option.map((object) => (Option.contains(PdfObject.named(object.get('Type')), 'OBJR') ? { object: object.get('Obj'), at: identity(object.get('Obj'), here, 'Obj') } : { object, at: here })),
                 Option.map((target) =>
                     PdfObject.present(target.object.get('Parent')).pipe(

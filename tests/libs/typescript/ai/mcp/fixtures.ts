@@ -4,7 +4,7 @@ import { Upstream } from '@rasm/mcp/client/upstream';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Context, Deferred, Duration, Effect, Function, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Host } from 'effect/net';
@@ -179,67 +179,13 @@ const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Set
     return { probe, layer: Server.layerHttp({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices]), Layer.orDie) };
 });
 const messages = Effect.fnUntraced(function* (response: Response) {
-    yield* Effect.filterOrFail(
-        Effect.succeed(response.status),
-        (status) => status === 200,
-        (status) => new Cause.IllegalArgumentError(`Expected HTTP 200, received ${status}`),
-    );
+    if (response.status !== 200) {
+        return yield* new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`);
+    }
     const text = yield* Effect.promise(() => response.text());
     const field = 'data: ';
     const records = response.headers.get('content-type')?.includes('text/event-stream') === true ? text.split('\n').filter(String.startsWith(field)).map(String.slice(field.length)) : [text].filter(String.isNonEmpty);
     return yield* Effect.forEach(records, (record) => Schema.decodeEffect(Json)(record));
-});
-
-const opened = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake: connect = true }: { readonly handshake?: boolean } = {}) {
-    const hosting = yield* hosted('192.0.2.10:7000');
-    const { handler, dispose } = HttpRouter.toWebHandler(hosting.layer, { disableLogger: true });
-    yield* Effect.addFinalizer(() => Effect.promise(dispose));
-    const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
-    const post = (body: unknown, { method = 'POST', headers = {} }: { readonly method?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
-        Effect.orDie(Schema.encodeUnknownEffect(Json)(body)).pipe(Effect.flatMap((text) => Effect.promise(() => handler(new Request(ENDPOINT, { method, headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }, body: text })))));
-    const send = (held: Record.ReadonlyRecord<string, string>, { method, ...rest }: Message) => {
-        const params = rest.params ?? {};
-        return stateless && method !== undefined
-            ? post(
-                  { ...rest, method, params: { ...params, _meta: { ...Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(params))?._meta, 'io.modelcontextprotocol/protocolVersion': protocol.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': CLIENT } } },
-                  {
-                      headers: {
-                          'MCP-Protocol-Version': protocol.protocolVersion,
-                          'Mcp-Method': method,
-                          ...Record.get(ROUTED, method).pipe(
-                              Option.flatMap((key) => Record.get(params, key)),
-                              Option.filter(Predicate.isString),
-                              Option.map((target) => ({ 'Mcp-Name': target })),
-                              Option.getOrUndefined,
-                          ),
-                      },
-                  },
-              )
-            : post({ ...rest, ...(method === undefined ? {} : { method }) }, { headers: held });
-    };
-    const initialize = post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
-    const handshake = Effect.gen(function* () {
-        const answered = yield* initialize;
-        const held: Record.ReadonlyRecord<string, string> = { [SESSION]: yield* Effect.fromNullishOr(answered.headers.get(SESSION)), 'Mcp-Protocol-Version': protocol.protocolVersion };
-        yield* post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { headers: held });
-        return held;
-    });
-    const held = yield* stateless || !connect ? Effect.succeed<Record.ReadonlyRecord<string, string>>({}) : handshake;
-    const call = (method: string, params: Record.ReadonlyRecord<string, unknown> = {}, id: string | number = 'request') => Effect.flatMap(send(held, { jsonrpc: '2.0', id, method, params }), messages);
-    const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
-    const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer('tools/call', { name, arguments: given, ...extra });
-    return {
-        probe: hosting.probe,
-        post,
-        request: (path: string, init?: RequestInit) => Effect.promise(() => handler(new Request(new URL(path, ENDPOINT), init))),
-        messages,
-        initialize,
-        send: (message: Message) => send(held, message),
-        call,
-        answer,
-        tool,
-        called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))),
-    };
 });
 
 const names = (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name')));
@@ -251,8 +197,6 @@ const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done:
         Effect.flatMap(Effect.fromOption),
         Effect.timeoutOrElse({ duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `no list change brings the awaited list after ${Duration.format(SETTLED)}`)) }),
     );
-const lines = ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(Array.getSomes(Array.map(content, (block) => Schema.decodeUnknownOption(Lined)(block))), ({ text }) => text.split('\n'));
-const issued = (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle')));
 
 const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>, settings: Partial<Settings> = {}) {
     const [probe, scheme, served] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Deferred.make<Server['Service']>()]);
@@ -260,46 +204,119 @@ const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, 
     const client = yield* McpTest.makeClient(Layer.provide(combined, Server.layer({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(Layer.provide([layerAead, layerSecureRandom, layer]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
     return { probe, client, server: yield* Deferred.await(served) };
 });
-const proxied = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { presence = PROXY_DEFAULTS.presence, filters = PROXY_DEFAULTS.filters, prefix = PROXY_DEFAULTS.prefix, onCall }: ProxyOptions = {}) {
-    const [token, rejected, stale, available, invalidCalls] = [MutableRef.make('first'), MutableRef.make(0), MutableRef.make(0), MutableRef.make(true), MutableRef.make(0)];
-    const hostState = { token, rejected, available };
-    const handler = MutableRef.make((yield* upstream(protocol, hostState)).handler);
-    const proxy = Layer.effectDiscard(
-        Upstream.serve(
-            [Upstream.fromHttp({ peer: PEER, key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence, prefix, ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }) })],
-            {
-                route: (peers) => Effect.succeed(Array.headNonEmpty(peers)),
-            },
-        ),
-    ).pipe(
-        Layer.provide([
-            FetchHttpClient.layer,
-            Layer.succeed(FetchHttpClient.Fetch, async (input, init) => {
-                const request = new Request(input, init);
-                const invalid = !MutableRef.get(available) && request.method === 'POST' ? Schema.decodeUnknownOption(StaleCall)(await request.clone().json()) : Option.none();
-                const response = await Option.match(invalid, {
-                    onNone: () => MutableRef.get(handler)(request),
-                    onSome: ({ id }) => {
-                        MutableRef.increment(invalidCalls);
-                        return Promise.resolve(Response.json({ jsonrpc: '2.0', id, error: { code: -32_602, message: 'entry no longer available' } }));
-                    },
-                });
-                Option.liftPredicate(response.status, (status) => status === 404).pipe(Option.match({ onNone: Function.constVoid, onSome: () => MutableRef.increment(stale) }));
-                return response;
-            }),
-            layerSecureRandom,
-        ]),
-    );
-    const { client } = yield* connected(proxy);
-    yield* relisted(
-        client,
-        Effect.all([names(client), client.listResources(), client.listResourceTemplates(), client.listPrompts()]),
-        ([tools, { resources }, { resourceTemplates }, { prompts }]) => tools.includes(`${prefix}echo`) && resources.some(({ uri }) => uri === 'upstream://note') && resourceTemplates.some(({ name }) => name === 'item') && prompts.some(({ name }) => name === `${prefix}greet`),
-    );
-    return { client, token, rejected, stale, available, invalidCalls, restart: Effect.map(upstream(protocol, hostState), ({ handler: next }) => MutableRef.set(handler, next)) };
-});
 
-const Fixtures = { Called, PNG, connected, hosted, INSTRUCTIONS, issued, lines, MANIFEST, names, opened, PEER, PEER_LABEL, proxied, relisted, SETTLED, STATE, TEXT };
+const Fixtures = {
+    Called,
+    PNG,
+    connected,
+    hosted,
+    INSTRUCTIONS,
+    issued: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
+    lines: ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(Array.getSomes(Array.map(content, (block) => Schema.decodeUnknownOption(Lined)(block))), ({ text }) => text.split('\n')),
+    MANIFEST,
+    names,
+    opened: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake: connect = true }: { readonly handshake?: boolean } = {}) {
+        const hosting = yield* hosted('192.0.2.10:7000');
+        const { handler, dispose } = HttpRouter.toWebHandler(hosting.layer, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
+        const post = (body: unknown, { method = 'POST', headers = {} }: { readonly method?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
+            Effect.orDie(Schema.encodeUnknownEffect(Json)(body)).pipe(Effect.flatMap((text) => Effect.promise(() => handler(new Request(ENDPOINT, { method, headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }, body: text })))));
+        const send = (held: Record.ReadonlyRecord<string, string>, { method, ...rest }: Message) => {
+            const params = rest.params ?? {};
+            return stateless && method !== undefined
+                ? post(
+                      { ...rest, method, params: { ...params, _meta: { ...Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(params))?._meta, 'io.modelcontextprotocol/protocolVersion': protocol.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': CLIENT } } },
+                      {
+                          headers: {
+                              'MCP-Protocol-Version': protocol.protocolVersion,
+                              'Mcp-Method': method,
+                              ...Record.get(ROUTED, method).pipe(
+                                  Option.flatMap((key) => Record.get(params, key)),
+                                  Option.filter(Predicate.isString),
+                                  Option.map((target) => ({ 'Mcp-Name': target })),
+                                  Option.getOrUndefined,
+                              ),
+                          },
+                      },
+                  )
+                : post({ ...rest, ...(method === undefined ? {} : { method }) }, { headers: held });
+        };
+        const initialize = post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
+        const handshake = Effect.gen(function* () {
+            const answered = yield* initialize;
+            const held: Record.ReadonlyRecord<string, string> = { [SESSION]: yield* Effect.fromNullishOr(answered.headers.get(SESSION)), 'Mcp-Protocol-Version': protocol.protocolVersion };
+            yield* post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { headers: held });
+            return held;
+        });
+        const held = yield* stateless || !connect ? Effect.succeed<Record.ReadonlyRecord<string, string>>({}) : handshake;
+        const call = (method: string, params: Record.ReadonlyRecord<string, unknown> = {}, id: string | number = 'request') => Effect.flatMap(send(held, { jsonrpc: '2.0', id, method, params }), messages);
+        const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
+        const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer('tools/call', { name, arguments: given, ...extra });
+        return {
+            probe: hosting.probe,
+            post,
+            request: (path: string, init?: RequestInit) => Effect.promise(() => handler(new Request(new URL(path, ENDPOINT), init))),
+            messages,
+            initialize,
+            send: (message: Message) => send(held, message),
+            call,
+            answer,
+            tool,
+            called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))),
+        };
+    }),
+    PEER,
+    PEER_LABEL,
+    proxied: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { presence = PROXY_DEFAULTS.presence, filters = PROXY_DEFAULTS.filters, prefix = PROXY_DEFAULTS.prefix, onCall }: ProxyOptions = {}) {
+        const token = MutableRef.make('first');
+        const rejected = MutableRef.make(0);
+        const stale = MutableRef.make(0);
+        const available = MutableRef.make(true);
+        const invalidCalls = MutableRef.make(0);
+        const hostState = { token, rejected, available };
+        const handler = MutableRef.make((yield* upstream(protocol, hostState)).handler);
+        const proxy = Layer.effectDiscard(
+            Upstream.serve(
+                [Upstream.fromHttp({ peer: PEER, key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence, prefix, ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }) })],
+                {
+                    route: (peers) => Effect.succeed(Array.headNonEmpty(peers)),
+                },
+            ),
+        ).pipe(
+            Layer.provide([
+                FetchHttpClient.layer,
+                Layer.succeed(FetchHttpClient.Fetch, async (input, init) => {
+                    const request = new Request(input, init);
+                    const invalid = !MutableRef.get(available) && request.method === 'POST' ? Schema.decodeUnknownOption(StaleCall)(await request.clone().json()) : Option.none();
+                    const response = await Option.match(invalid, {
+                        onNone: () => MutableRef.get(handler)(request),
+                        onSome: ({ id }) => {
+                            MutableRef.increment(invalidCalls);
+                            return Promise.resolve(Response.json({ jsonrpc: '2.0', id, error: { code: -32_602, message: 'entry no longer available' } }));
+                        },
+                    });
+                    if (Option.isSome(Option.liftPredicate(response.status, (status) => status === 404))) {
+                        MutableRef.increment(stale);
+                    }
+                    return response;
+                }),
+                layerSecureRandom,
+            ]),
+        );
+        const { client } = yield* connected(proxy);
+        yield* relisted(
+            client,
+            Effect.all([names(client), client.listResources(), client.listResourceTemplates(), client.listPrompts()]),
+            ([tools, { resources }, { resourceTemplates }, { prompts }]) => tools.includes(`${prefix}echo`) && resources.some(({ uri }) => uri === 'upstream://note') && resourceTemplates.some(({ name }) => name === 'item') && prompts.some(({ name }) => name === `${prefix}greet`),
+        );
+        return { client, token, rejected, stale, available, invalidCalls, restart: Effect.map(upstream(protocol, hostState), ({ handler: next }) => MutableRef.set(handler, next)) };
+    }),
+    relisted,
+    SETTLED,
+    STATE,
+    TEXT,
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

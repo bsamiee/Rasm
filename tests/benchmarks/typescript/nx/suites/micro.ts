@@ -18,20 +18,17 @@ const microSuite = {
         const options = { config: fileURLToPath(import.meta.resolve('#/vitest.config')), watch: false, benchmarkOnly: true, benchmark: { retainSamples: true }, coverage: { enabled: false }, ...(mode === 'smoke' && { env: { BENCH_SMOKE: '1' } }) };
         const vitest = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => createVitest(options), catch: NxError.from({ _tag: 'Refused', detail: 'could not start isolated Vitest benchmark runner' }, 'micro') }), (instance) => Effect.promise(() => instance.close()));
         const { testModules, unhandledErrors } = yield* Effect.tryPromise({ try: () => vitest.start(), catch: NxError.from({ _tag: 'Refused', detail: 'microbenchmark run failed' }, 'micro') });
-        yield* Effect.filterOrFail(
-            Effect.succeed(testModules),
-            (modules) => modules.length === 4 && modules.every((module) => module.ok() && [...module.children.allTests()].length === 1) && unhandledErrors.length === 0,
-            () => NxError.of({ _tag: 'Refused', detail: 'micro requires four successful benchmark modules and no unhandled errors' }, 'micro', unhandledErrors),
-        );
+        if (!(testModules.length === 4 && testModules.every((module) => module.ok() && [...module.children.allTests()].length === 1) && unhandledErrors.length === 0)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'micro requires four successful benchmark modules and no unhandled errors' }, 'micro', unhandledErrors);
+        }
         const benchmarks = yield* Effect.forEach(
             testModules.flatMap((module) => [...module.children.allTests()]),
             Effect.fnUntraced(function* (test) {
                 const meta = yield* Schema.decodeUnknownEffect(Meta)(test.meta());
-                const tasks = yield* Effect.filterOrFail(
-                    Effect.succeed(test.benchmarks().flatMap((group) => group.tasks)),
-                    (measured) => measured.length === 2 && Record.size(meta.micro) === 2,
-                    () => NxError.of({ _tag: 'Refused', detail: 'each micro workload must measure exactly two named regimes' }, test.fullName),
-                );
+                const tasks = test.benchmarks().flatMap((group) => group.tasks);
+                if (!(tasks.length === 2 && Record.size(meta.micro) === 2)) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: 'each micro workload must measure exactly two named regimes' }, test.fullName);
+                }
                 return yield* Effect.forEach(
                     tasks,
                     Effect.fnUntraced(function* (task) {

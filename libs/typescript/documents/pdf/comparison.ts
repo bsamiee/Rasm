@@ -58,90 +58,94 @@ const passages = (items: readonly Placed[]): Option.Option<Array.NonEmptyReadonl
         ),
     );
 
-const text = Effect.fn('Comparison.text')(function* (before: PDFDocument, after: PDFDocument, { maxEdits, ...options }: typeof Text.Options.Type & typeof Text.Matching.Type & { readonly maxEdits?: number } = {}) {
-    const fold = Text.Matching.fold(Struct.pick(options, Struct.keys(Text.Matching.fields)));
-    const extraction = Struct.omit(options, Struct.keys(Text.Matching.fields));
-    const [first, second] = yield* Effect.all([placed(before, extraction, fold), placed(after, extraction, fold)]);
-    const edits = TextDiff.diffWith(Equivalence.mapInput(Equivalence.String, (item: Placed) => item.key))(first, second, { maxEdits });
-    return Array.isReadonlyArrayNonEmpty(edits)
-        ? Array.groupWith(edits, (next, head) => !Predicate.isTagged(next, 'Equal') && !Predicate.isTagged(head, 'Equal')).flatMap((group) => {
-              const deleted = passages(Array.filterMap(group, Filter.tagged('Delete')).flatMap(Struct.get('items')));
-              const inserted = passages(Array.filterMap(group, Filter.tagged('Insert')).flatMap(Struct.get('items')));
-              return Option.toArray(Option.firstSomeOf([Option.map(Option.all({ before: deleted, after: inserted }), (pair) => Change.cases.Replaced.make(pair)), Option.map(deleted, (held) => Change.cases.Deleted.make({ before: held })), Option.map(inserted, (held) => Change.cases.Inserted.make({ after: held }))]));
-          })
-        : [];
-});
-
-const pixels = (before: PDFDocument, after: PDFDocument, options: PixelOptions): Stream.Stream<typeof PageDifference.Type, PdfError | Cause.NoSuchElementError | Schema.SchemaError> =>
-    Effect.gen(function* () {
-        const { resolution, threshold, antialiasing, pages = Array.zip(Document.indices(before), Document.indices(after)) } = yield* Schema.decodeEffect(PixelOptions)(options);
-        const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pixelmatch') });
-        const points = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
-        const sample = (document: PDFDocument, index: number): Effect.Effect<Sample, PdfError | Cause.NoSuchElementError | Schema.SchemaError, Scope.Scope> =>
-            Raster.render({ document, index }, { resolution, colorSpace: 'RGB', alpha: true }).pipe(Effect.flatMap((pixmap) => Effect.map(Raster.bitmap(pixmap), (bitmap) => ({ bitmap, x: pixmap.getX(), y: pixmap.getY() }))));
-        const place =
-            ({ x, y }: Sample) =>
-            (extent: Box): Box =>
-                Box.fromBounds({ minX: (x + extent.minX) * points, minY: (y + extent.minY) * points, maxX: (x + extent.maxX) * points, maxY: (y + extent.maxY) * points });
-        const frame = (held: Sample): Box => place(held)(Box.make({ x: 0, y: 0, width: held.bitmap.width, height: held.bitmap.height }));
-        return Stream.fromIterable(pages).pipe(
-            Stream.mapEffect(
-                Effect.fnUntraced(function* ([first, second]: readonly [number, number]) {
-                    const [one, two] = yield* Effect.all([sample(before, first), sample(after, second)]);
-                    const { width, height } = one.bitmap;
-                    return yield* one.bitmap.width !== two.bitmap.width || one.bitmap.height !== two.bitmap.height
-                        ? Effect.succeed(PageDifference.cases.Resized.make({ before: first, after: second, sizes: { before: frame(one), after: frame(two) } }))
-                        : Effect.try({
-                              try: () => {
-                                  const output = new Uint8ClampedArray(one.bitmap.data.length);
-                                  const mismatched = pixelmatch(one.bitmap.data, two.bitmap.data, output, width, height, { threshold, includeAA: antialiasing, diffMask: true });
-                                  const drawn = Uint8Array.from(new Uint32Array(output.buffer, output.byteOffset, width * height), (pixel) => (pixel === 0 ? 0 : 1));
-                                  const runs = Array.unfold(drawn.indexOf(1), (from) =>
-                                      Option.map(
-                                          Option.liftPredicate(from, (at) => at !== -1),
-                                          (at) => {
-                                              const y = Math.floor(at / width);
-                                              const stop = drawn.indexOf(0, at);
-                                              const end = Math.min(stop === -1 ? drawn.length : stop, (y + 1) * width);
-                                              return [{ y, start: at - y * width, end: end - y * width }, drawn.indexOf(1, end)] as const;
-                                          },
-                                      ),
-                                  ).map((run, index) => ({ ...run, index }));
-                                  const rows = Map.groupBy(runs, Struct.get('y'));
-                                  const components = Graph.connectedComponents(
-                                      Graph.fromSnapshot({
-                                          type: 'undirected',
-                                          nodes: runs.map(({ index }) => ({ index, data: undefined })),
-                                          edges: runs.flatMap((lower) => (rows.get(lower.y - 1) ?? []).filter((upper) => upper.start <= lower.end && lower.start <= upper.end).map((upper) => [upper.index, lower.index] as const)).map(([source, target], index) => ({ index, source, target, data: undefined })),
-                                      }),
-                                  );
-                                  return PageDifference.cases.Compared.make({
-                                      before: first,
-                                      after: second,
-                                      mismatched,
-                                      difference: Raster.Bitmap.make({ ...one.bitmap, data: output }),
-                                      regions: components.flatMap((members) => Box.unionAll(members.map((index) => Array.getUnsafe(runs, index)).map(({ y, start, end }) => ({ minX: start, minY: y, maxX: end, maxY: y + 1 }))).pipe(Option.map(place(one)), Option.toArray)),
-                                  });
-                              },
-                              catch: PdfError.from({ _tag: 'Engine', engine: 'pixelmatch' }, `pages ${first + 1} and ${second + 1}`),
-                          });
-                }, Effect.scoped),
-            ),
-        );
-    }).pipe(Stream.unwrap);
-
-const structure = Effect.fn('Comparison.structure')(function* (before: PDFDocument, after: PDFDocument) {
-    const [first, second] = yield* Effect.all([Inspection.document(before), Inspection.document(after)]);
-    const differ = Schema.toDifferJsonPatch(Inspection.Inventory);
-    const differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] = Array.zipWith(first, second, (one, two) => differ.diff(one, two))
-        .map((patch, page) => ({ page, patch }))
-        .filter(({ patch }) => Array.isReadonlyArrayNonEmpty(patch));
-    return { pages: { before: first.length, after: second.length }, differences };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Comparison = { Passage, Change, PageDifference, PixelOptions, text, pixels, structure } as const;
+const Comparison = {
+    Passage,
+    Change,
+    PageDifference,
+    PixelOptions,
+    text: Effect.fn('Comparison.text')(function* (before: PDFDocument, after: PDFDocument, { maxEdits, ...options }: typeof Text.Options.Type & typeof Text.Matching.Type & { readonly maxEdits?: number } = {}) {
+        const fold = Text.Matching.fold(Struct.pick(options, Struct.keys(Text.Matching.fields)));
+        const extraction = Struct.omit(options, Struct.keys(Text.Matching.fields));
+        const [first, second] = yield* Effect.all([placed(before, extraction, fold), placed(after, extraction, fold)]);
+        const edits = TextDiff.diffWith(Equivalence.mapInput(Equivalence.String, (item: Placed) => item.key))(first, second, { maxEdits });
+        return Array.isReadonlyArrayNonEmpty(edits)
+            ? Array.groupWith(edits, (next, head) => !Predicate.isTagged(next, 'Equal') && !Predicate.isTagged(head, 'Equal')).flatMap((group) => {
+                  const deleted = passages(Array.filterMap(group, Filter.tagged('Delete')).flatMap(Struct.get('items')));
+                  const inserted = passages(Array.filterMap(group, Filter.tagged('Insert')).flatMap(Struct.get('items')));
+                  return Option.toArray(
+                      Option.firstSomeOf([Option.map(Option.all({ before: deleted, after: inserted }), (pair) => Change.cases.Replaced.make(pair)), Option.map(deleted, (held) => Change.cases.Deleted.make({ before: held })), Option.map(inserted, (held) => Change.cases.Inserted.make({ after: held }))]),
+                  );
+              })
+            : [];
+    }),
+    pixels: (before: PDFDocument, after: PDFDocument, options: PixelOptions): Stream.Stream<typeof PageDifference.Type, PdfError | Cause.NoSuchElementError | Schema.SchemaError> =>
+        Effect.gen(function* () {
+            const { resolution, threshold, antialiasing, pages = Array.zip(Document.indices(before), Document.indices(after)) } = yield* Schema.decodeEffect(PixelOptions)(options);
+            const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pixelmatch') });
+            const points = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
+            const sample = (document: PDFDocument, index: number): Effect.Effect<Sample, PdfError | Cause.NoSuchElementError | Schema.SchemaError, Scope.Scope> =>
+                Raster.render({ document, index }, { resolution, colorSpace: 'RGB', alpha: true }).pipe(Effect.flatMap((pixmap) => Effect.map(Raster.bitmap(pixmap), (bitmap) => ({ bitmap, x: pixmap.getX(), y: pixmap.getY() }))));
+            const place =
+                ({ x, y }: Sample) =>
+                (extent: Box): Box =>
+                    Box.fromBounds({ minX: (x + extent.minX) * points, minY: (y + extent.minY) * points, maxX: (x + extent.maxX) * points, maxY: (y + extent.maxY) * points });
+            const frame = (held: Sample): Box => place(held)(Box.make({ x: 0, y: 0, width: held.bitmap.width, height: held.bitmap.height }));
+            return Stream.fromIterable(pages).pipe(
+                Stream.mapEffect(
+                    Effect.fnUntraced(function* ([first, second]: readonly [number, number]) {
+                        const [one, two] = yield* Effect.all([sample(before, first), sample(after, second)]);
+                        const { width, height } = one.bitmap;
+                        return yield* one.bitmap.width !== two.bitmap.width || one.bitmap.height !== two.bitmap.height
+                            ? Effect.succeed(PageDifference.cases.Resized.make({ before: first, after: second, sizes: { before: frame(one), after: frame(two) } }))
+                            : Effect.try({
+                                  try: () => {
+                                      const output = new Uint8ClampedArray(one.bitmap.data.length);
+                                      const mismatched = pixelmatch(one.bitmap.data, two.bitmap.data, output, width, height, { threshold, includeAA: antialiasing, diffMask: true });
+                                      const drawn = Uint8Array.from(new Uint32Array(output.buffer, output.byteOffset, width * height), (pixel) => (pixel === 0 ? 0 : 1));
+                                      const runs = Array.unfold(drawn.indexOf(1), (from) =>
+                                          Option.map(
+                                              Option.liftPredicate(from, (at) => at !== -1),
+                                              (at) => {
+                                                  const y = Math.floor(at / width);
+                                                  const stop = drawn.indexOf(0, at);
+                                                  const end = Math.min(stop === -1 ? drawn.length : stop, (y + 1) * width);
+                                                  return [{ y, start: at - y * width, end: end - y * width }, drawn.indexOf(1, end)] as const;
+                                              },
+                                          ),
+                                      ).map((run, index) => ({ ...run, index }));
+                                      const rows = Map.groupBy(runs, Struct.get('y'));
+                                      const components = Graph.connectedComponents(
+                                          Graph.fromSnapshot({
+                                              type: 'undirected',
+                                              nodes: runs.map(({ index }) => ({ index, data: undefined })),
+                                              edges: runs.flatMap((lower) => (rows.get(lower.y - 1) ?? []).filter((upper) => upper.start <= lower.end && lower.start <= upper.end).map((upper) => [upper.index, lower.index] as const)).map(([source, target], index) => ({ index, source, target, data: undefined })),
+                                          }),
+                                      );
+                                      return PageDifference.cases.Compared.make({
+                                          before: first,
+                                          after: second,
+                                          mismatched,
+                                          difference: Raster.Bitmap.make({ ...one.bitmap, data: output }),
+                                          regions: components.flatMap((members) => Box.unionAll(members.map((index) => Array.getUnsafe(runs, index)).map(({ y, start, end }) => ({ minX: start, minY: y, maxX: end, maxY: y + 1 }))).pipe(Option.map(place(one)), Option.toArray)),
+                                      });
+                                  },
+                                  catch: PdfError.from({ _tag: 'Engine', engine: 'pixelmatch' }, `pages ${first + 1} and ${second + 1}`),
+                              });
+                    }, Effect.scoped),
+                ),
+            );
+        }).pipe(Stream.unwrap),
+    structure: Effect.fn('Comparison.structure')(function* (before: PDFDocument, after: PDFDocument) {
+        const [first, second] = yield* Effect.all([Inspection.document(before), Inspection.document(after)]);
+        const differ = Schema.toDifferJsonPatch(Inspection.Inventory);
+        const differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] = Array.zipWith(first, second, (one, two) => differ.diff(one, two))
+            .map((patch, page) => ({ page, patch }))
+            .filter(({ patch }) => Array.isReadonlyArrayNonEmpty(patch));
+        return { pages: { before: first.length, after: second.length }, differences };
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

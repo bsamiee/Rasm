@@ -94,16 +94,16 @@ const R2 = Provider.layers(
                 const headers = toHeaders({ 'content-type': options.contentType, 'content-encoding': options.contentEncoding, 'cache-control': options.cacheControl, 'if-match': options.ifMatch, 'if-none-match': options.ifNoneMatch });
                 const partSize = ByteSize.toNumberUnsafe(Presigned.multipart.partSize);
                 const context = yield* Effect.context<never>();
-                return yield* Option.match(Option.fromUndefinedOr(options.size), {
-                    onSome: (size) =>
+                return yield* UndefinedOr.match(options.size, {
+                    onDefined: (size) =>
                         Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, context, { signal }).pipeThrough(new FixedLengthStream(ByteSize.toBigInt(size))), { httpMetadata: headers, onlyIf: headers, customMetadata: { ...options.metadata } }), catch: fail('put', key) }).pipe(
                             Effect.flatMap((stored) => Effect.fromOption(Option.map(Option.fromNullOr(stored), toObjectInfo), ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key))),
                         ),
-                    onNone: () =>
+                    onUndefined: () =>
                         options.ifMatch === undefined && options.ifNoneMatch === undefined
                             ? Effect.gen(function* () {
                                   const upload = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => bucket.createMultipartUpload(key, { httpMetadata: headers, customMetadata: { ...options.metadata } }), catch: fail('put', key) }), (opened, exit) =>
-                                      Effect.tryPromise({ try: () => opened.abort(), catch: fail('abort', key) }).pipe(Effect.ignore, Effect.when(Effect.succeed(Exit.isFailure(exit)))),
+                                      Exit.isFailure(exit) ? Effect.tryPromise({ try: () => opened.abort(), catch: fail('abort', key) }).pipe(Effect.ignore) : Effect.void,
                                   );
                                   const parts = yield* stream.pipe(
                                       Stream.mapAccum(

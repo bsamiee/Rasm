@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
 import type { BUMP_TYPE_REASON_TEXT } from 'nx/src/command-line/release/version/release-group-processor';
 import { NxError } from '#/errors';
@@ -51,37 +51,6 @@ const StableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
-
-const preservedDependencyCollections = (setting: boolean | readonly DependencyCollection[] | undefined): ReadonlySet<DependencyCollection> =>
-    new Set(
-        Match.value(setting).pipe(
-            Match.when(false, () => []),
-            Match.whenOr(true, undefined, () => Struct.keys(Dependencies.fields)),
-            Match.orElse((collections) => collections),
-        ),
-    );
-
-const requireStableSemver = (version: string, file: string) =>
-    Schema.decodeEffect(StableVersion)(version).pipe(
-        Effect.mapBoth({
-            onSuccess: SemVer.format,
-            onFailure: NxError.from({ _tag: 'Mismatch', field: 'version', expected: 'major.minor.patch', actual: version }, file),
-        }),
-    );
-
-const updateLocks =
-    (lockfile: string, argv: Array.NonEmptyReadonlyArray<string>): AfterAllProjectsVersioned =>
-    (cwd, { dryRun, rootVersionActionsOptions }) =>
-        dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true
-            ? Promise.resolve({ changedFiles: [], deletedFiles: [] })
-            : Runtime(
-                  Effect.gen(function* () {
-                      const fs = yield* FileSystem.FileSystem;
-                      const found = yield* Effect.promise(() => globWithWorkspaceContext(cwd, [lockfile, `**/${lockfile}`]));
-                      const changed = yield* Effect.filter(Array.dedupe(found), (lock) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(run(argv, { cwd: dirname(join(cwd, lock)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
-                      return { changedFiles: [...changed], deletedFiles: Array.empty<string>() };
-                  }),
-              );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -151,9 +120,9 @@ const versionActions = Object.assign(
 
                 override readCurrentVersionFromSourceManifest(tree: Tree) {
                     return readSource === undefined
-                        ? Option.match(Option.fromUndefinedOr(readVersion), {
-                              onNone: () => Promise.resolve(null),
-                              onSome: (versionReader) =>
+                        ? UndefinedOr.match(readVersion, {
+                              onUndefined: () => Promise.resolve(null),
+                              onDefined: (versionReader) =>
                                   this.#run(
                                       tree,
                                       Effect.fnUntraced(function* (ctx) {
@@ -184,9 +153,9 @@ const versionActions = Object.assign(
 
                 override updateProjectVersion(tree: Tree, newVersion: string) {
                     return updateVersion === undefined
-                        ? Option.match(Option.fromUndefinedOr(writeVersion), {
-                              onNone: () => Promise.resolve([]),
-                              onSome: (writer) =>
+                        ? UndefinedOr.match(writeVersion, {
+                              onUndefined: () => Promise.resolve([]),
+                              onDefined: (writer) =>
                                   this.#run(
                                       tree,
                                       Effect.fnUntraced(function* (ctx) {
@@ -221,9 +190,34 @@ const versionActions = Object.assign(
         },
     {
         readText,
-        preservedDependencyCollections,
-        requireStableSemver,
-        updateLocks,
+        preservedDependencyCollections: (setting: boolean | readonly DependencyCollection[] | undefined): ReadonlySet<DependencyCollection> =>
+            new Set(
+                Match.value(setting).pipe(
+                    Match.when(false, () => []),
+                    Match.whenOr(true, undefined, () => Struct.keys(Dependencies.fields)),
+                    Match.orElse((collections) => collections),
+                ),
+            ),
+        requireStableSemver: (version: string, file: string) =>
+            Schema.decodeEffect(StableVersion)(version).pipe(
+                Effect.mapBoth({
+                    onSuccess: SemVer.format,
+                    onFailure: NxError.from({ _tag: 'Mismatch', field: 'version', expected: 'major.minor.patch', actual: version }, file),
+                }),
+            ),
+        updateLocks:
+            (lockfile: string, argv: Array.NonEmptyReadonlyArray<string>): AfterAllProjectsVersioned =>
+            (cwd, { dryRun, rootVersionActionsOptions }) =>
+                dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true
+                    ? Promise.resolve({ changedFiles: [], deletedFiles: [] })
+                    : Runtime(
+                          Effect.gen(function* () {
+                              const fs = yield* FileSystem.FileSystem;
+                              const found = yield* Effect.promise(() => globWithWorkspaceContext(cwd, [lockfile, `**/${lockfile}`]));
+                              const changed = yield* Effect.filter(Array.dedupe(found), (lock) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(run(argv, { cwd: dirname(join(cwd, lock)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
+                              return { changedFiles: [...changed], deletedFiles: Array.empty<string>() };
+                          }),
+                      ),
     },
 );
 

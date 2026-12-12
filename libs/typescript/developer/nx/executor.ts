@@ -44,34 +44,6 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) =>
         return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
     });
 
-const batch = <S extends ExecutorOptions>(
-    options: S,
-    body: (tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
-) => {
-    const decode = decodeOptions(options);
-    return Object.assign(
-        (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
-            const singleTask = call.length === 2;
-            const context = singleTask ? call[1] : call[3];
-            const { projectName = '', targetName = '', configurationName, projectGraph } = context;
-            const stated = singleTask ? [[createTaskId(projectName, targetName, configurationName), projectName, targetName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, target.target, call[1][id]] as const);
-            return Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })))
-                .pipe(
-                    Effect.map((tasks) => body(tasks, context)),
-                    Stream.unwrap,
-                    Stream.tap(({ result }) => Effect.when(Console.log(result.terminalOutput), Effect.succeed(singleTask && String.isNonEmpty(result.terminalOutput)))),
-                    Stream.map(({ task, result }) => ({ task, result, success: result.success })),
-                    Stream.mapError(Runtime.normalizeError),
-                    Stream.provide(Runtime.layer),
-                    Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
-                    Stream.toReadableStream(),
-                )
-                .values();
-        },
-        { options },
-    );
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const executor = Object.assign(
@@ -87,7 +59,8 @@ const executor = Object.assign(
             },
         ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, Runtime['Services']>,
     ) => {
-        const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
+        const decode = decodeOptions(options);
+        const operate = Effect.fnUntraced(body);
         return Object.assign(
             Effect.fnUntraced(
                 function* (raw: unknown, context: ExecutorContext) {
@@ -103,7 +76,8 @@ const executor = Object.assign(
                     const outputs = Effect.fnUntraced(function* (of: string) {
                         const id = createTaskId(project.name, of, configurationName);
                         const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
-                        const [written, dependencies] = [inspected[id]?.depOutputs ?? [], Array.difference(Record.keys(inspected), [id])];
+                        const written = inspected[id]?.depOutputs ?? [];
+                        const dependencies = Array.difference(Record.keys(inspected), [id]);
                         return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
                     });
                     const files = outputs(target);
@@ -122,7 +96,33 @@ const executor = Object.assign(
         );
     },
     {
-        batch,
+        batch: <S extends ExecutorOptions>(
+            options: S,
+            body: (tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
+        ) => {
+            const decode = decodeOptions(options);
+            return Object.assign(
+                (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
+                    const singleTask = call.length === 2;
+                    const context = singleTask ? call[1] : call[3];
+                    const { projectName = '', targetName = '', configurationName, projectGraph } = context;
+                    const stated = singleTask ? [[createTaskId(projectName, targetName, configurationName), projectName, targetName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, target.target, call[1][id]] as const);
+                    return Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })))
+                        .pipe(
+                            Effect.map((tasks) => body(tasks, context)),
+                            Stream.unwrap,
+                            Stream.tap(({ result }) => (singleTask && String.isNonEmpty(result.terminalOutput) ? Console.log(result.terminalOutput) : Effect.void)),
+                            Stream.map(({ task, result }) => ({ task, result, success: result.success })),
+                            Stream.mapError(Runtime.normalizeError),
+                            Stream.provide(Runtime.layer),
+                            Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
+                            Stream.toReadableStream(),
+                        )
+                        .values();
+                },
+                { options },
+            );
+        },
         Command,
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),

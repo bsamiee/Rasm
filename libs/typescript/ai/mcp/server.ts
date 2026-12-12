@@ -249,7 +249,8 @@ class Server extends Context.Service<
     static readonly layerStdio = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) =>
         buildServerOptions(manifest, settings, app).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
     static readonly layerHttp = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
-        const [names, bound] = [['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)], Host.formatHostPort(address)];
+        const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
+        const bound = Host.formatHostPort(address);
         const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
         const transport = buildServerOptions(manifest, settings, app).pipe(
             Effect.map((options) => McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins })),
@@ -361,9 +362,9 @@ const endCall = (state: ServerState, { row, callEnd }: { readonly row: TxSubscri
             const before = yield* TxRef.get(callEnd);
             const after = { ...before, ...change };
             yield* TxRef.set(callEnd, after);
-            const completed = Option.filter(Option.all({ exit: after.exit, own: after.detached }), () => Option.isNone(before.exit) || Option.isNone(before.detached));
-            if (Option.isSome(completed)) {
-                const { exit, own } = completed.value;
+            if (Option.isSome(after.exit) && Option.isSome(after.detached) && (Option.isNone(before.exit) || Option.isNone(before.detached))) {
+                const exit = after.exit.value;
+                const own = after.detached.value;
                 if (Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))) {
                     yield* TxSubscriptionRef.update(row, removeRunning(own.call));
                     return;
@@ -504,7 +505,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                     Effect.mapError(() => McpSchema.InvalidParams.make({ message: `handle ${known}: ${isUuidV7(known) ? `expired after ${state.retentionText} idle` : 'not issued here'}, omit handle for a new one` })),
                 ),
         });
-        const issued = Option.liftPredicate(id, () => Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')));
+        const issued = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some(id) : Option.none();
         const call = yield* Effect.acquireRelease(
             TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),
             () => TxSubscriptionRef.update(row, (slot) => ({ ...flushHeld(slot), inProgress: slot.inProgress - 1 })),
@@ -554,18 +555,21 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const detach = endCall(state, { row, callEnd }, { detached: Option.some(started) });
         yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(state.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
         const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<Schema.Json>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
-        yield* Effect.when(detach, Effect.succeed(Option.isSome(returned)));
+        if (Option.isSome(returned)) {
+            yield* detach;
+        }
         const outcome = yield* Option.match(returned, {
             onNone: () =>
                 Fiber.join(fiber).pipe(
                     Effect.tapError((error) =>
-                        wanted.pipe(
-                            Option.match({
-                                onNone: () => RcMap.invalidate(state.handles, id),
-                                onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })),
-                            }),
-                            Effect.when(Effect.succeed(Cause.isNoSuchElementError(error))),
-                        ),
+                        Cause.isNoSuchElementError(error)
+                            ? wanted.pipe(
+                                  Option.match({
+                                      onNone: () => RcMap.invalidate(state.handles, id),
+                                      onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })),
+                                  }),
+                              )
+                            : Effect.void,
                     ),
                 ),
             onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })),

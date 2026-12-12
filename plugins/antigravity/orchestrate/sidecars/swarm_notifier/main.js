@@ -57,7 +57,7 @@ if (process.platform === 'darwin') {
 
     const inspectBoard = (root, boardPath, initial) => {
         const prior = pending.get(boardPath);
-        const next = (async () => {
+        const read = async () => {
             await prior?.catch(() => undefined);
             const info = await stat(boardPath).catch(() => null);
             if (!info?.isFile()) {
@@ -75,7 +75,7 @@ if (process.platform === 'darwin') {
                 offsets.set(boardPath, startOffset);
                 return;
             }
-            const chunk = await (async () => {
+            const readChunk = async () => {
                 try {
                     const handle = await open(boardPath, 'r');
                     try {
@@ -91,7 +91,8 @@ if (process.platform === 'darwin') {
                     }
                     return null;
                 }
-            })();
+            };
+            const chunk = await readChunk();
             if (chunk === null) {
                 return;
             }
@@ -141,7 +142,7 @@ if (process.platform === 'darwin') {
                         .forEach(([expired]) => {
                             cooldowns.delete(expired);
                         });
-                    const key = `${swarmId}\u0000${heading}`;
+                    const key = JSON.stringify([swarmId, heading]);
                     if (now - (cooldowns.get(key) ?? 0n) < cooldownNs) {
                         return;
                     }
@@ -155,7 +156,8 @@ if (process.platform === 'darwin') {
                         }
                     });
                 });
-        })();
+        };
+        const next = read();
         pending.set(boardPath, next);
         next.finally(() => {
             if (pending.get(boardPath) === next) {

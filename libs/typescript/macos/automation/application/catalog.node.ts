@@ -55,14 +55,8 @@ const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = 
         onNonEmpty: (held) => (Predicate.isTupleOf(held, 1) ? Effect.succeed(held[0]) : Effect.fail(SearchError.of({ reason: { _tag: 'Ambiguous' }, subject: 'application', query: Option.some(query), candidates: held.map(hrefOf) }))),
         onEmpty: () => {
             const exact = Array.isReadonlyArrayNonEmpty(listed) ? listed : more.filter((row) => matchesAny(row, query));
-            const matched = Array.isReadonlyArrayNonEmpty(exact)
-                ? exact
-                : all.filter(
-                      (
-                          (ranked) => (row) =>
-                              ranked.has(row)
-                      )(new Set(Query.default.index(all, (row) => [row.name]).rank(query))),
-                  );
+            const ranked = Array.isReadonlyArrayNonEmpty(exact) ? new Set(exact) : new Set(Query.default.index(all, (row) => [row.name]).rank(query));
+            const matched = all.filter((row) => ranked.has(row));
             return Array.match(matched, {
                 onEmpty: () => Effect.fail(SearchError.of({ subject: 'application installed or running', query: Option.some(query), candidates: Array.dedupe(all.map(Struct.get('name'))) })),
                 onNonEmpty: (found) => {

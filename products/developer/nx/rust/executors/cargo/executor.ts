@@ -98,7 +98,7 @@ const runCargo = executor.batch(
                             Stream.decodeText,
                             Stream.splitLines,
                             Stream.map((line) => ({ line, at: clock.currentTimeMillisUnsafe(), message: Option.getOrUndefined(decodeMessage(line)) })),
-                            Stream.tap(({ line, message }) => Effect.when(Console.log(line), Effect.succeed(message === undefined))),
+                            Stream.tap(({ line, message }) => (message === undefined ? Console.log(line) : Effect.void)),
                             Stream.runCollect,
                             Effect.zip(handle.exitCode, { concurrent: true }),
                         );
@@ -123,7 +123,8 @@ const runCargo = executor.batch(
                         });
                         const attributed = results.some(Struct.get('failed'));
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
-                            const [success, next] = [passed && !failed, Array.tailNonEmpty(task.commands)];
+                            const success = passed && !failed;
+                            const next = Array.tailNonEmpty(task.commands);
                             return success && Array.isReadonlyArrayNonEmpty(next)
                                 ? Result.succeed({ ...task, commands: next })
                                 : Result.fail<BatchExecutorTaskResult>({

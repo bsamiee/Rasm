@@ -76,8 +76,6 @@ const ensurePages = (document: PDFDocument, pages: readonly number[]): Effect.Ef
     );
 };
 
-const page = (document: PDFDocument, index: number): Effect.Effect<PDFPage, PdfError | Cause.NoSuchElementError, Scope.Scope> => ensurePages(document, [index]).pipe(Effect.andThen(acquire(() => document.loadPage(index), `page ${index + 1}`)));
-
 const write = (document: PDFDocument, { streams, garbage, appearance, encryption, ...flags }: Omit<typeof WriteOptions.cases.Full.Type, '_tag' | 'subsetFonts' | 'linearize'> & { readonly incremental?: true }): Effect.Effect<Uint8Array, PdfError, Scope.Scope> =>
     acquire(
         () =>
@@ -96,22 +94,6 @@ const write = (document: PDFDocument, { streams, garbage, appearance, encryption
         'document write',
     ).pipe(Effect.map((buffer) => buffer.asUint8Array().slice()));
 
-const save = (document: PDFDocument, options: typeof WriteOptions.Type = WriteOptions.cases.Full.make({})): Effect.Effect<Uint8Array, PdfError> =>
-    WriteOptions.match(options, {
-        Full: Effect.fnUntraced(function* ({ _tag: _, subsetFonts, linearize, ...written }) {
-            const source =
-                subsetFonts === true
-                    ? yield* write(document, Record.getSomes({ encryption: Option.fromUndefinedOr(written.encryption) })).pipe(
-                          Effect.flatMap((bytes) => open(bytes)),
-                          Effect.tap((copy) => Effect.try({ try: () => copy.subsetFonts(), catch: PdfError.from(ENGINE, 'font subsetting') })),
-                      )
-                    : document;
-            const bytes = yield* write(source, written);
-            return linearize === true ? yield* Qpdf.linearize(bytes) : bytes;
-        }),
-        Incremental: ({ _tag: _, ...written }) => write(document, { ...written, incremental: true }),
-    }).pipe(Effect.scoped);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Document = {
@@ -123,11 +105,25 @@ const Document = {
     stream: (reader: ConstructorParameters<typeof Stream>[0]) => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.Stream(reader), 'document stream')),
     create: () => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.PDFDocument(), 'document')),
     ensurePages,
-    page,
+    page: (document: PDFDocument, index: number): Effect.Effect<PDFPage, PdfError | Cause.NoSuchElementError, Scope.Scope> => ensurePages(document, [index]).pipe(Effect.andThen(acquire(() => document.loadPage(index), `page ${index + 1}`))),
     indices: (document: PDFDocument): readonly number[] => Array.allocate(document.countPages()).keys().toArray(),
     box,
     boundaries: (loaded: PDFPage): Record<PageBox, Box> => Record.fromIterableWith(Boundary.literals, (boundary) => [boundary, box.get(loaded.getBounds(boundary))]),
-    save,
+    save: (document: PDFDocument, options: typeof WriteOptions.Type = WriteOptions.cases.Full.make({})): Effect.Effect<Uint8Array, PdfError> =>
+        WriteOptions.match(options, {
+            Full: Effect.fnUntraced(function* ({ _tag: _, subsetFonts, linearize, ...written }) {
+                const source =
+                    subsetFonts === true
+                        ? yield* write(document, Record.getSomes({ encryption: Option.fromUndefinedOr(written.encryption) })).pipe(
+                              Effect.flatMap((bytes) => open(bytes)),
+                              Effect.tap((copy) => Effect.try({ try: () => copy.subsetFonts(), catch: PdfError.from(ENGINE, 'font subsetting') })),
+                          )
+                        : document;
+                const bytes = yield* write(source, written);
+                return linearize === true ? yield* Qpdf.linearize(bytes) : bytes;
+            }),
+            Incremental: ({ _tag: _, ...written }) => write(document, { ...written, incremental: true }),
+        }).pipe(Effect.scoped),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

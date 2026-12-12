@@ -21,7 +21,7 @@ const withGlobal = Effect.acquireRelease(
         metrics.disable();
         return { previous, registered: previous !== metrics.getMeterProvider() };
     }),
-    ({ previous, registered }) => Effect.sync(() => metrics.disable()).pipe(Effect.andThen(Effect.sync(() => metrics.setGlobalMeterProvider(previous)).pipe(Effect.when(Effect.succeed(registered))))),
+    ({ previous, registered }) => Effect.sync(() => metrics.disable()).pipe(Effect.andThen(registered ? Effect.sync(() => metrics.setGlobalMeterProvider(previous)) : Effect.void)),
 );
 
 const telemetry = () =>

@@ -94,7 +94,9 @@ const test = executor(
         const runSuite = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
             const { stdout, stderr } = yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile) });
             const output = [stdout, stderr].filter(String.isNonEmpty);
-            yield* Effect.when(Console.log(output.join('\n')), Effect.succeed(Array.isReadonlyArrayNonEmpty(output)));
+            if (Array.isReadonlyArrayNonEmpty(output)) {
+                yield* Console.log(output.join('\n'));
+            }
             const found = yield* fs.glob(TRX_REPORTS, { root: folder }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${folder}`)));
             yield* Effect.forEach(
                 found,
@@ -109,12 +111,7 @@ const test = executor(
                     );
                     const document = yield* fs.stream(file).pipe(
                         Stream.pipeThroughChannel(Xml.decode({ namespaces: 'strict' })),
-                        Stream.tap((event) =>
-                            Effect.when(
-                                Effect.failSync(() => refuse('unexpected TRX document type declaration', event)),
-                                Effect.succeed(event._tag === 'Doctype'),
-                            ),
-                        ),
+                        Stream.tap((event) => (event._tag === 'Doctype' ? Effect.failSync(() => refuse('unexpected TRX document type declaration', event)) : Effect.void)),
                         Stream.pipeThroughChannel(Xml.elements(['*'])),
                         Stream.runCollect,
                         Effect.catchTag('XmlError', (error) => refuse(`invalid TRX XML (${Formatter.format(error)})`, error)),
@@ -139,7 +136,8 @@ const test = executor(
                     const { total, executed, passed } = yield* Schema.decodeUnknownEffect(Counters)(counts.attributes).pipe(Effect.mapError((cause) => refuse('invalid total, executed or passed counter', cause)));
                     const extra = Array.findFirst(['failed', 'error', 'timeout', 'aborted', 'inconclusive', 'passedButRunAborted', 'notRunnable', 'notExecuted', 'disconnected', 'warning', 'completed', 'inProgress', 'pending'], (name) => counts.attributes[name] !== '0');
                     const dataDriven = tests.filter(({ attributes }) => attributes['resultType'] === 'DataDrivenTest');
-                    const [definitions, entries] = [children(document, 'TestDefinitions'), children(document, 'TestEntries')];
+                    const definitions = children(document, 'TestDefinitions');
+                    const entries = children(document, 'TestEntries');
                     const defined = new Set(definitions.flatMap((definition) => children(definition).filter(({ namespace }) => namespace === TRX)).map(({ attributes }) => attributes['id']));
                     const listed = new Map(entries.flatMap((entry) => descendants(entry, 'TestEntry')).map(({ attributes }) => [attributes['executionId'], attributes['testId']]));
                     yield* Option.firstSomeOf([
@@ -155,21 +153,19 @@ const test = executor(
                                         .trim()}`,
                             ),
                         ),
-                        Option.liftPredicate(`run outcome is ${outcome ?? 'missing'}`, () => outcome !== 'Completed' && outcome !== 'Passed'),
-                        Option.liftPredicate('unexpected element in test results', () => tests.some(({ namespace, localName = '' }) => namespace !== TRX || (localName !== 'UnitTestResult' && localName !== 'TestResultAggregation'))),
+                        outcome !== 'Completed' && outcome !== 'Passed' ? Option.some(`run outcome is ${outcome ?? 'missing'}`) : Option.none(),
+                        tests.some(({ namespace, localName = '' }) => namespace !== TRX || (localName !== 'UnitTestResult' && localName !== 'TestResultAggregation')) ? Option.some('unexpected element in test results') : Option.none(),
                         Array.findFirst(tests, ({ attributes }) => attributes['outcome'] !== 'Passed').pipe(Option.map(({ attributes }) => `${attributes['testName'] ?? 'test'} outcome is ${attributes['outcome'] ?? 'missing'}`)),
-                        Option.liftPredicate('no tests executed', () => executed === 0),
-                        Option.liftPredicate(`not all tests passed (${total} total, ${executed} executed, ${passed} passed${Option.match(extra, { onNone: () => '', onSome: (name) => `, ${name}=${counts.attributes[name] ?? 'missing'}` })})`, () => total !== passed || executed !== passed || Option.isSome(extra)),
-                        Option.liftPredicate('data-driven result has no rows', () => dataDriven.some((element) => !children(element, 'InnerResults').some((inner) => children(inner).length > 0))),
-                        Option.liftPredicate(`counters report ${passed} passed but the report contains ${tests.length} results`, () => passed !== tests.length && passed !== tests.length - dataDriven.length),
-                        Option.liftPredicate(
-                            'test results do not match the TRX definitions and entries',
-                            () =>
-                                definitions.length !== 1 ||
-                                entries.length !== 1 ||
-                                new Set(tests.map(({ attributes }) => attributes['executionId'])).size !== tests.length ||
-                                tests.some(({ attributes, dataRow }) => !Schema.is(Identified)(attributes) || !defined.has(attributes.testId) || (!dataRow && listed.get(attributes.executionId) !== attributes.testId)),
-                        ),
+                        executed === 0 ? Option.some('no tests executed') : Option.none(),
+                        total !== passed || executed !== passed || Option.isSome(extra) ? Option.some(`not all tests passed (${total} total, ${executed} executed, ${passed} passed${Option.match(extra, { onNone: () => '', onSome: (name) => `, ${name}=${counts.attributes[name] ?? 'missing'}` })})`) : Option.none(),
+                        dataDriven.some((element) => !children(element, 'InnerResults').some((inner) => children(inner).length > 0)) ? Option.some('data-driven result has no rows') : Option.none(),
+                        passed !== tests.length && passed !== tests.length - dataDriven.length ? Option.some(`counters report ${passed} passed but the report contains ${tests.length} results`) : Option.none(),
+                        definitions.length !== 1 ||
+                        entries.length !== 1 ||
+                        new Set(tests.map(({ attributes }) => attributes['executionId'])).size !== tests.length ||
+                        tests.some(({ attributes, dataRow }) => !Schema.is(Identified)(attributes) || !defined.has(attributes.testId) || (!dataRow && listed.get(attributes.executionId) !== attributes.testId))
+                            ? Option.some('test results do not match the TRX definitions and entries')
+                            : Option.none(),
                     ]).pipe(Option.map(refuse), Effect.transposeOption);
                 }),
                 { concurrency: 'unbounded', discard: true },

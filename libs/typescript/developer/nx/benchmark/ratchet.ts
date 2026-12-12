@@ -1,6 +1,6 @@
 import { join, relative } from 'node:path';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Effect, FileSystem, Option, Order, Record, Result, Schema, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Policy } from '#/benchmark/policy';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
@@ -36,21 +36,19 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
                 return Array.match(findings, {
                     onNonEmpty: Result.fail,
                     onEmpty: () => {
-                        const retainedEntries = Array.zip(paired, evaluation.comparisons).flatMap(([pair, { status }]) =>
-                            status !== 'improved' && Array.isReadonlyArrayNonEmpty(loosenedFindings(pair)) ? [[`${pair.benchmark}\0${pair.metric}`, { label: `${pair.benchmark} [${pair.metric}]`, series: pair.baseline }] as const] : [],
-                        );
-                        const retainedMap = Record.fromEntries(retainedEntries);
+                        const retained = Array.zip(paired, evaluation.comparisons).flatMap(([pair, { status }]) => (status !== 'improved' && Array.isReadonlyArrayNonEmpty(loosenedFindings(pair)) ? [pair] : []));
+                        const series = Record.map(Array.groupBy(retained, Struct.get('benchmark')), (pairs) => Record.fromEntries(pairs.map(({ metric, baseline }) => [metric, baseline] as const)));
                         return Result.succeed({
-                            suite: Array.isReadonlyArrayEmpty(retainedEntries)
+                            suite: Array.isReadonlyArrayEmpty(retained)
                                 ? updated
                                 : new Suite({
                                       ...updated,
                                       benchmarks: updated.benchmarks.map((entry) => ({
                                           ...entry,
-                                          metrics: Record.map(entry.metrics, (series, metric) => retainedMap[`${entry.name}\0${metric}`]?.series ?? series),
+                                          metrics: Record.map(entry.metrics, (updatedSeries, metric) => series[entry.name]?.[metric] ?? updatedSeries),
                                       })),
                                   }),
-                            retained: retainedEntries.map(([, { label }]) => label),
+                            retained: retained.map(({ benchmark, metric }) => `${benchmark} [${metric}]`),
                         });
                     },
                 });
@@ -69,18 +67,16 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
                     onSuccess: ({ stdout }) => Suite.decode(stdout, `HEAD:${filePath}`).pipe(Effect.asSome),
                 }),
             );
-            const reconciliation = Boolean.match(force, {
-                onTrue: () => Result.succeed({ suite: candidate, retained: Array.empty<string>() }),
-                onFalse: () =>
-                    Option.match(prior, {
-                        onNone: () =>
-                            Array.match(candidate.erroredEntries(), {
-                                onEmpty: () => Result.succeed({ suite: candidate, retained: Array.empty<string>() }),
-                                onNonEmpty: (errored) => Result.fail(Array.map(errored, ({ benchmark, message }) => `${benchmark}: cannot record baseline from errored or skipped benchmark (${message})`)),
-                            }),
-                        onSome: (held) => Ratchet.reconcileSuites(held, candidate, policy),
-                    }),
-            });
+            const reconciliation = force
+                ? Result.succeed({ suite: candidate, retained: Array.empty<string>() })
+                : Option.match(prior, {
+                      onNone: () =>
+                          Array.match(candidate.erroredEntries(), {
+                              onEmpty: () => Result.succeed({ suite: candidate, retained: Array.empty<string>() }),
+                              onNonEmpty: (errored) => Result.fail(Array.map(errored, ({ benchmark, message }) => `${benchmark}: cannot record baseline from errored or skipped benchmark (${message})`)),
+                          }),
+                      onSome: (held) => Ratchet.reconcileSuites(held, candidate, policy),
+                  });
             const { suite, retained } = yield* Effect.fromResult(reconciliation).pipe(Effect.mapError((findings) => NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark baseline', findings }, filePath)));
             yield* suite.writeAtomic(filePath);
             return { filePath, forced: force, updated: true, retained };
@@ -115,14 +111,13 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
             const priorDisk = yield* readDiskFiles(directory, suffix);
             const value = yield* update;
             const updatedDisk = yield* readDiskFiles(directory, suffix);
-            const violations = yield* Boolean.match(force, {
-                onTrue: () => Effect.succeed(Array.empty<string>()),
-                onFalse: () => Effect.all({ committed: decodeMap(committedRaw, 'HEAD:'), prior: decodeMap(priorDisk, `${directory}/`), updated: decodeMap(updatedDisk, `${directory}/`) }, { concurrency: 'unbounded' }).pipe(Effect.map(validate)),
-            });
+            const violations = yield* force ? Effect.succeed(Array.empty<string>()) : Effect.all({ committed: decodeMap(committedRaw, 'HEAD:'), prior: decodeMap(priorDisk, `${directory}/`), updated: decodeMap(updatedDisk, `${directory}/`) }, { concurrency: 'unbounded' }).pipe(Effect.map(validate));
             yield* Option.liftPredicate(violations, Array.isReadonlyArrayNonEmpty).pipe(
                 Option.map(
                     Effect.fnUntraced(function* (findings) {
-                        yield* Effect.when(fs.makeDirectory(directory, { recursive: true }), Effect.succeed(!Record.isEmptyReadonlyRecord(priorDisk)));
+                        if (!Record.isEmptyReadonlyRecord(priorDisk)) {
+                            yield* fs.makeDirectory(directory, { recursive: true });
+                        }
                         yield* Effect.forEach(Record.toEntries(priorDisk), ([file, text]) => fs.writeFileString(join(directory, file), text), { concurrency: 'unbounded', discard: true });
                         yield* Effect.forEach(Array.difference(Record.keys(updatedDisk), Record.keys(priorDisk)), (file) => fs.remove(join(directory, file), { force: true }), { concurrency: 'unbounded', discard: true });
                         return yield* NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark thresholds', findings }, directory);

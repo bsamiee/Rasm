@@ -510,23 +510,28 @@ const extract = Effect.fn('Text.extract')(function* (source: Source, { direction
 const pages = (document: PDFDocument, { pages: selected, ...options }: Options & { readonly pages?: readonly number[] } = {}): Stream.Stream<{ readonly page: number; readonly layout: Layout }, PdfError | Cause.NoSuchElementError> =>
     Stream.fromIterable(selected ?? Document.indices(document)).pipe(Stream.mapEffect((page) => Effect.map(extract({ document, index: page }, options), (layout) => ({ page, layout }))));
 
-const search = (document: PDFDocument, query: string | RegExp, options: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
-    pages(document, Struct.omit(options, Struct.keys(Matching.fields))).pipe(
-        Stream.map(({ page, layout }) => layout.search(query, Struct.pick(options, Struct.keys(Matching.fields))).map((quads) => ({ page, quads }))),
-        Stream.flattenIterable,
-    );
-
-const write = Effect.fn('Text.write')(function* (document: PDFDocument, format: Format, { pages: selected = Document.indices(document), ...flags }: StextOptions & { readonly pages?: readonly number[] } = {}) {
-    return yield* written(
-        format,
-        selected.map((index) => ({ document, index })),
-        flags,
-    );
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Text = { Options, Matching, Word, Layout, extract, pages, search, write } as const;
+const Text = {
+    Options,
+    Matching,
+    Word,
+    Layout,
+    extract,
+    pages,
+    search: (document: PDFDocument, query: string | RegExp, options: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
+        pages(document, Struct.omit(options, Struct.keys(Matching.fields))).pipe(
+            Stream.map(({ page, layout }) => layout.search(query, Struct.pick(options, Struct.keys(Matching.fields))).map((quads) => ({ page, quads }))),
+            Stream.flattenIterable,
+        ),
+    write: Effect.fn('Text.write')(function* (document: PDFDocument, format: Format, { pages: selected = Document.indices(document), ...flags }: StextOptions & { readonly pages?: readonly number[] } = {}) {
+        return yield* written(
+            format,
+            selected.map((index) => ({ document, index })),
+            flags,
+        );
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

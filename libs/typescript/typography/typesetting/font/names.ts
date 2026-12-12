@@ -7,12 +7,16 @@ import { Tag } from '#/font/tag';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const [LEADING_ZERO, NON_ALPHANUMERIC, UTF8_ENCODER] = [/^(?<sign>-?)0\./u, /[^A-Za-z0-9]/gu, new TextEncoder()] as const;
+const LEADING_ZERO = /^(?<sign>-?)0\./u;
+const NON_ALPHANUMERIC = /[^A-Za-z0-9]/gu;
+const UTF8_ENCODER = new TextEncoder();
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
 const ENGLISH = 'en';
 const UNDETERMINED = 'und';
-const [UNICODE, MACINTOSH, WINDOWS] = [0, 1, 3] as const;
+const UNICODE = 0;
+const MACINTOSH = 1;
+const WINDOWS = 3;
 const WINDOWS_UNICODE = new Set([0, 1, 10]);
 const MAC_SCRIPTS = new Map<number, keyof typeof MacEncodings>([
     [0, 'ROMAN'],
@@ -98,9 +102,7 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
                     ),
                 ),
                 Array.filter(({ shared }) => shared > 0),
-                Array.sortWith(({ shared }) => shared, Order.flip(Order.Number)),
-                Array.head,
-                Option.map(({ language }) => language),
+                (matched) => (Array.isReadonlyArrayNonEmpty(matched) ? Option.some(Array.max(matched, Order.mapInput(Order.Number, Struct.get('shared'))).language) : Option.none()),
             ),
         );
 
@@ -162,7 +164,7 @@ const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
 const PLATFORMS = new Map<number, (record: typeof Tables.NameRecord.Type) => Option.Option<(data: Uint8Array) => string>>([
     [UNICODE, () => Option.some(utf16)],
     [MACINTOSH, ({ encodingId, languageId }) => Option.map(Option.fromUndefinedOr(MAC_SCRIPTS.get(encodingId)), (script) => MAC[script === 'ROMAN' ? (ROMAN_LANGUAGES.get(languageId) ?? script) : script])],
-    [WINDOWS, ({ encodingId }) => Option.liftPredicate(utf16, () => WINDOWS_UNICODE.has(encodingId))],
+    [WINDOWS, ({ encodingId }) => (WINDOWS_UNICODE.has(encodingId) ? Option.some(utf16) : Option.none())],
 ]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

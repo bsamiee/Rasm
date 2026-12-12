@@ -1,16 +1,11 @@
-import { Boolean, Cause, Effect, Function } from 'effect';
+import { Cause, Effect, Function } from 'effect';
 import { type ConditionalEvent, HtmlValidate, Rule } from 'html-validate';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class ConditionalComment extends Rule {
     override setup() {
-        this.on('conditional', ({ condition, location }: ConditionalEvent) =>
-            Boolean.match(/^(?:if\s|endif$)/iu.test(condition), {
-                onFalse: Function.constVoid,
-                onTrue: () => this.report({ node: null, message: 'Use of conditional comments are deprecated', location }),
-            }),
-        );
+        this.on('conditional', ({ condition, location }: ConditionalEvent) => (/^(?:if\s|endif$)/iu.test(condition) ? this.report({ node: null, message: 'Use of conditional comments are deprecated', location }) : Function.constVoid()));
     }
 }
 

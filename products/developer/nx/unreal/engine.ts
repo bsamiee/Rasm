@@ -92,7 +92,9 @@ class Engine extends Data.Class<{
         const fs = yield* FileSystem.FileSystem;
         const [, host] = yield* Record.findFirst(Engine.hosts, (_, key) => key === platform).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Unsupported', expected: Struct.keys(Engine.hosts).join(' | '), actual: platform }, project)));
         const epic = yield* host.settings;
-        const [ini, launcher, chain] = [join(epic, 'UnrealEngine', 'Install.ini'), join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat'), paths.ancestors(project)];
+        const ini = join(epic, 'UnrealEngine', 'Install.ini');
+        const launcher = join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
+        const chain = paths.ancestors(project);
         const registry = Effect.all(
             [
                 fs.readFileString(launcher).pipe(Effect.flatMap(Schema.decodeEffect(Launcher)), Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),

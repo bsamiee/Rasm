@@ -273,7 +273,9 @@ describe('@rasm/nx-blender project inference', () => {
             return Record.map(nodes, ({ data }) => data.targets ?? {});
         };
 
-        const [darwin, linux, windows] = [await targetsOn('darwin'), await targetsOn('linux'), await targetsOn('win32')];
+        const darwin = await targetsOn('darwin');
+        const linux = await targetsOn('linux');
+        const windows = await targetsOn('win32');
 
         expect([linux, windows]).toStrictEqual([darwin, darwin]);
     });

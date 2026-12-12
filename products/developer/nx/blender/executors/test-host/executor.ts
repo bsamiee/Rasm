@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/workspace/paths';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String } from 'effect';
+import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
@@ -27,7 +27,7 @@ const Totals = Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.F
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flagged = (flag: string, value: string | undefined) => Option.match(Option.fromUndefinedOr(value), { onNone: Array.empty<string>, onSome: (entry) => [flag, entry] });
+const flagged = (flag: string, value: string | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [flag, entry] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -66,10 +66,17 @@ const testHost = executor(
         const spec = MODES[mode];
         const resolvedGpu = gpuBackend === 'auto' ? GPU_AUTO[platform] : gpuBackend;
         const filtered = Array.isReadonlyArrayNonEmpty(__unparsed__);
-        yield* NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject).pipe(Effect.when(Effect.succeed(gpuBackend === 'auto' && resolvedGpu === undefined)));
-        yield* NxError.of({ _tag: 'Refused', detail: 'only a complete timed benchmark run can update a Blender baseline' }, subject).pipe(Effect.when(Effect.succeed(updateBaseline && (!spec.benchmark || smoke === true))));
-        yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial filtered Blender benchmark run' }, subject).pipe(Effect.when(Effect.succeed(spec.benchmark && smoke !== true && updateBaseline && filtered)));
-        const [declaredPath, suiteDir] = [path.resolve(root, manifest), path.resolve(root, project.data.root)];
+        if (gpuBackend === 'auto' && resolvedGpu === undefined) {
+            yield* NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject);
+        }
+        if (updateBaseline && (!spec.benchmark || smoke === true)) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'only a complete timed benchmark run can update a Blender baseline' }, subject);
+        }
+        if (spec.benchmark && smoke !== true && updateBaseline && filtered) {
+            yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial filtered Blender benchmark run' }, subject);
+        }
+        const declaredPath = path.resolve(root, manifest);
+        const suiteDir = path.resolve(root, project.data.root);
         const declared = yield* Manifest.parse(yield* fs.readFileString(declaredPath), manifest);
         const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => NxError.of({ _tag: 'Ambiguous', candidates: Array.isReadonlyArrayNonEmpty(archives) ? archives : [subject] }, subject)));
         yield* fs.glob(spec.glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, spec.glob) }, subject)));
@@ -105,7 +112,7 @@ const testHost = executor(
                 mode,
                 ...flagged('--gpu-backend', resolvedGpu),
                 ...flagged('--blender-bin', blenderBin),
-                ...flagged('--timeout', Option.match(Option.fromUndefinedOr(timeout), { onNone: () => undefined, onSome: (seconds) => `${seconds}` })),
+                ...flagged('--timeout', UndefinedOr.match(timeout, { onUndefined: () => undefined, onDefined: (seconds) => `${seconds}` })),
                 ...(debugCycles === true ? ['--debug-cycles'] : []),
                 '--',
                 suiteDir,
@@ -123,7 +130,9 @@ const testHost = executor(
             },
         );
         const output = String.trim(stdout);
-        yield* Effect.when(Console.log(output), Effect.succeed(String.isNonEmpty(output)));
+        if (String.isNonEmpty(output)) {
+            yield* Console.log(output);
+        }
         yield* fs.exists(verdict).pipe(
             Effect.filterOrFail(
                 (present) => present,
@@ -138,9 +147,11 @@ const testHost = executor(
             Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
         );
         const { tests, skipped, failures, errors } = yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(Effect.mapError(undecodable));
-        yield* NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report).pipe(Effect.when(Effect.succeed(tests <= 0 || [skipped, failures, errors].some((count) => count !== 0))));
-        yield* Effect.when(
-            Effect.gen(function* () {
+        if (tests <= 0 || [skipped, failures, errors].some((count) => count !== 0)) {
+            yield* NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report);
+        }
+        if (spec.benchmark && smoke !== true) {
+            yield* Effect.gen(function* () {
                 const benchmarkText = yield* fs.readFileString(benchmarkJson).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))));
                 const verdictText = yield* fs.readFileString(verdict);
                 const metrics = yield* fs.readFileString(path.join(artifacts, 'metrics.json')).pipe(
@@ -153,7 +164,9 @@ const testHost = executor(
                 const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
                 const candidate = yield* decodeBlenderBenchmark({ benchmarkText, verdictText, ...(metricsText !== undefined && { metricsText }), suiteName, subject: benchmarkJson, gpu: gpuTag });
                 const ratio = candidate.host?.pCoreRatio;
-                yield* NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${ratio})` }, subject).pipe(Effect.when(Effect.succeed(ratio !== undefined && ratio < 0.98)));
+                if (ratio !== undefined && ratio < 0.98) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${ratio})` }, subject);
+                }
                 const policy = new Policy({
                     alpha,
                     minDeltaRatio: minDeltaRatio ?? (isGpu ? 0.1 : 0.08),
@@ -165,9 +178,8 @@ const testHost = executor(
                 });
                 const baselineFile = Suite.resolvePath({ directory: path.resolve(root, baselinesDir), suite: suiteName, gpu: gpuTag });
                 yield* BenchGate.run({ root, policy, baselineFile, candidate, ledgerPath, updateBaseline, forceBaselineReset });
-            }),
-            Effect.succeed(spec.benchmark && smoke !== true),
-        );
+            });
+        }
     },
 );
 

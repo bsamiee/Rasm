@@ -62,7 +62,8 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
                     const tips = Array.match(closed ? [] : lines, {
                         onEmpty: () => [],
                         onNonEmpty: (open) => {
-                            const [first, last] = [Array.headNonEmpty(open), Array.lastNonEmpty(open)];
+                            const first = Array.headNonEmpty(open);
+                            const last = Array.lastNonEmpty(open);
                             return [
                                 { aligned: first.aligned, tip: first.start, from: first.end },
                                 { aligned: last.aligned, tip: last.end, from: last.start },
@@ -164,7 +165,8 @@ const linesOf = (path: Path, roundoff: number) =>
             Array.match(curve.map(Point.fromTuple), {
                 onEmpty: () => [],
                 onNonEmpty: (points) => {
-                    const [start, end] = [Array.headNonEmpty(points), Array.lastNonEmpty(points)];
+                    const start = Array.headNonEmpty(points);
+                    const end = Array.lastNonEmpty(points);
                     return [{ start, end, aligned: Array.findFirst(Struct.keys(AXES), (axis) => points.every((point) => Math.abs(point[axis] - start[axis]) <= roundoff) && Math.abs(end[AXES[axis].along] - start[AXES[axis].along]) > roundoff) }];
                 },
             }),

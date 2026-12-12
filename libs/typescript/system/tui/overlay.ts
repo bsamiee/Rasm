@@ -1,7 +1,7 @@
 import { OpenTui, OpenTuiSubscription } from '@effect/ui-opentui';
 import { type BaseRenderable, type BoxRenderable, CliRenderEvents, type Renderable } from '@opentui/core';
 import type { ColorScheme } from '@rasm/color/theme/scheme';
-import { Array, Context, Deferred, Effect, Function, Layer, Match, Number, Option, pipe, Queue, Record, Ref, Schema, Stream } from 'effect';
+import { Array, Context, Deferred, Effect, Layer, Match, Number, Option, pipe, Queue, Record, Ref, Schema, Stream, UndefinedOr } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, Component, Mount, UiAtom, UiSchema, type View } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -213,7 +213,9 @@ class Overlay extends Context.Service<
                                 yield* Effect.acquireRelease(
                                     Effect.sync(() => {
                                         const opener = Option.fromNullishOr(Kind.guards.Modal(kind) ? focused() : null);
-                                        Option.match(opener, { onNone: Function.constVoid, onSome: host.blur });
+                                        if (Option.isSome(opener)) {
+                                            host.blur(opener.value);
+                                        }
                                         restack((stack) =>
                                             pipe(
                                                 Array.findFirstIndex(stack, (held) => Kind.guards.Notification(held.kind)),
@@ -227,10 +229,9 @@ class Overlay extends Context.Service<
                                     (opener) =>
                                         Effect.sync(() => {
                                             restack(Array.filter((held) => held.id !== id));
-                                            opener.pipe(
-                                                Option.filter((node) => !node.isDestroyed),
-                                                Option.match({ onNone: Function.constVoid, onSome: host.focus }),
-                                            );
+                                            if (Option.isSome(opener) && !opener.value.isDestroyed) {
+                                                host.focus(opener.value);
+                                            }
                                         }),
                                 );
                                 return yield* Deferred.await(done).pipe(Effect.flatMap(Schema.decodeUnknownEffect(result)), Effect.orDie);
@@ -288,24 +289,14 @@ class Overlay extends Context.Service<
                                 Option.getOrElse(() => true),
                             );
                         const reclaim = (target: Renderable | null, previous: Renderable | null) => {
-                            Option.fromNullishOr(target).pipe(
-                                Option.filter((held) => keymap.live(Option.some(id)) && beneath(held)),
-                                Option.match({
-                                    onNone: Function.constVoid,
-                                    onSome: (held) =>
-                                        Option.fromNullishOr(previous).pipe(
-                                            Option.filter((prior) => !prior.isDestroyed && !beneath(prior)),
-                                            Option.match({
-                                                onNone: () => {
-                                                    held.blur();
-                                                },
-                                                onSome: (prior) => {
-                                                    prior.focus();
-                                                },
-                                            }),
-                                        ),
-                                }),
-                            );
+                            if (target === null || !keymap.live(Option.some(id)) || !beneath(target)) {
+                                return;
+                            }
+                            if (previous === null || previous.isDestroyed || beneath(previous)) {
+                                target.blur();
+                                return;
+                            }
+                            previous.focus();
                         };
                         node.ctx.on(CliRenderEvents.FOCUSED_RENDERABLE, reclaim);
                         reclaim(node.ctx.currentFocusedRenderable, null);
@@ -374,7 +365,7 @@ class Overlay extends Context.Service<
                             const ground = Theme.elevation(index + 1);
                             const frame = h.box
                                 .style({
-                                    ...Option.fromUndefinedOr(entry.frame).pipe(Option.match({ onNone: () => ({}), onSome: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) })),
+                                    ...UndefinedOr.match(entry.frame, { onUndefined: () => ({}), onDefined: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) }),
                                     ...theme.bounds(area),
                                     flexDirection: 'column',
                                 })

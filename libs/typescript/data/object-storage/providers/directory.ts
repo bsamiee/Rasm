@@ -1,4 +1,4 @@
-import { Array, ByteSize, DateTime, Effect, FileSystem, Function, Match, Option, Path, PlatformError, Predicate, Result, Stream, Struct } from 'effect';
+import { Array, ByteSize, DateTime, Effect, FileSystem, Match, Option, Path, PlatformError, Predicate, Result, Stream, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import { fsStore, ObjectNotFoundError } from 'partial-content/fs';
 import { ObjectStorageError } from '#/errors';
@@ -26,7 +26,9 @@ const Directory = Provider.layers(
         const resolveKey = Effect.fnUntraced(
             function* (key: string, operation: ObjectStorageError['operation']) {
                 const invalid = ObjectStorageError.of({ _tag: 'InvalidKey' }, operation, key);
-                yield* Effect.when(invalid(), Effect.succeed(key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')));
+                if (key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')) {
+                    return yield* invalid();
+                }
                 const target = yield* path.resolveWithin(resolvedRoot, key).pipe(
                     Option.filter((candidate) => candidate !== resolvedRoot),
                     Effect.fromOption(invalid),
@@ -40,7 +42,9 @@ const Directory = Provider.layers(
                             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                         ),
                 );
-                yield* Effect.when(invalid(), Effect.succeed(found.pipe(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base))))));
+                if (found.pipe(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base))))) {
+                    return yield* invalid();
+                }
                 return target;
             },
             (effect, key, operation) => Effect.catchTag(effect, 'PlatformError', fail(operation, key)),
@@ -106,13 +110,12 @@ const Directory = Provider.layers(
                 walk([]).pipe(
                     Effect.mapBoth({ onSuccess: (keys) => Stream.fromIterable(Provider.groupEntries(keys, options)), onFailure: fail('list', options.prefix) }),
                     Stream.unwrap,
-                    Stream.filterMapEffect((entry) =>
-                        Effect.succeed(entry).pipe(
-                            Effect.filterOrElse(Predicate.isString, (file) => Effect.flatMap(describe(file.key, 'list'), Effect.fromOption)),
-                            Effect.catchNoSuchElement,
-                            Effect.map(Result.fromOption(Function.constVoid)),
-                        ),
+                    Stream.mapEffect(
+                        Effect.fnUntraced(function* (entry) {
+                            return Predicate.isString(entry) ? entry : Option.getOrUndefined(yield* describe(entry.key, 'list'));
+                        }),
                     ),
+                    Stream.filter(Predicate.isNotUndefined),
                 ),
         });
     }),

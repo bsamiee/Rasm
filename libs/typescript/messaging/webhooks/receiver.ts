@@ -5,7 +5,7 @@ import { CacheControl } from '@rasm/http/message/cache-control';
 import { Problem } from '@rasm/http/message/problem';
 import { Egress } from '@rasm/http/policy/egress';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Array, type Duration, Effect, Filter, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
+import { Array, type Duration, Effect, Filter, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, type HttpStatus, Url } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
@@ -105,7 +105,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(Effect.isEffect(options.secrets) ? yield* options.secrets : options.secrets, load)));
             return new Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>(endpoint, {
                 verifySignature: (request) => Effect.flatMap(resolveKeys(request.headers), (keys) => protocol.verify(keys, request, endpoint.tolerance)),
-                respondChallenge: (headers) => Option.fromUndefinedOr(protocol.challengeResponse).pipe(Option.match({ onNone: () => Effect.succeedNone, onSome: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)) })),
+                respondChallenge: (headers) => UndefinedOr.match(protocol.challengeResponse, { onUndefined: () => Effect.succeedNone, onDefined: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)) }),
                 digest: yield* Digest.Digest,
                 requireContentType,
                 abuseProtection: Option.getOrUndefined(checkedAbuseProtection),
@@ -187,7 +187,9 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
             );
-            yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin'), Effect.succeed(Option.isNone(methodResponse) && abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
+            if (Option.isNone(methodResponse) && abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))) {
+                return yield* WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin');
+            }
             yield* Option.fromUndefinedOr(validation['webhook-request-callback']).pipe(
                 Option.filter((callback) => Option.isNone(methodResponse) && preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
                 Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')),
@@ -239,7 +241,9 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     #deliver<A, EAccept, RAccept>(incoming: HttpServerRequest.HttpServerRequest, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>) {
         return Effect.gen({ self: this }, function* () {
             const contentType = Headers.get(incoming.headers, 'content-type');
-            yield* Effect.when(WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type'), Effect.succeed(this.#config.requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))));
+            if (this.#config.requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))) {
+                return yield* WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type');
+            }
             const delivery = yield* this.verify(incoming);
             const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
                 onSome: Effect.succeed,

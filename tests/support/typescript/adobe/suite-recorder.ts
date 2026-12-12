@@ -33,7 +33,9 @@ class SuiteRecorder {
     add(name: string, measured: readonly ClockSample[]) {
         return Effect.gen({ self: this }, function* () {
             const digests = Array.dedupe(measured.map(Struct.get('digest')));
-            yield* new Cause.IllegalArgumentError(`Benchmark "${name}" returned absent or differing digests: ${digests.join(' != ')}`).pipe(Effect.when(Effect.succeed(digests.length !== 1)));
+            if (digests.length !== 1) {
+                return yield* new Cause.IllegalArgumentError(`Benchmark "${name}" returned absent or differing digests: ${digests.join(' != ')}`);
+            }
             const digest = yield* Array.head(digests).pipe(Effect.fromOption);
             const clocks = {
                 wall_ms: measured.map(Struct.get('outerMs')),
@@ -47,7 +49,9 @@ class SuiteRecorder {
                 Record.fromIterableWith(keys, (key) => [key, measured.flatMap((sample) => Option.toArray(Record.get(sample.extras, key)))] as const),
                 (samples, key) => series(samples, key),
             );
-            yield* new Cause.IllegalArgumentError(`Benchmark "${name}" did not produce every metric for every invocation`).pipe(Effect.when(Effect.succeed(Record.values({ ...base, ...extra }).some(({ samples }) => samples.length !== measured.length))));
+            if (Record.values({ ...base, ...extra }).some(({ samples }) => samples.length !== measured.length)) {
+                return yield* new Cause.IllegalArgumentError(`Benchmark "${name}" did not produce every metric for every invocation`);
+            }
             yield* Ref.update(this.#entries, (entries) => HashMap.set(entries, name, { name, digest, metrics: { ...base, ...extra } }));
         });
     }

@@ -1,5 +1,5 @@
 import { SystemLog } from '@rasm/telemetry/logs/system';
-import { Effect, Function, Layer, type LogLevel, Option, PlatformError, Predicate } from 'effect';
+import { Effect, Layer, type LogLevel, Option, PlatformError, Predicate } from 'effect';
 import { Ffi } from '#/ffi';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,32 +12,24 @@ const UnifiedLog = Effect.gen(function* () {
     const { functions } = yield* Ffi;
     const handles = yield* Ffi.scopedStack;
     return {
-        open: (subsystem: string) =>
-            Effect.succeed(subsystem).pipe(
-                Effect.filterOrFail(
-                    (name) => !name.includes('\0'),
-                    () => PlatformError.badArgument({ module: SystemLog.key, method: 'open', description: 'subsystem contains NUL byte' }),
-                ),
-                Effect.filterOrFail(
-                    () => !handles.disposed,
-                    (name) => PlatformError.systemError({ _tag: 'BadResource', module: SystemLog.key, method: 'open', pathOrDescriptor: name, description: 'unified log closed' }),
-                ),
-                Effect.map((name) => {
-                    const categories = new Map<string, Option.Option<bigint>>();
-                    return (category: string, severity: LogLevel.Severity, message: () => string) => {
-                        Option.liftPredicate(category, (held) => !handles.disposed && !held.includes('\0')).pipe(
-                            Option.flatMap((held) => categories.getOrInsertComputed(held, (tag) => Option.liftPredicate(functions.rasm_log_open(name, tag), Predicate.isTruthy).pipe(Option.map((log) => handles.adopt(log, functions.rasm_log_close))))),
-                            Option.filter((log) => !handles.disposed && functions.rasm_log_enabled(log, SEVERITIES[severity]) !== 0),
-                            Option.match({
-                                onNone: Function.constVoid,
-                                onSome: (log) => {
-                                    functions.rasm_log_write(log, SEVERITIES[severity], message().replaceAll('\0', '\uFFFD'));
-                                },
-                            }),
-                        );
-                    };
-                }),
-            ),
+        open: Effect.fnUntraced(function* (subsystem: string) {
+            if (subsystem.includes('\0')) {
+                return yield* PlatformError.badArgument({ module: SystemLog.key, method: 'open', description: 'subsystem contains NUL byte' });
+            }
+            if (handles.disposed) {
+                return yield* PlatformError.systemError({ _tag: 'BadResource', module: SystemLog.key, method: 'open', pathOrDescriptor: subsystem, description: 'unified log closed' });
+            }
+            const categories = new Map<string, Option.Option<bigint>>();
+            return (category: string, severity: LogLevel.Severity, message: () => string) => {
+                if (handles.disposed || category.includes('\0')) {
+                    return;
+                }
+                const log = categories.getOrInsertComputed(category, () => Option.map(Option.liftPredicate(functions.rasm_log_open(subsystem, category), Predicate.isTruthy), (opened) => handles.adopt(opened, functions.rasm_log_close)));
+                if (Option.isSome(log) && functions.rasm_log_enabled(log.value, SEVERITIES[severity]) !== 0) {
+                    functions.rasm_log_write(log.value, SEVERITIES[severity], message().replaceAll('\0', '\uFFFD'));
+                }
+            };
+        }),
     };
 }).pipe(Layer.effect(SystemLog), Layer.provide(Ffi.layer));
 

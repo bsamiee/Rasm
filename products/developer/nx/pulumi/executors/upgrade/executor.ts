@@ -85,16 +85,19 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
         return Array.fromOption(selectNewest(current, releases)).map((to) => ({ path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
-    yield* fs.readFileString(join(root, file)).pipe(
-        Effect.flatMap((text) =>
-            fs.writeFileString(
-                join(root, file),
-                moves.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), written), text),
+    if (!dryRun && Array.isReadonlyArrayNonEmpty(moves)) {
+        yield* fs.readFileString(join(root, file)).pipe(
+            Effect.flatMap((text) =>
+                fs.writeFileString(
+                    join(root, file),
+                    moves.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), written), text),
+                ),
             ),
-        ),
-        Effect.when(Effect.succeed(!dryRun && Array.isReadonlyArrayNonEmpty(moves))),
-    );
-    yield* Effect.when(Effect.fail(Record.values(failures)), Effect.succeed(!Record.isEmptyRecord(failures)));
+        );
+    }
+    if (!Record.isEmptyRecord(failures)) {
+        yield* Effect.fail(Record.values(failures));
+    }
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

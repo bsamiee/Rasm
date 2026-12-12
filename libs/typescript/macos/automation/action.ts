@@ -53,36 +53,7 @@ const input = <Position extends Schema.Top>(position: Position) =>
 const Kind = Schema.Literals(['source', 'accessibility', 'process', 'window', 'focused', 'system']);
 const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, process: { receiver: Schema.optionalKey(Schema.Int) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber }, system: {} }), { Kind });
 const from = Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused', 'system']));
-const Step = Schema.Union([
-    Schema.TaggedStruct('key', {
-        key: Schema.optionalKey(Element.Shortcut.fields.key),
-        text: Schema.optionalKey(Schema.NonEmptyString),
-        modifiers,
-        at: Schema.optionalKey(Element.Ref),
-        ...Timing,
-        from,
-    }).check(
-        paced,
-        Schema.makeFilter(
-            ({ key, text, modifiers: held = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
-                (key !== undefined) !== (text !== undefined) && (text === undefined || Element.isSingleGrapheme(text) || (Duration.isZero(hold) && edge === undefined && !held.some((modifier) => modifier === 'command' || modifier === 'control'))),
-            { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
-        ),
-    ),
-    input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
-    Schema.TaggedStruct('press', {
-        at: Element.Ref,
-        action: Schema.optionalKey(Schema.String),
-        to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])),
-        range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])),
-        from,
-    }).check(
-        Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), {
-            expected: 'action other than AXRaise, and to as text beside range',
-        }),
-    ),
-    Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),
-]).pipe(Schema.toTaggedUnion('_tag'));
+
 class StepOutcome extends Schema.Opaque<StepOutcome>()(
     Schema.Struct({
         proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged']),
@@ -133,18 +104,39 @@ class Diagnosis extends Schema.Opaque<Diagnosis>()(
 const Written = AutomationError.Result(Schema.Array(Schema.URL));
 class PointerInput extends Schema.Opaque<PointerInput>()(Sample.pipe(input)) {}
 class Recording extends Schema.Opaque<Recording>()(Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit']) })) {}
-const Outcome = Schema.Struct({
-    outcomes: Schema.Array(AutomationError.Result(StepOutcome)),
-    state: Instance.State,
-    diagnosis: Schema.optionalKey(Diagnosis),
-    written: Schema.optionalKey(Written),
-    pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
-    frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, AutomationError.Result)),
-    released: omitDefault.list(AutomationError.Stated),
-});
+
 const Action = {
     Route,
-    Step,
+    Step: Schema.Union([
+        Schema.TaggedStruct('key', {
+            key: Schema.optionalKey(Element.Shortcut.fields.key),
+            text: Schema.optionalKey(Schema.NonEmptyString),
+            modifiers,
+            at: Schema.optionalKey(Element.Ref),
+            ...Timing,
+            from,
+        }).check(
+            paced,
+            Schema.makeFilter(
+                ({ key, text, modifiers: held = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
+                    (key !== undefined) !== (text !== undefined) && (text === undefined || Element.isSingleGrapheme(text) || (Duration.isZero(hold) && edge === undefined && !held.some((modifier) => modifier === 'command' || modifier === 'control'))),
+                { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
+            ),
+        ),
+        input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
+        Schema.TaggedStruct('press', {
+            at: Element.Ref,
+            action: Schema.optionalKey(Schema.String),
+            to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])),
+            range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])),
+            from,
+        }).check(
+            Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), {
+                expected: 'action other than AXRaise, and to as text beside range',
+            }),
+        ),
+        Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),
+    ]).pipe(Schema.toTaggedUnion('_tag')),
     StepOutcome,
     Timing,
     PointerInput,
@@ -155,7 +147,15 @@ const Action = {
     Diagnosis,
     Written,
     Recording,
-    Outcome,
+    Outcome: Schema.Struct({
+        outcomes: Schema.Array(AutomationError.Result(StepOutcome)),
+        state: Instance.State,
+        diagnosis: Schema.optionalKey(Diagnosis),
+        written: Schema.optionalKey(Written),
+        pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
+        frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, AutomationError.Result)),
+        released: omitDefault.list(AutomationError.Stated),
+    }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

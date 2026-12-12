@@ -67,7 +67,8 @@ describe('python task hashing', () => {
     it('keeps the check hash of a member after a .python-version in the member root, whose minor uv run never picks', async ({ workspace }) => {
         uv.lock(workspace, uv.workspace(['mypy']));
         const picked = () => execFileSync(...workspace.spawned('uv', ['run', '--no-active', '--quiet', 'python', '-c', 'import sys; print(sys.version_info[:2])'], { cwd: join(workspace.root, 'proj/library'), encoding: 'utf-8' }));
-        const [before, interpreter] = [await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check' }), picked()];
+        const before = await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check' });
+        const interpreter = picked();
 
         const after = await workspace.hashed({ graph: await workspace.write({ 'proj/library/.python-version': '3.14\n' }).graph(python), project: 'library', target: 'check' });
 
@@ -152,11 +153,13 @@ describe('python task hashing', () => {
     ])('changes $target hash and result of $project in graph built before $case', async ({ project, target, source, edited }, { workspace, check }) => {
         uv.lock(workspace, { ...uv.workspace(['mypy', 'ty']), 'proj/library/src/library/__init__.py': source });
         const graph = await workspace.graph(python);
-        const [before, passed] = [await workspace.hashed({ graph, project, target }), await check({ graph, project, target })];
+        const before = await workspace.hashed({ graph, project, target });
+        const passed = await check({ graph, project, target });
 
         await workspace.write(edited).graph(python);
 
-        const [after, failed] = [await workspace.hashed({ graph, project, target }), await check({ graph, project, target })];
+        const after = await workspace.hashed({ graph, project, target });
+        const failed = await check({ graph, project, target });
 
         expect([passed, failed, after === before]).toStrictEqual([true, false, false]);
     });

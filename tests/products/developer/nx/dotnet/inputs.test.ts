@@ -29,12 +29,10 @@ describe('task hashes', () => {
     test.for(['build', 'test'])('hashes in %s each variable an NxEnvironmentInput item names, and no other', async (target, { workspace, report }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report({ 'libs/Lib/Lib.csproj': { test: true, environment: ['HOST_INSTALLER'] } }) }).graph(plugin);
 
-        const [first, next, unnamed, again] = [
-            await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_1.exe' }),
-            await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_2.exe' }),
-            await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_1.exe', OTHER_INSTALLER: 'other.exe' }),
-            await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_1.exe' }),
-        ];
+        const first = await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_1.exe' });
+        const next = await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_2.exe' });
+        const unnamed = await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_1.exe', OTHER_INSTALLER: 'other.exe' });
+        const again = await hashed(workspace, { graph, project: 'Lib', target }, { HOST_INSTALLER: 'host_1.exe' });
 
         expect([first === next, first === unnamed, first === again]).toStrictEqual([false, true, true]);
     });
@@ -46,7 +44,9 @@ describe('task hashes', () => {
             return hashed(workspace, { graph, project: 'Lib', target });
         };
 
-        const [first, next, again] = [await resolving('10.0.100'), await resolving('11.0.100'), await resolving('10.0.100')];
+        const first = await resolving('10.0.100');
+        const next = await resolving('11.0.100');
+        const again = await resolving('10.0.100');
 
         expect([first === next, first === again]).toStrictEqual([false, true]);
     });
@@ -81,7 +81,8 @@ describe('task hashes', () => {
                 }),
             })
             .graph(plugin);
-        const [built, tested] = [await hashed(workspace, { graph: before, project: 'Tests', target: 'build' }), await hashed(workspace, { graph: before, project: 'Tests', target: 'test' })];
+        const built = await hashed(workspace, { graph: before, project: 'Tests', target: 'build' });
+        const tested = await hashed(workspace, { graph: before, project: 'Tests', target: 'test' });
 
         const after = await workspace.write({ [edited]: text }).graph(plugin);
 

@@ -53,7 +53,9 @@ const plugin = Plugin({
             );
             const requirements = yield* members;
             const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
-            const [buildTargetGlob, packTargetName, deployTargetName] = [context.targetGlob('build'), context.targetName('pack'), context.targetName('deploy')];
+            const buildTargetGlob = context.targetGlob('build');
+            const packTargetName = context.targetName('pack');
+            const deployTargetName = context.targetName('deploy');
             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
             const packageName = requirements.find((member) => member.root === root)?.packageName;
             const dependents = requirements

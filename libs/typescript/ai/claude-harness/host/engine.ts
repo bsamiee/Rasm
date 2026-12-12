@@ -1,5 +1,5 @@
 import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, CommandSpec, ConfigSetArgs, EngineInterface, FsBytes, FsStatOptions, InvalidatableEventName, NotifyOptions, SessionMessage, SessionUsageArgs, SettingsSource, ToastOptions, ToolSpec, TurnCompleteReason } from 'claude-code';
-import { Array, ByteSize, Cause, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
+import { Array, ByteSize, Cause, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
@@ -109,7 +109,9 @@ function makeEngine(
                 Effect.addFinalizer(() =>
                     Effect.gen(function* () {
                         const groups = Record.values(yield* Ref.getAndSet(rows, {}));
-                        yield* Effect.sync(() => $.ui.invalidate('ui.render')).pipe(Effect.andThen(Effect.forEach(Array.dedupe(groups.flatMap(Record.keys)), (key) => Effect.exit(notify(key, Option.none())))), Effect.flatMap(Exit.asVoidAll), Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(groups))));
+                        if (Array.isReadonlyArrayNonEmpty(groups)) {
+                            yield* Effect.sync(() => $.ui.invalidate('ui.render')).pipe(Effect.andThen(Effect.forEach(Array.dedupe(groups.flatMap(Record.keys)), (key) => Effect.exit(notify(key, Option.none())))), Effect.flatMap(Exit.asVoidAll));
+                        }
                     }).pipe(
                         Effect.uninterruptible,
                         Semaphore.withPermit(bandPermits),
@@ -144,10 +146,9 @@ function makeEngine(
                             const shown = yield* Ref.get(held);
                             const previous = shown[group] ?? {};
                             yield* Ref.set(held, Record.isEmptyReadonlyRecord(rows) ? Record.remove(shown, group) : Record.set(shown, group, rows));
-                            yield* Effect.when(
-                                Effect.sync(() => $.ui.invalidate('ui.render')),
-                                Effect.succeed(!SAME_ROWS(rows, previous)),
-                            );
+                            if (!SAME_ROWS(rows, previous)) {
+                                yield* Effect.sync(() => $.ui.invalidate('ui.render'));
+                            }
                             yield* Exit.asVoidAll(yield* Effect.forEach(Record.keys(Record.difference(rows, previous)), (key) => Effect.exit(notify(key, Record.get(rows, key)))));
                         },
                         Effect.uninterruptible,
@@ -217,24 +218,23 @@ function makeEngine(
                                 () =>
                                     Effect.sync(() => MutableRef.updateAndGet(inFlightSpawns, (count) => Math.max(0, count - 1))).pipe(
                                         Effect.flatMap((remaining) =>
-                                            Effect.when(
-                                                Effect.sync(() => {
-                                                    early.clear();
-                                                }),
-                                                Effect.succeed(remaining === 0),
-                                            ),
+                                            remaining === 0
+                                                ? Effect.sync(() => {
+                                                      early.clear();
+                                                  })
+                                                : Effect.void,
                                         ),
                                         Effect.asVoid,
                                     ),
                             );
                             const spawned = yield* spawnAgent(args);
                             const agentId = yield* Effect.fromOption(spawned.agentId, () => HarnessError.of({ _tag: 'InvalidReply', detail: 'agent spawn returned no agentId' }, subject, spawned));
-                            return yield* Option.match(Option.fromUndefinedOr(early.get(agentId)), {
-                                onSome: (outcome) =>
+                            return yield* UndefinedOr.match(early.get(agentId), {
+                                onDefined: (outcome) =>
                                     Effect.sync(() => {
                                         early.delete(agentId);
                                     }).pipe(Effect.as({ _tag: 'Ready' as const, agentId, model: spawned.model, outcome })),
-                                onNone: () =>
+                                onUndefined: () =>
                                     Deferred.make<AgentOutcome>().pipe(
                                         Effect.tap((deferred) =>
                                             Effect.sync(() => {
@@ -306,7 +306,7 @@ function makeEngine(
                         FiberSet.run(background)(
                             effect.pipe(
                                 Effect.provideContext(context),
-                                Effect.catchCause((cause) => Effect.logWarning(`${label} failed`, cause).pipe(Effect.andThen(Effect.when(print(`${label} failed: ${Cause.prettyErrors(cause).map(Struct.get('message')).join('; ')}`), Effect.succeed(!Cause.hasInterruptsOnly(cause)))))),
+                                Effect.catchCause((cause) => Effect.logWarning(`${label} failed`, cause).pipe(Effect.andThen(Cause.hasInterruptsOnly(cause) ? Effect.void : print(`${label} failed: ${Cause.prettyErrors(cause).map(Struct.get('message')).join('; ')}`)))),
                                 Effect.asVoid,
                             ),
                         ),

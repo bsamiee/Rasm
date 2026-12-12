@@ -102,12 +102,9 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                 const space = yield* cf.adoptOrFail(stack, functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())), { module: MODULE, method, syscall: 'CGColorSpaceCreateWithName' });
                 const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
                 const bits = sdk.constants.CHAR_BIT * image.data.BYTES_PER_ELEMENT;
-                yield* Effect.succeed(image).pipe(
-                    Effect.filterOrFail(
-                        ({ data, width, height }) => width > 0 && height > 0 && data.length === width * height * channels,
-                        ({ data, width, height }) => PlatformError.badArgument({ module: MODULE, method, description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }),
-                    ),
-                );
+                if (image.width <= 0 || image.height <= 0 || image.data.length !== image.width * image.height * channels) {
+                    return yield* PlatformError.badArgument({ module: MODULE, method, description: `${image.data.length} samples hold no ${image.width}x${image.height} image of ${channels} channels` });
+                }
                 const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithData(null, image.data, image.data.byteLength, null), { module: MODULE, method, syscall: 'CGDataProviderCreateWithData' });
                 const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), {
                     module: MODULE,

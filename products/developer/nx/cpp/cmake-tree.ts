@@ -7,7 +7,7 @@ import { hashArray } from '@nx/devkit';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Platform } from '@rasm/nx/workspace/platform';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -230,7 +230,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 : FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))).pipe(
                       Effect.flatMap(decode(Presets, file)),
                       Effect.flatMap((presets) => {
-                          const [source, folder] = [join(workspaceRoot, tree), join(workspaceRoot, posix.dirname(file))];
+                          const source = join(workspaceRoot, tree);
+                          const folder = join(workspaceRoot, posix.dirname(file));
                           const macros: Record.ReadonlyRecord<string, string> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: type().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
                           return Effect.forEach(presets.include ?? [], (at) =>
                               follow(
@@ -256,12 +257,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const condition = (name: string, visited: ReadonlySet<string> = new Set()): Option.Option<Condition> =>
                 Record.get(byName, name).pipe(
                     Option.filter(() => !visited.has(name)),
-                    Option.flatMap((preset) =>
-                        Option.match(Option.fromUndefinedOr(preset.condition), {
-                            onNone: () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => condition(parent, new Set(visited).add(name))),
-                            onSome: Option.fromNullOr,
-                        }),
-                    ),
+                    Option.flatMap((preset) => UndefinedOr.match(preset.condition, { onUndefined: () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => condition(parent, new Set(visited).add(name))), onDefined: Option.fromNullOr })),
                 );
             const included = Record.values(read)
                 .flatMap(({ include = [] }) => include.flatMap(envRefs))
@@ -410,7 +406,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                             ),
                                         );
                                         const traces = yield* Effect.forEach(triplets, (file) => run(['cmake', '--trace-format=json-v1', '-P', file], { cwd: dirname(file) }).pipe(Effect.catchTag('ExitError', Effect.succeed)), { concurrency: 'unbounded' });
-                                        const listed = yield* Effect.when(list(InstalledPorts, 'list', []), Effect.succeed(Array.isReadonlyArrayNonEmpty(overlay['overlay-ports'])));
+                                        const listed = yield* Array.isReadonlyArrayNonEmpty(overlay['overlay-ports']) ? Effect.asSome(list(InstalledPorts, 'list', [])) : Effect.succeedNone;
                                         const specs = Array.dedupeWith(
                                             Option.toArray(listed)
                                                 .flatMap(Record.values)
@@ -422,7 +418,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                             yield* Effect.filter(candidates, ({ name, root }) => Effect.map(optional(Port, join(root, 'vcpkg.json')), (port) => Option.getOrUndefined(port)?.name === name), { concurrency: 'unbounded' }),
                                             (left, right) => left.name === right.name && left.triplet === right.triplet,
                                         );
-                                        const info = yield* Effect.when(list(PortFiles, 'x-package-info', ['--x-installed', ...found.map((spec) => `${spec.name}:${spec.triplet}`)]), Effect.succeed(Array.isReadonlyArrayNonEmpty(found)));
+                                        const info = yield* Array.isReadonlyArrayNonEmpty(found) ? Effect.asSome(list(PortFiles, 'x-package-info', ['--x-installed', ...found.map((spec) => `${spec.name}:${spec.triplet}`)])) : Effect.succeedNone;
                                         const owned = found.map((spec) => ({
                                             ...spec,
                                             owns: info.pipe(

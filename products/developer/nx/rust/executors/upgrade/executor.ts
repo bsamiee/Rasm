@@ -40,7 +40,9 @@ const upgrade = executor(
         const fs = yield* FileSystem.FileSystem;
         const shell = { cwd: resolve(root, options.cwd), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const words = options.dryRun ? ['--dry-run'] : [];
-        yield* Effect.when(options.dryRun ? Console.log('would run: cargo dylint upgrade --quiet') : run(['cargo', 'dylint', 'upgrade', '--quiet'], shell), Effect.succeed(options.dylint));
+        if (options.dylint) {
+            yield* options.dryRun ? Console.log('would run: cargo dylint upgrade --quiet') : run(['cargo', 'dylint', 'upgrade', '--quiet'], shell);
+        }
         yield* run(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
         const metadata = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: shell.cwd }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Metadata)));
         const manifest = join(metadata.workspace_root, 'Cargo.toml');
@@ -56,8 +58,12 @@ const upgrade = executor(
                 Option.match({ onNone: Array.empty<string>, onSome: ({ version }) => ['--package', `${name}@${SemVer.format(version)}`] }),
             );
         });
-        yield* Effect.when(run(['cargo', 'upgrade', '--incompatible', 'allow', ...selected, ...words], shell), Effect.succeed(Array.isReadonlyArrayNonEmpty(selected)));
-        yield* Effect.when(run(['tombi', 'format', '--quiet', ...Array.dedupe([manifest, ...metadata.packages.map(Struct.get('manifest_path'))])], shell).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)), Effect.succeed(!options.dryRun));
+        if (Array.isReadonlyArrayNonEmpty(selected)) {
+            yield* run(['cargo', 'upgrade', '--incompatible', 'allow', ...selected, ...words], shell);
+        }
+        if (!options.dryRun) {
+            yield* run(['tombi', 'format', '--quiet', ...Array.dedupe([manifest, ...metadata.packages.map(Struct.get('manifest_path'))])], shell).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
+        }
         yield* run(['cargo', 'update', ...words], shell);
     },
 );

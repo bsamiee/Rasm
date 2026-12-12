@@ -7,7 +7,7 @@ import { env } from 'node:process';
 import { pathToFileURL, URL } from 'node:url';
 import { getCallSites } from 'node:util';
 import workerThreads from 'node:worker_threads';
-import { Formatter, Function, Match, Option, Predicate, Schema } from 'effect';
+import { Formatter, Match, Predicate, Schema } from 'effect';
 import { TraceEvent } from '#/trace-event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -66,13 +66,9 @@ const logEffect = (kind: string, what: unknown) => {
 };
 const logRead = (kind: string, what: unknown) => {
     const { at, throughNxCache } = stackInfo();
-    Option.match(
-        Option.liftPredicate(at, (frame) => frame !== '' && !throughNxCache),
-        {
-            onNone: Function.constVoid,
-            onSome: (frame) => writeEvent({ kind, what: describe(what), at: frame, owned: true }),
-        },
-    );
+    if (at !== '' && !throughNxCache) {
+        writeEvent({ kind, what: describe(what), at, owned: true });
+    }
 };
 
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
@@ -98,21 +94,17 @@ registerHooks({
         if (heavy) {
             pendingImports.delete(resolved.url);
         }
-        Option.match(
-            Option.liftPredicate(at, (parent): parent is string => heavy && parent !== undefined && ownedBy(owners, parent)),
-            {
-                onNone: Function.constVoid,
-                onSome: (parent) => {
-                    pendingImports.set(resolved.url, { specifier, at: parent });
-                },
-            },
-        );
+        if (heavy && at !== undefined && ownedBy(owners, at)) {
+            pendingImports.set(resolved.url, { specifier, at });
+        }
         return resolved;
     },
     load: (url, context, nextLoad) => {
         const hit = pendingImports.get(url);
         pendingImports.delete(url);
-        Option.match(Option.fromUndefinedOr(hit), { onNone: Function.constVoid, onSome: ({ specifier, at }) => writeEvent({ kind: 'import', what: specifier, at, owned: true }) });
+        if (hit !== undefined) {
+            writeEvent({ kind: 'import', what: hit.specifier, at: hit.at, owned: true });
+        }
         return nextLoad(url, context);
     },
 });

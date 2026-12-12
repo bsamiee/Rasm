@@ -1,4 +1,4 @@
-import { Array, Effect, flow, Match, Option, pipe, Schema, Struct } from 'effect';
+import { Array, Effect, flow, Match, Option, pipe, Schema, Struct, UndefinedOr } from 'effect';
 import { Command, Component, UiSchema } from 'effect/ui';
 import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
@@ -22,7 +22,7 @@ const open = Effect.fnUntraced(function* (palette: Palette) {
     const keymap = yield* KeyMap;
     const items = keymap.commands().map(({ id, title, category, keys, enabled }) => ({
         id,
-        label: pipe(category, Option.fromUndefinedOr, Option.match({ onNone: () => title, onSome: (group) => `${group}: ${title}` })),
+        label: pipe(category, UndefinedOr.match({ onUndefined: () => title, onDefined: (group) => `${group}: ${title}` })),
         disabled: !enabled,
         ...pipe(
             keys,

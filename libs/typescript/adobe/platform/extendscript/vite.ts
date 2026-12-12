@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { Cause, Effect, Option, Schema, Struct } from 'effect';
+import { Cause, Effect, Schema, Struct, UndefinedOr } from 'effect';
 import type { MacroContext } from 'unplugin-macros';
 import { build, type Plugin } from 'vite';
 import { ExtendScript } from '#/script';
@@ -20,9 +20,9 @@ const bundleScript: (entry: string, name?: string) => Promise<string> = function
     const importer = this.id;
     return Schema.encodeEffect(Quoted)(entry).pipe(
         Effect.map((specifier) =>
-            Option.match(Option.fromUndefinedOr(name), {
-                onSome: (global) => ({ input: entry, output: { name: global }, plugins: [] }),
-                onNone: () => ({
+            UndefinedOr.match(name, {
+                onDefined: (global) => ({ input: entry, output: { name: global }, plugins: [] }),
+                onUndefined: () => ({
                     input: VIRTUAL_ENTRY,
                     output: {},
                     plugins: [

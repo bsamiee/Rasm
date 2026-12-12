@@ -74,9 +74,14 @@ const hotSuite = (duration: number, allocations: number, unit = 'ns') => suiteOf
 
 describe(Sample, () => {
     it('computes exact Mann-Whitney p-values for small tie-free samples and a normal approximation for ties or large products', () => {
-        const [ramp, slower] = [Array.makeBy(25, (index) => 100 + index), Array.makeBy(25, (index) => 150 + index)];
-        const [disjoint, oneInversion, reversed] = [compared([1, 2, 3, 4], [5, 6, 7, 8]), compared([1, 2, 4], [3, 5, 6]), compared([5, 6, 7, 8], [1, 2, 3, 4])];
-        const [tied, large, identical] = [compared([10, 10, 10, 11, 11, 12], [12, 13, 14, 15, 16, 17]), compared(ramp, slower), compared(ramp, ramp)];
+        const ramp = Array.makeBy(25, (index) => 100 + index);
+        const slower = Array.makeBy(25, (index) => 150 + index);
+        const disjoint = compared([1, 2, 3, 4], [5, 6, 7, 8]);
+        const oneInversion = compared([1, 2, 4], [3, 5, 6]);
+        const reversed = compared([5, 6, 7, 8], [1, 2, 3, 4]);
+        const tied = compared([10, 10, 10, 11, 11, 12], [12, 13, 14, 15, 16, 17]);
+        const large = compared(ramp, slower);
+        const identical = compared(ramp, ramp);
 
         expect({
             disjoint: { ...Struct.pick(disjoint, ['exact', 'u', 'shift', 'cliffsDelta']), pValue: rounded(disjoint.pValue) },
@@ -96,10 +101,8 @@ describe(Sample, () => {
     });
 
     it('matches brute-force pairwise Cliff delta, Hodges-Lehmann shift, quantiles, MAD, and OLS/Theil-Sen trends', () => {
-        const [baseline, candidate] = [
-            [1, 2, 2, 5, 9],
-            [2, 3, 6, 7, 10],
-        ] as const;
+        const baseline = [1, 2, 2, 5, 9];
+        const candidate = [2, 3, 6, 7, 10];
         const pairwiseCliff = Number.sumAll(baseline.flatMap((base) => candidate.map((cand) => Math.sign(cand - base)))) / (baseline.length * candidate.length);
         const pairwiseDiffs = Array.sort(
             baseline.flatMap((base) => candidate.map((cand) => cand - base)),
@@ -378,7 +381,8 @@ describe('ledger', () => {
     it('appends schema-validated TSV and NDJSON rows without losing prior entries, flattening cell breaks and handling empty or BOM inputs', async ({ workspace }) => {
         const tsvLedger = Ledger.tsv(TrialRow);
         const ndjsonLedger = Ledger.ndjson(EvalRecord);
-        const [tsvFile, ndjsonFile] = [join(workspace.root, 'logs/trials.tsv'), join(workspace.root, 'logs/evals.ndjson')];
+        const tsvFile = join(workspace.root, 'logs/trials.tsv');
+        const ndjsonFile = join(workspace.root, 'logs/evals.ndjson');
         const baseRow = { timestamp: '2026-12-10T00:00:00Z', commit: 'abc1234', benchmark: 'display_eval', baseline: 1000, candidate: 920, decision: 'keep' as const, notes: 'cleaned\twith\nnewline' };
         const kept = TrialRow.make(baseRow);
         const cleaned = TrialRow.make({ ...baseRow, notes: 'cleaned with newline' });
@@ -422,7 +426,8 @@ describe('ledger', () => {
 
 describe(Ratchet, () => {
     it('accepts tightened directory files on detached HEAD, ignores nested subdirectories, atomically rolls back loosened files and orphans, and allows overrides under force', async ({ workspace }) => {
-        const [directory, name] = ['budgets', 'café-bench.budget.json'];
+        const directory = 'budgets';
+        const name = 'café-bench.budget.json';
         const guarded = (files: Record.ReadonlyRecord<string, string>, force = false) =>
             Runtime(
                 new Ratchet({ root: workspace.root, force }).guardDirectory({
@@ -450,7 +455,9 @@ describe(Ratchet, () => {
                 readdirSync(join(workspace.root, directory)).filter((entry) => entry.endsWith('.budget.json')),
                 (file) => [file, readFileSync(join(workspace.root, directory, file), 'utf-8')],
             );
-        const [initial, tightened, loosened] = [Formatter.formatJson({ wallClock: 100, peakGBps: 200 }), Formatter.formatJson({ wallClock: 90, peakGBps: 220 }), Formatter.formatJson({ wallClock: 150, peakGBps: 150 })];
+        const initial = Formatter.formatJson({ wallClock: 100, peakGBps: 200 });
+        const tightened = Formatter.formatJson({ wallClock: 90, peakGBps: 220 });
+        const loosened = Formatter.formatJson({ wallClock: 150, peakGBps: 150 });
         const git = workspace.write({ [`${directory}/${name}`]: initial, [`${directory}/nested/ignored.budget.json`]: initial }).committed();
         git('checkout', '--quiet', '--detach', 'HEAD');
         await guarded({ [name]: tightened });
@@ -542,7 +549,9 @@ describe(Ratchet, () => {
         const ledgerPath = join(workspace.root, 'logs/trials.tsv');
         const trials = Ledger.tsv(TrialRow);
         const ratchet = new Ratchet({ root: workspace.root });
-        const [initial, improved, regressed] = [hotSuite(1000, 0), hotSuite(800, 0), hotSuite(1300, 0)];
+        const initial = hotSuite(1000, 0);
+        const improved = hotSuite(800, 0);
+        const regressed = hotSuite(1300, 0);
         workspace.write({ 'baselines/cpp/darwin-arm64/unit.json': initial.encode() }).committed();
 
         const runGateAndRecord = Effect.fnUntraced(function* (rawJson: string, commit: string) {

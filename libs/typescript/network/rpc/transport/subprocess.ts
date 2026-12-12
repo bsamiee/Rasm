@@ -51,9 +51,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
         Effect.forkScoped({ startImmediately: true }),
     );
     const failure = (label: string) =>
-        Fiber.await(drained).pipe(
-            Effect.timeoutOption(Duration.fromInputUnsafe(stderrDrainTimeout)),
-            Effect.when(Effect.succeed(tailLimit > 0)),
+        (tailLimit > 0 ? Fiber.await(drained).pipe(Effect.timeoutOption(Duration.fromInputUnsafe(stderrDrainTimeout))) : Effect.void).pipe(
             Effect.andThen(Ref.get(tail)),
             Effect.map((bytes) =>
                 closeError(
@@ -154,8 +152,6 @@ const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E
     });
 });
 
-const stdio = Stdio.Stdio.use((io) => socket(Effect.succeed({ stdin: io.stdout(), stdout: io.stdin })));
-
 const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: ProtocolOptions) {
     const { onStderr, stderrTailBytes, stderrDrainTimeout, ...socketOptions } = options ?? {};
     const [channel, terminal, scope] = yield* Effect.all([socket(spawn, { onStderr, stderrTailBytes, stderrDrainTimeout }), Deferred.make<never, Socket.SocketError>(), Effect.scope]);
@@ -197,7 +193,7 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
 
 const Subprocess = {
     socket,
-    stdio,
+    stdio: Stdio.Stdio.use((io) => socket(Effect.succeed({ stdin: io.stdout(), stdout: io.stdin }))),
     makeProtocol,
     layerProtocol: <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: ProtocolOptions) => Layer.effect(RpcClient.Protocol, makeProtocol(spawn, options)),
 } as const;

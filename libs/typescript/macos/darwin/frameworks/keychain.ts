@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Function, Layer, Match, Option, Predicate, Record, Result } from 'effect';
+import { Array, Context, Effect, Function, Layer, Match, Option, Predicate, Record, Result, UndefinedOr } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
@@ -26,9 +26,9 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keyc
                     (held: Value): held is Record.ReadonlyRecord<string, Value> => Predicate.isObject(held) && Object.getPrototypeOf(held) === Object.prototype,
                     (record) => {
                         const { kSecClass, kSecAttrKeyClass, kSecAttrType, kSecAttrKeyType } = sdk.strings.SecItem;
-                        const skipped = Option.match(Option.fromUndefinedOr(record[kSecClass.key] ?? queryClass), {
-                            onSome: (held) => [kSecClass.values.kSecClassKey, kSecClass.values.kSecClassIdentity, 'kSecClassKey', 'kSecClassIdentity'].some((text) => text === held),
-                            onNone: () => kSecAttrKeyClass.key in record || Option.exists(scalar(record[kSecAttrType.key]), (raw) => Record.some(kSecAttrKeyType.values, (text) => text === raw)),
+                        const skipped = UndefinedOr.match(record[kSecClass.key] ?? queryClass, {
+                            onDefined: (held) => [kSecClass.values.kSecClassKey, kSecClass.values.kSecClassIdentity, 'kSecClassKey', 'kSecClassIdentity'].some((text) => text === held),
+                            onUndefined: () => kSecAttrKeyClass.key in record || Option.exists(scalar(record[kSecAttrType.key]), (raw) => Record.some(kSecAttrKeyType.values, (text) => text === raw)),
                         })
                             ? 'kSecAttrType'
                             : 'kSecAttrKeyType';

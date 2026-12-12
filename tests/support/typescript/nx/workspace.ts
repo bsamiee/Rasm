@@ -113,14 +113,13 @@ class Workspace {
         Workspace.#scope = Option.liftPredicate({ origin, entered }, (state) => Array.isReadonlyArrayNonEmpty(state.entered));
     }
     [Symbol.dispose]() {
-        Option.match(Workspace.#scope, {
-            onNone: () => undefined,
-            onSome: ({ origin, entered }) =>
-                Workspace.#settle(
-                    origin,
-                    entered.filter((workspace) => workspace !== this),
-                ),
-        });
+        if (Option.isSome(Workspace.#scope)) {
+            const { origin, entered } = Workspace.#scope.value;
+            Workspace.#settle(
+                origin,
+                entered.filter((workspace) => workspace !== this),
+            );
+        }
         this.#temp[Symbol.dispose]();
     }
 
@@ -140,7 +139,8 @@ class Workspace {
         return this;
     }
     install(...manifests: readonly (string | readonly [name: string, manifest: string])[]) {
-        const [modules, bins] = [join(this.root, 'node_modules'), join(this.root, 'node_modules/.bin')];
+        const modules = join(this.root, 'node_modules');
+        const bins = join(this.root, 'node_modules/.bin');
         mkdirSync(bins, { recursive: true });
         manifests.forEach((entry) => {
             const [named, manifest] = Predicate.isString(entry) ? [undefined, fileURLToPath(entry)] : [entry[0], fileURLToPath(entry[1])];
@@ -342,7 +342,8 @@ class Workspace {
         return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
-        const [context, tasks] = [this.context({ graph, project: Array.headNonEmpty(projects), target }), Workspace.taskGraph({ graph, projects, targets: [target] })];
+        const context = this.context({ graph, project: Array.headNonEmpty(projects), target });
+        const tasks = Workspace.taskGraph({ graph, projects, targets: [target] });
         const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, context), ...overrides }));
         return globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
     }

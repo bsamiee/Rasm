@@ -324,16 +324,14 @@ class Paragraph extends Data.Class<{
                 ),
             );
             const alignment = ALIGNMENTS[style.lineAlignment({ last: forced(at), single: this.words.within(content).length <= 1, direction: bidi.base() })];
+            const previous = fitted[index - 1];
             const justified = Array.match(pieces.filter(Item.$is('Text')), {
                 onEmpty: () => ({ runs: Array.empty<ReturnType<typeof Justification.justify>['runs'][number]>(), addedWidths: Struct.Record(Justification.Mechanism.literals, 0) }),
                 onNonEmpty: (texts) =>
                     Justification.justify(Array.map(texts, Struct.get('shaping')), used, {
                         width: line.width + line.leftHang + line.rightHang - Math.sumPrecise(pieces.map(Item.$match({ Text: () => 0, Tab: () => 0, Inline: Struct.get('width'), Initial: ({ shaping }) => ShapedText.of(shaping.font, shaping.run, shaping.style).advance() }))),
                         justified: alignment.justified,
-                        start: Array.get(fitted, index - 1).pipe(
-                            Option.match({ onNone: () => true, onSome: (previous) => forced(previous.at) }),
-                            Option.liftPredicate(() => Item.$is('Text')(Array.headNonEmpty(pieces))),
-                        ),
+                        start: Item.$is('Text')(Array.headNonEmpty(pieces)) ? Option.some(previous === undefined || forced(previous.at)) : Option.none(),
                         end: Item.$is('Text')(Array.lastNonEmpty(pieces)),
                     }),
             });
@@ -430,7 +428,8 @@ const clip = (items: Array.NonEmptyReadonlyArray<Item>, span: Span) =>
 const advanceOf = ({ face, font, style }: Pick<Shaping, 'face' | 'font' | 'style'>, codePoint: number) => Option.match(face.glyph(codePoint), { onNone: () => 0, onSome: (glyph) => font.em(font.font.glyphHAdvance(glyph)) * style.size });
 const metrics = ({ font, style }: Pick<Shaping, 'font' | 'style'>) => {
     const extents = font.metrics.extents.horizontal;
-    const [ascent, descent] = [extents.ascender * style.size, -extents.descender * style.size];
+    const ascent = extents.ascender * style.size;
+    const descent = -extents.descender * style.size;
     const half = (style.lineHeight(extents, { ascent, descent }) - ascent - descent) / 2;
     return { ascent: ascent + half, descent: descent + half };
 };

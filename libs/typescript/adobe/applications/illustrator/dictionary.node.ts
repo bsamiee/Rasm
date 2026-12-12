@@ -1,4 +1,4 @@
-import { Effect, Option, Record, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Effect, Record, Result, Schema, SchemaGetter, SchemaIssue, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,9 +25,9 @@ const entries = (tokens: Iterator<RegExpExecArray, undefined>, end: 'eof' | 'bra
         Result.all(
             Iterator.from({
                 next: (): IteratorResult<Result.Result<readonly [string, Value], string>, undefined> =>
-                    Option.match(Option.fromUndefinedOr(tokens.next().value), {
-                        onNone: () => (end === 'eof' ? { done: true, value: undefined } : { done: false, value: Result.fail('Unclosed dictionary') }),
-                        onSome: (head) => {
+                    UndefinedOr.match(tokens.next().value, {
+                        onUndefined: () => (end === 'eof' ? { done: true, value: undefined } : { done: false, value: Result.fail('Unclosed dictionary') }),
+                        onDefined: (head) => {
                             const name = head.groups?.['name'];
                             const value = name === undefined ? undefined : tokens.next().value?.groups;
                             return head.groups?.['close'] !== undefined && end === 'brace'

@@ -10,8 +10,6 @@ const rebuild = `${CommandLine.display(['mise', 'deps', '--force', 'nx-swift'])}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const root = (binary: string) => resolve(dirname(binary), '../../../..');
-
 const resolveBinary = Effect.fnUntraced(function* () {
     const manifest = yield* Effect.fromNullishOr(findPackageJSON(import.meta.url)).pipe(Effect.mapError(() => new Cause.NoSuchElementError('nx-swift-analyzer absent')));
     const binary = fileURLToPath(new URL('analyzer/.build/out/Products/Release/nx-swift-analyzer', pathToFileURL(manifest)));
@@ -22,7 +20,7 @@ const resolveBinary = Effect.fnUntraced(function* () {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Analyzer = Object.assign(resolveBinary, { root, rebuild });
+const Analyzer = Object.assign(resolveBinary, { root: (binary: string) => resolve(dirname(binary), '../../../..'), rebuild });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

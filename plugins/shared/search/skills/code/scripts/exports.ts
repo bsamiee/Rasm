@@ -157,7 +157,9 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
             ).filter(({ rows }) => Array.isReadonlyArrayNonEmpty(rows));
             const members = Number.sumAll(groups.map(({ rows }) => rows.length));
             const folder = join(tmpdir(), 'exports', `${name}@${version}`);
-            yield* Effect.when(ExportsError.of({ _tag: 'Empty' }, specifier)(), Effect.succeed(members === 0));
+            if (members === 0) {
+                return yield* ExportsError.of({ _tag: 'Empty' }, specifier)();
+            }
             yield* Effect.forEach(groups, ({ label, rows }) => Effect.andThen(fs.makeDirectory(dirname(join(folder, label)), { recursive: true }), fs.writeFileString(join(folder, `${label}.tsv`), `${rows.join('\n')}\n`)), { discard: true });
             const [listed, others] = Array.partition(groups, (group) => (group.entry === specifier ? Result.succeed(group) : Result.fail(group)));
             const rest = Record.toEntries(Array.groupBy(others, Struct.get('entry')));

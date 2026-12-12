@@ -19,7 +19,7 @@ interface Published {
 
 const FORWARDED = { id: 'x-forwarded-user', email: 'x-forwarded-email' } as const;
 const OWNER = { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' } as const;
-const GUEST = { [FORWARDED.id]: 'guest', [FORWARDED.email]: 'guest@portfolio.test' } as const;
+
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' } as const;
 const STORAGE = { binding: 'BUCKET', bucket: 'portfolio', accessKeyId: 'portfolio', secretAccessKey: 'portfolio' } as const;
 
@@ -28,81 +28,81 @@ const STORAGE = { binding: 'BUCKET', bucket: 'portfolio', accessKeyId: 'portfoli
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String })) });
 const Cleared = Schema.Struct({ script: Schema.String });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio }: Published) {
-    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-    const owner = HttpClient.mapRequest(client, Function.flow(HttpClientRequest.prependUrl(origin), HttpClientRequest.setHeaders({ ...OWNER, ...SAME_ORIGIN })));
-    yield* Effect.forEach(
-        files,
-        Effect.fnUntraced(function* ({ asset, bytes }) {
-            const { attempt, objects } = yield* Effect.flatMap(owner.post('/api/assets', { body: HttpBody.jsonUnsafe(asset) }), HttpClientResponse.schemaBodyJson(Upload));
-            const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post('/api/assets/signatures', { body: HttpBody.jsonUnsafe({ method: 'PUT', key }) }), HttpClientResponse.schemaBodyJson(Presigned)));
-            yield* Effect.forEach(signed, ({ url, headers }) => client.put(url, { headers, body: HttpBody.uint8Array(bytes, asset.mime) }), { discard: true });
-            yield* owner.post(`/api/assets/${asset.id}/uploads/${attempt}`);
-        }),
-        { discard: true },
-    );
-    yield* owner.put('/api/published', { headers: { 'if-match': '"0"' }, body: HttpBody.jsonUnsafe(portfolio) });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
-    const emulated: ConstructorParameters<typeof Miniflare>[0] = {
-        host: '127.0.0.1',
-        port: 0,
-        resourcePersistencePath: join(state, 'storage'),
-        enableDevRegistry: false,
-        telemetry: { enabled: false },
-        workers: [
-            {
-                config: {
-                    name: STORAGE.bucket,
-                    compatibilityDate: '2026-10-01',
-                    manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: 'export default { fetch: () => new Response(null, { status: 404 }) }' } } },
-                    env: { [STORAGE.binding]: { type: 'r2', name: STORAGE.bucket, dev: { experimentalS3Credentials: { accessKeyId: STORAGE.accessKeyId, secretAccessKey: STORAGE.secretAccessKey } } } },
+const Published = {
+    GUEST: { [FORWARDED.id]: 'guest', [FORWARDED.email]: 'guest@portfolio.test' } as const,
+    OWNER,
+    SAME_ORIGIN,
+    publish: Effect.fnUntraced(function* (origin: string, { files, portfolio }: Published) {
+        const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+        const owner = HttpClient.mapRequest(client, Function.flow(HttpClientRequest.prependUrl(origin), HttpClientRequest.setHeaders({ ...OWNER, ...SAME_ORIGIN })));
+        yield* Effect.forEach(
+            files,
+            Effect.fnUntraced(function* ({ asset, bytes }) {
+                const { attempt, objects } = yield* Effect.flatMap(owner.post('/api/assets', { body: HttpBody.jsonUnsafe(asset) }), HttpClientResponse.schemaBodyJson(Upload));
+                const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post('/api/assets/signatures', { body: HttpBody.jsonUnsafe({ method: 'PUT', key }) }), HttpClientResponse.schemaBodyJson(Presigned)));
+                yield* Effect.forEach(signed, ({ url, headers }) => client.put(url, { headers, body: HttpBody.uint8Array(bytes, asset.mime) }), { discard: true });
+                yield* owner.post(`/api/assets/${asset.id}/uploads/${attempt}`);
+            }),
+            { discard: true },
+        );
+        yield* owner.put('/api/published', { headers: { 'if-match': '"0"' }, body: HttpBody.jsonUnsafe(portfolio) });
+    }),
+    serve: Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
+        const emulated: ConstructorParameters<typeof Miniflare>[0] = {
+            host: '127.0.0.1',
+            port: 0,
+            resourcePersistencePath: join(state, 'storage'),
+            enableDevRegistry: false,
+            telemetry: { enabled: false },
+            workers: [
+                {
+                    config: {
+                        name: STORAGE.bucket,
+                        compatibilityDate: '2026-10-01',
+                        manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: 'export default { fetch: () => new Response(null, { status: 404 }) }' } } },
+                        env: { [STORAGE.binding]: { type: 'r2', name: STORAGE.bucket, dev: { experimentalS3Credentials: { accessKeyId: STORAGE.accessKeyId, secretAccessKey: STORAGE.secretAccessKey } } } },
+                    },
+                    dev: {},
                 },
-                dev: {},
+            ],
+        };
+        const storage = yield* Effect.acquireRelease(
+            Effect.sync(() => new Miniflare(emulated)),
+            (held) => Effect.promise(() => held.dispose()),
+        );
+        const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]])]);
+        const database = join(state, 'portfolio.sqlite');
+        const { origin } = yield* Served.start({
+            product: '@rasm/portfolio',
+            entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
+            readiness: App.probes.readiness,
+            env: {
+                DB: database,
+                BUCKET: STORAGE.bucket,
+                AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href,
+                AWS_REGION: 'auto',
+                AWS_ACCESS_KEY_ID: STORAGE.accessKeyId,
+                AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey,
+                ...identityEnv,
             },
-        ],
-    };
-    const storage = yield* Effect.acquireRelease(
-        Effect.sync(() => new Miniflare(emulated)),
-        (held) => Effect.promise(() => held.dispose()),
-    );
-    const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]])]);
-    const database = join(state, 'portfolio.sqlite');
-    const { origin } = yield* Served.start({
-        product: '@rasm/portfolio',
-        entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
-        readiness: App.probes.readiness,
-        env: {
-            DB: database,
-            BUCKET: STORAGE.bucket,
-            AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href,
-            AWS_REGION: 'auto',
-            AWS_ACCESS_KEY_ID: STORAGE.accessKeyId,
-            AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey,
-            ...identityEnv,
-        },
-        timeout: '20 seconds',
-    });
-    const reset = Effect.gen(function* () {
-        const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
-        const { script } = yield* Schema.decodeUnknownEffect(Cleared)(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());
-        held.exec(`BEGIN;${script};COMMIT`);
-        const bucket = yield* Effect.promise(() => storage.getR2Bucket(STORAGE.binding));
-        const { objects } = yield* Effect.promise(() => bucket.list());
-        const keys = objects.map(({ key }) => key);
-        yield* Effect.promise(() => bucket.delete(keys));
-    }).pipe(Effect.scoped);
-    return { origin, reset };
-});
-
-const Published = { GUEST, OWNER, SAME_ORIGIN, publish, serve } as const;
+            timeout: '20 seconds',
+        });
+        const reset = Effect.gen(function* () {
+            const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
+            const { script } = yield* Schema.decodeUnknownEffect(Cleared)(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());
+            held.exec(`BEGIN;${script};COMMIT`);
+            const bucket = yield* Effect.promise(() => storage.getR2Bucket(STORAGE.binding));
+            const { objects } = yield* Effect.promise(() => bucket.list());
+            const keys = objects.map(({ key }) => key);
+            yield* Effect.promise(() => bucket.delete(keys));
+        }).pipe(Effect.scoped);
+        return { origin, reset };
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

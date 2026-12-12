@@ -21,11 +21,9 @@ const conformanceSuite = {
         const { batch } = runProfile(mode);
         const rules = nxJson.conformance?.rules ?? [];
         const expected = `No violations found across ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}.`;
-        yield* Effect.filterOrFail(
-            Effect.succeed(rules),
-            (configured) => configured.length >= MIN_RULE_COUNT && configured.every(({ status }) => status !== 'disabled'),
-            () => NxError.of({ _tag: 'Refused', detail: `conformance benchmark requires at least ${MIN_RULE_COUNT} enabled workspace rules` }, 'conformance'),
-        );
+        if (!(rules.length >= MIN_RULE_COUNT && rules.every(({ status }) => status !== 'disabled'))) {
+            return yield* NxError.of({ _tag: 'Refused', detail: `conformance benchmark requires at least ${MIN_RULE_COUNT} enabled workspace rules` }, 'conformance');
+        }
         const session = yield* GraphSession.open('false');
         yield* session.showProjects().pipe(Effect.flatMap(({ stdout }) => GraphSession.verifyProjects(Record.keys(graph.nodes).toSorted(Order.String))(stdout)));
         const measured = yield* Hyperfine.run({
@@ -34,12 +32,12 @@ const conformanceSuite = {
             variables: session.variables,
             ...(profileDir !== undefined && { profileDir }),
             label: 'conformance:check',
-            verify: (stdout) =>
-                Effect.filterOrFail(
-                    Effect.succeed(stripVTControlCharacters(stdout)),
-                    (output) => output.includes('Conformance checks passed successfully') && output.includes(expected),
-                    (output) => NxError.of({ _tag: 'Refused', detail: 'nx conformance:check did not confirm zero violations across all configured rules', findings: [output.trim().slice(-1000)] }, 'conformance'),
-                ).pipe(Effect.map(() => benchmarkDigest([expected, ...rules.map(({ rule }) => rule).toSorted(Order.String)].join('\n')))),
+            verify: (stdout) => {
+                const output = stripVTControlCharacters(stdout);
+                return output.includes('Conformance checks passed successfully') && output.includes(expected)
+                    ? Effect.succeed(benchmarkDigest([expected, ...rules.map(({ rule }) => rule).toSorted(Order.String)].join('\n')))
+                    : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'nx conformance:check did not confirm zero violations across all configured rules', findings: [output.trim().slice(-1000)] }, 'conformance'));
+            },
         });
         const mean = Sample.of(measured.wallClockSamples).mean();
         const entry: BenchmarkEntry = {

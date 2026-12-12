@@ -54,30 +54,30 @@ const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof 
     });
 });
 
-const linearize = (bytes: Uint8Array): Effect.Effect<Uint8Array, PdfError> =>
-    run({ mode: 'Write', arguments: ['--linearize'], input: bytes }).pipe(Effect.flatMap(({ output, code, stderr }) => Option.filter(output, () => code !== EXIT.Errors).pipe(Effect.fromOption(() => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code }, '--linearize', stderr)))));
-
-const check = Effect.fn('Qpdf.check')(function* (bytes: Uint8Array) {
-    const checked = yield* run({ mode: 'Inspect', arguments: ['--check'], input: bytes });
-    const dumped = yield* run({ mode: 'Inspect', arguments: ['--json=2', '--json-key=qpdf'], input: bytes });
-    const status = yield* Record.findFirst(EXIT, (code) => code === checked.code).pipe(
-        Option.map(([decoded]) => decoded),
-        Effect.fromOption(() => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: checked.code }, '--check', checked.stderr)),
-    );
-    const linearized = yield* dumped.code === EXIT.Errors
-        ? Effect.succeed(false)
-        : Schema.decodeEffect(Dump)(dumped.stdout.join('\n')).pipe(
-              Effect.mapBoth({
-                  onFailure: PdfError.from({ _tag: 'Engine', engine: 'qpdf' }, '--json'),
-                  onSuccess: ({ qpdf: [, objects] }) => Record.values(objects).some((object) => Option.exists(Schema.decodeUnknownOption(Linearization)(object), ({ value }) => value['/L'] === bytes.length)),
-              }),
-          );
-    return { status, linearized, messages: [...checked.stdout, ...checked.stderr] };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Qpdf = { run, linearize, check } as const;
+const Qpdf = {
+    run,
+    linearize: (bytes: Uint8Array): Effect.Effect<Uint8Array, PdfError> =>
+        run({ mode: 'Write', arguments: ['--linearize'], input: bytes }).pipe(Effect.flatMap(({ output, code, stderr }) => Option.filter(output, () => code !== EXIT.Errors).pipe(Effect.fromOption(() => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code }, '--linearize', stderr))))),
+    check: Effect.fn('Qpdf.check')(function* (bytes: Uint8Array) {
+        const checked = yield* run({ mode: 'Inspect', arguments: ['--check'], input: bytes });
+        const dumped = yield* run({ mode: 'Inspect', arguments: ['--json=2', '--json-key=qpdf'], input: bytes });
+        const status = yield* Record.findFirst(EXIT, (code) => code === checked.code).pipe(
+            Option.map(([decoded]) => decoded),
+            Effect.fromOption(() => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: checked.code }, '--check', checked.stderr)),
+        );
+        const linearized = yield* dumped.code === EXIT.Errors
+            ? Effect.succeed(false)
+            : Schema.decodeEffect(Dump)(dumped.stdout.join('\n')).pipe(
+                  Effect.mapBoth({
+                      onFailure: PdfError.from({ _tag: 'Engine', engine: 'qpdf' }, '--json'),
+                      onSuccess: ({ qpdf: [, objects] }) => Record.values(objects).some((object) => Option.exists(Schema.decodeUnknownOption(Linearization)(object), ({ value }) => value['/L'] === bytes.length)),
+                  }),
+              );
+        return { status, linearized, messages: [...checked.stdout, ...checked.stderr] };
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

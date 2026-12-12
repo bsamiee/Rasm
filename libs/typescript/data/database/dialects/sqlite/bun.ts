@@ -10,10 +10,11 @@ import { Engine } from '#/engine';
 const SqliteBun = Engine.driver(
     SqliteClient.SqliteClient,
     Effect.fnUntraced(function* ({ extensions = [], ...config }: SqliteClient.SqliteClientConfig & { readonly extensions?: readonly string[] | undefined }) {
-        yield* FileSystem.FileSystem.use((files) => files.makeDirectory(dirname(config.filename.trim()), { recursive: true })).pipe(
-            Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create the folder of ${config.filename}`, operation: 'connect' }) })),
-            Effect.when(Effect.succeed(config.readonly !== true && config.readwrite !== false && config.create !== false && /^(?!file:|:memory:$)./u.test(config.filename.trim()))),
-        );
+        if (config.readonly !== true && config.readwrite !== false && config.create !== false && /^(?!file:|:memory:$)./u.test(config.filename.trim())) {
+            yield* FileSystem.FileSystem.use((files) => files.makeDirectory(dirname(config.filename.trim()), { recursive: true })).pipe(
+                Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create the folder of ${config.filename}`, operation: 'connect' }) })),
+            );
+        }
         const client = yield* SqliteClient.make(config);
         yield* client`PRAGMA foreign_keys = ON`;
         yield* Effect.forEach(extensions, client.loadExtension, { discard: true });

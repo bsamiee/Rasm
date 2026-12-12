@@ -99,30 +99,32 @@ const plugin = Plugin({
             Result.match({
                 onFailure: (reason) => {
                     const error = new Cause.UnknownError(reason, `no MSBuild project: ${reason}`);
-                    return Effect.when(
-                        Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(
-                            Config.withDefault(false),
-                            Effect.filterOrFail((required) => !required, Function.constant(error)),
-                            Effect.andThen(Effect.logWarning(error.message)),
-                        ),
-                        Effect.succeed(context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))),
+                    return (
+                        context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))
+                            ? Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(
+                                  Config.withDefault(false),
+                                  Effect.filterOrFail((required) => !required, Function.constant(error)),
+                                  Effect.andThen(Effect.logWarning(error.message)),
+                              )
+                            : Effect.void
                     ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(ANALYZER))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
                 },
                 onSuccess: Effect.fnUntraced(function* (host) {
                     const sourceDir = dirname(SOURCE);
                     const folder = context.relativize(sourceDir);
-                    const sources = yield* Effect.when(
-                        Effect.gen(function* () {
-                            const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
-                            const sums = new Map(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [normalizePath(path), digest] as const)));
-                            const listed = Array.dedupe([basename(SOURCE), ...sums.keys(), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
-                            return yield* Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => sums.get(at) !== hash('sha256', bytes).toUpperCase() }), { concurrency: 'unbounded' }).pipe(
-                                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
-                                Effect.as(listed),
-                            );
-                        }),
-                        Effect.succeed(editable),
-                    );
+                    const sources = yield* editable
+                        ? Effect.asSome(
+                              Effect.gen(function* () {
+                                  const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
+                                  const sums = new Map(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [normalizePath(path), digest] as const)));
+                                  const listed = Array.dedupe([basename(SOURCE), ...sums.keys(), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
+                                  return yield* Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => sums.get(at) !== hash('sha256', bytes).toUpperCase() }), { concurrency: 'unbounded' }).pipe(
+                                      Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
+                                      Effect.as(listed),
+                                  );
+                              }),
+                          )
+                        : Effect.succeedNone;
                     const realHost = yield* Effect.orElseSucceed(fs.realPath(host), () => host);
                     const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
                     yield* Config.option(Config.String('DOTNET_DbgMiniDumpName')).pipe(Effect.map(Option.toArray), Effect.flatMap(Effect.forEach((at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true })));
@@ -186,7 +188,9 @@ const plugin = Plugin({
                     return {
                         ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => Effect.fail(new Cause.UnknownError(file, message))] as const),
                         ...Record.map(report.solutions, (stated, file) => () => {
-                            const [members, inputs, upgrade] = [stated.members.filter(paths.isContained), track(stated.inputs), track(stated.upgrade)];
+                            const members = stated.members.filter(paths.isContained);
+                            const inputs = track(stated.inputs);
+                            const upgrade = track(stated.upgrade);
                             const root = posix.dirname(file);
                             const solution = posix.basename(file);
                             const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => paths.fileset(at));

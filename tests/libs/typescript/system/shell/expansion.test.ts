@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
+import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
 
@@ -102,7 +102,7 @@ const related = (expansion: Expansion, records: readonly Recorded[]) =>
           });
 const read = Effect.fnUntraced(function* (kind: Kind, source: string, at: { readonly environment?: Readonly<Record<string, string>>; readonly operands?: readonly string[]; readonly startup?: string; readonly cwd?: string }) {
     const [shell, oracle, { probed }] = yield* Effect.all([Shell, Oracle, Dialects]);
-    const started = yield* Option.match(Option.fromUndefinedOr(at.startup), { onNone: () => Effect.succeed({}), onSome: (lines) => (kind === 'bash' ? Effect.map(oracle.written(lines), (file) => ({ BASH_ENV: file })) : Effect.map(oracle.zshenv(lines), (home) => ({ ZDOTDIR: home }))) });
+    const started = yield* UndefinedOr.match(at.startup, { onUndefined: () => Effect.succeed({}), onDefined: (lines) => (kind === 'bash' ? Effect.map(oracle.written(lines), (file) => ({ BASH_ENV: file })) : Effect.map(oracle.zshenv(lines), (home) => ({ ZDOTDIR: home }))) });
     const environment = { ...started, ...at.environment };
     const script = yield* shell.read(source, { dialect: yield* probed(kind === 'zsh -f' ? 'zsh' : kind, environment), operands: at.operands ?? [], ...(at.cwd === undefined ? {} : { cwd: at.cwd }) });
     const { records } = yield* oracle.run(kind === 'zsh -f' ? [script.dialect.binary, '-f', '-c', script.source, script.dialect.binary, ...(at.operands ?? [])] : script.argv(...(at.operands ?? [])), environment, at.cwd);
@@ -251,7 +251,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         '$shell expands $word under $environment, operands $operands, and startup "$startup" to $fields, or $lacking.fields where it lacks $lacking.feature, with exact $exact, which the real run fits',
         Effect.fnUntraced(function* ({ fields, lacking, exact, ...row }) {
             const { expansion, dialect, records } = yield* observed(row);
-            const [expected, exactly] = Option.match(Option.fromUndefinedOr(lacking), { onNone: () => [fields, exact] as const, onSome: ({ feature, fields: otherwise, exact: inexact = exact }) => (dialect.supports(feature) ? ([fields, exact] as const) : ([otherwise, inexact] as const)) });
+            const [expected, exactly] = UndefinedOr.match(lacking, { onUndefined: () => [fields, exact] as const, onDefined: ({ feature, fields: otherwise, exact: inexact = exact }) => (dialect.supports(feature) ? ([fields, exact] as const) : ([otherwise, inexact] as const)) });
             assert.deepStrictEqual([described(expansion), expansion._tag === 'Refused' || expansion.exact, related(expansion, records)], [expected, exactly, true], Formatter.format({ expansion, features: dialect.features, records: records.map(({ args }) => args) }));
         }),
     );

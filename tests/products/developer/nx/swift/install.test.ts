@@ -31,10 +31,12 @@ describe('install executor', () => {
         { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['stale until relaunch: Viewer'] },
         { case: 'runs from a bundle whose name ends in its name', bundle: 'MyViewer.app', notices: [] },
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
-        const [installed, launched] = [join(workspace.root, 'Applications'), join(workspace.root, 'Applications', bundle, 'Contents', 'MacOS', 'Viewer')];
+        const installed = join(workspace.root, 'Applications');
+        const launched = join(workspace.root, 'Applications', bundle, 'Contents', 'MacOS', 'Viewer');
         mkdirSync(join(launched, '..'), { recursive: true });
         copyFileSync(execPath, launched, constants.COPYFILE_FICLONE);
-        const [log, child] = [vi.spyOn(console, 'log').mockReturnValue(undefined), spawn(launched, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })];
+        const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+        const child = spawn(launched, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
         onTestFinished(() => {
             child.kill();
         });

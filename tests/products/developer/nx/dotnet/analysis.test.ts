@@ -56,7 +56,8 @@ describe('analysis cache', () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': LIBRARY, 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
         };
-        const [before] = [await read(), await read()];
+        const before = await read();
+        await read();
 
         workspace.write({ [added]: text });
         const after = await read();

@@ -37,7 +37,8 @@ class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol 
                 Array.match(rungs, {
                     onEmpty: () => Option.some(width),
                     onNonEmpty: (sized) => {
-                        const [top, last] = [Array.headNonEmpty(sized), Array.lastNonEmpty(sized)];
+                        const top = Array.headNonEmpty(sized);
+                        const last = Array.lastNonEmpty(sized);
                         const gap = Math.max(ByteSize.toUnit(step, 'B'), (ByteSize.toUnit(top.size, 'B') * (1 - (minimum / top.width) ** 2)) / (limit - 1));
                         const scaled = sized.length < limit - 1 ? Math.floor(last.width * Math.sqrt(Math.max(0, 1 - gap / ByteSize.toUnit(last.size, 'B')))) : minimum;
                         return Option.liftPredicate(Math.max(minimum, scaled), (next) => next < last.width);

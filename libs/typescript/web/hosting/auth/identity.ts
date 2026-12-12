@@ -82,7 +82,9 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
             return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
-        yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity').pipe(Effect.when(Effect.succeed(Option.isNone(configured) && options?.development !== true && allowed.size > 0)));
+        if (Option.isNone(configured) && options?.development !== true && allowed.size > 0) {
+            return yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity');
+        }
         const { read, routes } = yield* Option.match(configured, {
             onNone: () =>
                 Effect.succeed(

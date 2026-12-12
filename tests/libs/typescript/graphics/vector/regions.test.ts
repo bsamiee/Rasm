@@ -252,7 +252,9 @@ describe('@rasm/vector triangulation and medial axis', () => {
         assert.closeTo(Number.sumAll(faces.map(({ area }) => area)), 240, 1e-6);
         faces.forEach(({ points: [a, b, c] }) => {
             const lengths = [Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - b.x, c.y - b.y), Math.hypot(a.x - c.x, a.y - c.y)].toSorted(Number.Order);
-            const [short, middle, long] = [Option.getOrThrow(Array.get(lengths, 0)), Option.getOrThrow(Array.get(lengths, 1)), Option.getOrThrow(Array.get(lengths, 2))];
+            const short = Option.getOrThrow(Array.get(lengths, 0));
+            const middle = Option.getOrThrow(Array.get(lengths, 1));
+            const long = Option.getOrThrow(Array.get(lengths, 2));
             const angle = Math.acos((middle ** 2 + long ** 2 - short ** 2) / (2 * middle * long));
             assert.isAtLeast(angle, 0.3 - 1e-9);
         });

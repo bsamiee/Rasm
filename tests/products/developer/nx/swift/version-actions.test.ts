@@ -89,7 +89,8 @@ describe(SwiftVersionActions, () => {
         'writes any major.minor.patch version into each manifest, keeping rest of its text, and reads that version back',
         { manifest: Schema.Literals(Struct.keys(MANIFESTS)), parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
         Effect.fnUntraced(function* ({ manifest, parts }) {
-            const [version, { stated, text }] = [parts.join('.'), MANIFESTS[manifest]];
+            const version = parts.join('.');
+            const { stated, text } = MANIFESTS[manifest];
             const { propTree, actionsPromise } = initialized[manifest];
             propTree.write(`packages/my-lib/${manifest}`, text);
             const actions = yield* Effect.promise(() => actionsPromise);

@@ -98,7 +98,8 @@ const routes: Record.ReadonlyRecord<string, Route> = {
         member: 'Layer.translate',
         carries: [],
         draw: ({ document, points }) => {
-            const [[x0, y0], [x1, y1]] = [Array.headNonEmpty(points), Array.lastNonEmpty(points)];
+            const [x0, y0] = Array.headNonEmpty(points);
+            const [x1, y1] = Array.lastNonEmpty(points);
             return Promise.all(document.activeLayers.map((layer) => layer.translate(x1 - x0, y1 - y0)));
         },
     },
@@ -158,7 +159,8 @@ const toolbar = {
                 ),
                 Match.orElse(() => constants.SelectionType.REPLACE),
             );
-            const [[x0, y0], [x1, y1]] = [Array.headNonEmpty(points), Array.lastNonEmpty(points)];
+            const [x0, y0] = Array.headNonEmpty(points);
+            const [x1, y1] = Array.lastNonEmpty(points);
             const drawn = { document, points, mode, bounds: yield* Effect.orDie(Schema.decodeUnknownEffect(Bounded)({ left: Math.min(x0, x1), top: Math.min(y0, y1), right: Math.max(x0, x1), bottom: Math.max(y0, y1) })) };
             const { member, carries, run } = yield* Effect.fromOption(
                 Option.firstSomeOf([

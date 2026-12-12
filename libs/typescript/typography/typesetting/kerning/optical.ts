@@ -34,7 +34,8 @@ type Facing = { readonly preceding: Placed; readonly following: Placed; readonly
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const [CHUNKS, LETTER] = [/\P{White_Space}+/gu, /\p{L}/u] as const;
+const CHUNKS = /\P{White_Space}+/gu;
+const LETTER = /\p{L}/u;
 const RULES: Record<ScriptRun['spacing'], Option.Option<Rule>> = { other: Option.some(LetterKerning), cursive: Option.some(JoinKerning.kerning), block: Option.none(), clustered: Option.none() };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -108,7 +109,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
     place(index: number, item: ScriptRun, level: number): readonly Placed[] {
         const { face } = Array.getUnsafe(this.runs, index);
         const clusters = new Set(this.shape({ run: index, span: item.span, item, level }, Array.getUnsafe(this.#shaping, index).set).glyphs.map(Struct.get('cluster')));
-        const script = Option.liftPredicate(item, () => LETTER.test(item.span.slice(this.bidi.text)));
+        const script = LETTER.test(item.span.slice(this.bidi.text)) ? Option.some(item) : Option.none();
         const rule = Option.flatMap(script, ({ spacing }) => RULES[spacing]);
         const pieces = this.#chunks
             .filter((word) => word.overlaps(item.span))

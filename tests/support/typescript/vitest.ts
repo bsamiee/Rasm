@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { Boolean, Function } from 'effect';
 import type { Plugin, TestUserConfig } from 'vitest/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,13 +16,11 @@ const vitestConfig = {
                 config: { inspector },
             },
             project,
-        }) =>
-            Boolean.match(project.config.pool === 'forks' && inspector.enabled !== true && !inspector.openInMainProcess, {
-                onTrue: () => {
-                    Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] });
-                },
-                onFalse: Function.constVoid,
-            }),
+        }) => {
+            if (project.config.pool === 'forks' && inspector.enabled !== true && !inspector.openInMainProcess) {
+                Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] });
+            }
+        },
     } satisfies Plugin,
     base: {
         allowOnly: false,

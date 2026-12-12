@@ -23,7 +23,9 @@ const FileMap = Schema.fromJsonString(Schema.Struct({ fileMap: Schema.Struct({ p
 
 const timeHashGlobs = Effect.fnUntraced(function* (workspace: WorkspaceContext, globs: string[], iterations: number) {
     const files = workspace.glob(globs);
-    yield* Effect.filterOrFail(Effect.succeed(files), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'files matching benchmark glob' }, globs.join(',')));
+    if (!Array.isReadonlyArrayNonEmpty(files)) {
+        return yield* NxError.of({ _tag: 'Missing', expected: 'files matching benchmark glob' }, globs.join(','));
+    }
     yield* Effect.sync(() => workspace.hashFilesMatchingGlobs([globs]));
     const samples = yield* Effect.forEach(
         Array.makeBy(iterations, (index) => index),
@@ -35,14 +37,14 @@ const timeHashGlobs = Effect.fnUntraced(function* (workspace: WorkspaceContext, 
             return { durationMs: globalThis.Number(ended - started) / 1_000_000, digest: benchmarkDigest(decoded.join('\n')) };
         }),
     );
-    const nonempty = yield* Effect.filterOrFail(Effect.succeed(samples), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'native hash samples' }, globs.join(',')));
-    const { digest } = Array.headNonEmpty(nonempty);
-    yield* Effect.filterOrFail(
-        Effect.succeed(nonempty),
-        (rows) => rows.every((row) => row.digest === digest),
-        () => NxError.of({ _tag: 'Refused', detail: 'unchanged files produced different digests' }, globs.join(',')),
-    );
-    return { durations: Array.map(nonempty, Struct.get('durationMs')), digest, fileCount: files.length };
+    if (!Array.isReadonlyArrayNonEmpty(samples)) {
+        return yield* NxError.of({ _tag: 'Missing', expected: 'native hash samples' }, globs.join(','));
+    }
+    const { digest } = Array.headNonEmpty(samples);
+    if (!samples.every((row) => row.digest === digest)) {
+        return yield* NxError.of({ _tag: 'Refused', detail: 'unchanged files produced different digests' }, globs.join(','));
+    }
+    return { durations: Array.map(samples, Struct.get('durationMs')), digest, fileCount: files.length };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -60,17 +62,13 @@ const daemonHasherSuite = {
         const editCount = mode === 'smoke' ? 3 : 10;
         const hashIters = mode === 'smoke' ? 1 : 8;
         const [leafHash, fullHash] = yield* Effect.all([timeHashGlobs(workspace, [`${LEAF}/**/*.ts`], hashIters), timeHashGlobs(workspace, ['**/*'], hashIters)]);
-        yield* Effect.filterOrFail(
-            Effect.succeed(fullHash.fileCount),
-            (count) => count > leafHash.fileCount,
-            (count) => NxError.of({ _tag: 'Mismatch', field: 'full workspace file count', expected: `>${leafHash.fileCount}`, actual: `${count}` }, 'native hasher'),
-        );
+        if (!(fullHash.fileCount > leafHash.fileCount)) {
+            return yield* NxError.of({ _tag: 'Mismatch', field: 'full workspace file count', expected: `>${leafHash.fileCount}`, actual: `${fullHash.fileCount}` }, 'native hasher');
+        }
         const separation = Sample.of(leafHash.durations).compare(Sample.of(fullHash.durations));
-        yield* Effect.filterOrFail(
-            Effect.succeed(separation),
-            ({ pValue, shift }) => pValue < 0.01 && shift > 0,
-            () => NxError.of({ _tag: 'Refused', detail: `full-workspace and leaf hash regimes did not separate (p=${separation.pValue}, shift=${separation.shift})` }, 'native hasher'),
-        ).pipe(Effect.when(Effect.succeed(mode !== 'smoke')));
+        if (mode !== 'smoke' && (separation.pValue >= 0.01 || separation.shift <= 0)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: `full-workspace and leaf hash regimes did not separate (p=${separation.pValue}, shift=${separation.shift})` }, 'native hasher');
+        }
         const session = yield* GraphSession.open('true');
         const expected = Array.sort(Record.keys(graph.nodes), Order.String);
         const leafProject = yield* Effect.fromOption(Array.findFirst(Record.values(graph.nodes), ({ data }) => data.root === LEAF)).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'format leaf project' }, LEAF)));
@@ -82,11 +80,9 @@ const daemonHasherSuite = {
             Effect.gen(function* () {
                 const written = yield* Ref.get(held);
                 const current = yield* fs.readFileString(probePath);
-                yield* Effect.filterOrFail(
-                    Effect.succeed(current),
-                    (text) => text === written,
-                    () => NxError.of({ _tag: 'Refused', detail: 'benchmark probe changed externally; refusing to remove user data' }, probePath),
-                );
+                if (current !== written) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: 'benchmark probe changed externally; refusing to remove user data' }, probePath);
+                }
                 yield* fs.remove(probePath);
             }).pipe(Effect.orDie),
         );
@@ -110,19 +106,15 @@ const daemonHasherSuite = {
                 const ended = yield* Clock.monotonicTimeNanos;
                 const digest = yield* GraphSession.verifyProjects(expected)(output.stdout);
                 const observed = yield* session.daemonPid();
-                yield* Effect.filterOrFail(
-                    Effect.succeed(observed),
-                    (actual) => actual === pid,
-                    (actual) => NxError.of({ _tag: 'Mismatch', field: 'daemon PID', expected: `${pid}`, actual: `${actual}` }, 'incremental edit'),
-                );
+                if (observed !== pid) {
+                    return yield* NxError.of({ _tag: 'Mismatch', field: 'daemon PID', expected: `${pid}`, actual: `${observed}` }, 'incremental edit');
+                }
                 const { fileMap } = yield* fs.readFileString(join(session.NX_WORKSPACE_DATA_DIRECTORY, 'file-map.json')).pipe(Effect.flatMap(Schema.decodeEffect(FileMap)));
                 const cached = yield* Effect.fromOption(Array.findFirst(fileMap.projectFileMap[leafProject.name] ?? [], ({ file }) => file === probe)).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'edited file in daemon project file map' }, probe)));
                 const actualHash = yield* Effect.sync(() => hashFile(probePath));
-                yield* Effect.filterOrFail(
-                    Effect.succeed(cached.hash),
-                    (hash) => hash === actualHash,
-                    (hash) => NxError.of({ _tag: 'Mismatch', field: 'edited file hash', expected: actualHash ?? 'valid native file hash', actual: hash }, probe),
-                );
+                if (cached.hash !== actualHash) {
+                    return yield* NxError.of({ _tag: 'Mismatch', field: 'edited file hash', expected: actualHash ?? 'valid native file hash', actual: cached.hash }, probe);
+                }
                 return {
                     fileHash: cached.hash,
                     durationS: globalThis.Number(ended - started) / 1_000_000_000,
@@ -144,12 +136,18 @@ const daemonHasherSuite = {
         );
 
         const { workers, zombies } = yield* session.reset();
-        yield* Effect.when(NxError.of({ _tag: 'Missing', expected: 'live isolated plugin workers before daemon reset' }, 'daemon'), Effect.succeed(workers === 0));
-        yield* Effect.when(NxError.of({ _tag: 'Mismatch', field: 'unique edited content hashes', expected: `${editCount}`, actual: `${Array.dedupe(editResults.map(Struct.get('fileHash'))).length}` }, probe), Effect.succeed(Array.dedupe(editResults.map(Struct.get('fileHash'))).length !== editCount));
+        if (workers === 0) {
+            return yield* NxError.of({ _tag: 'Missing', expected: 'live isolated plugin workers before daemon reset' }, 'daemon');
+        }
+        if (Array.dedupe(editResults.map(Struct.get('fileHash'))).length !== editCount) {
+            return yield* NxError.of({ _tag: 'Mismatch', field: 'unique edited content hashes', expected: `${editCount}`, actual: `${Array.dedupe(editResults.map(Struct.get('fileHash'))).length}` }, probe);
+        }
         const steadyEdits = yield* Array.match(editResults.slice(1), { onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'steady-state edit measurements' }, 'daemon')), onNonEmpty: Effect.succeed });
         const rssSeries = steadyEdits.map(Struct.get('rssBytes'));
         const rssSlope = trend(rssSeries).theilSenSlope;
-        yield* Effect.when(NxError.of({ _tag: 'Refused', detail: 'daemon RSS grows across steady-state edits', findings: [`Theil-Sen slope: ${rssSlope} bytes/edit`] }, 'daemon'), Effect.succeed(rssSlope > 0));
+        if (rssSlope > 0) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'daemon RSS grows across steady-state edits', findings: [`Theil-Sen slope: ${rssSlope} bytes/edit`] }, 'daemon');
+        }
         const benchmarks: readonly BenchmarkEntry[] = [
             {
                 name: 'daemon:incremental-edit',

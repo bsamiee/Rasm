@@ -24,7 +24,7 @@ const Word = Data.taggedEnum<Word>();
 
 class Words extends Data.Class<{ readonly text: string; readonly words: readonly Word[] }> {
     static readonly Word = Word;
-    static readonly dictionaries = (text: string): Effect.Effect<Option.Option<DataProvider>> => Effect.when(Effect.promise(() => import('icu/dictionaries')).pipe(Effect.map(Struct.get('dictionaries'))), Effect.succeed(Iterator.from(text).some((character) => COMPLEX.has(character.codePointAt(0) ?? 0))));
+    static readonly dictionaries = (text: string): Effect.Effect<Option.Option<DataProvider>> => (Iterator.from(text).some((character) => COMPLEX.has(character.codePointAt(0) ?? 0)) ? Effect.asSome(Effect.promise(() => import('icu/dictionaries')).pipe(Effect.map(Struct.get('dictionaries')))) : Effect.succeedNone);
     static readonly of = (text: string, languages: readonly { readonly span: Span; readonly language: Option.Option<string> }[], dictionaries: Option.Option<DataProvider>): Words => {
         const owned = languages.map(({ span, language }) => ({ span, language: Option.filter(language, (tag) => Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(tag))).some((locale) => OVERRIDDEN.has(locale.toString()))) }));
         const ends = Array.dedupe([Option.none<string>(), ...owned.map(Struct.get('language'))])

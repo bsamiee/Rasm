@@ -24,7 +24,8 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                                 const cells = Array.sortWith(Array.match(glyphs, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((one, other) => one.cluster === other.cluster) }), (cell) => Array.headNonEmpty(cell).cluster, Order.Number);
                                 const stops = Array.zipWith(cells, [...cells.slice(1).map((cell) => Array.headNonEmpty(cell).cluster), shaped.span.end], (cell, end) => {
                                     const bounds = { left: Array.headNonEmpty(cell).pen.x, right: Array.lastNonEmpty(cell).pen.x + Array.lastNonEmpty(cell).xAdvance };
-                                    const [first, last] = [bounds[Direction.toPhysical(direction, 'start')], bounds[Direction.toPhysical(direction, 'end')]];
+                                    const first = bounds[Direction.toPhysical(direction, 'start')];
+                                    const last = bounds[Direction.toPhysical(direction, 'end')];
                                     const graphemes = Span.graphemes(shaped.text, Span.make({ start: Array.headNonEmpty(cell).cluster, end }));
                                     const carets =
                                         graphemes.length > 1

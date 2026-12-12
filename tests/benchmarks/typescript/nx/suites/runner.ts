@@ -95,33 +95,33 @@ const measureBatch = Effect.fnUntraced(function* (
     const args = ['run-many', `--targets=${target}`, `--projects=${projects.join(',')}`, '--skip-nx-cache', '--exclude-task-dependencies'];
     const tasks = Record.values(createTaskGraph(graph, {}, [...projects], [target], undefined, {}, true).tasks);
     const expectedSummary = stripVTControlCharacters(`Successfully ran ${formatTargetsAndProjects([...projects], [target], tasks)}`);
-    yield* Effect.filterOrFail(
-        Effect.succeed(tasks),
-        (selected) => selected.length === projects.length && selected.length > 0,
-        () => NxError.of({ _tag: 'Refused', detail: 'run-many task coverage differs from selected projects' }, subject),
-    );
+    if (!(tasks.length === projects.length && tasks.length > 0)) {
+        return yield* NxError.of({ _tag: 'Refused', detail: 'run-many task coverage differs from selected projects' }, subject);
+    }
 
     const session = yield* GraphSession.open('false');
     const prerequisites = Record.values(createTaskGraph(graph, {}, [...projects], [target], undefined, {}).tasks)
         .filter((task) => !(task.target.target === target && projects.includes(task.target.project)) && graph.nodes[task.target.project]?.data.targets?.[task.target.target]?.executor !== executor)
         .map(Struct.get('target'));
-    yield* Effect.forEach(
-        Record.toEntries(Array.groupBy(prerequisites, Struct.get('target'))).toSorted(Order.mapInput(Order.String, ([name]) => name)),
-        ([name, held]) =>
-            run(
-                [
-                    execPath,
-                    WorkspaceEnv.nx,
-                    'run-many',
-                    `--targets=${name}`,
-                    `--projects=${Array.dedupe(held.map(Struct.get('project')))
-                        .toSorted(Order.String)
-                        .join(',')}`,
-                ],
-                { env: WorkspaceEnv.clean({ ...session.variables, NX_BATCH_MODE: 'true' }), extendEnv: false },
-            ),
-        { discard: true },
-    ).pipe(Effect.when(Effect.succeed(!target.startsWith('build') && Array.isReadonlyArrayNonEmpty(prerequisites))));
+    if (!target.startsWith('build') && Array.isReadonlyArrayNonEmpty(prerequisites)) {
+        yield* Effect.forEach(
+            Record.toEntries(Array.groupBy(prerequisites, Struct.get('target'))).toSorted(Order.mapInput(Order.String, ([name]) => name)),
+            ([name, held]) =>
+                run(
+                    [
+                        execPath,
+                        WorkspaceEnv.nx,
+                        'run-many',
+                        `--targets=${name}`,
+                        `--projects=${Array.dedupe(held.map(Struct.get('project')))
+                            .toSorted(Order.String)
+                            .join(',')}`,
+                    ],
+                    { env: WorkspaceEnv.clean({ ...session.variables, NX_BATCH_MODE: 'true' }), extendEnv: false },
+                ),
+            { discard: true },
+        );
+    }
     const prime = (held: GraphSession) => held.showProjects().pipe(Effect.flatMap(({ stdout }) => GraphSession.verifyProjects(Record.keys(graph.nodes).toSorted(Order.String))(stdout)));
     yield* prime(session);
     const { batch } = runProfile(mode);
@@ -138,11 +138,9 @@ const measureBatch = Effect.fnUntraced(function* (
             );
             const observed = projects.filter((project) => lines.has(`- ${project}`));
             const success = Array.fromIterable(lines).some((line) => line.endsWith(expectedSummary));
-            return Effect.filterOrFail(
-                Effect.succeed(observed),
-                (found) => success && found.length === projects.length,
-                () => NxError.of({ _tag: 'Refused', detail: 'run-many did not report successful completion of every selected project', findings: [`Expected: ${expectedSummary}; observed projects: ${observed.join(', ')}`] }, subject),
-            ).pipe(Effect.map((found) => benchmarkDigest(`${expectedSummary}\n${found.join('\n')}`)));
+            return success && observed.length === projects.length
+                ? Effect.succeed(benchmarkDigest(`${expectedSummary}\n${observed.join('\n')}`))
+                : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'run-many did not report successful completion of every selected project', findings: [`Expected: ${expectedSummary}; observed projects: ${observed.join(', ')}`] }, subject));
         },
     };
     const measured = yield* Hyperfine.run({
@@ -160,26 +158,31 @@ const measureBatch = Effect.fnUntraced(function* (
         ...(trace.cacheHits > 0 ? [`unexpected cache hits: ${trace.cacheHits}`] : []),
         ...(trace.cacheableCount === tasks.length ? [] : [`trace recorded ${trace.cacheableCount} of ${tasks.length} selected tasks`]),
     ];
-    yield* Effect.filterOrFail(Effect.succeed(findings), Array.isReadonlyArrayEmpty, () => NxError.of({ _tag: 'Refused', detail: 'batched executor invariant failed', findings: [findings.join('\n')] }, subject));
-    const unbatched = yield* Effect.gen(function* () {
-        const control = yield* GraphSession.open('false');
-        yield* prime(control);
-        return yield* Hyperfine.run({
-            ...spec,
-            variables: { ...control.variables, NX_DAEMON: 'false', NX_BATCH_MODE: 'false', NX_TASKS_RUNNER_DYNAMIC_OUTPUT: 'false' },
-            label: `${subject}:unbatched`,
-        });
-    }).pipe(
-        Effect.filterOrFail(
-            (raw) => raw.timingsMs.batchInvocations === 0 && raw.digest === measured.digest,
-            () => NxError.of({ _tag: 'Refused', detail: 'unbatched control did not execute the same projects without batching' }, subject),
-        ),
-        Effect.map((raw) => {
-            const unbatchedMeanWallSeconds = Sample.of(raw.wallClockSamples).mean();
-            return { metrics: Hyperfine.metrics(raw), meanWallSeconds: unbatchedMeanWallSeconds, batchSpeedup: unbatchedMeanWallSeconds / mean };
-        }),
-        Effect.when(Effect.succeed(compareUnbatched && id === 'typescript:check:sample20')),
-    );
+    if (!Array.isReadonlyArrayEmpty(findings)) {
+        return yield* NxError.of({ _tag: 'Refused', detail: 'batched executor invariant failed', findings: [findings.join('\n')] }, subject);
+    }
+    const unbatched = yield* compareUnbatched && id === 'typescript:check:sample20'
+        ? Effect.asSome(
+              Effect.gen(function* () {
+                  const control = yield* GraphSession.open('false');
+                  yield* prime(control);
+                  return yield* Hyperfine.run({
+                      ...spec,
+                      variables: { ...control.variables, NX_DAEMON: 'false', NX_BATCH_MODE: 'false', NX_TASKS_RUNNER_DYNAMIC_OUTPUT: 'false' },
+                      label: `${subject}:unbatched`,
+                  });
+              }).pipe(
+                  Effect.filterOrFail(
+                      (raw) => raw.timingsMs.batchInvocations === 0 && raw.digest === measured.digest,
+                      () => NxError.of({ _tag: 'Refused', detail: 'unbatched control did not execute the same projects without batching' }, subject),
+                  ),
+                  Effect.map((raw) => {
+                      const unbatchedMeanWallSeconds = Sample.of(raw.wallClockSamples).mean();
+                      return { metrics: Hyperfine.metrics(raw), meanWallSeconds: unbatchedMeanWallSeconds, batchSpeedup: unbatchedMeanWallSeconds / mean };
+                  }),
+              ),
+          )
+        : Effect.succeedNone;
     const entry: BenchmarkEntry = {
         name: subject,
         digest: measured.digest,
@@ -222,22 +225,28 @@ const runnerSuite = {
         const missing = Array.difference(activeIds, active.map(Struct.get('id')));
         const shortened = active.filter(({ id, projects }) => mode !== 'smoke' && id === 'typescript:check:sample20' && projects.length !== SUITES[id]?.limit);
         const coverageFindings = [...missing.map((id) => `missing required suite: ${id}`), ...shortened.map(({ id, projects }) => `${id} selected ${projects.length} projects instead of ${SUITES[id]?.limit}`)];
-        yield* Effect.filterOrFail(Effect.succeed(coverageFindings), Array.isReadonlyArrayEmpty, () => NxError.of({ _tag: 'Refused', detail: 'runner benchmark lost coverage', findings: [coverageFindings.join(', ')] }, 'runner'));
+        if (!Array.isReadonlyArrayEmpty(coverageFindings)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'runner benchmark lost coverage', findings: [coverageFindings.join(', ')] }, 'runner');
+        }
         const batches = yield* Effect.forEach(active, (entry) => measureBatch(entry, context));
-        const vitestSample = yield* Effect.gen(function* () {
-            const missingProjects = VITEST_NODE_SAMPLE7.filter((project) => graph.nodes[project]?.data.targets?.['test']?.executor !== '@rasm/nx-vitest:test');
-            yield* Effect.filterOrFail(Effect.succeed(missingProjects), Array.isReadonlyArrayEmpty, () => NxError.of({ _tag: 'Refused', detail: 'Vitest Node sample lost benchmark coverage', findings: [missingProjects.join(', ')] }, 'runner'));
-            return yield* measureBatch({ id: 'vitest:node-sample7', executor: '@rasm/nx-vitest:test', target: 'test', projects: VITEST_NODE_SAMPLE7 }, context);
-        }).pipe(Effect.when(Effect.succeed(mode !== 'smoke')));
+        const vitestSample = yield* mode === 'smoke'
+            ? Effect.succeedNone
+            : Effect.asSome(
+                  Effect.gen(function* () {
+                      const missingProjects = VITEST_NODE_SAMPLE7.filter((project) => graph.nodes[project]?.data.targets?.['test']?.executor !== '@rasm/nx-vitest:test');
+                      if (!Array.isReadonlyArrayEmpty(missingProjects)) {
+                          return yield* NxError.of({ _tag: 'Refused', detail: 'Vitest Node sample lost benchmark coverage', findings: [missingProjects.join(', ')] }, 'runner');
+                      }
+                      return yield* measureBatch({ id: 'vitest:node-sample7', executor: '@rasm/nx-vitest:test', target: 'test', projects: VITEST_NODE_SAMPLE7 }, context);
+                  }),
+              );
         const distinctNodeViteServers = yield* Effect.tryPromise({
             try: () => resolveConfig({ config: join(workspaceRoot, 'vitest.config.ts'), watch: false } satisfies TestUserConfig),
             catch: (cause) => NxError.of({ _tag: 'Refused', detail: 'failed to resolve root vitest.config.ts', findings: [Cause.pretty(Cause.fail(cause))] }, 'runner'),
         }).pipe(Effect.map((resolved) => new Set(resolved.test.resolvedProjects.filter(({ hidden, projectConfig }) => hidden !== true && !projectConfig.browser.enabled).map(({ viteConfig }) => viteConfig)).size));
-        yield* Effect.filterOrFail(
-            Effect.succeed(distinctNodeViteServers),
-            (count) => count === 1,
-            (count) => NxError.of({ _tag: 'Mismatch', field: 'distinct Node Vite servers', expected: '1', actual: `${count}` }, 'runner'),
-        );
+        if (distinctNodeViteServers !== 1) {
+            return yield* NxError.of({ _tag: 'Mismatch', field: 'distinct Node Vite servers', expected: '1', actual: `${distinctNodeViteServers}` }, 'runner');
+        }
         const serverEntry: BenchmarkEntry = {
             name: 'runner:vitest:vite-servers',
             digest: benchmarkDigest(`vite-servers:${distinctNodeViteServers}`),

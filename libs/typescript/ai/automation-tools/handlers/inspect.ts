@@ -65,7 +65,7 @@ const Inspect = {
         const shown = Option.filter(level, ({ tree }) => Array.isReadonlyArrayNonEmpty(tree.elements)).pipe(Option.getOrElse(() => read));
         const menu = Option.filter(level, () => Option.exists(reading, Element.ReadScope.isAnyOf(['menu']))).pipe(Option.flatMap((held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))));
         const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
-        const pages = yield* Effect.when(InterfaceIndex.fill(target), Effect.succeed(searched && Option.isNone(scope) && !unopened));
+        const pages = yield* searched && Option.isNone(scope) && !unopened ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
         const unread = Option.getOrElse(pages, Array.empty)
             .filter(({ total, read: fetched }) => total > Result.getOrElse(fetched, () => 0))
             .map(({ read: fetched, ...page }) => ({ ...page, read: Result.mapError(fetched, AutomationError.normalize) }));
@@ -85,7 +85,7 @@ const Inspect = {
         );
         const page = Option.flatMap(collection, (held) => {
             const listed = Array.countBy(held.children, (child) => child._tag === 'control' && child.kind === 'row');
-            return Option.liftPredicate({ in: held.ref, from: from + listed }, () => UndefinedOr.match(held.total, { onUndefined: () => listed >= Tools.rows, onDefined: (total) => total > from + listed }));
+            return UndefinedOr.match(held.total, { onUndefined: () => listed >= Tools.rows, onDefined: (total) => total > from + listed }) ? Option.some({ in: held.ref, from: from + listed }) : Option.none();
         });
         const { cursor, tool } = read.tree.pointer ?? {};
         const cursorTools = Option.fromUndefinedOr(cursor).pipe(

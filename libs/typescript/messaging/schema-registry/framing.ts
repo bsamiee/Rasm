@@ -36,60 +36,52 @@ const headerId = Match.type<unknown>().pipe(
     Match.orElse(identity),
 );
 
-const encodeConfluent = (
-    topic: string,
-    payload: Parameters<SchemaIdSerializerFunc>[2],
-    { schemaId, serdeType = SerdeType.VALUE, schemaIdSerializer = PrefixSchemaIdSerializer, headers = {} }: { readonly schemaId: SchemaId; readonly serdeType?: SerdeType; readonly schemaIdSerializer?: SchemaIdSerializerFunc; readonly headers?: Record<string, unknown> },
-) =>
-    Schema.decodeResult(ConfluentId)(schemaId).pipe(
-        Result.flatMap(() => Result.try(() => ({ payload: schemaIdSerializer(topic, serdeType, payload, schemaId, headers), headers }))),
-        Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
-    );
-
-const decodeConfluent = (
-    topic: string,
-    payload: Parameters<SchemaIdDeserializerFunc>[2],
-    { headers = {}, serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly schemaType?: typeof AVRO_TYPE | typeof JSON_TYPE | typeof PROTOBUF_TYPE } = {},
-) => {
-    const schemaId = new SchemaId(schemaType);
-    return Result.try(() => payload.subarray(DualSchemaIdDeserializer(topic, serdeType, payload, schemaId, headers))).pipe(
-        Result.flatMap((rest) => Result.map(Schema.decodeResult(ConfluentId)(schemaId), () => ({ schemaId, payload: rest }))),
-        Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
-    );
-};
-
-const encodeApicurio = (topic: string, payload: Uint8Array, { id, width = 8 }: { readonly id: bigint; readonly width?: keyof typeof apicurioIds }) =>
-    Result.liftPredicate(id, (candidate) => candidate >= 0n && BigInt.asIntN(8 * width, candidate) === candidate, SchemaRegistryError.from({ _tag: 'Serialization' }, topic)).pipe(
-        Result.map((valid) => {
-            const frame = Bytes.concat([MAGIC_BYTE_V0, new Uint8Array(width), payload]);
-            apicurioIds[width].write(new DataView(frame.buffer, MAGIC_BYTE_V0.byteLength, width), valid);
-            return frame;
-        }),
-    );
-
-const decodeApicurio = (topic: string, payload: Uint8Array, { headers = {}, serdeType = SerdeType.VALUE, width = 8 }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly width?: keyof typeof apicurioIds } = {}) =>
-    Array.findFirst(ApicurioFrame.fields.idKind.schema.literals, (idKind) =>
-        Option.fromUndefinedOr(headers[`apicurio.${String.toLowerCase(serdeType)}.${idKind}`]).pipe(
-            Option.flatMap((value) => Array.last(Array.ensure(value))),
-            Option.map((value) => ({ idKind, payload, id: headerId(value) })),
-        ),
-    ).pipe(
-        Option.orElse(() =>
-            Option.map(
-                Option.liftPredicate(payload, (frame) => frame.byteLength >= MAGIC_BYTE_V0.byteLength + width && frame[0] === MAGIC_BYTE_V0[0]),
-                (frame) => ({ id: apicurioIds[width].read(new DataView(frame.buffer, frame.byteOffset + MAGIC_BYTE_V0.byteLength, width)), payload: frame.subarray(MAGIC_BYTE_V0.byteLength + width) }),
-            ),
-        ),
-        Result.fromOption(() => new Schema.SchemaError(new SchemaIssue.InvalidValue({ expected: 'Apicurio magic byte or header' }, undefined))),
-        Result.flatMap(Schema.decodeUnknownResult(ApicurioFrame)),
-        Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
-    );
-
 const Framing = {
-    encodeConfluent,
-    decodeConfluent,
-    encodeApicurio,
-    decodeApicurio,
+    encodeConfluent: (
+        topic: string,
+        payload: Parameters<SchemaIdSerializerFunc>[2],
+        { schemaId, serdeType = SerdeType.VALUE, schemaIdSerializer = PrefixSchemaIdSerializer, headers = {} }: { readonly schemaId: SchemaId; readonly serdeType?: SerdeType; readonly schemaIdSerializer?: SchemaIdSerializerFunc; readonly headers?: Record<string, unknown> },
+    ) =>
+        Schema.decodeResult(ConfluentId)(schemaId).pipe(
+            Result.flatMap(() => Result.try(() => ({ payload: schemaIdSerializer(topic, serdeType, payload, schemaId, headers), headers }))),
+            Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
+        ),
+    decodeConfluent: (
+        topic: string,
+        payload: Parameters<SchemaIdDeserializerFunc>[2],
+        { headers = {}, serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly schemaType?: typeof AVRO_TYPE | typeof JSON_TYPE | typeof PROTOBUF_TYPE } = {},
+    ) => {
+        const schemaId = new SchemaId(schemaType);
+        return Result.try(() => payload.subarray(DualSchemaIdDeserializer(topic, serdeType, payload, schemaId, headers))).pipe(
+            Result.flatMap((rest) => Result.map(Schema.decodeResult(ConfluentId)(schemaId), () => ({ schemaId, payload: rest }))),
+            Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
+        );
+    },
+    encodeApicurio: (topic: string, payload: Uint8Array, { id, width = 8 }: { readonly id: bigint; readonly width?: keyof typeof apicurioIds }) =>
+        Result.liftPredicate(id, (candidate) => candidate >= 0n && BigInt.asIntN(8 * width, candidate) === candidate, SchemaRegistryError.from({ _tag: 'Serialization' }, topic)).pipe(
+            Result.map((valid) => {
+                const frame = Bytes.concat([MAGIC_BYTE_V0, new Uint8Array(width), payload]);
+                apicurioIds[width].write(new DataView(frame.buffer, MAGIC_BYTE_V0.byteLength, width), valid);
+                return frame;
+            }),
+        ),
+    decodeApicurio: (topic: string, payload: Uint8Array, { headers = {}, serdeType = SerdeType.VALUE, width = 8 }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly width?: keyof typeof apicurioIds } = {}) =>
+        Array.findFirst(ApicurioFrame.fields.idKind.schema.literals, (idKind) =>
+            Option.fromUndefinedOr(headers[`apicurio.${String.toLowerCase(serdeType)}.${idKind}`]).pipe(
+                Option.flatMap((value) => Array.last(Array.ensure(value))),
+                Option.map((value) => ({ idKind, payload, id: headerId(value) })),
+            ),
+        ).pipe(
+            Option.orElse(() =>
+                Option.map(
+                    Option.liftPredicate(payload, (frame) => frame.byteLength >= MAGIC_BYTE_V0.byteLength + width && frame[0] === MAGIC_BYTE_V0[0]),
+                    (frame) => ({ id: apicurioIds[width].read(new DataView(frame.buffer, frame.byteOffset + MAGIC_BYTE_V0.byteLength, width)), payload: frame.subarray(MAGIC_BYTE_V0.byteLength + width) }),
+                ),
+            ),
+            Result.fromOption(() => new Schema.SchemaError(new SchemaIssue.InvalidValue({ expected: 'Apicurio magic byte or header' }, undefined))),
+            Result.flatMap(Schema.decodeUnknownResult(ApicurioFrame)),
+            Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

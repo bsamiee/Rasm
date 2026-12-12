@@ -29,7 +29,9 @@ class HeapProfiler extends Schema.Class<HeapProfiler, { readonly brand: unique s
         ops: number,
     ) {
         const gc = yield* Effect.fromOption(Option.fromUndefinedOr(globalThis.gc), () => new Cause.UnknownError('Benchmark allocation measurement requires --expose-gc'));
-        yield* new Cause.UnknownError('Benchmark allocation measurement requires a positive operation count').pipe(Effect.when(Effect.succeed(!globalThis.Number.isFinite(ops) || ops <= 0)));
+        if (!globalThis.Number.isFinite(ops) || ops <= 0) {
+            return yield* new Cause.UnknownError('Benchmark allocation measurement requires a positive operation count');
+        }
         const collect = clear.pipe(
             Effect.andThen(
                 Effect.repeat(

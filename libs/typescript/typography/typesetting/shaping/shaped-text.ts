@@ -118,9 +118,10 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             const shift = shifts.get(glyph.cluster) ?? 0;
             return { ...glyph, xOffset: glyph.xOffset + x * style.size + (vertical ? shift : 0), yOffset: glyph.yOffset + (below ? -y : y) * style.size + (vertical ? 0 : shift) };
         });
-        const [first, last] = [glyphs.at(0)?.cluster ?? 0, glyphs.at(-1)?.cluster ?? 0];
+        const first = glyphs.at(0)?.cluster ?? 0;
+        const last = glyphs.at(-1)?.cluster ?? 0;
         const direction = directed.pipe(
-            Option.orElse(() => Option.liftPredicate(first > last ? ('RTL' as const) : ('LTR' as const), () => first !== last)),
+            Option.orElse(() => (first === last ? Option.none() : Option.some(first > last ? ('RTL' as const) : ('LTR' as const)))),
             Option.getOrElse(() => BidiInfo.base(span.slice(text))),
         );
         const separator = (unit: Span) => CharacterStyle.separators.has(text.codePointAt(unit.start) ?? 0);
@@ -252,7 +253,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             }));
         },
     });
-    const directed = Option.firstSomeOf([Option.liftPredicate('TTB' as const, () => vertical), formatted.direction, style.direction, Option.map(Array.get(segments, 1), () => BidiInfo.base(span.slice(text)))]);
+    const directed = Option.firstSomeOf([vertical ? Option.some('TTB' as const) : Option.none(), formatted.direction, style.direction, Option.map(Array.get(segments, 1), () => BidiInfo.base(span.slice(text)))]);
     const precise = PRECISE(font);
     const laid = (styled: CharacterStyle, { size, offset }: { readonly size: Point; readonly offset: Point }) => {
         const parts = segments.map((segment) => {

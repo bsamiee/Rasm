@@ -4,7 +4,7 @@ import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, 
 import { Dependencies } from '@rasm/nx/workspace/dependencies';
 import { paths } from '@rasm/nx/workspace/paths';
 import { API, type CompilerOptions, ModuleKind, type ParsedCommandLine, ScriptTarget } from '@typescript/native/async';
-import { Array, Effect, Equal, Formatter, Function, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Formatter, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -315,21 +315,20 @@ const rule = createConformanceRule({
                 ({ name, root, entry, file, fullPath }) =>
                     Effect.gen(function* () {
                         const parsed = yield* Effect.tryPromise({ try: () => api.parseConfigFile(fullPath), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) });
-                        const raw = yield* Option.match(Option.fromUndefinedOr(parsed.errors.find((diag) => diag.code !== 18_003)), {
-                            onSome: (diag) => Effect.fail(diag.text),
-                            onNone: () => Effect.fromResult(Schema.decodeResult(TsConfigRaw)(parsed.raw ?? {}).pipe(Result.mapError((cause) => cause.message))),
-                        });
+                        const raw = yield* UndefinedOr.match(
+                            parsed.errors.find((diag) => diag.code !== 18_003),
+                            { onDefined: (diag) => Effect.fail(diag.text), onUndefined: () => Effect.fromResult(Schema.decodeResult(TsConfigRaw)(parsed.raw ?? {}).pipe(Result.mapError((cause) => cause.message))) },
+                        );
                         const effectiveOptions = Schema.decodeUnknownOption(CompilerOptionsRecord)(parsed.options).pipe(Option.getOrElse(() => ({})));
-                        const inheritedOptions = yield* Effect.when(
-                            Effect.tryPromise({
-                                try: () => api.parseJsonConfigFileContent({ extends: raw.extends }, { configDirectory: dirname(fullPath) }),
-                                catch: Function.constVoid,
-                            }).pipe(
-                                Effect.map((base) => Schema.decodeUnknownOption(CompilerOptionsRecord)(base.options)),
-                                Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
-                            ),
-                            Effect.succeed(raw.extends !== undefined && Record.keys(raw.compilerOptions ?? {}).length > 0),
-                        ).pipe(Effect.map(Option.flatten));
+                        const inheritedOptions = yield* raw.extends !== undefined && Record.keys(raw.compilerOptions ?? {}).length > 0
+                            ? Effect.tryPromise({
+                                  try: () => api.parseJsonConfigFileContent({ extends: raw.extends }, { configDirectory: dirname(fullPath) }),
+                                  catch: Function.constVoid,
+                              }).pipe(
+                                  Effect.map((base) => Schema.decodeUnknownOption(CompilerOptionsRecord)(base.options)),
+                                  Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
+                              )
+                            : Effect.succeedNone;
                         const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
                         return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, isConcrete: entry !== 'tsconfig.base.json' && !isSolution };
                     }).pipe(Effect.mapError((reason) => ({ sourceProject: name, file, message: `does not parse as a tsconfig, ${reason}` }))),

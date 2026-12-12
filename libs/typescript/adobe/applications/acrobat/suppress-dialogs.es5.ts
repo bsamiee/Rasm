@@ -123,7 +123,8 @@ const OBJECTS: Readonly<Record<string, Row>> = {
 
 const suppressDialogs = (root: Host) => {
     const start = Number((new Error('suppressDialogs') as Error & { readonly lineNumber?: number }).lineNumber);
-    const [reals, standIns]: readonly [unknown[], unknown[]] = [[], []];
+    const reals: unknown[] = [];
+    const standIns: unknown[] = [];
     const guarded = (run: () => unknown): unknown => {
         try {
             return run();
@@ -145,7 +146,8 @@ const suppressDialogs = (root: Host) => {
         return standIn;
     };
     const toHost = (value: unknown, seen: Seen): unknown => {
-        const [held, copied] = [standIns.indexOf(value), seen.from.indexOf(value)];
+        const held = standIns.indexOf(value);
+        const copied = seen.from.indexOf(value);
         if (!isObject(value) || held !== -1 || copied !== -1) {
             return held === -1 ? (copied === -1 ? value : seen.to[copied]) : reals[held];
         }

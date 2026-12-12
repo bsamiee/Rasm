@@ -119,7 +119,9 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
         const chunks = yield* Effect.try({ try: () => IcnsFile.decode(bytes), catch: malformed });
         const toc = Array.head(chunks).pipe(Option.filter(({ tag }) => Schema.is(Toc)(tag)));
         const [versions, listed] = Array.partition(Array.drop(chunks, Option.isSome(toc) ? 1 : 0), (chunk) => (Schema.is(VersionTag)(chunk.tag) ? Result.succeed(chunk.payload) : Result.fail(chunk)));
-        yield* Effect.when(IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject), Effect.succeed(versions.length > 1));
+        if (versions.length > 1) {
+            return yield* IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject);
+        }
         yield* Effect.when(
             malformed(),
             toc.pipe(

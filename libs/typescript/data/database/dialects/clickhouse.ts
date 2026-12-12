@@ -1,5 +1,5 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
-import { Array, Boolean, Context, Duration, Effect, Equal, Filter, Formatter, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Duration, Effect, Equal, Filter, Formatter, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Engine } from '#/engine';
@@ -258,43 +258,39 @@ const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'r
                 const undeclaredParts = kept.filter((part) => !HashSet.has(declaredParts, partKey(part)));
                 const undeclaredIndexes = undeclaredParts.filter(({ kind }) => tableParts[kind].stored).map(Struct.get('name'));
                 const retyped = entry.fields.some((field) => (field.definition.column.retype && Option.isSome(field.found) && !Option.contains(field.recordedDigest, field.definition.digest)) || domainDrifted(field));
-                return Boolean.match(entry.owned && (retyped || !Option.exists(managed, ({ mergeTree }) => Equal.equals(mergeTree, metadata.mergeTree))), {
-                    onTrue: () => {
-                        const target = identifier(entry.staging);
-                        const elements = entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([identifier(name), definition, 'COMMENT', escapeLiteral(comment), codec]));
-                        const [sources, targets] = Array.unzip([
-                            ...entry.fields.flatMap(({ definition: { column }, found }) => (Option.isNone(column.generated) ? Option.toArray(found).map(({ name }) => [identifier(name), identifier(column.name)] as const) : [])),
-                            ...entry.retained.filter(Struct.get('copied')).map(({ name }) => [identifier(name), identifier(name)] as const),
-                        ]);
-                        return Result.succeed({
-                            undeclaredIndexes,
-                            replaced: entry.live.name,
-                            statements: [...buildTable(sql, entry, { target, fields: entry.fields, parts: undeclaredParts, elements }), sql`INSERT INTO ${target} (${sql.csv(targets)}) SELECT ${sql.csv(sources)} FROM ${entry.table}`, sql`EXCHANGE TABLES ${entry.table} AND ${target}`, sql`DROP TABLE ${target} SYNC`],
-                        });
-                    },
-                    onFalse: () => {
-                        const remaining = HashSet.fromIterable(kept.map(partKey));
-                        const actions = [
-                            ...entry.dropping.map(({ name }) => sql`DROP COLUMN ${sql(name)}`),
-                            ...entry.added.map(({ text }) => sql`ADD COLUMN ${text}`),
-                            ...Option.toArray(managed).flatMap((held) => [
-                                ...recodeColumns(sql, entry.declared, Record.mapKeys(held.codecs, entry.renamed)),
-                                ...(Equal.equals(held, metadata) ? [] : [sql`MODIFY COMMENT ${stringLiteral(sql, Formatter.formatJson(metadata))}`]),
-                                ...(Equal.equals(held.expires, metadata.expires) ? [] : Option.toArray(entry.declared.mergeTree.expires).map((expiry) => sql`MODIFY ${formatTtl(sql, expiry)}`)),
-                            ]),
-                            ...entry.wanted.filter((part) => !HashSet.has(remaining, partKey(part))).flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(tableParts[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
-                            ...entry.fields.flatMap((field) => (Option.isSome(field.found) && !Option.contains(field.recorded, field.metadata) ? [sql`COMMENT COLUMN ${sql(field.definition.column.name)} ${stringLiteral(sql, Formatter.formatJson(field.metadata))}`] : [])),
-                        ];
-                        return Result.fail({
-                            undeclaredIndexes,
-                            opening: alterStatement(
-                                sql,
-                                identifier(entry.live.name),
-                                dropped.map(({ kind, name }) => sql`DROP ${sql.literal(kind)} ${sql(name)}`),
-                            ),
-                            statements: alterStatement(sql, entry.table, actions),
-                        });
-                    },
+                if (entry.owned && (retyped || !Option.exists(managed, ({ mergeTree }) => Equal.equals(mergeTree, metadata.mergeTree)))) {
+                    const target = identifier(entry.staging);
+                    const elements = entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([identifier(name), definition, 'COMMENT', escapeLiteral(comment), codec]));
+                    const [sources, targets] = Array.unzip([
+                        ...entry.fields.flatMap(({ definition: { column }, found }) => (Option.isNone(column.generated) ? Option.toArray(found).map(({ name }) => [identifier(name), identifier(column.name)] as const) : [])),
+                        ...entry.retained.filter(Struct.get('copied')).map(({ name }) => [identifier(name), identifier(name)] as const),
+                    ]);
+                    return Result.succeed({
+                        undeclaredIndexes,
+                        replaced: entry.live.name,
+                        statements: [...buildTable(sql, entry, { target, fields: entry.fields, parts: undeclaredParts, elements }), sql`INSERT INTO ${target} (${sql.csv(targets)}) SELECT ${sql.csv(sources)} FROM ${entry.table}`, sql`EXCHANGE TABLES ${entry.table} AND ${target}`, sql`DROP TABLE ${target} SYNC`],
+                    });
+                }
+                const remaining = HashSet.fromIterable(kept.map(partKey));
+                const actions = [
+                    ...entry.dropping.map(({ name }) => sql`DROP COLUMN ${sql(name)}`),
+                    ...entry.added.map(({ text }) => sql`ADD COLUMN ${text}`),
+                    ...Option.toArray(managed).flatMap((held) => [
+                        ...recodeColumns(sql, entry.declared, Record.mapKeys(held.codecs, entry.renamed)),
+                        ...(Equal.equals(held, metadata) ? [] : [sql`MODIFY COMMENT ${stringLiteral(sql, Formatter.formatJson(metadata))}`]),
+                        ...(Equal.equals(held.expires, metadata.expires) ? [] : Option.toArray(entry.declared.mergeTree.expires).map((expiry) => sql`MODIFY ${formatTtl(sql, expiry)}`)),
+                    ]),
+                    ...entry.wanted.filter((part) => !HashSet.has(remaining, partKey(part))).flatMap(({ kind, name, body }) => [sql`ADD ${sql.literal(kind)} ${sql(name)} ${body}`, ...(tableParts[kind].stored ? [sql`MATERIALIZE ${sql.literal(kind)} ${sql(name)}`] : [])]),
+                    ...entry.fields.flatMap((field) => (Option.isSome(field.found) && !Option.contains(field.recorded, field.metadata) ? [sql`COMMENT COLUMN ${sql(field.definition.column.name)} ${stringLiteral(sql, Formatter.formatJson(field.metadata))}`] : [])),
+                ];
+                return Result.fail({
+                    undeclaredIndexes,
+                    opening: alterStatement(
+                        sql,
+                        identifier(entry.live.name),
+                        dropped.map(({ kind, name }) => sql`DROP ${sql.literal(kind)} ${sql(name)}`),
+                    ),
+                    statements: alterStatement(sql, entry.table, actions),
                 });
             });
             const [rebuilt, altered] = Array.separate(changes);

@@ -158,12 +158,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
             );
             const routeFields = yield* Route.match(this.route, {
                 Direct: () => Result.succeed<Record.ReadonlyRecord<string, string>>({}),
-                Jump: ({ hops }) =>
-                    Result.liftPredicate(
-                        { ProxyJump: hops.map(({ name }) => name).join(',') },
-                        () => Result.getOrUndefined(CommandLine.quote(config)) === config,
-                        () => new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`),
-                    ),
+                Jump: ({ hops }) => (Result.getOrUndefined(CommandLine.quote(config)) === config ? Result.succeed({ ProxyJump: hops.map(({ name }) => name).join(',') }) : Result.fail(new Cause.IllegalArgumentError(`config path: ${config} requires quoting for ProxyJump`))),
                 ProxyCommand: ({ command }) =>
                     pipe(
                         CommandLine.join(command, { format: 'posix' }),
@@ -319,10 +314,10 @@ const resolveHops = (lookup: Lookup, jumps: string, seen: HashSet.HashSet<string
                 Effect.transposeOption,
                 Effect.mapError(SshError.from({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)),
             );
-            const visited = yield* Effect.succeed(state.seen).pipe(
-                Effect.filterOrFail(Predicate.not(HashSet.has(alias.toLowerCase())), () => SshError.of({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias)),
-                Effect.map(HashSet.add(alias.toLowerCase())),
-            );
+            if (HashSet.has(state.seen, alias.toLowerCase())) {
+                return yield* SshError.of({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias);
+            }
+            const visited = HashSet.add(state.seen, alias.toLowerCase());
             const hop = yield* resolveEndpoint(lookup, { alias, user: groups['user'], port: Option.getOrUndefined(port) });
             const nested = yield* Array.head(hop.directive('proxyjump')).pipe(
                 Option.filter(() => index === 0),

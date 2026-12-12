@@ -1,6 +1,6 @@
 import { booleanOpWithPolyTree, ClipType, type PolyPath64, PolyTree64, scalePathD } from 'clipper2-ts';
 import earcut, { flatten, refine } from 'earcut';
-import { Array, Boolean, Effect, Graph, Number, Option, Order, Predicate, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Graph, Number, Option, Order, Predicate, Schema, Struct, UndefinedOr } from 'effect';
 import { PolygonKernel } from '#/kernels/polygon';
 import type { Path } from '#/path';
 import { Point } from '#/primitives/point';
@@ -78,7 +78,8 @@ const keyed = (size: number) => (from: number, to: number) => from * size + to;
 const twice = (a: Point, b: Point, c: Point): number => Point.cross(Point.subtract(b, a), Point.subtract(c, a));
 
 const collinear = (a: Point, b: Point, point: Point): boolean => {
-    const [left, right] = [(a.x - point.x) * (b.y - point.y), (a.y - point.y) * (b.x - point.x)];
+    const left = (a.x - point.x) * (b.y - point.y);
+    const right = (a.y - point.y) * (b.x - point.x);
     return Math.abs(left - right) <= ORIENT_ERROR * (Math.abs(left) + Math.abs(right));
 };
 
@@ -111,7 +112,8 @@ const conform = (mesh: Mesh): Mesh => {
     );
     const fans = new Map(
         long.flatMap(({ from, to, apex, at }) => {
-            const [start, end] = [point(from), point(to)];
+            const start = point(from);
+            const end = point(to);
             const along = (vertex: number) => Point.dot(Point.subtract(point(vertex), start), Point.subtract(end, start));
             const pieces = (seams.get(from) ?? []).filter((vertex) => along(vertex) > 0 && along(vertex) < along(to) && collinear(start, end, point(vertex)));
             return Array.match(pieces, { onEmpty: () => [], onNonEmpty: (inner) => [[at, Array.window([from, ...Array.sortWith(inner, along, Number.Order), to], 2).flatMap(([a, b]) => [a, b, apex])] as const] });
@@ -139,7 +141,8 @@ const ruppert = (mesh: Mesh, quality: Quality): Mesh => {
             const inside = across.get(key(from, to)) ?? across.get(key(to, from));
             const length = Point.distance(...ends);
             const reach = 2 ** Math.floor(Math.log2((2 * length) / 3)) / length;
-            const along = fromSharp === toSharp ? 0.5 : Boolean.match(fromSharp, { onTrue: () => reach, onFalse: () => 1 - reach });
+            const shifted = fromSharp ? reach : 1 - reach;
+            const along = fromSharp === toSharp ? 0.5 : shifted;
             return { ends, apex: inside?.apex, at: Point.lerp(...ends, along), cuts: [key(from, to), key(to, from)], faces: Array.fromNullishOr(inside?.index) };
         });
     });
@@ -163,8 +166,11 @@ const ruppert = (mesh: Mesh, quality: Quality): Mesh => {
     };
     const candidates = Array.sort(
         triangles.flatMap((face, index) => {
-            const [a, b, c] = [point(face[0]), point(face[1]), point(face[2])];
-            const [ab, ac] = [Point.subtract(b, a), Point.subtract(c, a)];
+            const a = point(face[0]);
+            const b = point(face[1]);
+            const c = point(face[2]);
+            const ab = Point.subtract(b, a);
+            const ac = Point.subtract(c, a);
             const area = Point.cross(ab, ac);
             const center = Point.add(a, Point.of((ac.y * Point.dot(ab, ab) - ab.y * Point.dot(ac, ac)) / (2 * area), (ab.x * Point.dot(ac, ac) - ac.x * Point.dot(ab, ab)) / (2 * area)));
             const corner = Array.min(

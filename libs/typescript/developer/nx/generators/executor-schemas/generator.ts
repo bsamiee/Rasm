@@ -1,6 +1,6 @@
 import { type ExecutorsJson, formatFiles, getProjects, readJson, type Tree, updateJson, writeJson } from '@nx/devkit';
 import type { PackageJson, SyncGeneratorResult } from '@nx/devkit/internal';
-import { Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct } from 'effect';
+import { Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { getImplementationFactory } from 'nx/src/config/schema-utils';
 import { Runtime } from '#/runtime';
 
@@ -18,9 +18,9 @@ const generate = (tree: Tree) =>
             const rows = Record.values(projects).flatMap(({ root }) => {
                 const manifestPath = path.join(root, 'package.json');
                 const manifest = tree.exists(manifestPath) ? readJson<PackageJson>(tree, manifestPath) : undefined;
-                return Option.match(Option.fromUndefinedOr(manifest?.executors), {
-                    onNone: () => [],
-                    onSome: (collectionFile) => {
+                return UndefinedOr.match(manifest?.executors, {
+                    onUndefined: () => [],
+                    onDefined: (collectionFile) => {
                         const collection = path.join(root, collectionFile);
                         return Record.toEntries(readJson<ExecutorsJson>(tree, collection).executors ?? {}).flatMap(([executor, row]) => (Predicate.isString(row) ? [] : [{ name: manifest?.name ?? '', collection, folder: path.dirname(collection), executor, row }]));
                     },

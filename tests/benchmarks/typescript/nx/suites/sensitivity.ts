@@ -55,11 +55,9 @@ const measureIntervals = Effect.fnUntraced(function* (count: number, iterations:
         }),
     );
     const totals = Array.map(measurements, Struct.get('total'));
-    yield* Effect.filterOrFail(
-        Effect.succeed(totals),
-        (values) => spans.length === count && values.every((total) => total === expected),
-        () => NxError.of({ _tag: 'Mismatch', field: 'interval union duration', expected: `${count} spans with ${expected} covered units`, actual: `${spans.length} spans: ${totals.join(',')}` }, 'sensitivity'),
-    );
+    if (!(spans.length === count && totals.every((total) => total === expected))) {
+        return yield* NxError.of({ _tag: 'Mismatch', field: 'interval union duration', expected: `${count} spans with ${expected} covered units`, actual: `${spans.length} spans: ${totals.join(',')}` }, 'sensitivity');
+    }
     return {
         ns: Array.map(measurements, Struct.get('ns')),
         digest: benchmarkDigest(`${count}:${Array.headNonEmpty(totals)}`),
@@ -127,7 +125,9 @@ const sensitivitySuite = {
             ...(positiveControls.retained ? [] : ['monotone ratchet failed to retain prior series under jitter']),
             ...(separated ? [] : [`easy/hard failed to separate: p=${separation.pValue}, ratio=${separationRatio}`]),
         ];
-        yield* Effect.filterOrFail(Effect.succeed(findings), Array.isReadonlyArrayEmpty, () => NxError.of({ _tag: 'Refused', detail: 'sensitivity negative-control suite failed', findings: [findings.join('\n')] }, 'sensitivity'));
+        if (!Array.isReadonlyArrayEmpty(findings)) {
+            return yield* NxError.of({ _tag: 'Refused', detail: 'sensitivity negative-control suite failed', findings: [findings.join('\n')] }, 'sensitivity');
+        }
         const benchmarks: readonly BenchmarkEntry[] = [
             {
                 name: 'sensitivity:negative-controls',
