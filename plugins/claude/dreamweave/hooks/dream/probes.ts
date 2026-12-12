@@ -1,12 +1,10 @@
-import { ProcessTree } from '@rasm/process/tree';
-import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, Record, Result, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, FileSystem, Number, Option, Path, Record, Result, Struct } from 'effect';
 import { Memories } from '#/hooks/state/memories';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STALE_TRIED_AGE = Duration.days(60);
 const ENCODER = new TextEncoder();
-const OWNER_PID = /^(?<pid>\d+):/u;
 const FENCED_CODE = /^```[^\n]*\n[\s\S]*?^```/gmu;
 const WIKILINK = /\[\[(?<raw>[^\]\n]+)\]\]/gu;
 const SOURCED_BLOCK = /\(sourced:\s*(?<entries>[^)\n]+)\)/gu;
@@ -98,7 +96,7 @@ const analyze = Effect.fnUntraced(function* (
     );
     return {
         fileCount: scanned.length,
-        totalBytes: scanned.reduce((sum, item) => sum + item.bytes, 0),
+        totalBytes: Number.sumAll(scanned.map(Struct.get('bytes'))),
         indexLines,
         indexChars,
         oversized: scanned.filter(({ oversized }) => oversized).map(({ stem, bytes }) => ({ stem, bytes })),
@@ -115,21 +113,6 @@ const analyze = Effect.fnUntraced(function* (
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DreamProbes = {
-    isPidAlive: (owner: string) =>
-        Option.fromNullishOr(OWNER_PID.exec(owner)?.groups?.['pid']).pipe(
-            Option.map(Number),
-            Option.filter((pid) => Number.isInteger(pid) && pid >= 0),
-            Option.match({
-                onNone: () => Effect.succeed(false),
-                onSome: (pid) =>
-                    pid === 0
-                        ? Effect.succeed(true)
-                        : ProcessTree.read.pipe(
-                              Effect.map((tree) => Option.isSome(tree.get(pid))),
-                              Effect.orElseSucceed(() => true),
-                          ),
-            }),
-        ),
     analyze,
     format: (report: Effect.Success<ReturnType<typeof analyze>>): string =>
         [

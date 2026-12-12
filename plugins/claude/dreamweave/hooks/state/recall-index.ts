@@ -177,16 +177,13 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
                         const segs = group.map(({ whole, parts }) => {
                             const base = scoreTerm(context, doc, whole);
                             const sub = parts.map((part) => scoreTerm(context, doc, part));
-                            const subMean = Number.divide(
-                                sub.reduce((sum, item) => sum + item.value, 0),
-                                sub.length,
-                            ).pipe(Option.getOrElse(() => 0));
+                            const subMean = Number.divide(Number.sumAll(sub.map(Struct.get('value'))), sub.length).pipe(Option.getOrElse(() => 0));
                             return {
                                 value: Math.max(base.value, subMean),
                                 curated: base.curated || sub.some(Struct.get('curated')),
                             };
                         });
-                        const groupScore = segs.reduce((sum, item) => sum + item.value, 0) / group.length;
+                        const groupScore = Number.sumAll(segs.map(Struct.get('value'))) / group.length;
                         return groupScore === 0 ? tally : { score: tally.score + groupScore, curated: tally.curated + (segs.some(Struct.get('curated')) ? 1 : 0) };
                     },
                     { score: 0, curated: 0 },

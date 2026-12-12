@@ -1,8 +1,9 @@
 import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
+import { ProcessTree } from '@rasm/process/tree';
 import type { Args, EventResult, Frozen } from 'claude-code';
-import { Array, DateTime, Duration, Effect, Match, Option, Path, Record, Schema, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, Match, Number, Option, Path, Record, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { DreamProbes } from '#/hooks/dream/probes';
 import { Activity } from '#/hooks/state/activity';
@@ -29,12 +30,7 @@ class DreamState extends Schema.Opaque<DreamState>()(
     }),
 ) {}
 
-class LeaseInfo extends Schema.Opaque<LeaseInfo>()(
-    Schema.Struct({
-        owner: Schema.String,
-        expiresAtMs: Schema.Finite,
-    }),
-) {}
+const LockExpiry = Schema.Struct({ expiresAtMs: Schema.Finite });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -111,7 +107,20 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                 store.withLock(`lock:${folder}`, {
                     owner: `${pid}:${sessionId}`,
                     ttl: LOCK_TTL,
-                    isAlive: (owner) => DreamProbes.isPidAlive(owner).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+                    isAlive: (owner) =>
+                        Number.parse(owner.slice(0, owner.indexOf(':'))).pipe(
+                            Option.match({
+                                onNone: () => Effect.succeed(false),
+                                onSome: (holder) =>
+                                    holder === 0
+                                        ? Effect.succeed(true)
+                                        : ProcessTree.read.pipe(
+                                              Effect.map((tree) => Option.isSome(tree.get(holder))),
+                                              Effect.orElseSucceed(() => true),
+                                              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                                          ),
+                            }),
+                        ),
                 }),
             ),
         ),
@@ -170,7 +179,7 @@ const dreamPass = {
                                 'status',
                                 Effect.fnUntraced(function* () {
                                     const [engine, store, memories, settings] = yield* Effect.all([Engine, Store, Memories, Settings]);
-                                    const [config, repo, recallStats, state, lease, { isBackgroundEnabled }, now] = yield* Effect.all([settings.current, engine.repo, memories.recallStats(dir), readDreamState(dir), store.get(`lock:${dir}`, LeaseInfo), engine.agent.limits, engine.now]);
+                                    const [config, repo, recallStats, state, lease, { isBackgroundEnabled }, now] = yield* Effect.all([settings.current, engine.repo, memories.recallStats(dir), readDreamState(dir), store.get(`lock:${dir}`, LockExpiry), engine.agent.limits, engine.now]);
                                     const probe = yield* DreamProbes.analyze(dir, { repoRoot: Option.map(repo, Struct.get('root')), recallStats });
                                     const lastRun = state.lastDreamMs > 0 ? Option.match(DateTime.make(state.lastDreamMs), { onNone: () => 'unknown', onSome: DateTime.formatIso }) : 'never';
                                     const locked = Option.exists(lease, ({ expiresAtMs }) => expiresAtMs > now);
