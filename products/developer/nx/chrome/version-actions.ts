@@ -1,6 +1,5 @@
 import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
-import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/release/version-actions';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
@@ -18,7 +17,7 @@ const ChromeVersionActions: versionActions['Class'] = versionActions({
     decode: ({ text, file }) => Manifest.decode(text, file),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.display),
-    writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next, { decode }) {
+    writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next, { confirm }) {
         const semver = yield* Effect.fromResult(SemVer.parse(next)).pipe(
             Effect.filterOrFail((parsed) => !SemVer.hasBuild(parsed) && Schema.is(Manifest.fields.version)(`${parsed.major}.${parsed.minor}.${parsed.patch}`)),
             Effect.mapError(() => new Cause.IllegalArgumentError(`${file} takes a SemVer version with no build metadata and a Chrome version core, not ${next}`)),
@@ -28,13 +27,7 @@ const ChromeVersionActions: versionActions['Class'] = versionActions({
         const version = SemVer.isPrerelease(semver) || (build > 0 && Manifest.order(stable, manifest.version) <= 0) ? `${major}.${minor}.${patch}.${build + 1}` : stable;
         const { type, amount } = detectIndent(text);
         const written = Record.reduce({ version, version_name: version === next ? undefined : next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, { formattingOptions: { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) } })));
-        return yield* decode({ text: written, file: `${file} writing ${next}` }).pipe(
-            Effect.filterOrFail(
-                ({ display }) => display === next,
-                ({ display }) => NxError.of({ _tag: 'Refused', detail: display }, `${file} writing ${next}`),
-            ),
-            Effect.as(written),
-        );
+        return yield* Effect.map(confirm({ text: written, file }, next), Struct.get('text'));
     }),
     readRegistry: Effect.fnUntraced(
         function* ({ tree, root, options: { credential = WebStore.environment.credential, publisher = WebStore.environment.publisher }, manifestPath, read }, metadata) {

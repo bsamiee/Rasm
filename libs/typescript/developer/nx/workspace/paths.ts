@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
-import { dirname, isAbsolute, posix, relative } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { Array, Option, Result, Schema, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -49,6 +50,7 @@ const paths = {
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
+    hasConfig: (folder: string, tool: string): boolean => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some((extension) => existsSync(join(folder, `${tool}.config.${extension}`))),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
     readPackageManifest,
 } as const;

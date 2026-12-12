@@ -1,6 +1,5 @@
 import { resolve } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import { NxError } from '@rasm/nx/errors';
 import { versionActions } from '@rasm/nx/release/version-actions';
 import { Array, Effect, Order, Predicate, Result, Schema, SemVer, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
@@ -18,11 +17,7 @@ const BlenderVersionActions: versionActions['Class'] = versionActions({
     decode: ({ text, file }) => Manifest.parse(text, file),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),
-    writeVersion: Effect.fnUntraced(function* ({ text, file, manifest: { document } }, version, { decode }) {
-        const updated = patch(text, { ...document, version });
-        const written = yield* decode({ text: updated, file });
-        return written.version === version ? updated : yield* NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual: written.version }, file);
-    }),
+    writeVersion: ({ text, file, manifest: { document } }, version, { confirm }) => Effect.map(confirm({ text: patch(text, { ...document, version }), file }, version), Struct.get('text')),
     readRegistry: Effect.fnUntraced(function* ({ tree, options, read }, { file }) {
         const { manifest } = yield* read();
         const { supported = [] } = Predicate.isString(file) ? yield* Manifest.extract(resolve(tree.root, file)) : manifest;

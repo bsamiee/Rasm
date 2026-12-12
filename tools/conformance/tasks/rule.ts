@@ -88,8 +88,7 @@ const rule = createConformanceRule({
                         .map((output) => ({ owner: id, project: node.name, label, base: literalFolder(output) })),
                 ),
             );
-            const uniqueOutputs = Array.dedupeWith(outputFolders, (left, right) => left.owner === right.owner && left.base === right.base);
-            const writersByFolder = Array.groupBy(uniqueOutputs, Struct.get('base'));
+            const writersByFolder = Record.map(Array.groupBy(outputFolders, Struct.get('base')), (writers) => Array.dedupeWith(writers, (left, right) => left.owner === right.owner));
             const outputsByTask = Array.groupBy(outputFolders, Struct.get('label'));
             const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && paths.isContained(base));
             const cwds = configured.flatMap(({ node, configuration, label, options }) =>
@@ -155,7 +154,8 @@ const rule = createConformanceRule({
                 ...outputFolders
                     .filter(({ base }) => paths.isContained(base) && (base === '.' || !isGitIgnored(base)))
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
-                ...uniqueOutputs
+                ...Record.values(writersByFolder)
+                    .flat()
                     .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
                         paths

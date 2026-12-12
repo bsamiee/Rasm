@@ -1,4 +1,5 @@
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
+import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
 import { releaseTag } from '@rasm/nx/release/tag';
 import { Cause, Console, Effect, FileSystem, Option, Pull, Schema } from 'effect';
@@ -29,7 +30,7 @@ const publish = executor(
         }
         const storeFile = join(context.root, context.project.data.root, Listing.file);
         yield* Effect.forEach(
-            (yield* context.files).filter((file) => file.endsWith('.zip') && !posix.basename(file).startsWith('.')).map((file) => join(context.root, file)),
+            (yield* context.files).filter(ZipArchive.isFinished).map((file) => join(context.root, file)),
             Effect.fnUntraced(function* (archive) {
                 const listing = yield* fs.readFileString(storeFile).pipe(
                     Effect.catchReason('PlatformError', 'NotFound', () => Cause.done(`skipped ${archive} for ${WebStore.dashboard}: ${storeFile} does not exist, which ${deployTarget} requires`)),

@@ -7,12 +7,7 @@
     "useDaemonProcess": false,
     "analytics": false,
     "plugins": [
-        {
-            "plugin": "@rasm/nx-workspace",
-            "options": {
-                "conformanceInputs": ["{workspaceRoot}/docs/TypeScript.md", "{workspaceRoot}/docs/typescript/*.md"]
-            }
-        },
+        "@rasm/nx-workspace",
         {
             "plugin": "@rasm/nx-python",
             "exclude": [".config/mise/locks/**"],
@@ -20,7 +15,8 @@
                 "outputPath": ".artifacts/uv/{projectName}",
                 "environmentPath": ".cache/uv-environments/{projectName}",
                 "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}",
-                "skipPytest": ["tests/libs/python/blender/extension", "tests/products/apps/blender/*", "tests/benchmarks/python/blender/*"]
+                "skipPytest": ["tests/libs/python/blender/extension", "tests/products/apps/blender/*", "tests/benchmarks/python/blender/*"],
+                "benchPlugins": ["rasm_bench"]
             }
         },
         {
@@ -39,6 +35,7 @@
             "plugin": "@rasm/nx-swift",
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
+                "exportOptions": ".config/xcode/ExportOptions.plist",
                 "metalConfig": ".config/xcode/metal.cfg",
                 "swiftlintConfig": ".config/swiftlint.yml",
                 "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal", "libs/swift/ui/Effects/Metal"],
@@ -51,7 +48,7 @@
             "plugin": "@rasm/nx-cpp",
             "options": {
                 "outputPath": ".artifacts/cmake/projects/{projectName}",
-                "baselinesPath": "tests/benchmarks/baselines/cpp"
+                "hostPackages": ["rhino_sdk_cpp"]
             }
         },
         {
@@ -202,14 +199,16 @@
         "outputPath": false,
         "rules": [
             { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/typescript/rule.ts" },
+            { "rule": "./tools/conformance/typescript/rule.ts", "options": { "libraries": ["libs/typescript"], "names": { "libs/typescript/web": "@rasm/web-" } } },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {
                 "rule": "./tools/conformance/tests-layout/rule.ts",
                 "options": {
-                    "supportLanguages": ["cpp", "dotnet", "python", "rust", "swift", "typescript"],
-                    "benchmarkRoots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "swift", "typescript"]
+                    "support": { "folder": "tests/support", "roots": ["cpp", "dotnet", "python", "rust", "swift", "typescript"] },
+                    "benchmarks": { "folder": "tests/benchmarks", "roots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "swift", "typescript"] },
+                    "suites": ["tests/libs", "tests/products", "tests/tools"],
+                    "python": { "folder": "tests/support/python", "namespace": "rasm" }
                 }
             },
             {

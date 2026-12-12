@@ -117,20 +117,14 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
                   ),
               );
     },
-    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases }, manifestsToUpdate, decode, read }, newVersion) {
+    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases }, manifestsToUpdate, confirm, read }, newVersion) {
         const version = yield* Effect.fromResult(SemVer.parse(newVersion));
         const written = yield* Effect.forEach(
             manifestsToUpdate,
             Effect.fnUntraced(function* (file) {
                 const [before, , after] = (yield* read(file)).manifest;
-                const updated = `${before}${newVersion}${after}`;
-                return yield* decode({ text: updated, file }).pipe(
-                    Effect.filterOrFail(
-                        ([, reread]) => reread === newVersion,
-                        ([, reread]) => new Cause.UnknownError(reread, `${file} states version ${reread} once ${newVersion} is written`),
-                    ),
-                    Effect.as([file, updated] as const),
-                );
+                const { text } = yield* confirm({ text: `${before}${newVersion}${after}`, file }, newVersion);
+                return [file, text] as const;
             }),
         );
         const moved = yield* Effect.forEach(

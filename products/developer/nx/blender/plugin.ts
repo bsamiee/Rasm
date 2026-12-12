@@ -1,6 +1,7 @@
 import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Effect, FileSystem, Predicate, Record, Schema, String, Struct } from 'effect';
@@ -35,7 +36,7 @@ const PATTERNS = `{${Record.keys(SUITES).join(',')}}_*.py`;
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'baselinesPath'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ outputPath: '{projectRoot}', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         storeUrl: Manifest.store,
         suites: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -126,7 +127,6 @@ const plugin = Plugin({
                         .filter((prefix) => (found.get(located(dir, PATTERNS)) ?? []).some((each) => posix.basename(each).startsWith(`${prefix}_`)))
                         .map((prefix) => {
                             const spec = SUITES[prefix];
-                            const baselinesDir = prefix === 'bench' && options.baselinesPath !== undefined ? resolveOutput(options.baselinesPath, dir, suiteName) : undefined;
                             const suitePackage = members.get(dir) === workspace ? names.get(dir) : undefined;
                             return {
                                 verb: spec.verb,
@@ -142,12 +142,12 @@ const plugin = Plugin({
                                         workspace,
                                         testSupport: paths.normalizeRoot(testSupport),
                                         ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }),
-                                        ...(baselinesDir !== undefined && { baselinesDir }),
+                                        ...(prefix === 'bench' && benchmarkPaths({ root: dir, name: suiteName }, context)),
                                         ...(suitePackage !== undefined && { suitePackage }),
                                         mode: spec.mode,
                                     },
                                     configurations: spec.configurations,
-                                    metadata: { description: `Runs Blender host ${spec.runs} via rasm-blender-pytest against ${file} built by ${packTarget}` },
+                                    metadata: { description: `Runs Blender host ${spec.runs} against ${file} built by ${packTarget}` },
                                 } satisfies TargetConfiguration,
                             };
                         }),

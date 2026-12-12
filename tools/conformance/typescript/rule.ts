@@ -14,7 +14,6 @@ const PASSTHROUGH_EXPORTS = new Set(['./package.json', './tsconfig.base.json', '
 const FORBIDDEN_PATH_REF = /(?:^|\/)(?:src|internal)(?:\/|$)|(?:^|\/)index\.ts$/u;
 const ARTICLE_OPENER = /^(?:a|an|the)\s/iu;
 const NODE_CODEGEN = /\b(?:node|tsdown)\b/u;
-const WEB_CONCEPT_ROOT = /^libs\/typescript\/web\/(?<concept>[^/]+)$/u;
 const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?<ext>[cm]?ts|tsx)$/u;
 const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/u;
 const LEGACY_ENTRY_FIELDS = ['main', 'module', 'types', 'typings'] as const;
@@ -44,6 +43,17 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 ) {}
 
 const CompilerOptionsRecord = Schema.Record(Schema.String, Schema.Unknown);
+
+interface ManifestEntry {
+    readonly node: ProjectGraphProjectNode;
+    readonly file: string;
+    readonly manifest: PackageManifest;
+}
+
+interface Options {
+    readonly libraries: readonly string[];
+    readonly names: Record.ReadonlyRecord<string, string>;
+}
 
 class TsConfigRaw extends Schema.Opaque<TsConfigRaw>()(
     Schema.Struct({
@@ -104,11 +114,12 @@ const isConditionalSubpath = (subpath: string, target: unknown): target is Recor
 
 const isTypesSubpath = (subpath: string, target: unknown): target is { readonly types: string } => isPlainRecord(target) && Record.keys(target).length === 1 && target['types'] === `${subpath}.d.ts`;
 
+const failing = (rows: readonly (readonly [failed: boolean, message: string])[]): readonly string[] => rows.flatMap(([failed, message]) => (failed ? [message] : []));
+
 const check = {
     tsconfig: (
         treeRoot: string,
         entry: {
-            readonly name: string;
             readonly file: string;
             readonly raw: TsConfigRaw;
             readonly parsed: ParsedCommandLine;
@@ -116,8 +127,8 @@ const check = {
             readonly effectiveOptions: Record.ReadonlyRecord<string, unknown>;
             readonly inheritedOptions: Option.Option<Record.ReadonlyRecord<string, unknown>>;
         },
-    ): readonly ConformanceViolation[] => {
-        const { name, file, raw, parsed, isSolution, effectiveOptions, inheritedOptions } = entry;
+    ): readonly string[] => {
+        const { file, raw, parsed, isSolution, effectiveOptions, inheritedOptions } = entry;
         const rawOptions = raw.compilerOptions ?? {};
         const { outDir, declarationDir, noEmit } = parsed.options;
         const configDir = dirname(resolve(treeRoot, file));
@@ -127,13 +138,18 @@ const check = {
                 const normalized = exclude.map((pattern) => normalizePath(resolve(configDir, pattern.replaceAll('${configDir}', configDir).replace(/\/\*\*$/u, ''))));
                 const defaults = new Set([...TS_DEFAULT_EXCLUDES.map((folder) => normalizePath(resolve(configDir, folder))), ...Option.toArray(normalizedOutDir), ...Array.fromNullishOr(declarationDir).map((folder) => normalizePath(resolve(treeRoot, folder)))]);
                 return [
-                    ...(normalized.length > 0 && normalized.every((item) => defaults.has(item)) ? [{ sourceProject: name, file, message: 'exclude restates TypeScript default excludes, drop it' }] : []),
-                    ...(noEmit !== true && !isSolution && Option.exists(normalizedOutDir, (dir) => !normalized.includes(dir)) ? [{ sourceProject: name, file, message: 'exclude on an emitting config must include outDir' }] : []),
+                    ...failing([
+                        [normalized.length > 0 && normalized.every((item) => defaults.has(item)), 'exclude restates TypeScript default excludes, drop it'],
+                        [noEmit !== true && !isSolution && Option.exists(normalizedOutDir, (dir) => !normalized.includes(dir)), 'exclude on an emitting config must include outDir'],
+                    ]),
                 ];
             }),
-            ...(rawOptions['composite'] === false ? [{ sourceProject: name, file, message: 'sets "composite": false, omit it or set "noEmit": true' }] : []),
-            ...('paths' in rawOptions ? [{ sourceProject: name, file, message: 'declares compilerOptions.paths, resolve package subpaths through package.json instead' }] : []),
-            ...(raw.files === undefined && raw.include?.length === 1 && raw.include[0] === '**/*' ? [{ sourceProject: name, file, message: 'states redundant include: ["**/*"], drop it' }] : []),
+            ...failing([
+                [rawOptions['composite'] === false, 'sets "composite": false, omit it or set "noEmit": true'],
+                ['paths' in rawOptions, 'declares compilerOptions.paths, resolve package subpaths through package.json instead'],
+                [raw.files === undefined && raw.include?.length === 1 && raw.include[0] === '**/*', 'states redundant include: ["**/*"], drop it'],
+                [collectStrings([raw.include, raw.exclude, raw.files, rawOptions['paths'], rawOptions['rootDir']]).some((item) => FORBIDDEN_PATH_REF.test(item)), 'references forbidden src/, internal/, or index.ts path'],
+            ]),
             ...Record.toEntries(rawOptions)
                 .filter(([key, value]) =>
                     Option.flatMap(inheritedOptions, (inherited) => Option.fromUndefinedOr(inherited[key])).pipe(
@@ -143,21 +159,13 @@ const check = {
                         }),
                     ),
                 )
-                .map(([key]) => ({ sourceProject: name, file, message: `states redundant compilerOptions.${key}, drop it` })),
-            ...(collectStrings([raw.include, raw.exclude, raw.files, rawOptions['paths'], rawOptions['rootDir']]).some((item) => FORBIDDEN_PATH_REF.test(item)) ? [{ sourceProject: name, file, message: 'references forbidden src/, internal/, or index.ts path' }] : []),
+                .map(([key]) => `states redundant compilerOptions.${key}, drop it`),
         ];
     },
-    manifest: (tree: Tree, entry: { readonly node: ProjectGraphProjectNode; readonly file: string; readonly manifest: PackageManifest }, concreteConfigs: readonly { readonly parsed: ParsedCommandLine }[]): readonly ConformanceViolation[] => {
-        const {
-            node: {
-                name,
-                data: { root, targets = {} },
-            },
-            file,
-            manifest,
-        } = entry;
+    manifest: (tree: Tree, { node, manifest }: ManifestEntry, { libraries, names, concreteConfigs }: Options & { readonly concreteConfigs: readonly { readonly parsed: ParsedCommandLine }[] }): readonly string[] => {
+        const { root, targets = {} } = node.data;
         const isRoot = root === '.';
-        const webConcept = WEB_CONCEPT_ROOT.exec(root)?.groups?.['concept'];
+        const named = Option.map(Record.get(names, posix.dirname(root)), (prefix) => `${prefix}${posix.basename(root)}`);
         const concreteOmitsNode = concreteConfigs.every(({ parsed }) => !(parsed.options.types ?? []).includes('node'));
         const hasNodeCodegen = [...Record.toEntries(manifest.nx?.targets ?? {}), ...Record.toEntries(targets)]
             .filter(([targetName]) => targetName === 'codegen' || targetName.startsWith('codegen--'))
@@ -166,39 +174,41 @@ const check = {
         const hasTypesNodeDev = '@types/node' in manifest.devDependencies;
         const hasTypesNodeAny = hasTypesNodeDev || '@types/node' in manifest.dependencies;
         return [
-            ...(!isRoot && manifest.type !== 'module' ? [{ sourceProject: name, file, message: 'must set "type": "module"' }] : []),
-            ...(!isRoot && manifest.scripts !== undefined && Record.keys(manifest.scripts).length > 0 ? [{ sourceProject: name, file, message: 'must not declare package.json scripts, infer targets through Nx plugins instead' }] : []),
-            ...(!isRoot && tree.exists(joinPathFragments(root, 'project.json')) ? [{ sourceProject: name, file, message: 'must not carry a sibling project.json alongside package.json' }] : []),
-            ...LEGACY_ENTRY_FIELDS.filter((field) => manifest[field] !== undefined).map((field) => ({ sourceProject: name, file, message: `must omit legacy ${field} field, expose entry points through exports` })),
-            ...(root.startsWith('libs/typescript/') && manifest.sideEffects === undefined ? [{ sourceProject: name, file, message: 'must declare sideEffects in libs/typescript/ package manifest' }] : []),
+            ...failing([
+                [!isRoot && manifest.type !== 'module', 'must set "type": "module"'],
+                [!isRoot && manifest.scripts !== undefined && Record.keys(manifest.scripts).length > 0, 'must not declare package.json scripts, infer targets through Nx plugins instead'],
+                [!isRoot && tree.exists(joinPathFragments(root, 'project.json')), 'must not carry a sibling project.json alongside package.json'],
+                [libraries.some((folder) => paths.ancestors(root).includes(folder)) && manifest.sideEffects === undefined, 'must declare sideEffects in a library package manifest'],
+            ]),
+            ...LEGACY_ENTRY_FIELDS.filter((field) => manifest[field] !== undefined).map((field) => `must omit legacy ${field} field, expose entry points through exports`),
             ...Struct.keys(Dependencies.fields).flatMap((field) =>
                 Record.toEntries(manifest[field])
                     .filter(([, specifier]) => !ALLOWED_DEP_SPECIFIER.test(specifier))
-                    .map(([dep, specifier]) => ({ sourceProject: name, file, message: `${field}.${dep} must use catalog: or workspace: specifier instead of ${Formatter.formatJson(specifier)}` })),
+                    .map(([dep, specifier]) => `${field}.${dep} must use catalog: or workspace: specifier instead of ${Formatter.formatJson(specifier)}`),
             ),
-            ...(webConcept !== undefined && manifest.name !== undefined && manifest.name !== `@rasm/web-${webConcept}` ? [{ sourceProject: name, file, message: `must be named @rasm/web-${webConcept} under ${root}` }] : []),
+            ...Option.toArray(named)
+                .filter((expected) => manifest.name !== undefined && manifest.name !== expected)
+                .map((expected) => `must be named ${expected} under ${root}`),
             ...Match.value(manifest.description).pipe(
                 Match.when(
                     (text): text is string => Predicate.isString(text) && text.trim().length > 0,
-                    (text) => [...(/\.\s*$/u.test(text) ? [{ sourceProject: name, file, message: 'description must not end with a period' }] : []), ...(ARTICLE_OPENER.test(text.trimStart()) ? [{ sourceProject: name, file, message: 'description must not open with an article' }] : [])],
+                    (text) =>
+                        failing([
+                            [/\.\s*$/u.test(text), 'description must not end with a period'],
+                            [ARTICLE_OPENER.test(text.trimStart()), 'description must not open with an article'],
+                        ]),
                 ),
-                Match.orElse(() => [{ sourceProject: name, file, message: 'omits package description' }]),
+                Match.orElse(() => ['omits package description']),
             ),
-            ...(concreteConfigs.length > 0 && hasTypesNodeDev && concreteOmitsNode && !hasNodeCodegen ? [{ sourceProject: name, file, message: "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies" }] : []),
-            ...(concreteConfigs.length > 0 && !hasTypesNodeAny && !concreteOmitsNode ? [{ sourceProject: name, file, message: "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies" }] : []),
-            ...(collectStrings([manifest.exports, manifest.imports, manifest.publishConfig, manifest.bin, manifest.files, manifest.sideEffects]).some((item) => FORBIDDEN_PATH_REF.test(item)) ? [{ sourceProject: name, file, message: 'references forbidden src/, internal/, or index.ts path' }] : []),
+            ...failing([
+                [concreteConfigs.length > 0 && hasTypesNodeDev && concreteOmitsNode && !hasNodeCodegen, "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies"],
+                [concreteConfigs.length > 0 && !hasTypesNodeAny && !concreteOmitsNode, "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies"],
+                [collectStrings([manifest.exports, manifest.imports, manifest.publishConfig, manifest.bin, manifest.files, manifest.sideEffects]).some((item) => FORBIDDEN_PATH_REF.test(item)), 'references forbidden src/, internal/, or index.ts path'],
+            ]),
         ];
     },
-    exports: (tree: Tree, entry: { readonly node: ProjectGraphProjectNode; readonly file: string; readonly manifest: PackageManifest }, options: { readonly hasTsconfig: boolean; readonly produced: readonly string[] }): readonly ConformanceViolation[] => {
-        const {
-            node: {
-                name,
-                data: { root },
-            },
-            file,
-            manifest,
-        } = entry;
-        const { hasTsconfig, produced } = options;
+    exports: (tree: Tree, { node, manifest }: ManifestEntry, { hasTsconfig, produced }: { readonly hasTsconfig: boolean; readonly produced: readonly string[] }): readonly string[] => {
+        const { root } = node.data;
         const exportsRecord = isPlainRecord(manifest.exports) ? manifest.exports : undefined;
         const isPrebuiltWasm = !hasTsconfig && exportsRecord !== undefined && Record.toEntries(exportsRecord).some(([key, target]) => key === './dist/*.wasm' || key === './dist/*.json' || (isPlainRecord(target) && Predicate.isString(target['default']) && target['default'].endsWith('.mjs')));
         const exportKeys = exportsRecord === undefined ? [] : Record.keys(exportsRecord);
@@ -209,10 +219,12 @@ const check = {
                 .filter((target) => !target.includes('*'))
                 .map((target) => joinPathFragments(root, target))
                 .filter((target) => !tree.exists(target) && !produced.some((output) => paths.isContained(posix.relative(output, target))))
-                .map((target) => ({ sourceProject: name, file, message: `exports names missing file ${target}` })),
-            ...(manifest.exports !== undefined && exportsRecord?.['./package.json'] !== './package.json' ? [{ sourceProject: name, file, message: 'exports must expose "./package.json": "./package.json"' }] : []),
-            ...(Array.window(codeExportKeys, 2).some(([prev, next]) => prev > next) ? [{ sourceProject: name, file, message: 'exports keys must be sorted alphabetically' }] : []),
-            ...(exportKeys.includes('./package.json') && exportKeys.at(-1) !== './package.json' ? [{ sourceProject: name, file, message: 'exports must place "./package.json" last' }] : []),
+                .map((target) => `exports names missing file ${target}`),
+            ...failing([
+                [manifest.exports !== undefined && exportsRecord?.['./package.json'] !== './package.json', 'exports must expose "./package.json": "./package.json"'],
+                [Array.window(codeExportKeys, 2).some(([prev, next]) => prev > next), 'exports keys must be sorted alphabetically'],
+                [exportKeys.includes('./package.json') && exportKeys.at(-1) !== './package.json', 'exports must place "./package.json" last'],
+            ]),
             ...(exportsRecord === undefined
                 ? []
                 : Record.toEntries(exportsRecord).flatMap(([key, target]) => {
@@ -229,16 +241,11 @@ const check = {
                                 Match.when('./generators/*/generator', () => manifest.generators !== undefined && target === './generators/*/generator.ts'),
                                 Match.orElse(() => /^\.\/[^*]+$/u.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target) || isTypesSubpath(key, target))),
                             );
-                      return valid ? [] : [{ sourceProject: name, file, message: `export ${Formatter.formatJson(key)} violates closed 1:1 exports` }];
+                      return valid ? [] : [`export ${Formatter.formatJson(key)} violates closed 1:1 exports`];
                   })),
         ];
     },
-    publishConfig: (entry: { readonly node: ProjectGraphProjectNode; readonly file: string; readonly manifest: PackageManifest }, hasTsconfig: boolean): readonly ConformanceViolation[] => {
-        const {
-            node: { name },
-            file,
-            manifest,
-        } = entry;
+    publishConfig: ({ manifest }: ManifestEntry, hasTsconfig: boolean): readonly string[] => {
         const exportsRecord = isPlainRecord(manifest.exports) ? manifest.exports : undefined;
         const pubExportsRecord = isPlainRecord(manifest.publishConfig?.exports) ? manifest.publishConfig.exports : undefined;
         const importsRecord = isPlainRecord(manifest.imports) ? manifest.imports : undefined;
@@ -277,9 +284,11 @@ const check = {
             },
         ] as const;
         return [
-            ...(manifest.publishConfig?.exports !== undefined && pubExportsRecord?.['./package.json'] !== './package.json' ? [{ sourceProject: name, file, message: 'publishConfig.exports must expose "./package.json": "./package.json"' }] : []),
-            ...(manifest.publishConfig !== undefined && hasTsconfig && exportsRecord !== undefined && pubExportsRecord === undefined ? [{ sourceProject: name, file, message: 'publishConfig must define exports matching manifest exports' }] : []),
-            ...(pubExportsRecord !== undefined && importsRecord !== undefined && pubImportsRecord === undefined ? [{ sourceProject: name, file, message: 'publishConfig must define imports matching manifest imports' }] : []),
+            ...failing([
+                [manifest.publishConfig?.exports !== undefined && pubExportsRecord?.['./package.json'] !== './package.json', 'publishConfig.exports must expose "./package.json": "./package.json"'],
+                [manifest.publishConfig !== undefined && hasTsconfig && exportsRecord !== undefined && pubExportsRecord === undefined, 'publishConfig must define exports matching manifest exports'],
+                [pubExportsRecord !== undefined && importsRecord !== undefined && pubImportsRecord === undefined, 'publishConfig must define imports matching manifest imports'],
+            ]),
             ...parityChecks.flatMap(({ field, stated, published, matches }) =>
                 stated === undefined || published === undefined
                     ? []
@@ -287,10 +296,10 @@ const check = {
                           ...new Set(Record.keys(stated))
                               .symmetricDifference(new Set(Record.keys(published)))
                               .values()
-                              .map((subpath) => ({ sourceProject: name, file, message: `${field} and publishConfig.${field} disagree on subpath ${Formatter.formatJson(subpath)}` })),
+                              .map((subpath) => `${field} and publishConfig.${field} disagree on subpath ${Formatter.formatJson(subpath)}`),
                           ...Record.toEntries(stated)
                               .filter(([key, target]) => published[key] !== undefined && !matches(key, target, published[key]))
-                              .map(([key]) => ({ sourceProject: name, file, message: `publishConfig.${field}[${Formatter.formatJson(key)}] does not match ${field}` })),
+                              .map(([key]) => `publishConfig.${field}[${Formatter.formatJson(key)}] does not match ${field}`),
                       ],
             ),
         ];
@@ -299,11 +308,11 @@ const check = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rule = createConformanceRule({
+const rule = createConformanceRule<Options>({
     name: 'typescript',
     category: 'consistency',
     description: 'Validates tsconfig hygiene, outDir and exclude invariants, package manifest rules, @types/node parity, and closed 1:1 exports with publishConfig parity.',
-    implementation: ({ tree, projectGraph }) =>
+    implementation: ({ tree, projectGraph, ruleOptions }) =>
         Effect.gen(function* () {
             const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: tree.root })));
             const nodes = Record.values(projectGraph.nodes);
@@ -359,7 +368,7 @@ const rule = createConformanceRule({
             const violations: ConformanceViolation[] = [
                 ...configFailures,
                 ...manifestFailures,
-                ...configs.flatMap((entry) => check.tsconfig(tree.root, entry)),
+                ...configs.flatMap((entry) => check.tsconfig(tree.root, entry).map((message) => ({ sourceProject: entry.name, file: entry.file, message }))),
                 ...Array.dedupe(
                     configs.flatMap(({ name, root, parsed: { options } }) =>
                         Array.fromNullishOr(options.outDir)
@@ -376,15 +385,11 @@ const rule = createConformanceRule({
                         ...projectConfigs.flatMap(({ parsed: { options } }) => Array.fromNullishOr(options.outDir).map((folder) => paths.relativize(tree.root, folder))),
                         ...Record.keys(entry.node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: entry.node.name, target }, {}, entry.node)),
                     ];
-                    return [
-                        ...check.manifest(
-                            tree,
-                            entry,
-                            projectConfigs.filter(({ isConcrete }) => isConcrete),
-                        ),
-                        ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced }),
-                        ...check.publishConfig(entry, projectConfigs.length > 0),
-                    ];
+                    return [...check.manifest(tree, entry, { ...ruleOptions, concreteConfigs: projectConfigs.filter(({ isConcrete }) => isConcrete) }), ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced }), ...check.publishConfig(entry, projectConfigs.length > 0)].map((message) => ({
+                        sourceProject: entry.node.name,
+                        file: entry.file,
+                        message,
+                    }));
                 }),
             ];
             return { severity: 'high' as const, details: { violations } };

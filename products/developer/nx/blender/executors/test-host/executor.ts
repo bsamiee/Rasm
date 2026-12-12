@@ -1,16 +1,16 @@
 import { tmpdir } from 'node:os';
 import { platform } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
-import { Policy } from '@rasm/nx/benchmark/policy';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/workspace/paths';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
+import { Pyproject } from '#/pyproject';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,51 +36,42 @@ const testHost = executor(
         manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension under test' }),
         workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
         mode: Schema.Literals(Record.keys(MODES)).annotate({ description: 'Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks' }),
-        testSupport: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the Blender pytest support package' }),
-        suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include rasm-blender-host' })),
+        testSupport: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender' }),
+        suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp' })),
-        baselinesDir: executor.defaulted(Schema.NonEmptyString, 'tests/benchmarks/baselines/blender', 'Directory relative to the workspace root holding committed Blender benchmark baseline JSON files'),
-        ledgerPath: executor.defaulted(Schema.NonEmptyString, 'tests/benchmarks/ledger/decision.tsv', 'TSV ledger file relative to the workspace root recording benchmark comparisons'),
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
-        timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to rasm-blender-pytest' })),
+        timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
         debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Pass --debug-cycles to Blender for Cycles timing and memory metrics' })),
         smoke: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification' })),
-        alpha: executor.defaulted(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), 0.05, 'Two-sided Mann-Whitney U-test significance level'),
-        minDeltaRatio: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: 'Minimum relative median regression ratio for timing metrics' })),
-        noiseFloorNs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: 'Absolute nanosecond noise floor below which latency shifts are ignored' })),
-        tailRatio: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: 'Maximum tolerated P90 tail latency regression ratio' })),
-        allocTolerance: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Relative ceiling tolerance for memory metrics'),
-        allocToleranceBytes: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0, 'Absolute byte ceiling tolerance for memory metrics'),
-        updateBaseline: executor.defaulted(Schema.Boolean, false, 'Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected'),
-        forceBaselineReset: executor.defaulted(Schema.Boolean, false, 'Overrides ratchet validation during baseline updates'),
+        ...BenchGate.options({ alpha: 0.05, instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
     }).annotate({
-        description: 'Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates',
+        description: 'Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates',
     }),
-    function* (
-        { manifest, workspace, mode, testSupport, suitePackage, blenderBin, artifactsPath, baselinesDir, ledgerPath, gpuBackend, timeout, debugCycles, smoke, alpha, minDeltaRatio, noiseFloorNs, tailRatio, allocTolerance, allocToleranceBytes, updateBaseline, forceBaselineReset, __unparsed__ },
-        { files, project, projectGraph, root, targetName = 'test-host' },
-    ) {
+    function* ({ manifest, workspace, mode, testSupport, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, __unparsed__: words, ...gating }, { files, project, projectGraph, root, targetName = 'test-host' }) {
         const [fs, path, environment] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS'))]);
         const subject = `${project.name}:${targetName}`;
         const spec = MODES[mode];
         const resolvedGpu = gpuBackend === 'auto' ? GPU_AUTO[platform] : gpuBackend;
-        const filtered = Array.isReadonlyArrayNonEmpty(__unparsed__);
         if (gpuBackend === 'auto' && resolvedGpu === undefined) {
             yield* NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject);
         }
-        if (updateBaseline && (!spec.benchmark || smoke === true)) {
-            yield* NxError.of({ _tag: 'Refused', detail: 'only a complete timed benchmark run can update a Blender baseline' }, subject);
-        }
-        if (spec.benchmark && smoke !== true && updateBaseline && filtered) {
-            yield* NxError.of({ _tag: 'Refused', detail: 'cannot update benchmark baseline during a partial filtered Blender benchmark run' }, subject);
-        }
+        const timed = spec.benchmark && smoke !== true;
+        const gpu = resolvedGpu ?? 'cpu';
+        const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
+        const floors = resolvedGpu !== undefined || mode === 'viewport' ? { minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } : { minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15 };
+        const gate = yield* BenchGate.open({ root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, ...floors, ...gating });
         const declaredPath = path.resolve(root, manifest);
         const suiteDir = path.resolve(root, project.data.root);
         const declared = yield* Manifest.parse(yield* fs.readFileString(declaredPath), manifest);
         const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => NxError.of({ _tag: 'Ambiguous', candidates: Array.isReadonlyArrayNonEmpty(archives) ? archives : [subject] }, subject)));
         yield* fs.glob(spec.glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, spec.glob) }, subject)));
         const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === paths.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
+        const support = path.join(runner.data.root, Pyproject.file);
+        const [script] = yield* Pyproject.parse(yield* fs.readFileString(path.join(root, support)), support).pipe(
+            Effect.map((table) => Record.keys(table.project?.scripts ?? {})),
+            Effect.filterOrFail(Predicate.isTupleOf(1), (scripts) => NxError.of(Array.isReadonlyArrayNonEmpty(scripts) ? { _tag: 'Ambiguous', candidates: scripts } : { _tag: 'Missing', expected: '[project.scripts]' }, support)),
+        );
         const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => (spec.benchmark ? '.artifacts/bench/blender' : path.join(tmpdir(), 'blender-tests'))), project.name, mode);
         yield* fs.makeDirectory(directory, { recursive: true });
         const artifacts = yield* fs.makeTempDirectory({ directory });
@@ -103,7 +94,7 @@ const testHost = executor(
                 '--no-default-groups',
                 '--group',
                 spec.group,
-                'rasm-blender-pytest',
+                script,
                 '--archive',
                 archive,
                 '--artifacts',
@@ -119,7 +110,7 @@ const testHost = executor(
                 '--junitxml',
                 report,
                 ...benchmarkArgs,
-                ...__unparsed__,
+                ...words,
             ],
             {
                 cwd: root,
@@ -150,35 +141,16 @@ const testHost = executor(
         if (tests <= 0 || [skipped, failures, errors].some((count) => count !== 0)) {
             yield* NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report);
         }
-        if (spec.benchmark && smoke !== true) {
-            yield* Effect.gen(function* () {
-                const benchmarkText = yield* fs.readFileString(benchmarkJson).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))));
-                const verdictText = yield* fs.readFileString(verdict);
-                const metrics = yield* fs.readFileString(path.join(artifacts, 'metrics.json')).pipe(
-                    Effect.asSome,
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-                );
-                const metricsText = Option.getOrUndefined(metrics);
-                const gpuTag = resolvedGpu ?? 'cpu';
-                const isGpu = resolvedGpu !== undefined || mode === 'viewport';
-                const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
-                const candidate = yield* decodeBlenderBenchmark({ benchmarkText, verdictText, ...(metricsText !== undefined && { metricsText }), suiteName, subject: benchmarkJson, gpu: gpuTag });
-                const ratio = candidate.host?.pCoreRatio;
-                if (ratio !== undefined && ratio < 0.98) {
-                    return yield* NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${ratio})` }, subject);
-                }
-                const policy = new Policy({
-                    alpha,
-                    minDeltaRatio: minDeltaRatio ?? (isGpu ? 0.1 : 0.08),
-                    instructionMinDeltaRatio: 0.01,
-                    noiseFloorNs: noiseFloorNs ?? (isGpu ? 50_000 : 1_000_000),
-                    tailRatio: tailRatio ?? (isGpu ? 0.2 : 0.15),
-                    allocTolerance,
-                    allocToleranceBytes,
-                });
-                const baselineFile = Suite.resolvePath({ directory: path.resolve(root, baselinesDir), suite: suiteName, gpu: gpuTag });
-                yield* BenchGate.run({ root, policy, baselineFile, candidate, ledgerPath, updateBaseline, forceBaselineReset });
-            });
+        if (timed) {
+            const benchmarkText = yield* fs.readFileString(benchmarkJson).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))));
+            const verdictText = yield* fs.readFileString(verdict);
+            const metricsText = Option.getOrUndefined(yield* readOptional.file(path.join(artifacts, 'metrics.json')));
+            const candidate = yield* decodeBlenderBenchmark({ benchmarkText, verdictText, ...(metricsText !== undefined && { metricsText }), suiteName, subject: benchmarkJson, gpu });
+            const ratio = candidate.host?.pCoreRatio;
+            if (ratio !== undefined && ratio < 0.98) {
+                return yield* NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${ratio})` }, subject);
+            }
+            yield* gate.check(candidate);
         }
     },
 );

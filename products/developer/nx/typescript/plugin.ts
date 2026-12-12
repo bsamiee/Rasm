@@ -23,7 +23,6 @@ type PackageManifest = Partial<PackageJson> & {
 const MANIFEST = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 const CLOUDFLARE = 'cloudflare.config.ts';
-const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'] as const;
 const VITE_CONFIG_GLOB = 'vite.config.{js,mjs,ts,cjs,mts,cts}';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
@@ -172,7 +171,7 @@ const plugin = Plugin({
         const rootMissed = missed.includes(MANIFEST);
         const rootTsconfig = ['tsconfig.base.json', 'tsconfig.json'].find((at) => existsSync(join(workspaceRoot, at)));
         const viteConfigCache = new Map<string, boolean>();
-        const hasViteConfig = (root: string): boolean => viteConfigCache.getOrInsertComputed(root, (at) => VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, at, name))));
+        const hasViteConfig = (root: string): boolean => viteConfigCache.getOrInsertComputed(root, (at) => paths.hasConfig(join(workspaceRoot, at), 'vite'));
         const manifests = new Map<string, PackageManifest>();
         const manifestOf = (root: string): PackageManifest => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);

@@ -36,8 +36,8 @@ interface Manifest<A> extends Source {
 }
 
 interface ActionsContext<Options, A, Failure> extends SourceContext<Options> {
-    readonly decode: (source: Source) => Effect.Effect<A, Failure, Runtime['Services']>;
     readonly read: (file?: string) => Effect.Effect<Manifest<A>, Failure | Cause.NoSuchElementError, Runtime['Services']>;
+    readonly confirm: (written: Source, version: string) => ActionEffect<Manifest<A>>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -99,7 +99,17 @@ const versionActions = Object.assign(
                                 const discovered = existing === undefined ? candidates : [existing];
                                 const manifestsToUpdate = this.#initialized ? this.manifestsToUpdate.map(Struct.get('manifestPath')) : discovered;
                                 const source: SourceContext<Options> = { actions: this, tree, options: stated, root, manifestPath: (fallback) => this.manifestsToUpdate[0]?.manifestPath ?? existing ?? (fallback === undefined ? (candidates[0] ?? '') : joinPathFragments(root, fallback)), manifestsToUpdate };
-                                return operate({ ...source, decode: (manifest) => decode(manifest, source), read: (file = source.manifestPath()) => readText(tree, file).pipe(Effect.flatMap((text) => Effect.map(decode({ text, file }, source), (manifest) => ({ text, file, manifest })))) });
+                                const context: ActionsContext<Options, Decoded, Failure> = {
+                                    ...source,
+                                    read: (file = source.manifestPath()) => readText(tree, file).pipe(Effect.flatMap((text) => Effect.map(decode({ text, file }, source), (manifest) => ({ text, file, manifest })))),
+                                    confirm: Effect.fnUntraced(function* (written, version) {
+                                        const manifest = { ...written, manifest: yield* decode(written, source) };
+                                        const reader = yield* Effect.fromNullishOr(readVersion);
+                                        const actual = yield* reader(manifest, context);
+                                        return actual === version ? manifest : yield* NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, written.file);
+                                    }),
+                                };
+                                return operate(context);
                             }),
                         ),
                     );

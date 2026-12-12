@@ -1,35 +1,30 @@
-import { Array, type Effect, HashSet, Option, Struct } from 'effect';
+import { Array, type Effect, Graph, Option, String, Struct } from 'effect';
 import type { CMakeTree } from '#/cmake-tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
-const HOST_TARGET = /^(?:rhino_sdk_cpp|Vulkan|CUDA|OpenCL|OpenGL)::/u;
+const HOST_PACKAGES = ['Vulkan', 'CUDA', 'OpenCL', 'OpenGL'] as const;
 const HOST_LINK = /(?:-framework\s+(?:Metal(?:FX)?|AppKit|UIKit)\b|\.app\/Contents\/(?:Frameworks|MacOS)\b)/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const benchmarkTargets = ({ targets, imported }: Pick<Effect.Success<ReturnType<CMakeTree['reply']>>, 'targets' | 'imported'>) => {
+const benchmarkTargets = ({ targets, imported }: Pick<Effect.Success<ReturnType<CMakeTree['reply']>>, 'targets' | 'imported'>, hostPackages: readonly string[] = []) => {
     const linked = [...targets, ...imported];
-    const dependents = Array.groupBy(
-        linked.flatMap(({ id, linkLibraries = [], interfaceLinkLibraries = [] }) => [...linkLibraries, ...interfaceLinkLibraries].flatMap(({ id: dependency }) => (dependency === undefined ? [] : [{ dependency, dependent: id }]))),
-        Struct.get('dependency'),
-    );
-    const reachable = (seeds: readonly string[]) =>
-        HashSet.fromIterable(
-            Array.unfold({ pending: seeds, visited: HashSet.empty<string>() }, ({ pending, visited }) =>
-                Array.findFirst(pending, (id) => !HashSet.has(visited, id)).pipe(
-                    Option.map((id) => {
-                        const reached = HashSet.add(visited, id);
-                        return [id, { pending: [...pending.filter((entry) => !HashSet.has(reached, entry)), ...(dependents[id] ?? []).map(Struct.get('dependent'))], visited: reached }] as const;
-                    }),
-                ),
-            ),
-        );
-    const benchmarked = reachable(imported.filter(({ name }) => BENCHMARK_TARGETS.has(name)).map(Struct.get('id')));
-    const hosted = reachable(linked.filter(({ name, link }) => HOST_TARGET.test(name) || HOST_LINK.test((link?.commandFragments ?? []).map(Struct.get('fragment')).join(' '))).map(Struct.get('id')));
+    const hosts = new Set<string>([...HOST_PACKAGES, ...hostPackages]);
+    const ids = Array.dedupe(linked.map(Struct.get('id')));
+    const positions = new Map(ids.map((id, index) => [id, index] as const));
+    const indexes = (stated: readonly { readonly id?: string }[]) => stated.flatMap(({ id = '' }) => Array.fromNullishOr(positions.get(id)));
+    const links = Graph.fromSnapshot({
+        type: 'directed',
+        nodes: ids.map((data, index) => ({ index, data })),
+        edges: linked.flatMap((target) => Array.cartesian(indexes([target]), indexes([...(target.linkLibraries ?? []), ...(target.interfaceLinkLibraries ?? [])]))).map(([source, target], index) => ({ index, source, target, data: undefined })),
+    });
+    const reachable = (seeds: typeof linked) => new Set(links.pipe(Graph.dfs({ start: indexes(seeds), direction: 'incoming' }), Graph.values));
+    const benchmarked = reachable(imported.filter(({ name }) => BENCHMARK_TARGETS.has(name)));
+    const hosted = reachable(linked.filter(({ name, link }) => Option.exists(String.indexOf('::')(name), (end) => hosts.has(name.slice(0, end))) || HOST_LINK.test((link?.commandFragments ?? []).map(Struct.get('fragment')).join(' '))));
     return Array.groupBy(
-        targets.filter(({ type, abstract, id }) => type === 'EXECUTABLE' && abstract !== true && HashSet.has(benchmarked, id)).map(({ root, artifacts = [], id }) => ({ root, artifacts, hosted: HashSet.has(hosted, id) })),
+        targets.filter(({ type, abstract, id }) => type === 'EXECUTABLE' && abstract !== true && benchmarked.has(id)).map(({ root, artifacts = [], id }) => ({ root, artifacts, hosted: hosted.has(id) })),
         Struct.get('root'),
     );
 };

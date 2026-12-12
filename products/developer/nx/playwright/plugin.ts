@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
@@ -10,7 +9,6 @@ import { Array, Effect, Option, Order, Record, Result, Schema, String, Struct, U
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLAYWRIGHT_CONFIG_GLOB = '**/playwright.config.{js,mjs,ts,cjs,mts,cts}';
-const VITEST_CONFIG_FILES = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.cts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.cjs'] as const;
 const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
 const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 
@@ -64,7 +62,7 @@ const plugin = Plugin({
             return isProject(home)
                 ? Effect.gen(function* () {
                       const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), Dependencies), { onNone: Array.empty<string>, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) });
-                      const hasSiblingVitest = declaredPackages.includes('vitest') || VITEST_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, home, name)));
+                      const hasSiblingVitest = declaredPackages.includes('vitest') || paths.hasConfig(join(workspaceRoot, home), 'vitest');
                       const outputTemplate = Option.fromUndefinedOr(options.outputPath).pipe(
                           Option.map((raw) => normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '')),
                           Option.filter(String.isNonEmpty),

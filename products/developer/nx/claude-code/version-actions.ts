@@ -18,7 +18,7 @@ const ClaudeCodeVersionActions = versionActions({
     decode: ({ text, file }) => Schema.decodeEffect(Manifest.Versioned)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`))),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),
-    updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate, decode, read }, newVersion) {
+    updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate, confirm, read }, newVersion) {
         const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(Manifest.file));
         const marketplace = paths.normalizeRoot(options.marketplace);
         const edits = yield* Effect.forEach(
@@ -28,13 +28,7 @@ const ClaudeCodeVersionActions = versionActions({
                     text,
                     manifest: { name },
                 } = yield* read(file);
-                const updated = applyEdits(text, modify(text, ['version'], version, {}));
-                yield* decode({ text: updated, file }).pipe(
-                    Effect.filterOrFail(
-                        (written) => written.version === version,
-                        (written) => new Cause.UnknownError(written.version, `${file} states version ${written.version} once ${version} is written`),
-                    ),
-                );
+                const { text: updated } = yield* confirm({ text: applyEdits(text, modify(text, ['version'], version, {})), file }, version);
                 return { file, name, updated };
             }),
         );

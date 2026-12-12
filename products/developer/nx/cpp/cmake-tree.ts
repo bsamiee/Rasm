@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Platform } from '@rasm/nx/workspace/platform';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 
@@ -203,8 +204,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     prune(declared: ReadonlySet<string>) {
         const { records } = this;
         return FileSystem.FileSystem.use((fs) =>
-            fs.readDirectory(records).pipe(
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
+            readOptional.folder(records).pipe(
                 Effect.flatMap(
                     Effect.forEach(
                         (entry) =>
@@ -380,12 +380,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             vcpkg: stated.pipe(
                                 Option.map(
                                     Effect.fnUntraced(function* ({ manifest, installed, triplet }) {
-                                        const optional = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
-                                            fs.readFileString(file).pipe(
-                                                Effect.flatMap(decode(schema, file)),
-                                                Effect.asSome,
-                                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-                                            );
+                                        const optional = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => readOptional.file(file).pipe(Effect.flatMap((text) => text.pipe(Option.map(decode(schema, file)), Effect.transposeOption)));
                                         const list = <S extends Schema.Decoder<unknown>>(schema: S, command: string, words: readonly string[]) =>
                                             run(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }).pipe(Effect.flatMap(({ stdout }) => decode(schema, `vcpkg ${command} --x-install-root=${installed}`)(stdout)));
                                         const registries = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => optional(Registries, join(manifest, file)), { concurrency: 'unbounded' }));

@@ -1,9 +1,11 @@
 import { basename, dirname, join, posix } from 'node:path';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import type { Platform } from '@rasm/nx/workspace/platform';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { benchmarkTargets } from '#/benchmark-targets';
 import { CMakeLists } from '#/cmake-lists';
@@ -15,7 +17,7 @@ const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --versio
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'baselinesPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['outputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)), hostPackages: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,10 +45,7 @@ const plugin = Plugin({
             const fs = yield* FileSystem.FileSystem;
             const tree = posix.dirname(file);
             const listFile = posix.join(tree, CMakeLists.filename);
-            const lists = yield* fs.readFileString(join(workspaceRoot, listFile)).pipe(
-                Effect.map((text) => Option.some(new CMakeLists({ text, file: listFile }))),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<CMakeLists>())),
-            );
+            const lists = yield* readOptional.file(join(workspaceRoot, listFile)).pipe(Effect.map(Option.map((text) => new CMakeLists({ text, file: listFile }))));
             return yield* Option.match(lists, {
                 onNone: () => Effect.succeed({ sources: [file], installed: [join(workspaceRoot, listFile)] }),
                 onSome: Effect.fnUntraced(function* (cmakeLists) {
@@ -97,7 +96,7 @@ const plugin = Plugin({
                                 const roots = new Set(kept.map(Struct.get('root')));
                                 const portOf = new Map(ports.flatMap(({ root, artifacts }) => artifacts.map((artifact) => [artifact, root] as const)));
                                 const ownById = new Map(reply.targets.map((target) => [target.id, target] as const));
-                                const benchmarksByRoot = benchmarkTargets(reply);
+                                const benchmarksByRoot = benchmarkTargets(reply, options.hostPackages);
                                 const portById = new Map(
                                     reply.imported.flatMap((target) =>
                                         Option.toArray(Array.findFirst([...(target.artifacts ?? []).map(({ path }) => reply.built(path)), ...target.backtraceGraph.files.map(reply.source)], (path) => Option.fromUndefinedOr(portOf.get(path)))).map(
@@ -311,13 +310,12 @@ const plugin = Plugin({
                             ...emit(benchmarking, (held) => {
                                 const base = configured(held, ({ builtStep, member }) => {
                                     const outputDir = options.outputPath === undefined ? posix.join(member.directory, 'bench') : posix.join(context.resolveOutput(options.outputPath, root, name), 'bench');
-                                    const baselinesDir = options.baselinesPath === undefined ? undefined : context.resolveOutput(options.baselinesPath, root, name);
                                     return {
                                         tree,
                                         presets: [builtStep],
                                         executables: member.executables,
                                         outputDir,
-                                        ...(baselinesDir !== undefined && { baselinesDir }),
+                                        ...benchmarkPaths({ root, name }, context),
                                     };
                                 });
                                 return [

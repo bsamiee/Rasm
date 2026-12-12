@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { NxError } from '@rasm/nx/errors';
 import { paths } from '@rasm/nx/workspace/paths';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { Array, Config, Data, Effect, FileSystem, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { UserDirectories } from 'effect/persistence';
@@ -22,12 +23,6 @@ const BuildVersion = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const versionFile = (at: string) => join(at, 'Engine', 'Build', 'Build.version');
-
-const readOptional = (file: string) =>
-    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-        Effect.asSome,
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-    );
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -67,7 +62,7 @@ class Engine extends Data.Class<{
                     Effect.orElseSucceed(() => '/Applications/Xcode.app/Contents/Developer'),
                 );
                 const plist = resolve(developer, '..', 'version.plist');
-                return { text: yield* readOptional(plist), stampFiles: [XCODE_SELECT_LINK, plist] };
+                return { text: yield* readOptional.file(plist), stampFiles: [XCODE_SELECT_LINK, plist] };
             }),
         },
         linux: {
@@ -79,7 +74,7 @@ class Engine extends Data.Class<{
             compiler: Effect.fnUntraced(function* (root: string) {
                 const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
                 const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
-                return { text: Option.orElse(yield* readOptional(file), () => Option.map(multiarch, basename)), stampFiles: [file] };
+                return { text: Option.orElse(yield* readOptional.file(file), () => Option.map(multiarch, basename)), stampFiles: [file] };
             }),
         },
     };

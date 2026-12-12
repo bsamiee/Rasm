@@ -1,4 +1,4 @@
-import { join, parse, posix } from 'node:path';
+import { join, parse } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
@@ -43,13 +43,11 @@ const deploy = executor(
         const written = (yield* outputsOf === undefined ? files : outputs(outputsOf)).map((file) => join(root, file));
         const projectDir = join(root, project.data.root);
         const storeFile = join(projectDir, Listing.file);
-        const archives = yield* Effect.filterMapEffect(
-            written.filter((file) => file.endsWith('.zip') && !posix.basename(file).startsWith('.')),
-            (archive) =>
-                Manifest.read(archive).pipe(
-                    Effect.map((manifest) => ({ archive, manifest })),
-                    Effect.result,
-                ),
+        const archives = yield* Effect.filterMapEffect(written.filter(ZipArchive.isFinished), (archive) =>
+            Manifest.read(archive).pipe(
+                Effect.map((manifest) => ({ archive, manifest })),
+                Effect.result,
+            ),
         ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${Manifest.file} it takes in what ${Array.isReadonlyArrayNonEmpty(written) ? 'its builds wrote' : 'its folder holds'}`)));
         yield* Effect.forEach(
             archives,

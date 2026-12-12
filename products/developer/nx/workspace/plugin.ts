@@ -32,10 +32,8 @@ class NxConformance extends Schema.Opaque<NxConformance>()(
 const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
-    options: Schema.Struct({
-        conformanceInputs: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
-    }),
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, options, unregistered, executor, nxExecutor, targetName, targetGlob, toolTarget, toolGlob, upgrade, readJson, readProjectName, readDeclaredTargets, workspaceRoot }) {
+    options: Schema.Struct({}),
+    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, targetGlob, toolTarget, toolGlob, upgrade, readJson, readProjectName, readDeclaredTargets, workspaceRoot }) {
         const rootFile = ['package.json', 'project.json'].find((candidate) => configFiles.includes(candidate));
         const rootMissed = rootFile !== undefined && missed.includes(rootFile);
         const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* rootMissed ? Effect.asSome(glob(ROOT_GLOBS)) : Effect.succeedNone, () => []);
@@ -175,7 +173,6 @@ const plugin = Plugin({
                                                         '{workspaceRoot}/**/{executors,generators}/**/schema.json',
                                                         '{workspaceRoot}/**/.gitignore',
                                                         ...ruleProjects.map((project) => ({ input: 'default' as const, projects: [project] })),
-                                                        ...(options.conformanceInputs ?? []),
                                                     ],
                                                     metadata: {
                                                         description: 'Checks workspace conformance rules against the project graph',

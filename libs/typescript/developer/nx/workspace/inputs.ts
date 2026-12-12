@@ -1,12 +1,11 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
-import { env } from 'node:process';
 import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { hashObject, type PackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
 import { Array, Effect, Function, Option, Predicate, Record, Result, Struct } from 'effect';
-import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
+import { freshOnDisk } from '#/workspace/fresh-on-disk';
 import { paths } from '#/workspace/paths';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -157,7 +156,7 @@ const Inputs = {
             });
             return { installed, packages: Array.dedupe(external), projects: Array.dedupe(projects) };
         };
-        return env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon() || env['VITEST'] === 'true' ? compute() : packageResolutions.getOrInsertComputed(hashObject(input), compute);
+        return freshOnDisk() ? compute() : packageResolutions.getOrInsertComputed(hashObject(input), compute);
     },
     join: (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
         const [external, kept] = Array.partition(inputs, (entry) => (Predicate.hasProperty(entry, 'externalDependencies') && Array.isArray(entry.externalDependencies) ? Result.succeed(entry.externalDependencies) : Result.fail(entry)));

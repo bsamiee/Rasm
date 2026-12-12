@@ -3,10 +3,14 @@ import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve 
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { getDaemonClientEnvGeneration, hashFile, hashObject, PluginCache, quoteShellArg } from '@nx/devkit/internal';
+import { hashFile, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
-import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Graph, Match, Option, Order, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
+import { refuseStale } from '@rasm/nx/workspace/refuse-stale';
+import { stampedCache } from '@rasm/nx/workspace/stamped-cache';
+import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Graph, Match, Option, Order, Predicate, Record, RegExp, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import type { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,6 +47,7 @@ const XCODE_AUX_GLOB = '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}';
 const SWIFT_RUNTIME = { runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version && uname -sm' } as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
 const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] as const;
+const THRESHOLDS = 'Thresholds/6.4';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,63 +58,7 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
-const Payload = <S extends Schema.Top>(value: S) => Schema.optionalKey(Schema.Struct({ value }).pipe(Schema.encodeKeys({ value: '_0' })));
-const Setting = Schema.Struct({
-    tool: Schema.String,
-    condition: Schema.optionalKey(Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings })),
-    kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
-});
-
-class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
-    Schema.Struct({
-        described: Schema.Struct({
-            name: Schema.String,
-            platforms: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            dependencies: Schema.Array(
-                Schema.Struct({
-                    url: Schema.optionalKey(Schema.String),
-                    requirement: Schema.optionalKey(Schema.Struct({ range: Schema.Struct({ lower_bound: Schema.SemVerFromString, upper_bound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) })),
-                }),
-            ),
-            targets: Schema.Array(
-                Schema.Struct({
-                    name: Schema.String,
-                    type: Schema.String,
-                    module_type: Schema.String,
-                    path: Schema.String,
-                    sources: Strings,
-                    target_dependencies: Strings,
-                    product_dependencies: Strings,
-                    resources: Schema.Array(Schema.Struct({ path: Schema.String })).pipe(Schema.optionalKey),
-                }),
-            ),
-            products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
-        }).pipe(Schema.fromJsonString),
-        dumped: Schema.Struct({
-            dependencies: Schema.Array(
-                Schema.Struct({
-                    fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
-                }),
-            ),
-            targets: Schema.Array(
-                Schema.Struct({
-                    name: Schema.String,
-                    exclude: Strings,
-                    publicHeadersPath: Schema.optionalKey(Schema.String),
-                    settings: Schema.Array(Setting),
-                    dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
-                    pluginUsages: Schema.Struct({
-                        plugin: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])),
-                    }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
-                }),
-            ),
-        }).pipe(Schema.fromJsonString),
-        debug: Schema.String,
-        release: Schema.String,
-    }),
-) {}
+const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 
 const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) }));
 
@@ -238,12 +187,39 @@ const linkedTargets = (local: DescribedPackage, products?: readonly string[]) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const base = Plugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}',
     options: Options,
     versionActions: true,
-    dependencies: true,
+    dependencies: ({ projects }) => {
+        const consumers = Record.collect(projects, (name, data) =>
+            Schema.decodeUnknownOption(BuildFilesMetadata)(data.metadata).pipe(
+                Option.filter(({ technologies, buildFiles }) => technologies.includes('xcode') && buildFiles.length > 0),
+                Option.map(({ buildFiles }) => buildFiles.map((at) => ({ source: name, at }))),
+                Option.getOrElse(Array.empty<{ readonly source: string; readonly at: string }>),
+            ),
+        ).flat();
+        return Array.match(consumers, {
+            onEmpty: () => Promise.resolve(Array.empty<RawProjectGraphDependency>()),
+            onNonEmpty: (list) =>
+                import('@nx/devkit').then(({ getOutputsForTargetAndConfiguration }) => {
+                    const outputs = Record.collect(projects, (name, data) =>
+                        Record.collect(
+                            Record.filter(data.targets ?? {}, ({ outputs: targetOutputs }) => targetOutputs !== undefined),
+                            (target, { configurations = {} }) =>
+                                [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
+                                    .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
+                                    .filter((output) => !output.startsWith('!'))
+                                    .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
+                        ).flat(),
+                    ).flat();
+                    return list.flatMap(({ source, at }) =>
+                        Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || paths.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
+                    );
+                }),
+        });
+    },
     nodes: (_missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
@@ -254,39 +230,27 @@ const base = Plugin({
                   const legacy = configFiles.filter((file) => basename(file) === 'project.pbxproj' && !allFiles.has(join(dirname(file), 'project.xcproj')));
                   const containers = configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))).toSorted();
                   const marker = (containerPath: string) => containers.find((file) => dirname(file) === containerPath) ?? containerPath;
-                  const [{ machine }, { default: which }, { run }, { hashMultiGlobWithWorkspaceContext }, { Analyzer }] = yield* Effect.all(
+                  const [{ machine }, { run }, { hashMultiGlobWithWorkspaceContext }, { Analyzer }, { SwiftPackage }] = yield* Effect.all(
                       [
                           Effect.promise(() => import('node:os')),
-                          Effect.tryPromise({ try: () => import('which'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load which') }),
                           Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') }),
                           Effect.promise(() => import('nx/src/utils/workspace-context')),
                           Effect.promise(() => import('#/analyzer')),
+                          Effect.promise(() => import('#/swift-package')),
                       ],
                       { concurrency: 'unbounded' },
                   );
                   const metalPatterns = options.metalSources ?? [];
-                  const [developer, swiftBin, toolchains, xcconfig, bundledGlob, metalGlobs] = yield* Effect.all(
-                      [
-                          Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(run(['xcode-select', '--print-path'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim())]).pipe(
-                              Effect.tap(fs.access),
-                              Effect.option,
-                          ),
-                          Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.map(Option.fromNullOr)),
-                          Config.option(Config.NonEmptyString('TOOLCHAINS')),
-                          Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE')),
-                          glob(['**/{Info.plist,*.entitlements}']),
-                          metalPatterns.length > 0 ? glob(metalPatterns) : Effect.succeed(Array.empty<readonly string[]>()),
-                      ],
+                  const [reader, xcconfig, bundledGlob, metalGlobs] = yield* Effect.all(
+                      [SwiftPackage.open(workspaceRoot, manifests), Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE')), glob(['**/{Info.plist,*.entitlements}']), metalPatterns.length > 0 ? glob(metalPatterns) : Effect.succeed(Array.empty<readonly string[]>())],
                       { concurrency: 'unbounded' },
                   );
                   const bundled = bundledGlob[0] ?? [];
                   const metalFiles = Array.dedupe(metalGlobs.flat());
-                  const toolchain = Option.all([developer, swiftBin]);
-                  const swiftInstalled = Option.match(toolchain, { onNone: Array.empty<string>, onSome: ([dev, swift]) => [join(dev, '..', 'version.plist'), swift] });
                   const xcodeOutcome = yield* Array.isReadonlyArrayEmpty(containers)
                       ? Effect.succeed({ _tag: 'Skipped' as const })
                       : Effect.gen(function* () {
-                            yield* developer.pipe(
+                            yield* reader.developer.pipe(
                                 Effect.fromOption,
                                 Effect.flatMap((dev) => fs.access(join(dev, 'usr', 'bin', 'xcodebuild'))),
                                 Effect.mapError(() => new Cause.NoSuchElementError('xcodebuild absent')),
@@ -302,39 +266,17 @@ const base = Plugin({
                                           Effect.orElseSucceed(() => ({ sources: Array.empty<string>(), files: { [relativize(`${binary}.hash`)]: '' } })),
                                       );
                                       const found = yield* sources.length > 0 ? glob(sources) : Effect.succeed(Array.empty<readonly string[]>());
-                                      const changed = Array.union(found.flat(), Record.keys(files)).filter((file) => files[file] !== hashFile(join(workspaceRoot, file)));
-                                      if (Array.isReadonlyArrayNonEmpty(changed)) {
-                                          return yield* new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${Analyzer.rebuild}`);
-                                      }
+                                      yield* refuseStale({ artifact: 'nx-swift-analyzer', rebuild: Analyzer.rebuild, files: Array.union(found.flat(), Record.keys(files)), recorded: files, digest: (file) => Effect.sync(() => hashFile(join(workspaceRoot, file))) });
                                       return [...sources, escapeGlob(relativize(`${binary}.hash`))];
                                   })
                                 : Effect.succeed(Array.empty<string>());
-                            const cache = new PluginCache<{ readonly stamp: string; readonly raw: string }>(join(paths.dataDirectory(workspaceRoot), 'rasm-nx-swift-xcode.hash'));
-                            const envGeneration = getDaemonClientEnvGeneration();
-                            const key = hashObject({ containers, workspaceRoot });
                             const [sourceHash = ''] = yield* Effect.tryPromise({
                                 try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, [[XCODE_GLOB, XCODE_AUX_GLOB]]),
                                 catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Xcode container inputs'),
                             });
-                            const stamp = hashObject([sourceHash, hashFile(binary)]);
-                            const report = yield* Option.fromUndefinedOr(cache.get(key)).pipe(
-                                Option.filter((entry) => entry.stamp === stamp),
-                                Option.match({
-                                    onSome: ({ raw }) => Schema.decodeEffect(AnalyzerReportJson)(raw),
-                                    onNone: Effect.fnUntraced(function* () {
-                                        const { stdout } = yield* run([binary, 'analyze', ...containers], { cwd: workspaceRoot });
-                                        const decoded = yield* Schema.decodeEffect(AnalyzerReportJson)(stdout).pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${Analyzer.rebuild}: ${message}`)));
-                                        yield* Effect.when(
-                                            Effect.sync(() => {
-                                                cache.set(key, { stamp, raw: stdout });
-                                                cache.writeToDisk();
-                                            }),
-                                            Effect.sync(() => getDaemonClientEnvGeneration() === envGeneration),
-                                        );
-                                        return decoded;
-                                    }),
-                                }),
-                            );
+                            const report = yield* stampedCache({ workspaceRoot, name: 'rasm-nx-swift-xcode', schema: AnalyzerReportJson })
+                                .read({ containers }, hashObject([sourceHash, hashFile(binary)]), Effect.map(run([binary, 'analyze', ...containers], { cwd: workspaceRoot }), Struct.get('stdout')))
+                                .pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${Analyzer.rebuild} builds and stamps it: ${message}`)));
                             return { _tag: 'Analyzed' as const, binary, report, stampPatterns };
                         }).pipe(Effect.catchIf(Cause.isNoSuchElementError, ({ message }) => Effect.succeed({ _tag: 'Missing' as const, warning: `no Xcode target from ${containers.join(', ')}: ${message}` })));
                   const analyzerMissing = xcodeOutcome._tag === 'Missing';
@@ -373,60 +315,21 @@ const base = Plugin({
                       };
                   });
                   const xcodeFailures = xcodeOutcome._tag === 'Analyzed' ? Record.toEntries(xcodeOutcome.report.failures).map(([containerPath, reason]) => [marker(containerPath), new Cause.UnknownError(containerPath, reason)] as const) : Array.empty<readonly [string, Error]>();
-                  const packageEntries = yield* Option.isSome(toolchain) && manifests.length > 0
-                      ? Effect.gen(function* () {
-                            const cache = new PluginCache<{ readonly stamp: string; readonly raw: typeof SwiftPackage.Encoded }>(join(paths.dataDirectory(workspaceRoot), 'rasm-nx-swift-packages.hash'));
-                            const envGeneration = getDaemonClientEnvGeneration();
-                            const installedStamp = hashObject([...swiftInstalled.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]);
-                            const sourceHashes = yield* Effect.tryPromise({
-                                try: () =>
-                                    hashMultiGlobWithWorkspaceContext(
-                                        workspaceRoot,
-                                        manifests.map((file) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')]),
-                                    ),
-                                catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Swift package manifests'),
-                            });
-                            const dirtyRef = yield* Ref.make(false);
-                            const entries = yield* Effect.forEach(
-                                manifests,
-                                Effect.fnUntraced(function* (file: string, index: number) {
-                                    const folder = dirname(file);
-                                    const key = hashObject({ file, workspaceRoot });
-                                    const stamp = hashObject([sourceHashes[index] ?? '', installedStamp]);
-                                    const raw = yield* Option.fromUndefinedOr(cache.get(key)).pipe(
-                                        Option.filter((entry) => entry.stamp === stamp),
-                                        Option.match({
-                                            onSome: (entry) => Effect.succeed(entry.raw),
-                                            onNone: Effect.fnUntraced(function* () {
-                                                const swift = (command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
-                                                const bin = (...argv: readonly string[]) => Effect.map(swift('build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
-                                                const describedAndDebug = yield* Effect.fromResult(Result.all(yield* Effect.all({ described: swift('package', 'describe', '--type', 'json'), dumped: swift('package', 'dump-package'), debug: bin() }, { concurrency: 'unbounded', mode: 'result' })));
-                                                const fresh = { ...describedAndDebug, release: describedAndDebug.debug.endsWith('/debug') ? `${describedAndDebug.debug.slice(0, -'/debug'.length)}/release` : yield* bin('--configuration', 'release') };
-                                                cache.set(key, { stamp, raw: fresh });
-                                                yield* Ref.set(dirtyRef, true);
-                                                return fresh;
-                                            }),
-                                        }),
-                                    );
-                                    const decoded = yield* Schema.decodeEffect(SwiftPackage)(raw);
-                                    const { files } = yield* fs.readFileString(join(workspaceRoot, folder, 'package.json')).pipe(
-                                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
-                                        Effect.flatMap(Schema.decodeEffect(PackageFiles)),
-                                    );
+                  const packageEntries = Array.isReadonlyArrayEmpty(reader.installed)
+                      ? []
+                      : yield* Effect.forEach(
+                            manifests,
+                            (file) =>
+                                Effect.gen(function* () {
+                                    const decoded = yield* reader.read(file);
+                                    const { files } = yield* readOptional.file(join(workspaceRoot, dirname(file), 'package.json')).pipe(Effect.map(Option.getOrElse(() => '{}')), Effect.flatMap(Schema.decodeEffect(PackageFiles)));
                                     return { file, decoded, files };
-                                }, Effect.result),
-                                { concurrency: 'unbounded' },
-                            ).pipe(
-                                Effect.ensuring(
-                                    Effect.when(
-                                        Effect.sync(() => cache.writeToDisk()),
-                                        Ref.get(dirtyRef).pipe(Effect.map((dirty) => dirty && getDaemonClientEnvGeneration() === envGeneration)),
-                                    ),
+                                }).pipe(
+                                    Effect.result,
+                                    Effect.map((entry) => [file, entry] as const),
                                 ),
-                            );
-                            return Array.zip(manifests, entries);
-                        })
-                      : Effect.succeed([]);
+                            { concurrency: 'unbounded' },
+                        );
                   const [describedPackages, packageFailures] = Array.partition(packageEntries, ([file, result]) =>
                       Result.match(result, {
                           onFailure: (error) => Result.fail([file, error] as const),
@@ -446,7 +349,7 @@ const base = Plugin({
                   const clangHeaderResults = yield* clangHeaderGlobs.length > 0 ? glob(clangHeaderGlobs) : Effect.succeed(Array.empty<readonly string[]>());
                   const clangHeadersByGlob = new Map(Array.zip(clangHeaderGlobs, clangHeaderResults));
                   const warningPairs: readonly (readonly [string, string])[] = [
-                      ...(Option.isNone(toolchain) && manifests[0] !== undefined ? [[manifests[0], `no project from ${manifests.join(', ')}: no Swift toolchain`] as const] : []),
+                      ...(Array.isReadonlyArrayEmpty(reader.installed) && manifests[0] !== undefined ? [[manifests[0], `no project from ${manifests.join(', ')}: no Swift toolchain`] as const] : []),
                       ...(xcodeOutcome._tag === 'Missing' && containers[0] !== undefined ? [[containers[0], xcodeOutcome.warning] as const] : []),
                       ...Array.cartesian(
                           describedPackages.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at }))),
@@ -530,12 +433,10 @@ const base = Plugin({
                                                       target: {
                                                           executor: runExecutor,
                                                           cache: true,
+                                                          dependsOn: [buildTarget],
                                                           inputs: buildInputs,
-                                                          options: { runs: [buildCmd] },
-                                                          metadata: {
-                                                              description: `Checks ${title} by compiling its SwiftPM targets`,
-                                                              help: { command: 'swift build --help', example: { args: ['--product', products[0]?.name ?? title] } },
-                                                          },
+                                                          options: { runs: [] },
+                                                          metadata: { description: `Checks ${title} by building its SwiftPM targets` },
                                                       },
                                                   },
                                               ]),
@@ -566,8 +467,8 @@ const base = Plugin({
                                                 executor: executor('bench'),
                                                 cache: false,
                                                 parallelism: false,
-                                                inputs: [...buildInputs, paths.fileset(folder, 'Thresholds/6.4', '**/*')],
-                                                options: { packagePath: folder },
+                                                inputs: [...buildInputs, paths.fileset(folder, THRESHOLDS, '**/*')],
+                                                options: { packagePath: folder, thresholdsPath: THRESHOLDS },
                                                 defaultConfiguration: 'check',
                                                 configurations: {
                                                     ...Record.fromIterableWith(
@@ -614,7 +515,7 @@ const base = Plugin({
                               const headerFiles = UndefinedOr.match(target.headerRoot, { onUndefined: Array.empty<string>, onDefined: (dir) => clangHeadersByGlob.get(join(target.at, dir, '**/*.h')) ?? [] });
                               const excludedHeaders = target.module_type === 'ClangTarget' ? [] : Array.fromNullishOr(target.headerRoot);
                               const headerStd = target.cFlags.some((flag) => flag.startsWith('-std=')) ? [] : (['-std=c23'] as const);
-                              const headerFilter = `--header-filter=(?:^|/)${RegExp.escape(target.at)}/`;
+                              const headerFilter = `--header-filter=(^|/)${RegExp.escape(target.at)}/`;
                               const lint = (...extra: readonly string[]) => ({
                                   sdk: 'macosx',
                                   runs: [
@@ -889,7 +790,7 @@ const base = Plugin({
                                                 cache: true,
                                                 parallelism: false,
                                                 dependsOn: [buildTarget, `^${buildTarget}`],
-                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, paths.fileset(options.exportOptions ?? join('.config', 'xcode', 'ExportOptions.plist')), { env: 'ASC_API_KEY_ID' }],
+                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, ...Array.fromNullishOr(options.exportOptions).map((at) => paths.fileset(at)), { env: 'ASC_API_KEY_ID' }],
                                                 options: { exports: archived.map(({ devArchiveRun, packageDir }) => ({ run: devArchiveRun, outputDir: packageDir })), outputs: archived.map(Struct.get('zipOutput')), ...(options.exportOptions !== undefined && { exportOptions: options.exportOptions }) },
                                                 configurations: { release: { release: true, exports: archived.map(({ archive, packageDir }) => ({ archive, outputDir: packageDir })), outputs: archived.map(Struct.get('dmgOutput')) } },
                                                 metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
@@ -1071,7 +972,7 @@ const base = Plugin({
                                     ...linked.sources,
                                 ]),
                                 listings: linked.listings,
-                                installed: [...analyzerInstalled, ...swiftInstalled],
+                                installed: [...analyzerInstalled, ...reader.installed],
                                 environment: ['XCODE_XCCONFIG_FILE', 'DEVELOPER_DIR', 'TOOLCHAINS'],
                                 warnings: warningsFor(file),
                             };
@@ -1081,9 +982,9 @@ const base = Plugin({
                           onUndefined: () =>
                               Match.value(basename(file)).pipe(
                                   Match.when('Package.swift', () =>
-                                      Option.match(toolchain, {
-                                          onNone: () => ({ warnings: warningsFor(file) }),
-                                          onSome: () => ({
+                                      Array.match(reader.installed, {
+                                          onEmpty: () => ({ warnings: warningsFor(file) }),
+                                          onNonEmpty: (installed) => ({
                                               projects: projectsByOwnerFile.get(file) ?? {},
                                               edges: edgesByFile.get(file) ?? [],
                                               sources: Array.dedupe([
@@ -1103,7 +1004,7 @@ const base = Plugin({
                                                   ...linked.sources,
                                               ]),
                                               listings: linked.listings,
-                                              installed: [...swiftInstalled, ...analyzerInstalled],
+                                              installed: [...installed, ...analyzerInstalled],
                                               environment: ['DEVELOPER_DIR', 'TOOLCHAINS'],
                                               warnings: warningsFor(file),
                                           }),
@@ -1117,39 +1018,6 @@ const base = Plugin({
               })
             : (file: string) => ({ sources: [escapeGlob(file)] }),
 });
-
-const plugin: typeof base = {
-    ...base,
-    createDependencies: (options, context) => {
-        const consumers = Record.collect(context.projects, (name, data) =>
-            Schema.decodeUnknownOption(BuildFilesMetadata)(data.metadata).pipe(
-                Option.filter(({ technologies, buildFiles }) => technologies.includes('xcode') && buildFiles.length > 0),
-                Option.map(({ buildFiles }) => buildFiles.map((at) => ({ source: name, at }))),
-                Option.getOrElse(Array.empty<{ readonly source: string; readonly at: string }>),
-            ),
-        ).flat();
-        const producers = Array.match(consumers, {
-            onEmpty: () => Promise.resolve(Array.empty<RawProjectGraphDependency>()),
-            onNonEmpty: (list) =>
-                import('@nx/devkit').then(({ getOutputsForTargetAndConfiguration }) => {
-                    const outputs = Record.collect(context.projects, (name, data) =>
-                        Record.collect(
-                            Record.filter(data.targets ?? {}, ({ outputs: targetOutputs }) => targetOutputs !== undefined),
-                            (target, { configurations = {} }) =>
-                                [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
-                                    .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
-                                    .filter((output) => !output.startsWith('!'))
-                                    .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
-                        ).flat(),
-                    ).flat();
-                    return list.flatMap(({ source, at }) =>
-                        Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || paths.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
-                    );
-                }),
-        });
-        return Promise.all([Promise.resolve(base.createDependencies?.(options, context) ?? []), producers]).then(([edges, extra]) => [...edges, ...extra]);
-    },
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

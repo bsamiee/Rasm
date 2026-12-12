@@ -3,19 +3,67 @@
     "$id": "tests-layout",
     "type": "object",
     "properties": {
-        "supportLanguages": {
-            "description": "Language roots permitted directly under tests/support",
+        "support": {
+            "description": "Test and benchmark harness folder and its language roots",
+            "type": "object",
+            "properties": {
+                "folder": {
+                    "type": "string"
+                },
+                "roots": {
+                    "description": "Folders permitted directly under folder",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                }
+            },
+            "required": ["folder", "roots"],
+            "additionalProperties": false
+        },
+        "benchmarks": {
+            "description": "Benchmark suite folder and its language and data roots",
+            "type": "object",
+            "properties": {
+                "folder": {
+                    "type": "string"
+                },
+                "roots": {
+                    "description": "Folders permitted directly under folder",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "uniqueItems": true
+                }
+            },
+            "required": ["folder", "roots"],
+            "additionalProperties": false
+        },
+        "suites": {
+            "description": "Folders holding unit and integration suites, free of benchmarks",
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+                "type": "string"
+            },
             "uniqueItems": true
         },
-        "benchmarkRoots": {
-            "description": "Language and data roots permitted directly under tests/benchmarks",
-            "type": "array",
-            "items": { "type": "string" },
-            "uniqueItems": true
+        "python": {
+            "description": "Python support folder and the import namespace its packages share",
+            "type": "object",
+            "properties": {
+                "folder": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "type": "string"
+                }
+            },
+            "required": ["folder", "namespace"],
+            "additionalProperties": false
         }
     },
-    "required": ["supportLanguages", "benchmarkRoots"],
+    "required": ["support", "benchmarks", "suites", "python"],
     "additionalProperties": false
 }

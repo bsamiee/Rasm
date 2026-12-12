@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
@@ -11,7 +10,6 @@ import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Sch
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'] as const;
 const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { args: '--expect-no-changes' } };
 const RUNS = {
     install: { args: ['install'], serial: true },
@@ -95,7 +93,7 @@ const plugin = Plugin({
             .flatMap(({ file, root }) =>
                 Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts.config)))).map(({ program, hosts }) => {
                     const tsEmit = readTsconfigEmit(workspaceRoot, root, jsonCache);
-                    const hasVite = VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
+                    const hasVite = paths.hasConfig(join(workspaceRoot, root), 'vite');
                     const defaultBuild = targetName('build');
                     const requestedBuild = hosts.buildTargetName ?? defaultBuild;
                     return {

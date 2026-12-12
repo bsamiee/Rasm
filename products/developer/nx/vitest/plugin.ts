@@ -1,14 +1,10 @@
-import { existsSync } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Effect, Equal, FileSystem, HashMap, HashSet, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PLAYWRIGHT_CONFIG_FILES = ['playwright.config.ts', 'playwright.config.mts', 'playwright.config.cts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -156,7 +152,7 @@ const plugin = Plugin({
                                           jsonCache: sharedJsonCache,
                                       });
                                       const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
-                                      const hasSiblingPlaywright = PLAYWRIGHT_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
+                                      const hasSiblingPlaywright = paths.hasConfig(join(workspaceRoot, root), 'playwright');
                                       const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
                                       const sharedInputs = Array.dedupe([
                                           ...group
@@ -185,9 +181,6 @@ const plugin = Plugin({
                                       const benchOutputDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'bench'));
                                       const benchTag = host !== undefined || declaredTags.includes('bench:host') ? 'bench:host' : 'bench:headless';
                                       const durable = declaredTags.includes(benchTag);
-                                      const hub = posix.dirname(root);
-                                      const baselinesDir = UndefinedOr.map(options.baselinesPath, (template) => resolveOutput(template, root)) ?? (durable ? posix.join(hub, 'baselines') : undefined);
-                                      const ledgerPath = UndefinedOr.map(options.ledgerPath, (template) => resolveOutput(template, root)) ?? (durable ? posix.join(hub, 'ledger', 'decision.tsv') : undefined);
                                       const suiteArtifactsDir = UndefinedOr.map(options.suiteArtifactsPath, (template) => resolveOutput(template, root)) ?? (durable && host !== undefined ? posix.join('.artifacts', 'bench', host) : undefined);
                                       return {
                                           root,
@@ -226,11 +219,9 @@ const plugin = Plugin({
                                                                     options: {
                                                                         config: file,
                                                                         projects: Array.dedupe(benched.map(Struct.get('project'))),
-                                                                        benchmark: true,
                                                                         ...(attachmentsDir !== undefined && { attachmentsDir }),
                                                                         ...(benchOutputDir !== undefined && { outputDir: benchOutputDir }),
-                                                                        ...(baselinesDir !== undefined && { baselinesDir }),
-                                                                        ...(ledgerPath !== undefined && { ledgerPath }),
+                                                                        ...benchmarkPaths({ root }, { options, resolveOutput }),
                                                                         ...(suiteArtifactsDir !== undefined && { suiteArtifactsDir }),
                                                                         ...(host !== undefined && { ecosystem: host }),
                                                                     },

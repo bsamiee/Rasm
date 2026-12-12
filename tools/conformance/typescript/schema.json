@@ -2,6 +2,22 @@
     "$schema": "http://json-schema.org/schema",
     "$id": "typescript",
     "type": "object",
-    "properties": {},
+    "properties": {
+        "libraries": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "Folders of packages that must declare sideEffects"
+        },
+        "names": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            },
+            "description": "Package name prefix of each folder, the package folder's own name following it"
+        }
+    },
+    "required": ["libraries", "names"],
     "additionalProperties": false
 }

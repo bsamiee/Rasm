@@ -6,8 +6,6 @@ import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BENCHMARKS = 'tests/benchmarks';
-const TEST_ROOTS = ['tests/libs', 'tests/products', 'tests/tools'];
 const MSBUILD = /\.(?:[a-z]*proj|props|targets)$/u;
 const BENCHMARK_TOML = new Map([
     ['Cargo.toml', 'lib'],
@@ -19,11 +17,9 @@ const CMAKE_LIBRARY = /^\s*add_library\s*\(/imu;
 const BENCHMARK_FILE = /(?:\.bench\..+$|^bench_.*\.py$)/u;
 const BENCHMARK_PACKAGE = /(?:^|;)\s*BenchmarkDotNet(?:\.[^;\s]+)?\s*(?:;|$)/iu;
 const TRIVIAL_CONDITIONS = new Set(['', 'true']);
-const NAMESPACE_INIT = /^tests\/support\/python\/[^/]+\/rasm\/__init__\.py$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const hasNamespace = Schema.is(Schema.Struct({ project: Schema.Struct({ 'import-namespaces': Schema.Tuple([Schema.Literal('rasm')]) }) }));
 const hasModuleRoot = Schema.is(Schema.Struct({ tool: Schema.Struct({ uv: Schema.Struct({ 'build-backend': Schema.Struct({ 'module-root': Schema.Literal('') }) }) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -41,11 +37,16 @@ const tomlViolations = (file: string, text: string, checks: readonly { readonly 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rule = createConformanceRule<{ readonly supportLanguages: readonly string[]; readonly benchmarkRoots: readonly string[] }>({
+const rule = createConformanceRule<{
+    readonly support: { readonly folder: string; readonly roots: readonly string[] };
+    readonly benchmarks: { readonly folder: string; readonly roots: readonly string[] };
+    readonly suites: readonly string[];
+    readonly python: { readonly folder: string; readonly namespace: string };
+}>({
     name: 'tests-layout',
     category: 'consistency',
     description: 'Enforces test support and benchmark roots, benchmark isolation, and Python namespace packaging.',
-    implementation: ({ tree, ruleOptions }) =>
+    implementation: ({ tree, ruleOptions: { support, benchmarks, suites, python } }) =>
         Effect.gen(function* () {
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((file) => tree.read(file, 'utf-8'), ['.gitignore'], true));
             const children = (folder: string) =>
@@ -55,13 +56,11 @@ const rule = createConformanceRule<{ readonly supportLanguages: readonly string[
                     return (directory ? ignored.isIgnoredDirectory(file) : ignored.isIgnoredFile(file)) ? [] : [{ name, file, directory }];
                 });
             const walk = (folder: string): readonly ReturnType<typeof children>[number][] => children(folder).flatMap((entry) => [entry, ...(entry.directory ? walk(entry.file) : [])]);
-            const roots = [
-                { folder: 'tests/support', allowed: new Set(ruleOptions.supportLanguages), message: 'tests/support must contain only configured language roots' },
-                { folder: BENCHMARKS, allowed: new Set(ruleOptions.benchmarkRoots), message: 'tests/benchmarks must contain only configured benchmark roots' },
-            ];
-            const [benchmarkDirectories, benchmarkFiles] = Array.partition(walk(BENCHMARKS), Filter.fromPredicate(Struct.get('directory')));
-            const tests = TEST_ROOTS.flatMap(walk).filter(({ directory }) => !directory);
-            const [pythonDirectories, pythonFiles] = Array.partition(walk('tests/support/python'), Filter.fromPredicate(Struct.get('directory')));
+            const [benchmarkDirectories, benchmarkFiles] = Array.partition(walk(benchmarks.folder), Filter.fromPredicate(Struct.get('directory')));
+            const tests = suites.flatMap(walk).filter(({ directory }) => !directory);
+            const [pythonDirectories, pythonFiles] = Array.partition(walk(python.folder), Filter.fromPredicate(Struct.get('directory')));
+            const namespaceInit = new RegExp(`^${RegExp.escape(python.folder)}/[^/]+/${RegExp.escape(python.namespace)}/__init__\\.py$`, 'u');
+            const hasNamespace = Schema.is(Schema.Struct({ project: Schema.Struct({ 'import-namespaces': Schema.Tuple([Schema.Literal(python.namespace)]) }) }));
             const xml = yield* Effect.forEach(
                 [
                     {
@@ -73,7 +72,7 @@ const rule = createConformanceRule<{ readonly supportLanguages: readonly string[
                     {
                         entries: tests,
                         matches: (element: Xml.Element) => element.localName === 'PackageReference' && [element.attributes['Include'], element.attributes['Update']].some((name) => name !== undefined && BENCHMARK_PACKAGE.test(name)),
-                        message: 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support',
+                        message: `BenchmarkDotNet package references belong under ${benchmarks.folder} or ${support.folder}`,
                     },
                 ].flatMap(({ entries, matches, message }) => entries.filter(({ name }) => MSBUILD.test(name)).map(({ file }) => ({ file, matches, message }))),
                 ({ file, matches, message }) =>
@@ -88,23 +87,23 @@ const rule = createConformanceRule<{ readonly supportLanguages: readonly string[
                     ),
             );
             const violations: ConformanceViolation[] = [
-                ...roots.flatMap(({ folder, allowed, message }) =>
+                ...[support, benchmarks].flatMap(({ folder, roots }) =>
                     children(folder)
-                        .filter(({ name, directory }) => !directory || !allowed.has(name))
-                        .map(({ file }) => ({ file, message })),
+                        .filter(({ name, directory }) => !directory || !roots.includes(name))
+                        .map(({ file }) => ({ file, message: `${folder} must contain only ${roots.join(', ')}` })),
                 ),
-                ...benchmarkDirectories.filter(({ name }) => /^(?:support|harness)$/iu.test(name)).map(({ file }) => ({ file, message: 'benchmark support and harness folders belong under tests/support' })),
+                ...benchmarkDirectories.filter(({ name }) => /^(?:support|harness)$/iu.test(name)).map(({ file }) => ({ file, message: `benchmark support and harness folders belong under ${support.folder}` })),
                 ...benchmarkFiles.filter(({ file, name }) => CMAKE.test(name) && CMAKE_LIBRARY.test((tree.read(file, 'utf-8') ?? '').replaceAll(CMAKE_NON_COMMAND, ' '))).map(({ file }) => ({ file, message: 'benchmark manifests must not call add_library' })),
                 ...benchmarkFiles.flatMap(({ file, name }) => Array.fromNullishOr(BENCHMARK_TOML.get(name)).flatMap((section) => tomlViolations(file, tree.read(file, 'utf-8') ?? '', [{ valid: (manifest) => !(section in manifest), message: `benchmark manifests must not declare [${section}]` }]))),
                 ...Array.flatten(xml),
-                ...tests.filter(({ name }) => BENCHMARK_FILE.test(name)).map(({ file }) => ({ file, message: 'benchmark files belong under tests/benchmarks' })),
-                ...pythonDirectories.filter(({ name }) => name.startsWith('rasm_')).map(({ file }) => ({ file, message: 'Python support packages must use the rasm namespace instead of flat rasm_* folders' })),
-                ...pythonFiles.filter(({ file }) => NAMESPACE_INIT.test(file)).map(({ file }) => ({ file, message: 'Python support rasm namespaces must be implicit (PEP 420)' })),
+                ...tests.filter(({ name }) => BENCHMARK_FILE.test(name)).map(({ file }) => ({ file, message: `benchmark files belong under ${benchmarks.folder}` })),
+                ...pythonDirectories.filter(({ name }) => name.startsWith(`${python.namespace}_`)).map(({ file }) => ({ file, message: `Python support packages must use the ${python.namespace} namespace instead of flat ${python.namespace}_* folders` })),
+                ...pythonFiles.filter(({ file }) => namespaceInit.test(file)).map(({ file }) => ({ file, message: `Python support ${python.namespace} namespaces must be implicit (PEP 420)` })),
                 ...pythonFiles
                     .filter(({ name }) => name === 'pyproject.toml')
                     .flatMap(({ file }) =>
                         tomlViolations(file, tree.read(file, 'utf-8') ?? '', [
-                            { valid: hasNamespace, message: 'Python support manifests must declare project.import-namespaces = ["rasm"]' },
+                            { valid: hasNamespace, message: `Python support manifests must declare project.import-namespaces = ["${python.namespace}"]` },
                             { valid: hasModuleRoot, message: 'Python support manifests must declare tool.uv.build-backend.module-root = ""' },
                         ]),
                     ),

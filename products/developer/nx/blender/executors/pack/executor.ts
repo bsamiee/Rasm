@@ -3,6 +3,7 @@ import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Config, Effect, FileSystem, Glob, Iterable, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -60,10 +61,7 @@ const pack = executor(
         const split = Option.fromUndefinedOr(declared.platforms);
         yield* fs.makeDirectory(output, { recursive: true });
         yield* fs.glob(`${Glob.escape(declared.id)}-*.zip`, { root: output }).pipe(Effect.flatMap(Effect.forEach((stale) => fs.remove(path.join(output, stale)), { concurrency: 'unbounded', discard: true })));
-        const pyproject = yield* fs.readFileString(path.join(member, Pyproject.file)).pipe(
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        );
+        const pyproject = yield* readOptional.file(path.join(member, Pyproject.file));
         const sources = yield* Option.match(pyproject, {
             onNone: () => Effect.succeed([member]),
             onSome: Effect.fnUntraced(function* (pyprojectText) {

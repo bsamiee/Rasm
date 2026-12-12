@@ -24,14 +24,14 @@ import {
     type TargetConfiguration,
 } from '@nx/devkit';
 import { emitPluginWorkerLog, getDaemonClientEnvGeneration, hashFile, hashObject, type PackageJson, PluginCache } from '@nx/devkit/internal';
-import { Array, Cause, Clock, Effect, FileSystem, Formatter, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, Formatter, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
-import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
 import type { Runtime } from '#/runtime';
+import { freshOnDisk } from '#/workspace/fresh-on-disk';
 import type { Inputs } from '#/workspace/inputs';
 import { paths } from '#/workspace/paths';
 
@@ -157,8 +157,6 @@ const workspaceMatchers = new Map<string, { readonly stamp: string; readonly mat
 const executorClosures = new Map<string, Map<string, { readonly files: readonly string[]; readonly stamp: string; readonly modules: readonly string[] }>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const freshOnDisk = () => env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon() || env['VITEST'] === 'true';
 
 const hashFileMemo = (at: string): string | null => (freshOnDisk() ? hashFile(at) : fileHashes.getOrInsertComputed(at, () => hashFile(at)));
 
@@ -362,7 +360,7 @@ const createPlugin = <Options, Encoded>(
         readonly options: Schema.Codec<Options, Encoded>;
         readonly technology?: string;
         readonly versionActions?: string | true;
-        readonly dependencies?: boolean;
+        readonly dependencies?: true | ((context: CreateDependenciesContext) => MaybeAsync<readonly RawProjectGraphDependency[]>);
         readonly hooks?: {
             readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1] & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>;
             readonly postTasksExecution?: (options: Options, context: Parameters<PostTasksExecution>[1] & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>;
@@ -378,25 +376,29 @@ const createPlugin = <Options, Encoded>(
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
     const links = new Map<string, Map<string, readonly RawProjectGraphDependency[]>>();
 
+    const { dependencies } = spec;
     const createDependencies: CreateDependencies<Encoded & TargetNames> | undefined =
-        spec.dependencies === true
-            ? (_, context: CreateDependenciesContext) =>
-                  Array.match([...(links.get(context.workspaceRoot)?.values() ?? [])].flat(), {
-                      onEmpty: () => Array.empty<RawProjectGraphDependency>(),
-                      onNonEmpty: (edges) =>
-                          Promise.all([import('@nx/devkit'), import('@nx/devkit/internal')]).then(([{ DependencyType }, { createProjectRootMappingsFromProjectConfigurations }]) => {
-                              const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
-                              const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
-                              return Array.getSomes(
-                                  edges.map((edge) =>
-                                      Option.map(Option.all({ source: findNode(edge.source), target: findNode(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
-                                          edge.type === DependencyType.static && edge.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === edge.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
+        dependencies === undefined
+            ? undefined
+            : (_, context: CreateDependenciesContext) =>
+                  Promise.all([
+                      Array.match([...(links.get(context.workspaceRoot)?.values() ?? [])].flat(), {
+                          onEmpty: () => Array.empty<RawProjectGraphDependency>(),
+                          onNonEmpty: (edges) =>
+                              Promise.all([import('@nx/devkit'), import('@nx/devkit/internal')]).then(([{ DependencyType }, { createProjectRootMappingsFromProjectConfigurations }]) => {
+                                  const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
+                                  const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
+                                  return Array.getSomes(
+                                      edges.map((edge) =>
+                                          Option.map(Option.all({ source: findNode(edge.source), target: findNode(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
+                                              edge.type === DependencyType.static && edge.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === edge.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
+                                          ),
                                       ),
-                                  ),
-                              );
-                          }),
-                  })
-            : undefined;
+                                  );
+                              }),
+                      }),
+                      dependencies === true ? [] : Effect.runPromise(toEffect(dependencies(context))),
+                  ]).then(Array.flatten);
 
     const hook =
         <Context>(run: (options: Options, context: Context & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>) =>
@@ -884,14 +886,7 @@ const createPlugin = <Options, Encoded>(
 
 type Plugin<Options> = PluginContext<Options>;
 
-const Plugin = Object.assign(createPlugin, {
-    extendDependencies,
-    readOptional: (file: string) =>
-        FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        ),
-});
+const Plugin = Object.assign(createPlugin, { extendDependencies });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

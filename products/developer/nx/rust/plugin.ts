@@ -2,6 +2,7 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations, quoteShellArg } from '@nx/devkit/internal';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Config, Effect, Equal, FileSystem, Function, Graph, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct, UndefinedOr, flow } from 'effect';
@@ -120,7 +121,7 @@ const plugin = Plugin({
                     );
                     const directory = join(workspaceRoot, cwd);
                     const manifest = posix.join(cwd, MANIFEST);
-                    const [{ workspace, profile = {} }, configured, environment, host] = yield* Effect.all(
+                    const [{ workspace, profile = {} }, configured, environment] = yield* Effect.all(
                         [
                             fs.readFileString(join(directory, MANIFEST)).pipe(
                                 Effect.flatMap(flow(Toml.parse, Effect.fromResult)),
@@ -129,7 +130,6 @@ const plugin = Plugin({
                             ),
                             run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'toml', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(Effect.map(Struct.get('stdout'))),
                             Environment,
-                            run(['rustc', '--print', 'host-tuple'], { cwd: directory }).pipe(Effect.map(flow(Struct.get('stdout'), String.trim))),
                         ],
                         { concurrency: 'unbounded' },
                     );
@@ -144,9 +144,10 @@ const plugin = Plugin({
                         relativize,
                     );
                     const triples = Option.firstSomeOf([Option.map(environment.target, Array.ensure), Option.map(Option.fromUndefinedOr(settings.build?.target), Array.ensure)]).pipe(
+                        Option.filter(Array.isArrayNonEmpty),
                         Option.match({
-                            onNone: () => [{ folder: Array.empty<string>(), target: host }],
-                            onSome: Array.map((target) => ({ folder: [basename(target, '.json')], target: target.endsWith('.json') ? resolve(origin(`"${target}"`), target) : target })),
+                            onNone: () => Array.of({ folder: Array.empty<string>(), target: Array.empty<string>() }),
+                            onSome: Array.map((target) => ({ folder: [basename(target, '.json')], target: ['--target', target.endsWith('.json') ? resolve(origin(`"${target}"`), target) : target] })),
                         }),
                     );
                     const clippy = UndefinedOr.map(settings.env?.CLIPPY_CONF_DIR, (row) => (Predicate.isString(row) ? { value: row, force: false, relative: false } : { value: row.value, force: row.force === true, relative: row.relative === true }));
@@ -174,7 +175,7 @@ const plugin = Plugin({
                                 name,
                                 profile: Option.getOrElse(Schema.decodeUnknownOption(BenchProfile)(name), () => 'timing' as const),
                             }));
-                        const durable = benchmarks.some(({ profile: mode }) => mode !== 'timing') || crate.dependencies.some(({ name }) => ['criterion', 'tango-bench', 'rasm-bench'].includes(name));
+                        const durable = benchmarks.some(({ profile: mode }) => mode !== 'timing') || crate.dependencies.some(({ name }) => ['criterion', 'tango-bench'].includes(name));
                         const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
                         const preferred = BenchProfile.literals.find((mode) => benchProfiles.includes(mode));
                         const tags = Array.dedupe([...nx.tags, ...(durable && benchmarks.length > 0 ? [nx.host === undefined ? 'bench:headless' : 'bench:host'] : [])]);
@@ -233,17 +234,23 @@ const plugin = Plugin({
                             return [...included.map((held) => paths.fileset(held, '**/*')), ...excluded.map((held) => `!${paths.fileset(held, '**/*')}`)];
                         });
                     const dylint = libraries.length > 0 && process.platform !== 'win32';
-                    const templates = yield* Effect.forEach(
-                        Array.cartesian(
-                            triples,
-                            Array.intersection(
-                                ['bin', 'cdylib', 'dylib', 'staticlib'],
-                                crates.flatMap(({ uplifted }) => uplifted.flatMap(Struct.get('crate_types'))),
+                    const types = Array.intersection(
+                        ['bin', 'cdylib', 'dylib', 'staticlib'],
+                        crates.flatMap(({ uplifted }) => uplifted.flatMap(Struct.get('crate_types'))),
+                    );
+                    const printed = yield* Effect.forEach(
+                        triples,
+                        ({ folder, target }) =>
+                            run(['rustc', '-Zunstable-options', '--print', 'host-tuple', '--print', 'supported-crate-types', '--print', 'file-names', ...types.flatMap((type) => ['--crate-type', type]), '--crate-name', '___', ...target, '-'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(
+                                Effect.map(({ stdout }) => {
+                                    const [host = '', ...lines] = String.linesIterator(stdout.trim());
+                                    const supported = types.filter((type) => lines.includes(type));
+                                    return { host, templates: Array.zipWith(supported, Array.takeRight(lines, supported.length), (type, file) => ({ folder, type, file })) };
+                                }),
                             ),
-                        ),
-                        ([{ folder, target }, type]) => run(['rustc', '--print', 'file-names', '--crate-type', type, '--crate-name', '___', '--target', target, '-'], { cwd: directory }).pipe(Effect.map(({ stdout }) => ({ folder, type, file: stdout.trim() }))),
                         { concurrency: 'unbounded' },
                     );
+                    const templates = printed.flatMap(Struct.get('templates'));
                     const outputs = (products: readonly { readonly folder: readonly string[]; readonly file: string }[], name: string) => Array.cartesianWith(artifacts, products, (artifact, { folder, file }) => paths.fileset(posix.join(artifact, ...folder, name, file)));
                     const cargoTarget = (help: string, cargoOptions: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
                         executor: executor('cargo'),
@@ -267,7 +274,7 @@ const plugin = Plugin({
                                 [
                                     [['BUILD'], ['TARGET', ...RUSTC_ENV_VARS]],
                                     [['ENCODED'], ['RUSTFLAGS', 'RUSTDOCFLAGS']],
-                                    [Array.dedupe([host, ...triples.flatMap(Struct.get('folder'))]).map((triple) => `TARGET_${triple}`), ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS']],
+                                    [Array.dedupe([printed[0].host, ...triples.flatMap(Struct.get('folder'))]).map((triple) => `TARGET_${triple}`), ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS']],
                                     [['dev', 'release', 'test', 'bench', ...profiles].map((name) => `PROFILE_${name}`), ['INHERITS', 'OPT_LEVEL', 'DEBUG', 'SPLIT_DEBUGINFO', 'STRIP', 'DEBUG_ASSERTIONS', 'OVERFLOW_CHECKS', 'LTO', 'PANIC', 'CODEGEN_UNITS', 'RPATH', 'TRIM_PATHS', 'CODEGEN_BACKEND', 'RUSTFLAGS']],
                                     [['UNSTABLE'], unstable],
                                     [['RESOLVER'], ['FEATURE_UNIFICATION', 'LOCKFILE_PATH']],
@@ -339,7 +346,7 @@ const plugin = Plugin({
                                     const linked = crates.filter((other) => other !== crate && reached.has(other.root));
                                     const bundle = Record.fromIterableWith([...linked, crate], (held) => [held.name, held.root]);
                                     const products = Array.cartesian(crate.uplifted, templates)
-                                        .filter(([{ crate_types }, { type, file }]) => crate_types.includes(type) && file.length > 0)
+                                        .filter(([{ crate_types }, { type }]) => crate_types.includes(type))
                                         .map(([target, { folder, type, file }]) => ({ folder, file: file.replace('___', type === 'bin' ? target.name : target.name.replaceAll('-', '_')) }));
                                     const selections = Array.make([...features, ...COMPILER_FLAGS], ...(released.has(root) ? strategies : []).map((panicked) => [...features, '--profile', panicked, ...COMPILER_FLAGS]));
                                     const clippyCommands = Array.map(selections, (selection) => ({ args: Array.make('clippy', ...selection) }));
@@ -364,8 +371,7 @@ const plugin = Plugin({
                                                                   targets,
                                                                   profile: preferred,
                                                                   outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/rust/bench/{projectName}', root, String.kebabToSnake(name)),
-                                                                  baselinesDir: context.resolveOutput(options.baselinesPath ?? 'tests/benchmarks/baselines', root),
-                                                                  ledgerPath: context.resolveOutput(options.ledgerPath ?? 'tests/benchmarks/ledger/decision.tsv', root),
+                                                                  ...benchmarkPaths({ root }, context),
                                                               },
                                                               cache: false,
                                                               parallelism: false,

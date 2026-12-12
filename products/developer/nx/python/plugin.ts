@@ -1,12 +1,12 @@
 import { basename, join, posix, resolve } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
-import { BENCHMARK_ENVIRONMENT } from '#/benchmark-environment';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const UV_VERSION = { runtime: 'uv --color never --project . self version --short
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        skipPytest: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+        ...Struct.Record(['skipPytest', 'benchPlugins'], Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
     }),
 ) {}
 
@@ -408,9 +408,7 @@ const plugin = Plugin({
                                 )
                                     .filter((at) => at !== member.root && everyone.some((other) => other.root === at))
                                     .map(paths.projectAt);
-                                const benchmarkRoot = paths.ancestorsOrSelf(member.root).find((at) => posix.basename(at) === 'benchmarks');
-                                const baselinesDir = resolvePath(context.options.baselinesPath) ?? UndefinedOr.map(benchmarkRoot, (at) => posix.join(at, 'baselines', 'python'));
-                                const ledgerPath = resolvePath(context.options.ledgerPath) ?? UndefinedOr.map(benchmarkRoot, (at) => posix.join(at, 'ledger', 'decision.tsv'));
+                                const committed = benchmarkPaths(member, context);
                                 const timeoutPlugin = Option.exists(pytestSettings, (settings) => (settings.timeout ?? settings.ini_options?.timeout ?? settings.pytest?.timeout) !== undefined);
                                 return {
                                     ...(member.named && { name: member.name }),
@@ -503,14 +501,14 @@ const plugin = Plugin({
                                                               targets: leaves.map((at) => paths.relativize(task.entry.cwd, at)),
                                                               ...(environmentPath !== undefined && { cacheDir: posix.join(environmentPath, '.pytest_cache') }),
                                                               ...(timeoutPlugin && { timeoutPlugin }),
-                                                              env: { ...task.entry.env, ...BENCHMARK_ENVIRONMENT },
+                                                              ...(context.options.benchPlugins !== undefined && { plugins: context.options.benchPlugins }),
+                                                              env: task.entry.env,
                                                               outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks', member.name),
-                                                              ...(baselinesDir !== undefined && { baselinesDir }),
-                                                              ...(ledgerPath !== undefined && { ledgerPath }),
+                                                              ...committed,
                                                               suite: member.name,
                                                           },
                                                           configurations: {
-                                                              ...(baselinesDir !== undefined && { update: { updateBaseline: true } }),
+                                                              ...(committed.baselinesDir !== undefined && { update: { updateBaseline: true } }),
                                                               smoke: { mode: 'smoke' },
                                                               memory: { mode: 'memory' },
                                                           },

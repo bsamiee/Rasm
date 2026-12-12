@@ -7,7 +7,6 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_EXPORT_OPTIONS_PATH = join('.config', 'xcode', 'ExportOptions.plist');
 const NOTARY_CREDENTIALS = ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,7 +55,7 @@ const pack = executor(
             .annotate({ description: 'SwiftPM executables signed and packaged with ditto as .zip', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         release: Schema.Boolean.annotate({ description: 'Exports Xcode apps with Developer ID ExportOptions into a .dmg and notarizes when ASC_API_* credentials are set', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        exportOptions: Schema.String.annotate({ description: 'Path to ExportOptions.plist relative to the workspace root' }).pipe(Schema.optionalKey),
+        exportOptions: Schema.String.annotate({ description: 'Path to ExportOptions.plist relative to the workspace root, Developer ID export options written when absent' }).pipe(Schema.optionalKey),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
     }).annotate({
@@ -78,7 +77,6 @@ const pack = executor(
             : Effect.gen(function* () {
                   const staging = yield* fs.makeTempDirectoryScoped();
                   const keyPath = join(staging, 'AuthKey.p8');
-                  const committed = join(root, DEFAULT_EXPORT_OPTIONS_PATH);
                   const generated = join(staging, 'ExportOptions.plist');
                   const submitArgs = notary._tag === 'Ready' ? Option.some(['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', notary.id, '--issuer', notary.issuer] as const) : Option.none();
                   if (notary._tag === 'Ready') {
@@ -87,11 +85,7 @@ const pack = executor(
                   const missingNotary = notary._tag === 'Missing' ? notary.missing.join(', ') : '';
                   const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
                   const exportPlist = yield* release && exports.length > 0
-                      ? Effect.asSome(
-                            exportOptions === undefined
-                                ? Effect.flatMap(fs.exists(committed), (present) => (present ? Effect.succeed(committed) : Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated)))
-                                : Effect.succeed(resolve(root, exportOptions)),
-                        )
+                      ? Effect.asSome(exportOptions === undefined ? Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated) : Effect.succeed(resolve(root, exportOptions)))
                       : Effect.succeedNone;
                   yield* Effect.forEach(
                       exports,

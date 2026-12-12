@@ -19,7 +19,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "nx-swift-analyzer", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser"), .product(name: "XcodeProjectFormat", package: "xcode-project-format")],
-            swiftSettings: swiftSettings + [.unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "200"])], linkerSettings: linkerSettings),
+            swiftSettings: swiftSettings + [.unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])], linkerSettings: linkerSettings),
         .testTarget(
             name: "AnalyzerTests", dependencies: ["nx-swift-analyzer", .product(name: "XcodeProjectFormat", package: "xcode-project-format")], swiftSettings: swiftSettings,
             linkerSettings: linkerSettings)

@@ -1,10 +1,12 @@
-import { basename, dirname, format, join, parse, posix, relative, resolve } from 'node:path';
+import { dirname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { isCI, quoteShellArg } from '@nx/devkit/internal';
+import { benchmarkPaths } from '@rasm/nx/benchmark/paths';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
+import { refuseStale } from '@rasm/nx/workspace/refuse-stale';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -79,7 +81,7 @@ const plugin = Plugin({
         const [fs, { default: which }, { run }, { hash }, { CommandLine }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('node:crypto')), Effect.promise(() => import('effect/process'))], {
             concurrency: 'unbounded',
         });
-        const publish = `${CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
+        const publish = CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))]);
         const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
             [
                 Effect.tryPromise({
@@ -94,7 +96,7 @@ const plugin = Plugin({
         const results = yield* Result.fromNullishOr(dotnet, () => 'dotnet absent').pipe(
             Result.filterOrFail(
                 () => hasAnalyzer,
-                () => `${context.relativize(ANALYZER)} absent, ${publish}`,
+                () => `${context.relativize(ANALYZER)} absent, ${publish} builds it`,
             ),
             Result.match({
                 onFailure: (reason) => {
@@ -113,18 +115,22 @@ const plugin = Plugin({
                     const sourceDir = dirname(SOURCE);
                     const folder = context.relativize(sourceDir);
                     const sources = yield* editable
-                        ? Effect.asSome(
-                              Effect.gen(function* () {
-                                  const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
-                                  const sums = new Map(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [normalizePath(path), digest] as const)));
-                                  const listed = Array.dedupe([basename(SOURCE), ...sums.keys(), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
-                                  return yield* Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => sums.get(at) !== hash('sha256', bytes).toUpperCase() }), { concurrency: 'unbounded' }).pipe(
-                                      Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
-                                      Effect.as(listed),
-                                  );
-                              }),
-                          )
-                        : Effect.succeedNone;
+                        ? Effect.gen(function* () {
+                              const at = (file: string) => context.relativize(join(sourceDir, file));
+                              const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
+                              const recorded = Record.fromEntries(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [at(normalizePath(path)), digest] as const)));
+                              const files = Array.dedupe([
+                                  context.relativize(SOURCE),
+                                  ...Record.keys(recorded),
+                                  ...compiled
+                                      .map(normalizePath)
+                                      .filter((file) => !file.startsWith('obj/') && !file.startsWith('bin/'))
+                                      .map(at),
+                              ]);
+                              yield* refuseStale({ artifact: context.relativize(ANALYZER), rebuild: publish, files, recorded, digest: (file) => Effect.map(fs.readFile(resolve(workspaceRoot, file)), (bytes) => hash('sha256', bytes).toUpperCase()) });
+                              return files;
+                          })
+                        : Effect.succeed(Array.empty<string>());
                     const realHost = yield* Effect.orElseSucceed(fs.realPath(host), () => host);
                     const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
                     yield* Config.option(Config.String('DOTNET_DbgMiniDumpName')).pipe(Effect.map(Option.toArray), Effect.flatMap(Effect.forEach((at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true })));
@@ -135,7 +141,7 @@ const plugin = Plugin({
                         stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
                         within: limit,
                     }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
-                    const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish}: ${error.message}`)));
+                    const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish} builds it: ${error.message}`)));
                     const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => paths.isContained(at) && at !== '.'));
                     const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed]).map(escapeGlob))).flat());
                     const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
@@ -173,7 +179,7 @@ const plugin = Plugin({
                     const replay = paths.isContained(analyzer) ? [{ fileset: paths.fileset(analyzer, '*.{dll,json}'), includeIgnored: true }, paths.fileset(posix.dirname(analyzer), '**/*.cs')] : [];
                     const absent = probed.filter((at) => !tracked.has(at));
                     const stamps = {
-                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(paths.isContained(folder) ? [] : Option.getOrElse(sources, Array.empty).map((at) => join(sourceDir, at)))]),
+                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(paths.isContained(folder) ? [] : sources.map((at) => resolve(workspaceRoot, at)))]),
                         executables: ['dotnet'],
                         environment: Array.dedupe(['DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
@@ -421,8 +427,7 @@ const plugin = Plugin({
                                                                         project: node.file,
                                                                         frameworks: Array.dedupe(benchmarks.map(Struct.get('framework'))),
                                                                         outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/dotnet/bench/{projectName}', node.root, node.name),
-                                                                        baselinesDir: context.resolveOutput(options.baselinesPath ?? 'tests/benchmarks/baselines', node.root, node.name),
-                                                                        ledgerPath: context.resolveOutput(options.ledgerPath ?? 'tests/benchmarks/ledger/decision.tsv', node.root, node.name),
+                                                                        ...benchmarkPaths(node, context),
                                                                         ecosystem: node.benchHost === 'rhino' ? 'rhino' : 'dotnet',
                                                                         ...Option.match(Option.fromNullishOr(node.benchHost), { onNone: Record.empty, onSome: (entry) => ({ benchHost: entry }) }),
                                                                     },

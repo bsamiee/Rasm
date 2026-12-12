@@ -89,7 +89,7 @@
         },
         "exportOptions": {
             "type": "string",
-            "description": "Path to ExportOptions.plist relative to the workspace root"
+            "description": "Path to ExportOptions.plist relative to the workspace root, Developer ID export options written when absent"
         },
         "outputs": {
             "type": "array",

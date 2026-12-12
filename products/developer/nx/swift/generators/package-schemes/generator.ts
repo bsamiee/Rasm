@@ -1,10 +1,10 @@
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Runtime } from '@rasm/nx/runtime';
-import { run } from '@rasm/process/child/run';
-import { Array, Cache, Cause, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Cache, Cause, Effect, Equal, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { SwiftPackage } from '#/swift-package';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -145,16 +145,13 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
 const generate = (tree: Tree) =>
     Runtime(
         Effect.gen(function* () {
-            const [files, cache] = yield* Effect.all(
-                [
-                    Effect.tryPromise({
-                        try: () => globAsync(tree, ['**/*.{xcodeproj,xcworkspace}/xcshareddata/xcschemes/*.xcscheme']),
-                        catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate shared Xcode schemes'),
-                    }),
-                    Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => run(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: tree.root }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(PackageDumpJson)(stdout))) }),
-                ],
-                { concurrency: 'unbounded' },
-            );
+            const found = yield* Effect.tryPromise({
+                try: () => globAsync(tree, ['**/*.{xcodeproj,xcworkspace}/xcshareddata/xcschemes/*.xcscheme', '**/Package.swift']),
+                catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate shared Xcode schemes and Swift packages'),
+            });
+            const [manifests, files] = Array.partition(found, (file) => (basename(file) === 'Package.swift' ? Result.succeed(file) : Result.fail(file)));
+            const packages = yield* SwiftPackage.open(tree.root, manifests);
+            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.flatMap(packages.dump(join(folder, 'Package.swift')), Schema.decodeEffect(PackageDumpJson)) });
             const written = yield* Effect.forEach(files.toSorted(), (file) => sync(tree, (folder) => Cache.get(cache, folder), file));
             return { outOfSyncMessage: 'Schemes or test plans list other targets than swift package dump-package', outOfSyncDetails: written.flat() } satisfies SyncGeneratorResult;
         }),

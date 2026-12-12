@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/workspace/paths';
+import { readOptional } from '@rasm/nx/workspace/read-optional';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -105,8 +106,7 @@ const install = executor(
                         const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(paths.ancestors)));
                         yield* delivery.install(pairs);
                         const bundles = yield* Effect.forEach(pairs, ([, to]) =>
-                            fs.readDirectory(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
-                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
+                            readOptional.folder(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
                                 Effect.flatMap(Effect.forEach((name) => fs.readFile(join(to, 'Contents', 'Library', 'LaunchAgents', name)).pipe(Effect.flatMap(coreFoundation.decodePropertyList), Effect.flatMap(Schema.decodeUnknownEffect(Agent))))),
                                 Effect.map((agents) => ({ to, agents })),
                             ),

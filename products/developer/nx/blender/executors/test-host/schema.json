@@ -21,12 +21,12 @@
         "testSupport": {
             "type": "string",
             "minLength": 1,
-            "description": "Workspace-relative path to the Blender pytest support package"
+            "description": "Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender"
         },
         "suitePackage": {
             "type": "string",
             "minLength": 1,
-            "description": "Owning uv workspace package of a host suite, whose dependencies include rasm-blender-host"
+            "description": "Owning uv workspace package of a host suite, whose dependencies include the support package"
         },
         "blenderBin": {
             "type": "string",
@@ -38,14 +38,6 @@
             "minLength": 1,
             "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp"
         },
-        "baselinesDir": {
-            "type": "string",
-            "minLength": 1
-        },
-        "ledgerPath": {
-            "type": "string",
-            "minLength": 1
-        },
         "gpuBackend": {
             "type": "string",
             "enum": ["auto", "metal", "vulkan", "opengl"],
@@ -55,7 +47,7 @@
             "type": "integer",
             "maximum": 9007199254740991,
             "exclusiveMinimum": 0,
-            "description": "Session timeout in seconds passed to rasm-blender-pytest"
+            "description": "Session timeout in seconds passed to the script of the support package"
         },
         "debugCycles": {
             "type": "boolean",
@@ -64,6 +56,22 @@
         "smoke": {
             "type": "boolean",
             "description": "Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification"
+        },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files by ecosystem, a run without it measuring ungated"
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "TSV ledger file relative to the workspace root recording benchmark comparisons"
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
         },
         "alpha": {
             "type": "number",
@@ -74,6 +82,10 @@
             "type": "number",
             "minimum": 0,
             "description": "Minimum relative median regression ratio for timing metrics"
+        },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0
         },
         "noiseFloorNs": {
             "type": "number",
@@ -91,13 +103,8 @@
         },
         "allocToleranceBytes": {
             "type": "number",
-            "minimum": 0
-        },
-        "updateBaseline": {
-            "type": "boolean"
-        },
-        "forceBaselineReset": {
-            "type": "boolean"
+            "minimum": 0,
+            "description": "Absolute byte ceiling tolerance for allocation metrics"
         },
         "__unparsed__": {
             "type": "array",
@@ -113,5 +120,5 @@
     },
     "required": ["manifest", "workspace", "mode", "testSupport"],
     "additionalProperties": true,
-    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates"
+    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates"
 }

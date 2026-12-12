@@ -1,10 +1,12 @@
 import { constants } from 'node:fs';
+import { basename, extname } from 'node:path';
 import { Array, Cause, Effect, FileSystem, Order, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ZipArchive = {
+    isFinished: (file: string) => extname(file) === '.zip' && !basename(file).startsWith('.'),
     read: Effect.fnUntraced(function* (archive: string, member: string) {
         const fs = yield* FileSystem.FileSystem;
         const found = yield* fs.stream(archive).pipe(

@@ -13,7 +13,7 @@
         "test-host": {
             "implementation": "./dist/executors/test-host/executor#testHost",
             "schema": "./executors/test-host/schema.json",
-            "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates"
+            "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates"
         }
     }
 }
