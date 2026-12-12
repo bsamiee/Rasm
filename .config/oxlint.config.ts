@@ -307,6 +307,7 @@ export default defineConfig({
                 'unicorn/prefer-string-replace-all': 'off',
             },
         },
+        { files: ['**/*.config.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
         { files: ['**/version-actions.ts'], rules: { 'rasm/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/documents/pdf/worker/runner.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off' } },

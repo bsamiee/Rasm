@@ -1,47 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'oxlint';
+import plugin from '#/plugin';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default defineConfig({
     jsPlugins: [fileURLToPath(import.meta.resolve('#/plugin'))],
-    rules: {
-        'rasm/error-class-name': 'error',
-        'rasm/max-nested-callbacks': 'error',
-        'rasm/max-params': 'error',
-        'rasm/no-aliased-binding': 'error',
-        'rasm/no-asserted-row-type': 'error',
-        'rasm/no-catch-all-before-union-member': 'error',
-        'rasm/no-dedupe-by-index-of': 'error',
-        'rasm/no-dropped-tracer-logger': 'error',
-        'rasm/no-eval-worker': 'error',
-        'rasm/no-extremum-by-sort': 'error',
-        'rasm/no-field-in-log-message': 'error',
-        'rasm/no-fold-over-run-collect': 'error',
-        'rasm/no-forwarded-member': 'error',
-        'rasm/no-function-scoped-schema': 'error',
-        'rasm/no-ignored-exit-code': 'error',
-        'rasm/no-immediately-invoked-function': 'error',
-        'rasm/no-imperative': 'error',
-        'rasm/no-joined-key': 'error',
-        'rasm/no-joined-path': 'error',
-        'rasm/no-lifted-condition': 'error',
-        'rasm/no-nested-run': 'error',
-        'rasm/no-packed-binding': 'error',
-        'rasm/no-piped-uninterruptible-fork': 'error',
-        'rasm/no-promise-in-callback': 'error',
-        'rasm/no-range-by-last-index': 'error',
-        'rasm/no-readonly-wrapper': 'error',
-        'rasm/no-reexport': 'error',
-        'rasm/no-run-outside-program': 'error',
-        'rasm/no-single-use-declaration': 'error',
-        'rasm/no-unchecked-type-predicate': 'error',
-        'rasm/no-undetached-listener': 'error',
-        'rasm/no-untraced-trailing-step': 'error',
-        'rasm/prefer-schema-opaque': 'error',
-        'rasm/prefer-if-statement': 'error',
-        'rasm/prefer-undefined-or': 'error',
-        'rasm/pure-ui-callback': 'error',
-        'rasm/single-export': 'error',
-    },
+    rules: Object.fromEntries(Object.keys(plugin.rules).map((name) => [`rasm/${name}`, 'error'])),
 });

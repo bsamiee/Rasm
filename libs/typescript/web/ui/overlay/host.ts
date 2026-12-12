@@ -9,12 +9,10 @@ import { decodePixels } from '#/pixels';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Requirements = AtomRegistry.AtomRegistry;
-
 type Spec<A, P, E> = {
     readonly kind: (typeof Kind)['Type'];
     readonly result: Schema.Codec<A, unknown>;
-    readonly content: Component.Mountable<P, E, Requirements>;
+    readonly content: Component.Mountable<P, E, AtomRegistry.AtomRegistry>;
     readonly props: P;
     readonly resolve: (event: E) => Option.Option<A>;
 };
@@ -23,7 +21,7 @@ type LayerEntry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
     readonly id: number;
     readonly open: boolean;
     readonly done: Deferred.Deferred<Option.Option<unknown>>;
-    readonly draw: (h: Html.H<(typeof Signal)['Type']>) => View.Child<(typeof Signal)['Type'], Requirements>;
+    readonly draw: (h: Html.H<(typeof Signal)['Type']>) => View.Child<(typeof Signal)['Type'], AtomRegistry.AtomRegistry>;
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
