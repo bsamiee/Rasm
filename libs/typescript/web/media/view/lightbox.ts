@@ -125,7 +125,7 @@ const Lightbox = Html.component({
                                           },
                                           view: (strip) =>
                                               strip
-                                                  .root(h.div.attr('data-media-lightbox-filmstrip', ''))
+                                                  .root(h.div.attr('data-media-lightbox-filmstrip', '').style({ '--hero-width': `${filmstripLayout.heroWidth}px` }))
                                                   .children(
                                                       strip.items.map((entry) =>
                                                           strip.item(h.div.key(entry.id).attr('data-media-lightbox-thumb', ''), entry).children(Picture(h, { key: `thumb-${entry.id}`, props: { ...entry.value, alt: Alt.cases.Decorative.make({}), sizes: `${filmstripLayout.heroWidth}px`, priority: 'deferred' } })),

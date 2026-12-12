@@ -41,7 +41,7 @@ const sourced = ({ image, src, sources }: Still) => {
         Array.filter(sources, ({ mime }) => mime === image.mime),
         Array.isReadonlyArrayNonEmpty,
     ).pipe(Option.map((rungs) => [...rungs, original]));
-    const hdr = Option.filter(Option.fromUndefinedOr(image.dynamicRange), MediaAsset.cases.video.fields.dynamicRange.guards.High).pipe(
+    const hdr = Option.filter(Option.fromUndefinedOr(image.dynamicRange), MediaAsset.cases.image.fields.dynamicRange.schema.guards.High).pipe(
         Option.filter(() => Array.isReadonlyArrayNonEmpty(sources)),
         Option.map(() => ({
             media: high,
@@ -52,14 +52,14 @@ const sourced = ({ image, src, sources }: Still) => {
             ),
         })),
     );
-    const groups = Rendition.sources(Option.isSome(own) ? [...sources, original] : sources).map(({ mime, renditions }) => ({ media: undefined, mime, srcset: srcset(renditions) }));
+    const groups = Rendition.sources(Option.match(own, { onNone: () => sources, onSome: () => [...sources, original] })).map(({ mime, renditions }) => ({ media: undefined, mime, srcset: srcset(renditions) }));
     return {
         sources: [...Option.toArray(hdr), ...groups],
         preloads: [
             ...Option.toArray(hdr),
             {
                 ...Option.getOrElse(Array.head(groups), () => ({ mime: image.mime, srcset: undefined })),
-                media: Option.isSome(hdr) ? `not all and ${high}` : undefined,
+                media: hdr.pipe(Option.as(`not all and ${high}`), Option.getOrUndefined),
             },
         ],
     };

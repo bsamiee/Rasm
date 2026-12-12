@@ -1,14 +1,15 @@
 import { Effect, Schema, Stream } from 'effect';
-import { Mount } from 'effect/ui';
+import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaError } from '#/errors';
 import { Encoder } from '#/ingest/encoder';
 import { Alt } from '#/view/alt';
-import { Load } from '#/view/media-load';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Source = Schema.Union([Schema.instanceOf(Blob), Schema.instanceOf(ArrayBuffer)]);
+
+const Message = UiSchema.TaggedEnum({ Loaded: {}, FailedLoad: {}, Reloaded: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,17 +20,23 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
             return Stream.switchMap(changes, ({ source, subject }) =>
                 Stream.fromEffect(
                     Encoder.decode(source instanceof Blob ? source : new Blob([source]), subject).pipe(
-                        Effect.map((bitmap) => {
-                            Object.assign(node, { width: bitmap.width, height: bitmap.height });
-                            context.transferFromImageBitmap(bitmap);
-                            return Load.Message.Loaded();
-                        }),
+                        Effect.flatMap((bitmap) =>
+                            Effect.try({
+                                try: () => {
+                                    node.width = bitmap.width;
+                                    node.height = bitmap.height;
+                                    context.transferFromImageBitmap(bitmap);
+                                    return Message.Loaded();
+                                },
+                                catch: MediaError.from({ _tag: 'Unreadable' }, subject),
+                            }),
+                        ),
                         Effect.scoped,
-                        Effect.catch((error) => Effect.logWarning(error).pipe(Effect.andThen(Effect.sync(() => context.transferFromImageBitmap(null))), Effect.as(Load.Message.FailedLoad()))),
+                        Effect.catch((error) => Effect.logWarning(error).pipe(Effect.andThen(Effect.sync(() => context.transferFromImageBitmap(null))), Effect.as(Message.FailedLoad()))),
                     ),
                 ),
             );
-        }).pipe(Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Stream.succeed(Load.Message.FailedLoad()))))),
+        }).pipe(Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Stream.succeed(Message.FailedLoad()))))),
     ),
 );
 
@@ -38,12 +45,16 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
 const BitmapCanvas = Html.component({
     name: 'BitmapCanvas',
     props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Alt }),
-    model: Load,
-    message: Load.Message,
+    model: Schema.Struct({ status: Schema.Literals(['pending', 'loaded', 'failed']) }),
+    message: Message,
 }).make({
-    init: () => Load.initial,
-    onPropsChange: (props, previous) => (props.subject === previous.subject && props.source === previous.source ? undefined : Load.Message.Reloaded()),
-    update: Load.update,
+    init: () => ({ status: 'pending' as const }),
+    onPropsChange: (props, previous) => (props.subject === previous.subject && props.source === previous.source ? undefined : Message.Reloaded()),
+    update: {
+        Loaded: ($) => $.evolve({ status: 'loaded' }),
+        FailedLoad: ($) => $.evolve({ status: 'failed' }),
+        Reloaded: ($) => $.evolve({ status: 'pending' }),
+    },
     view: (h, { status }) => {
         const { source, subject, alt } = h.props;
         return h.canvas

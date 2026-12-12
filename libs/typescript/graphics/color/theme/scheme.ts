@@ -11,17 +11,9 @@ import { ViewingConditions } from '#/vision/viewing-conditions';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Kind = keyof typeof Color.levels;
-
-type Mode = keyof typeof ROOM;
-
-type Side = Result.Result.Success<ReturnType<typeof resolve>>['sides'][Mode];
-
-type Grounds = Readonly<Record<(typeof GROUNDS)[number], Color>>;
-
 type Finding = Data.TaggedEnum<{
-    Contrast: { readonly mode: Mode; readonly role: keyof Roles; readonly index: number; readonly backdrop: readonly (keyof Roles)[]; readonly algorithm: Algorithms; readonly contrast: number; readonly minimum: number };
-    Distinction: { readonly mode: Mode; readonly role: keyof Roles; readonly backdrop: readonly (keyof Roles)[]; readonly distance: number; readonly minimum: number };
+    Contrast: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly index: number; readonly backdrop: readonly (keyof Roles)[]; readonly algorithm: Algorithms; readonly contrast: number; readonly minimum: number };
+    Distinction: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly backdrop: readonly (keyof Roles)[]; readonly distance: number; readonly minimum: number };
 }>;
 
 type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & {
@@ -52,7 +44,7 @@ const KINDS = {
     ...ROLES.inks,
     ...Struct.Record(Struct.keys(ROLES.labels), 'text' as const),
     ...Struct.Record(ROLES.series, 'ui' as const),
-} satisfies Record<string, Kind>;
+} satisfies Record<string, keyof typeof Color.levels>;
 
 const LINE_START = /^/gmu;
 
@@ -76,7 +68,7 @@ class Roles extends Schema.Opaque<Roles>()(
 ) {
     // --- [CONSTRUCTORS]
 
-    static readonly arrange = ({ canvas, pole, hues, contrast, gamut: { space }, distinction, viewing }: Side): Result.Result<Grounds, Grounds> => {
+    static readonly arrange = ({ canvas, pole, hues, contrast, gamut: { space }, distinction, viewing }: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM]) => {
         const view = viewing.view();
         const { extreme, opposite } = Record.map(extremes(canvas, pole), (lightness) => Color.of(space, [lightness, lightness, lightness]));
         const white = Color.of(space, [1, 1, 1]);
@@ -86,7 +78,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const admissible = (colors: readonly Color[]) => colors.every((color, index) => keeps(color) && colors.slice(0, index).every((other) => !short(viewing.distance(other, color), distinction)));
         const ray = (from: Color, to: Color) => (step: number) => viewing.toward(from, to, step * distinction);
         const origin = ray(canvas, pole)(0);
-        const named = (colors: readonly Color[]): Grounds => Record.map(Struct.Record(GROUNDS, origin), (_, ground) => colors[GROUNDS.indexOf(ground)] ?? origin);
+        const named = (colors: readonly Color[]) => Record.map(Struct.Record(GROUNDS, origin), (_, ground) => colors[GROUNDS.indexOf(ground)] ?? origin);
         const lab = (color: Color) => viewing.seen(color).to(spaces.OKLab).coords.map(skipNone);
         const anchor = lab(canvas);
         const offset = (end: Color) => Array.zipWith(lab(end), anchor, Number.subtract);
@@ -144,7 +136,7 @@ class Roles extends Schema.Opaque<Roles>()(
         );
     };
 
-    static readonly derive = (side: Side, lines: { readonly [Hue in keyof Side['hues']]: ReturnType<ViewingConditions['correlates']> }) => {
+    static readonly derive = (side: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM], lines: { readonly [Hue in keyof Result.Result.Success<ReturnType<typeof resolve>>['hues']]: ReturnType<ViewingConditions['correlates']> }) => {
         const { canvas, pole, hues, contrast, gamut, distinction, viewing } = side;
         const { space } = gamut;
         const { promoted, ladder } = levels(contrast);
@@ -257,7 +249,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             const solved = Record.map(sides, (side) => Roles.derive(side, lines));
             const bands = levels(contrast).ladder.length;
             const separation = { method: 'OK', minimum: ROLES.washes.hover.steps * distinction } as const;
-            const grow = (held: Record<Mode, Array.NonEmptyArray<Color>>, index = 1, misses = 0): typeof held => {
+            const grow = (held: Record<keyof typeof ROOM, Array.NonEmptyArray<Color>>, index = 1, misses = 0): typeof held => {
                 const next = Record.map(solved, (mode) => mode.candidate(index));
                 const missed = Record.some(held, (colors, mode) => colors.some((color) => Deficiency.isConfusable(color, next[mode], { distance: separation }))) ? misses + 1 : 0;
                 return missed === bands ? held : grow(missed > 0 ? held : Record.map(held, (colors, mode) => Array.append(colors, next[mode])), index + 1, missed);
@@ -282,7 +274,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             });
         });
 
-    static readonly solve = (mode: Mode, options: Options = {}): Result.Result<ColorScheme, ColorError> =>
+    static readonly solve = (mode: keyof typeof ROOM, options: Options = {}): Result.Result<ColorScheme, ColorError> =>
         Result.orElse(ColorScheme.derive(options), (refusal) =>
             Result.flatMap(resolve(options), ({ given, gamut, variant }) => {
                 const at = (lightness: number) => given[mode].withOklch({ lightness: Function.constant(lightness) }, gamut.space);
@@ -311,12 +303,12 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             [Color.of(spaces.sRGB, [1, 1, 1]), Color.of(spaces.sRGB, [0, 0, 0])],
             Order.mapInput(Number.Order, (pole) => pole.margin([canvas], Color.levels.text)),
         ),
-    ): Mode => (ink.luminance() > canvas.luminance() ? 'dark' : 'light');
+    ): keyof typeof ROOM => (ink.luminance() > canvas.luminance() ? 'dark' : 'light');
 
     // --- [OPERATIONS]
 
     level(role: keyof Roles): Option.Option<Parameters<Color['margin']>[1]> {
-        return Option.map(Record.get<string, Kind>(KINDS, role), (kind) => levels(this.contrast).promoted[kind]);
+        return Option.map(Record.get<string, keyof typeof Color.levels>(KINDS, role), (kind) => levels(this.contrast).promoted[kind]);
     }
 
     separation(role: keyof Roles, ground: (typeof ColorScheme.Ground)['Type']) {
@@ -468,9 +460,10 @@ const resolve = ({ seeds = {}, variant = { _tag: 'Fidelity' }, contrast = { _tag
         },
     );
 
-const levels = ({ _tag }: ColorScheme['contrast']) => {
+const levels = (contrast: ColorScheme['contrast']) => {
     const ranked = Array.sortWith(Struct.keys(Color.levels), (kind) => Color.levels[kind], Order.Struct({ WCAG21: Number.Order, APCA: Number.Order }));
-    const promoted = Record.map(Color.levels, (_, kind) => Color.levels[Array.getUnsafe(ranked, Math.min(ranked.indexOf(kind) + { Standard: 0, High: 1 }[_tag], ranked.length - 1))]);
+    const step = ColorScheme.fields.contrast.match(contrast, { Standard: () => 0, High: () => 1 });
+    const promoted = Record.map(Color.levels, (_, kind) => Color.levels[Array.getUnsafe(ranked, Number.min(ranked.indexOf(kind) + step, ranked.length - 1))]);
     return { promoted, ladder: Array.dedupe(Array.makeBy(ranked.length, (index) => promoted[Array.getUnsafe(ranked, index)])) };
 };
 
@@ -488,7 +481,13 @@ const standard = Function.memoize((scheme: typeof ColorScheme) => Result.getOrTh
 
 const cascade = Function.memoize((scheme: ColorScheme) =>
     pipe(
-        Array.prepend({ Standard: [{ queries: ['(prefers-contrast: more)'], contrast: { _tag: 'High' as const } }], High: [] }[scheme.contrast._tag], { queries: Array.empty<string>(), contrast: scheme.contrast }),
+        Array.prepend(
+            ColorScheme.fields.contrast.match(scheme.contrast, {
+                Standard: () => [{ queries: ['(prefers-contrast: more)'], contrast: ColorScheme.fields.contrast.cases.High.make({}) }],
+                High: Array.empty<{ readonly queries: readonly string[]; readonly contrast: ColorScheme['contrast'] }>,
+            }),
+            { queries: Array.empty<string>(), contrast: scheme.contrast },
+        ),
         Array.flatMap((axis) =>
             Array.map(
                 [

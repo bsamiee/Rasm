@@ -355,14 +355,20 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             assert.isTrue(mode.opaque.inGamut(Color.gamuts.P3.space));
             assert.isAbove(alphaOf(mode.hairline), 0);
             assert.isAbove(alphaOf(mode.specular), 0);
+            assert.isBelow(alphaOf(mode.specular), 1);
         });
 
         const glared = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.03 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
         const standardGlass = Result.getOrThrow(Material.glass({ scheme: ColorScheme.default, backdrops }));
         const glaredGlass = Result.getOrThrow(Material.glass({ scheme: ColorScheme.default, backdrops, viewing: glared }));
+        assert.isBelow(alphaOf(standardGlass.light.specular), 1);
+        assert.isBelow(alphaOf(glaredGlass.light.specular), 1);
+        assert.isAbove(alphaOf(glaredGlass.light.specular), alphaOf(standardGlass.light.specular));
+        assert.isAbove(alphaOf(glaredGlass.light.hairline), alphaOf(standardGlass.light.hairline));
         assert.isAbove(alphaOf(glaredGlass.dark.specular), alphaOf(standardGlass.dark.specular));
         assert.isAbove(alphaOf(glaredGlass.dark.hairline), alphaOf(standardGlass.dark.hairline));
         assert.isAtLeast(glared.distance(glaredGlass.dark.opaque, glaredGlass.dark.specular.compositeOver(glaredGlass.dark.opaque)), 4 * ColorScheme.default.distinction - 1e-4);
+        assert.isAtLeast(glared.distance(glaredGlass.light.opaque, glaredGlass.light.specular.compositeOver(glaredGlass.light.opaque)), glaredGlass.light.opaque.deltaE(Color.of(spaces.sRGB, [1, 1, 1]), 'OK') / 2 - 1e-4);
 
         const standardScrim = Result.getOrThrow(Material.scrim({ scheme: ColorScheme.default, backdrops }));
         const glaredScrim = Result.getOrThrow(Material.scrim({ scheme: ColorScheme.default, backdrops, viewing: glared }));

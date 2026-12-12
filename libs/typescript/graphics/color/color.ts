@@ -33,7 +33,7 @@ import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
 import { interpolate, spow, toPrecision } from 'colorjs.io/src/util.js';
 import { blend, modeRgb, useMode } from 'culori/fn';
-import { Array, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Effect, Filter, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import { ColorError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,13 +49,13 @@ const CONTRAST_HANDLERS = {
     WCAG21: (bg: Color, fg: Color) => {
         const bgLum = contrastMetrics(bg).lum;
         const fgLum = contrastMetrics(fg).lum;
-        return (Math.max(bgLum, fgLum) + 0.05) / (Math.min(bgLum, fgLum) + 0.05);
+        return (Number.max(bgLum, fgLum) + 0.05) / (Number.min(bgLum, fgLum) + 0.05);
     },
     APCA: (bg: Color, fg: Color) => {
         const bgY = contrastMetrics(bg).apcaY;
         const fgY = contrastMetrics(fg).apcaY;
         const raw = (bgY > fgY ? bgY ** 0.56 - fgY ** 0.57 : bgY ** 0.65 - fgY ** 0.62) * 1.14;
-        return Math.min(bgY, fgY) < 0 || Math.abs(bgY - fgY) < 0.0005 || Math.abs(raw) < 0.1 ? 0 : (raw - Number.sign(raw) * 0.027) * 100;
+        return Number.min(bgY, fgY) < 0 || Math.abs(bgY - fgY) < 0.0005 || Math.abs(raw) < 0.1 ? 0 : (raw - Number.sign(raw) * 0.027) * 100;
     },
     ...Record.map({ Michelson: contrastMichelson, Weber: contrastWeber, Lstar: contrastLstar, DeltaPhi: contrastDeltaPhi }, (fn) => (bg: Color, fg: Color) => fn(bg.toPlain(), fg.toPlain())),
 } as const satisfies Record<Algorithms, (bg: Color, fg: Color) => number>;
@@ -263,19 +263,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return colorSpace.xyz.wavelength(...this.toXyz100())[0] ?? Number.Number.NaN;
     }
 
-    static readonly gamutMapping = (mapping: Mapping, space: ColorSpace): ((plain: PlainColorObject) => PlainColorObject) =>
-        Match.value(mapping).pipe(
-            Match.when({ gamut: Match.defined }, ({ gamut, method }) => (plain: PlainColorObject) => {
-                const [lightness, chroma, hue] = to(plain, spaces.OKLCH).coords;
-                const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
-                return to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, gamut.space);
-            }),
-            Match.orElse(
-                ({ space: bound = space, ...rest }) =>
-                    (plain: PlainColorObject) =>
-                        to(toGamut(plain, { ...rest, space: bound.gamutSpace }), bound),
-            ),
-        );
+    static readonly gamutMapping = (mapping: Mapping, space: ColorSpace): ((plain: PlainColorObject) => PlainColorObject) => resolveGamutMapping(mapping)(space);
 
     toGamut(mapping: Mapping = {}): Color {
         return Color.fromPlain(Color.gamutMapping(mapping, this.space)(this.toPlain()));
@@ -353,10 +341,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                 color,
                 index,
                 distance: effective.deltaE(color, method),
-                margin: Math.min(color.margin(backdrops, level), ...backdrops.flatMap((backdrop) => Array.fromNullishOr(separation).map((required) => color.deltaE(backdrop, required.method) / required.minimum))),
+                margin: Number.ReducerMin.combineAll([color.margin(backdrops, level), ...backdrops.flatMap((backdrop) => Array.fromNullishOr(separation).map((required) => color.deltaE(backdrop, required.method) / required.minimum))]),
             })),
             (candidate) => [candidate.margin < 1, candidate.margin >= 1 ? candidate.distance : -candidate.margin] as const,
-            Order.Tuple([Order.Boolean, Number.Order]),
+            Order.Tuple([Boolean.Order, Number.Order]),
         );
     }
 
@@ -380,7 +368,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     ): Color {
         const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
         const targetL = Color.clampUnit(toLightness(lightness ?? 0));
-        const targetC = Math.max(0, toChroma(chroma ?? 0));
+        const targetC = Number.max(0, toChroma(chroma ?? 0));
         const targetH = Option.map(Option.fromNullOr(hue), (angle) => constrain(toHue(angle)));
         const fits = (candidate: number) => gamut.inGamut(spaces.OKLCH.to(gamut, [targetL, candidate, Option.getOrNull(targetH)]), { epsilon: 0 });
         const [mappedL, mappedC, mappedH] = fits(targetC)
@@ -393,7 +381,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return sanitized(
             this.space,
             this.coords.map((coord) => toPrecision(coord ?? Number.Number.NaN, defaults.precision)),
-            Option.match(Option.fromNullOr(this.alpha), { onNone: Function.constNull, onSome: (alpha) => toPrecision(alpha, defaults.precision) }),
+            this.alpha === null ? null : toPrecision(this.alpha, defaults.precision),
         );
     }
 
@@ -408,11 +396,9 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const curve = (lightness: number) => oklch.withOklch({ lightness: Function.constant(lightness) }, gamut);
         const extremes = UndefinedOr.match(extreme, { onUndefined: () => Array.make(0, 1), onDefined: Array.of });
         return Array.match(
-            Array.filterMap(extremes, (end) =>
-                Result.fromOption(
-                    Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end }),
-                    Function.constVoid,
-                ),
+            Array.filterMap(
+                extremes,
+                Filter.fromPredicateOption((end) => Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end })),
             ),
             {
                 onEmpty: () =>
@@ -431,6 +417,18 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const resolveGamutMapping = Match.type<Mapping>().pipe(
+    Match.when({ gamut: Match.defined }, ({ gamut, method }) => (_space: ColorSpace) => (plain: PlainColorObject) => {
+        const [lightness, chroma, hue] = to(plain, spaces.OKLCH).coords;
+        const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
+        return to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, gamut.space);
+    }),
+    Match.orElse(({ space, ...rest }) => (fallback: ColorSpace) => (plain: PlainColorObject) => {
+        const target = space ?? fallback;
+        return to(toGamut(plain, { ...rest, space: target.gamutSpace }), target);
+    }),
+);
 
 const foldContrast = (
     color: Color,
@@ -467,7 +465,7 @@ const contrastMetrics = Function.memoize((color: Color) => {
     const srgbCoords = color.space === spaces.sRGB ? color.coords : spaces.XYZ_D65.to(spaces.sRGB, xyzCoords);
     const rawLum = spow(srgbCoords[0] ?? 0, 2.4) * 0.2126729 + spow(srgbCoords[1] ?? 0, 2.4) * 0.7151522 + spow(srgbCoords[2] ?? 0, 2.4) * 0.072175;
     return {
-        lum: Math.max(xyzCoords[1] ?? 0, 0),
+        lum: Number.max(xyzCoords[1] ?? 0, 0),
         apcaY: rawLum >= 0.022 ? rawLum : rawLum + (0.022 - rawLum) ** (1414 / 1000),
     };
 });
@@ -509,13 +507,13 @@ const polarBounds = Function.memoize((space: ColorSpace): readonly [number, numb
     return [whole, reach];
 });
 
-const analogues = Function.memoize((space: ColorSpace): readonly string[] =>
-    Match.value(space.hueIndex).pipe(
-        Match.when(0, () => (space === spaces.HWB ? ['hue', 'whiteness', 'blackness'] : ['hue', 'colorfulness', 'lightness'])),
-        Match.when(2, () => ['lightness', 'colorfulness', 'hue']),
-        Match.orElse(() => (space instanceof RGBColorSpace || XYZ_SPACES.has(space) ? ['red', 'green', 'blue'] : ['lightness', 'a', 'b'])),
-    ),
+const resolveAnalogues = Match.type<ColorSpace>().pipe(
+    Match.when({ hueIndex: 0 }, (space) => (space === spaces.HWB ? ['hue', 'whiteness', 'blackness'] : ['hue', 'colorfulness', 'lightness'])),
+    Match.when({ hueIndex: 2 }, () => ['lightness', 'colorfulness', 'hue']),
+    Match.orElse((space) => (space instanceof RGBColorSpace || XYZ_SPACES.has(space) ? ['red', 'green', 'blue'] : ['lightness', 'a', 'b'])),
 );
+
+const analogues = Function.memoize(resolveAnalogues);
 
 const powerless = (color: Color): Color => {
     const {
@@ -524,9 +522,9 @@ const powerless = (color: Color): Color => {
         alpha,
     } = color;
     const [whole, reach] = polarBounds(space);
-    const blackness = Math.max(third ?? Number.Number.NaN, whole - (second ?? 0));
-    return ((space === spaces.HWB ? whole - (second ?? 0) - (third ?? 0) : (second ?? 0)) / whole <= POWERLESS || (HSL_SPACES.has(space) && Math.min(Math.abs(third ?? 0), Math.abs(reach - (third ?? 0))) <= reach * POWERLESS)) && space.isPolar
-        ? sanitized(space, (space === spaces.HWB ? [first, Math.max(second ?? Number.Number.NaN, whole - (blackness || 0)), blackness] : [first, Math.min(second ?? Number.Number.NaN, 0), third]).with(space.hueIndex, null), alpha)
+    const blackness = third === null ? null : Number.max(third, whole - (second ?? 0));
+    return ((space === spaces.HWB ? whole - (second ?? 0) - (third ?? 0) : (second ?? 0)) / whole <= POWERLESS || (HSL_SPACES.has(space) && Number.min(Math.abs(third ?? 0), Math.abs(reach - (third ?? 0))) <= reach * POWERLESS)) && space.isPolar
+        ? sanitized(space, (space === spaces.HWB ? [first, second === null ? null : Number.max(second, whole - (blackness ?? 0)), blackness] : [first, second === null ? null : Number.min(second, 0), third]).with(space.hueIndex, null), alpha)
         : color;
 };
 

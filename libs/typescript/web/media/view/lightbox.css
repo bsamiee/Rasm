@@ -21,14 +21,12 @@
     }
 
     [data-media-lightbox-filmstrip] {
-        --hero-width: 72px;
-
-        min-block-size: calc(var(--hero-width) * 2 / 3 + var(--space-xs));
+        min-block-size: calc(var(--hero-width, 0px) * 2 / 3 + var(--space-xs));
         overflow: clip;
     }
 
     [data-media-lightbox-thumb] {
-        inline-size: var(--hero-width);
+        inline-size: var(--hero-width, 0);
         aspect-ratio: 3 / 2;
         overflow: clip;
         cursor: pointer;

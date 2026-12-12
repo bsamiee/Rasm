@@ -1,5 +1,5 @@
 import { Messages } from '@rasm/web-ui/messages';
-import { Array, Effect, Function, Match, Option, Order, Queue, Schema, Stream } from 'effect';
+import { Array, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
@@ -39,6 +39,8 @@ const Tree = Schema.TaggedUnion({
 
 const Extent = Schema.Struct({ width: Schema.Finite, density: Schema.Finite });
 
+const Skin = Schema.Literals(['pending', 'loaded', 'declined']);
+
 const Message = UiSchema.TaggedEnum({
     ...Load.cases,
     Revealed: { extent: Extent },
@@ -54,6 +56,12 @@ const Message = UiSchema.TaggedEnum({
 const VideoPlayerElement = Html.customElement({ tag: 'video-player' });
 
 const VideoSkinElement = Html.customElement({ tag: 'video-skin' });
+
+const resolveInlineTree = Match.type<{ readonly label: string; readonly controls: typeof Playback.cases.Inline.fields.controls.Type; readonly skin: typeof Skin.Type }>().pipe(
+    Match.when({ controls: 'branded', skin: 'loaded' }, ({ label }) => Tree.cases.Branded.make({ label })),
+    Match.when({ controls: 'branded', skin: 'pending' }, ({ label }) => Tree.cases.Pending.make({ label })),
+    Match.orElse(({ label }) => Tree.cases.Native.make({ label })),
+);
 
 const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin: Schema.Boolean, active: Schema.Boolean, playback: Playback, motion: Schema.Boolean } }, (node: HTMLVideoElement, { source, skin }, changes) =>
     Stream.unwrap(
@@ -143,7 +151,7 @@ const VideoPlayer = Object.assign(
         model: Schema.Struct({
             ...Load.fields,
             revealed: Schema.Option(Extent),
-            skin: Schema.Literals(['pending', 'loaded', 'declined']),
+            skin: Skin,
             motion: Schema.Boolean,
         }),
         message: Message,
@@ -164,12 +172,7 @@ const VideoPlayer = Object.assign(
         view: (h, model) => {
             const { video, source, poster, playback, active, tracks } = h.props;
             const tree = Playback.match(playback, {
-                Inline: ({ label, controls }) =>
-                    Match.value({ controls, skin: model.skin }).pipe(
-                        Match.when({ controls: 'branded', skin: 'loaded' }, () => Tree.cases.Branded.make({ label })),
-                        Match.when({ controls: 'branded', skin: 'pending' }, () => Tree.cases.Pending.make({ label })),
-                        Match.orElse(() => Tree.cases.Native.make({ label })),
-                    ),
+                Inline: ({ label, controls }) => resolveInlineTree({ label, controls, skin: model.skin }),
                 Ambient: () => Tree.cases.Ambient.make({}),
             });
             const shown = Option.all({ extent: model.revealed, still: Option.fromUndefinedOr(poster) });
@@ -180,7 +183,7 @@ const VideoPlayer = Object.assign(
                             Array.filter(sources, ({ mime }) => mime === image.mime),
                             { width: image.width, mime: image.mime, src },
                         ),
-                        Order.mapInput(Order.Number, ({ width: rung }: { readonly width: number }) => rung),
+                        Order.mapInput(Number.Order, (rung: { readonly width: number }) => rung.width),
                     );
                     return Option.getOrElse(
                         Array.findFirst(ladder, (rung) => rung.width >= width * density),
@@ -189,7 +192,7 @@ const VideoPlayer = Object.assign(
                 }),
                 Option.getOrUndefined,
             );
-            const preload = (ready: 'auto' | 'metadata') => (Option.isSome(model.revealed) ? ready : 'none');
+            const preload = (ready: 'auto' | 'metadata') => Option.match(model.revealed, { onNone: () => 'none' as const, onSome: () => ready });
             const element = (attributes: Html.Attributes) =>
                 h.video
                     .key(`${model.attempt}`)
@@ -216,10 +219,10 @@ const VideoPlayer = Object.assign(
                                       .style({ aspectRatio: `${video.width} / ${video.height}` })
                                       .children(
                                           element({ 'aria-label': label, preload: preload('metadata') }),
-                                          ...Option.match(shown, {
-                                              onNone: () => [],
-                                              onSome: ({ extent, still: framed }) => [h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...framed, sizes: `${Math.ceil(extent.width)}px`, priority: 'visible' } }))],
-                                          }),
+                                          ...shown.pipe(
+                                              Option.map(({ extent, still: framed }) => h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...framed, sizes: `${Math.ceil(extent.width)}px`, priority: 'visible' } }))),
+                                              Option.toArray,
+                                          ),
                                       ),
                               ),
                           ),

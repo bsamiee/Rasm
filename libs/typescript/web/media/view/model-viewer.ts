@@ -67,10 +67,10 @@ const ModelViewer = Html.component({
                   .onMount(Viewing())
                   .style({ '--media-color': model.color, '--media-placeholder': model.placeholder === undefined ? undefined : `url("${model.placeholder.dataUrl()}")` })
                   .children(
-                      ...Option.match(Option.all({ width: state.revealed, still: Option.fromUndefinedOr(poster) }), {
-                          onNone: () => [],
-                          onSome: ({ width, still }) => [h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...still, sizes: `${Math.ceil(width)}px`, priority: 'visible' } }))],
-                      }),
+                      ...Option.all({ width: state.revealed, still: Option.fromUndefinedOr(poster) }).pipe(
+                          Option.map(({ width, still }) => h.div.attr('slot', 'poster').children(Picture(h, { key: 'poster', props: { ...still, sizes: `${Math.ceil(width)}px`, priority: 'visible' } }))),
+                          Option.toArray,
+                      ),
                   );
     },
 });

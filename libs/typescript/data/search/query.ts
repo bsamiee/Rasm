@@ -5,24 +5,14 @@ import { Grammar } from '#/grammar';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Span = readonly [start: number, end: number];
-type FieldValue = string | readonly string[];
-type FieldSpans<V extends FieldValue> = V extends readonly string[] ? readonly (readonly Span[])[] : readonly Span[];
-type IndexedEntry = { readonly owner: number; readonly element: number; readonly text: string; readonly folded: string; readonly lower: string };
-type IndexedField<A, V extends FieldValue = FieldValue> = { readonly value: (item: A) => V; readonly weight: number; readonly entries: readonly IndexedEntry[]; readonly haystack: string[]; readonly byOwner: ReadonlyMap<number, readonly IndexedEntry[]>; readonly counts: readonly (number | undefined)[] };
-type EntryHit<F> = { readonly field: F; readonly element: number; readonly text: string; readonly ranges: readonly number[] };
-type CandidateState<F> = { readonly owner: number; readonly score: number; readonly hits: readonly EntryHit<F>[] };
-type ScoredHit<F> = { readonly owner: number; readonly score: number; readonly hit: EntryHit<F> };
-type FuzzyHit = { readonly index: number; readonly ranges: readonly number[]; readonly score: number; readonly interIns: number };
-
 interface IndexField<A> extends Struct.Lambda {
-    <V extends FieldValue>(spec: { readonly value: (item: A) => V; readonly weight: number }): IndexedField<A, V>;
-    readonly '~lambda.out': this['~lambda.in'] extends { readonly value: (item: A) => infer V extends FieldValue } ? IndexedField<A, V> : never;
+    <V extends string | readonly string[]>(spec: { readonly value: (item: A) => V; readonly weight: number }): ReturnType<typeof indexField<A, V>>;
+    readonly '~lambda.out': this['~lambda.in'] extends { readonly value: (item: A) => infer V extends string | readonly string[] } ? ReturnType<typeof indexField<A, V>> : never;
 }
 
 interface ResolveSpans<A> extends Struct.Lambda {
-    <V extends FieldValue>(field: IndexedField<A, V>): FieldSpans<V>;
-    readonly '~lambda.out': this['~lambda.in'] extends IndexedField<A, infer V> ? FieldSpans<V> : never;
+    <V extends string | readonly string[]>(field: ReturnType<typeof indexField<A, V>>): V extends readonly string[] ? readonly (readonly (readonly [start: number, end: number])[])[] : readonly (readonly [start: number, end: number])[];
+    readonly '~lambda.out': this['~lambda.in'] extends ReturnType<typeof indexField<A, infer V extends string | readonly string[]>> ? (V extends readonly string[] ? readonly (readonly (readonly [start: number, end: number])[])[] : readonly (readonly [start: number, end: number])[]) : never;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,6 +21,23 @@ const WORD_CHAR = /[\p{L}\p{Nd}]/u;
 const COMBINING_MARKS = /\p{M}/gu;
 const LEADING_DASHES = /(?<=^|\s)-+/gu;
 const SPAN_ORDER = Order.Tuple([Number.Order, Number.Order]);
+const SCORES = {
+    base: 10,
+    substringBase: 24,
+    exact: 20,
+    prefix: 12,
+    wholeTerm: 8,
+    leftBoundary: 6,
+    leftSubBoundary: 3,
+    rightBoundary: 4,
+    rightSubBoundary: 2,
+    contiguous: 6,
+    maxIntraPenalty: 5,
+    proximityBase: 10,
+    proximityCeiling: 16,
+    proximityStep: 2,
+    inOrder: 4,
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -60,7 +67,7 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
 
     // --- [OPERATIONS]
 
-    static readonly segments = (text: string, ranges: readonly Span[]): readonly { readonly text: string; readonly matched: boolean }[] => {
+    static readonly segments = (text: string, ranges: readonly (readonly [start: number, end: number])[]): readonly { readonly text: string; readonly matched: boolean }[] => {
         const bounds = { minimum: 0, maximum: text.length };
         const merged = String.isEmpty(text) ? [] : mergeRanges(ranges.map(([start, end]) => [Number.clamp(start, bounds), Number.clamp(end, bounds)] as const).filter(([from, to]) => from < to));
         const [last, parts] = Array.mapAccum(merged, 0, (cursor, [start, end]) => [end, [...(cursor < start ? [{ text: text.slice(cursor, start), matched: false }] : []), { text: text.slice(start, end), matched: true }]] as const);
@@ -85,20 +92,24 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
         const primary = candidates.map(names);
         const entries = candidates.flatMap((item, owner) => Array.getUnsafe(primary, owner).map((name) => ({ owner, item, name })));
         const haystack = entries.map(({ name }) => fold(name));
+        const outOfOrder = this.outOfOrder ?? 3;
         const found = (query: string) => {
             const needle = stripDashes(query);
-            const permuted = fuzzySearch(fuzzy, haystack, { needle, outOfOrder: this.outOfOrder ?? 3 });
-            const active = Array.isReadonlyArrayEmpty(permuted.ranked) && Array.isReadonlyArrayNonEmpty(permuted.filtered) ? fuzzySearch(fuzzy, haystack, { needle, outOfOrder: 0 }) : permuted;
+            const permuted = fuzzySearch(fuzzy, haystack, { needle, outOfOrder });
+            const active = outOfOrder > 0 && Array.isReadonlyArrayEmpty(permuted.ranked) && Array.isReadonlyArrayNonEmpty(permuted.filtered) ? fuzzySearch(fuzzy, haystack, { needle, outOfOrder: 0 }) : permuted;
             const hits = [...active.ranked.map(({ index, ranges }) => ({ ...Array.getUnsafe(entries, index), ranges })), ...permuted.filtered.map((hit) => ({ ...Array.getUnsafe(entries, hit), ranges: Array.empty<number>() }))];
             return [...Map.groupBy(hits, ({ owner }) => owner).values()].flatMap(Array.take(1));
         };
         return {
             rank: (query: string): readonly A[] => (String.isEmpty(query.trim()) ? candidates : found(query).map(({ item }) => item)),
-            matches: (query: string) => (String.isEmpty(query.trim()) ? candidates.map((item, owner) => ({ item, name: Array.getUnsafe(primary, owner)[0] ?? '', ranges: Array.empty<Span>() })) : found(query).map(({ item, name, ranges }) => ({ item, name, ranges: mergeRanges(mapRanges(graphemes, name, ranges)) }))),
+            matches: (query: string) =>
+                String.isEmpty(query.trim())
+                    ? candidates.map((item, owner) => ({ item, name: Array.getUnsafe(primary, owner)[0] ?? '', ranges: Array.empty<readonly [start: number, end: number]>() }))
+                    : found(query).map(({ item, name, ranges }) => ({ item, name, ranges: mergeRanges(mapRanges(graphemes, name, ranges)) })),
         };
     }
 
-    fields<A, const Fields extends Record<string, { readonly value: (item: A) => FieldValue; readonly weight: number }>, S extends string = never, F extends string = never, G extends string = never>(
+    fields<A, const Fields extends Record<string, { readonly value: (item: A) => string | readonly string[]; readonly weight: number }>, S extends string = never, F extends string = never, G extends string = never>(
         candidates: readonly A[],
         options: {
             readonly fields: Fields;
@@ -111,36 +122,28 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
         const { fuzzy, graphemes } = Query.#intl(this);
         const indexedRecord = Struct.map(
             options.fields,
-            Struct.lambda<IndexField<A>>(({ value, weight }) => {
-                const extracted = candidates.map(value);
-                const entries = extracted.flatMap((raw, owner) =>
-                    Array.ensure(raw).map((text, element) => {
-                        const folded = fold(text);
-                        return { owner, element, text, folded, lower: folded.toLowerCase() };
-                    }),
-                );
-                return { value, weight, entries, haystack: entries.map(({ folded }) => folded), byOwner: Map.groupBy(entries, ({ owner }) => owner), counts: extracted.map((raw) => (Array.isArray(raw) ? raw.length : undefined)) };
-            }),
+            Struct.lambda<IndexField<A>>((spec) => indexField(candidates, spec)),
         );
-        const indexed: readonly IndexedField<A>[] = Record.values(indexedRecord);
-        const fieldByKey = new Map<string, IndexedField<A>>(Record.toEntries(indexedRecord));
+        const indexed: readonly ReturnType<typeof indexField<A, string | readonly string[]>>[] = Record.values(indexedRecord);
+        const fieldByKey = new Map<string, ReturnType<typeof indexField<A, string | readonly string[]>>>(Record.toEntries(indexedRecord));
         const priors = candidates.map((item, index) => options.prior?.(item, index) ?? 0);
         const ownerOrder = Order.combineAll<{ readonly owner: number; readonly score: number }>([Order.mapInput(Order.flip(Number.Order), ({ score }) => score), Order.mapInput(Order.flip(Number.Order), ({ owner }) => Array.getUnsafe(priors, owner)), Order.mapInput(Number.Order, ({ owner }) => owner)]);
-        const modes = Array.dedupe([0, this.outOfOrder ?? 3]);
+        const outOfOrder = this.outOfOrder ?? 3;
+        const modes = outOfOrder > 0 ? ([0, outOfOrder] as const) : ([0] as const);
         const allOwners = Array.match(candidates, { onEmpty: Array.empty<number>, onNonEmpty: (list) => Array.makeBy(list.length, Function.identity) });
 
-        const evaluate = (query: string): readonly CandidateState<IndexedField<A>>[] => {
+        const evaluate = (query: string) => {
             const parsed = (options.grammar ?? Grammar.empty).parse(query);
             return Array.match(parsed.sourceSpans, {
                 onEmpty: () =>
                     Array.sort(
-                        allOwners.map((owner): CandidateState<IndexedField<A>> => ({ owner, score: 0, hits: [] })),
+                        allOwners.map((owner) => ({ owner, score: 0, hits: Array.empty<{ readonly field: (typeof indexed)[number]; readonly element: number; readonly text: string; readonly ranges: readonly number[] }>() })),
                         ownerOrder,
                     ),
                 onNonEmpty: () => {
                     const foldedFilters = parsed.filters.map((filter) => ({ filter, folded: foldLower(filter.value) }));
                     const negatedTerms = Array.filter(parsed.negated.map(foldLower), String.isNonEmpty);
-                    const initial: readonly CandidateState<IndexedField<A>>[] = allOwners
+                    const initial = allOwners
                         .filter((owner) => {
                             const item = Array.getUnsafe(candidates, owner);
                             return (
@@ -160,9 +163,7 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
                             hits: foldedFilters
                                 .filter(({ filter, folded }) => !filter.negated && String.isNonEmpty(folded))
                                 .flatMap(({ filter, folded }) =>
-                                    Option.toArray(Option.fromUndefinedOr(fieldByKey.get(filter.key))).flatMap((field) =>
-                                        (field.byOwner.get(owner) ?? []).flatMap((entry) => Array.match(substringRanges(entry.lower, folded), { onEmpty: Array.empty, onNonEmpty: (ranges) => [{ field, element: entry.element, text: entry.text, ranges }] })),
-                                    ),
+                                    Array.fromNullishOr(fieldByKey.get(filter.key)).flatMap((field) => (field.byOwner.get(owner) ?? []).flatMap((entry) => Array.match(substringRanges(entry.lower, folded), { onEmpty: Array.empty, onNonEmpty: (ranges) => [{ field, element: entry.element, text: entry.text, ranges }] }))),
                                 ),
                         }));
 
@@ -170,7 +171,7 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
                     const terms = Array.filter(parsed.terms.map(stripDashes), String.isNonEmpty);
                     const afterTerms = narrow(afterPhrases, terms, (needle, surviving) => {
                         const split = fuzzy.split(needle);
-                        return indexed.flatMap((field): readonly ScoredHit<IndexedField<A>>[] =>
+                        return indexed.flatMap((field) =>
                             Array.match(split, {
                                 onEmpty: () => matchSubstring(field, needle.toLowerCase(), surviving),
                                 onNonEmpty: () =>
@@ -186,20 +187,27 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
                         Option.map((joined) => {
                             const surviving = new Set(afterTerms.map(({ owner }) => owner));
                             return Map.groupBy(
-                                Array.cartesian(indexed, modes).flatMap(([field, outOfOrder]) =>
-                                    fuzzySearch(fuzzy, field.haystack, { needle: joined, outOfOrder }).ranked.flatMap(({ index, interIns }) => {
-                                        const { owner } = Array.getUnsafe(field.entries, index);
-                                        return surviving.has(owner) ? [{ owner, bonus: field.weight * (10 + Number.max(0, 16 - Number.max(0, interIns - (terms.length - 1)) * 2) + (outOfOrder === 0 ? 4 : 0)) }] : [];
-                                    }),
-                                ),
-                                ({ owner }) => owner,
+                                indexed.flatMap((field) => {
+                                    const activeEntries = field.entries.filter(({ owner }) => surviving.has(owner));
+                                    const activeHaystack = activeEntries.map(Struct.get('folded'));
+                                    return modes.flatMap((mode) =>
+                                        fuzzySearch(fuzzy, activeHaystack, { needle: joined, outOfOrder: mode }).ranked.map(({ index, interIns }) => ({
+                                            owner: Array.getUnsafe(activeEntries, index).owner,
+                                            bonus: field.weight * (SCORES.proximityBase + Number.max(0, SCORES.proximityCeiling - Number.max(0, interIns - (terms.length - 1)) * SCORES.proximityStep) + (mode === 0 ? SCORES.inOrder : 0)),
+                                        })),
+                                    );
+                                }),
+                                Struct.get('owner'),
                             );
                         }),
                         Option.getOrElse(() => new Map<number, readonly { readonly owner: number; readonly bonus: number }[]>()),
                     );
 
                     return Array.sort(
-                        afterTerms.map((state) => ({ ...state, score: state.score + Array.reduce(bonusByOwner.get(state.owner) ?? [], 0, (best, { bonus }) => Number.max(best, bonus)) })),
+                        afterTerms.map((state) => ({
+                            ...state,
+                            score: state.score + maxOrZero(Array.map(bonusByOwner.get(state.owner) ?? [], Struct.get('bonus'))),
+                        })),
                         ownerOrder,
                     );
                 },
@@ -211,7 +219,7 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
             matches: (query: string) =>
                 evaluate(query).map(({ owner, score, hits }) => {
                     const byField = Map.groupBy(hits, ({ field }) => field);
-                    const resolve = (fieldHits: readonly EntryHit<IndexedField<A>>[]) => mergeRanges(fieldHits.flatMap(({ text, ranges }) => mapRanges(graphemes, text, ranges)));
+                    const resolve = (fieldHits: readonly { readonly text: string; readonly ranges: readonly number[] }[]) => mergeRanges(fieldHits.flatMap(({ text, ranges }) => mapRanges(graphemes, text, ranges)));
                     const spans = Struct.map(
                         indexedRecord,
                         Struct.lambda<ResolveSpans<A>>((field) => {
@@ -233,18 +241,37 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const indexField = <A, V extends string | readonly string[]>(candidates: readonly A[], { value, weight }: { readonly value: (item: A) => V; readonly weight: number }) => {
+    const extracted = candidates.map(value);
+    const entries = extracted.flatMap((raw, owner) =>
+        Array.ensure(raw).map((text, element) => {
+            const folded = fold(text);
+            return { owner, element, text, folded, lower: folded.toLowerCase() };
+        }),
+    );
+    return { value, weight, entries, haystack: entries.map(({ folded }) => folded), byOwner: Map.groupBy(entries, ({ owner }) => owner), counts: extracted.map((raw) => (Array.isArray(raw) ? raw.length : undefined)) };
+};
+
+const maxOrZero = (values: readonly number[]): number =>
+    Array.match(values, {
+        onEmpty: () => 0,
+        onNonEmpty: (items) => Number.ReducerMax.combineAll(items),
+    });
+
 const fold = (text: string): string => Digits.fold(text.normalize('NFKD').replaceAll(COMBINING_MARKS, ''));
 
 const foldLower = (text: string): string => fold(text).toLowerCase();
 
 const stripDashes = (text: string): string => fold(text).replaceAll(LEADING_DASHES, '');
 
-const hasText = <A>(field: IndexedField<A>, owner: number, needle: string): boolean => (field.byOwner.get(owner) ?? []).some(({ lower }) => lower.includes(needle));
+const hasText = (field: { readonly byOwner: ReadonlyMap<number, readonly { readonly lower: string }[]> }, owner: number, needle: string): boolean => (field.byOwner.get(owner) ?? []).some(({ lower }) => lower.includes(needle));
 
-const mergeRanges = (spans: readonly Span[]): readonly Span[] =>
-    Array.reduce(Array.sort(spans, SPAN_ORDER), Array.empty<Span>(), (merged, [start, end]) => Array.matchRight(merged, { onEmpty: () => [[start, end] as const], onNonEmpty: (before, [first, last]) => (start <= last ? [...before, [first, Number.max(last, end)] as const] : [...merged, [start, end] as const]) }));
+const mergeRanges = (spans: readonly (readonly [start: number, end: number])[]): readonly (readonly [start: number, end: number])[] =>
+    Array.reduce(Array.sort(spans, SPAN_ORDER), Array.empty<readonly [start: number, end: number]>(), (merged, [start, end]) =>
+        Array.matchRight(merged, { onEmpty: () => [[start, end] as const], onNonEmpty: (before, [first, last]) => (start <= last ? [...before, [first, Number.max(last, end)] as const] : [...merged, [start, end] as const]) }),
+    );
 
-const mapRanges = (graphemes: Intl.Segmenter, text: string, ranges: readonly number[]): readonly Span[] => {
+const mapRanges = (graphemes: Intl.Segmenter, text: string, ranges: readonly number[]): readonly (readonly [start: number, end: number])[] => {
     const units = [...graphemes.segment(text)].flatMap((cluster) =>
         fold(cluster.segment)
             .split('')
@@ -262,57 +289,71 @@ const substringRanges = (haystack: string, needle: string): readonly number[] =>
 
 const fuzzySearch = (fuzzy: UFuzzy, haystack: string[], { needle, outOfOrder }: { readonly needle: string; readonly outOfOrder: number }) =>
     Array.match(haystack, {
-        onEmpty: () => ({ filtered: Array.empty<number>(), ranked: Array.empty<FuzzyHit>(), hits: Array.empty<FuzzyHit>() }),
+        onEmpty: () => ({
+            filtered: Array.empty<number>(),
+            ranked: Array.empty<{ readonly index: number; readonly ranges: readonly number[]; readonly score: number; readonly interIns: number }>(),
+            hits: Array.empty<{ readonly index: number; readonly ranges: readonly number[]; readonly score: number; readonly interIns: number }>(),
+        }),
         onNonEmpty: () => {
             const [rawFiltered, info, order] = fuzzy.search(haystack, needle, outOfOrder, Number.Number.POSITIVE_INFINITY);
             const filtered = rawFiltered ?? Array.empty<number>();
-            const ranked: readonly FuzzyHit[] =
+            const ranked =
                 info === null
                     ? []
                     : order.map((position) => {
                           const index = Array.getUnsafe(info.idx, position);
                           const intra = Array.getUnsafe(info.intraIns, position);
                           const score =
-                              10 +
-                              (Array.getUnsafe(haystack, index).length === needle.length && intra === 0 ? 20 : 0) +
-                              (Array.getUnsafe(info.start, position) === 0 && intra === 0 ? 12 : 0) +
-                              (Array.getUnsafe(info.terms, position) > 0 ? 8 : 0) +
-                              Number.max(Array.getUnsafe(info.interLft2, position) > 0 ? 6 : 0, Array.getUnsafe(info.interLft1, position) > 0 ? 3 : 0) +
-                              Number.max(Array.getUnsafe(info.interRgt2, position) > 0 ? 4 : 0, Array.getUnsafe(info.interRgt1, position) > 0 ? 2 : 0) +
-                              (intra === 0 ? 6 : -Number.min(5, intra));
+                              SCORES.base +
+                              (Array.getUnsafe(haystack, index).length === needle.length && intra === 0 ? SCORES.exact : 0) +
+                              (Array.getUnsafe(info.start, position) === 0 && intra === 0 ? SCORES.prefix : 0) +
+                              (Array.getUnsafe(info.terms, position) > 0 ? SCORES.wholeTerm : 0) +
+                              Number.max(Array.getUnsafe(info.interLft2, position) > 0 ? SCORES.leftBoundary : 0, Array.getUnsafe(info.interLft1, position) > 0 ? SCORES.leftSubBoundary : 0) +
+                              Number.max(Array.getUnsafe(info.interRgt2, position) > 0 ? SCORES.rightBoundary : 0, Array.getUnsafe(info.interRgt1, position) > 0 ? SCORES.rightSubBoundary : 0) +
+                              (intra === 0 ? SCORES.contiguous : -Number.min(SCORES.maxIntraPenalty, intra));
                           return { index, ranges: Array.getUnsafe(info.ranges, position), score, interIns: Array.getUnsafe(info.interIns, position) };
                       });
-            return { filtered, ranked, hits: info === null ? filtered.map((index) => ({ index, ranges: Array.empty<number>(), score: 10, interIns: 0 })) : ranked };
+            return { filtered, ranked, hits: info === null ? filtered.map((index) => ({ index, ranges: Array.empty<number>(), score: SCORES.base, interIns: 0 })) : ranked };
         },
     });
 
-const narrow = <F, T>(states: readonly CandidateState<F>[], inputs: readonly T[], match: (input: T, surviving: ReadonlySet<number>) => readonly ScoredHit<F>[]): readonly CandidateState<F>[] =>
+const narrow = <H, T>(states: readonly { readonly owner: number; readonly score: number; readonly hits: readonly H[] }[], inputs: readonly T[], match: (input: T, surviving: ReadonlySet<number>) => readonly { readonly owner: number; readonly score: number; readonly hit: H }[]) =>
     Array.reduce(inputs, states, (alive, input) =>
         Array.match(alive, {
             onEmpty: Array.empty,
             onNonEmpty: (current) => {
                 const byOwner = Map.groupBy(match(input, new Set(current.map(({ owner }) => owner))), ({ owner }) => owner);
                 return current.flatMap((state) =>
-                    UndefinedOr.match(byOwner.get(state.owner), { onUndefined: Array.empty, onDefined: (matched) => [{ owner: state.owner, score: state.score + Array.reduce(matched, 0, (best, { score }) => Number.max(best, score)), hits: [...state.hits, ...matched.map(({ hit }) => hit)] }] }),
+                    UndefinedOr.match(byOwner.get(state.owner), {
+                        onUndefined: Array.empty,
+                        onDefined: (matched) => [{ owner: state.owner, score: state.score + maxOrZero(Array.map(matched, Struct.get('score'))), hits: [...state.hits, ...Array.map(matched, Struct.get('hit'))] }],
+                    }),
                 );
             },
         }),
     );
 
-const matchSubstring = <A>(field: IndexedField<A>, lowerNeedle: string, surviving: ReadonlySet<number>): readonly ScoredHit<IndexedField<A>>[] =>
+const matchSubstring = <F extends { readonly weight: number; readonly entries: readonly { readonly owner: number; readonly element: number; readonly text: string; readonly lower: string }[] }>(field: F, lowerNeedle: string, surviving: ReadonlySet<number>) =>
     field.entries
         .filter(({ owner }) => surviving.has(owner))
-        .flatMap((entry) =>
-            Array.matchLeft(substringRanges(entry.lower, lowerNeedle), {
+        .flatMap((entry) => {
+            const ranges = substringRanges(entry.lower, lowerNeedle);
+            return Array.matchLeft(ranges, {
                 onEmpty: Array.empty,
-                onNonEmpty: (firstStart, rest) => {
+                onNonEmpty: (firstStart) => {
                     const end = firstStart + lowerNeedle.length;
                     const leftBound = firstStart === 0 || !WORD_CHAR.test(entry.lower[firstStart - 1] ?? '');
                     const rightBound = end === entry.lower.length || !WORD_CHAR.test(entry.lower[end] ?? '');
-                    return [{ owner: entry.owner, score: field.weight * (24 + (entry.lower === lowerNeedle ? 20 : 0) + (firstStart === 0 ? 12 : 0) + (leftBound ? 6 : 0) + (rightBound ? 4 : 0)), hit: { field, element: entry.element, text: entry.text, ranges: [firstStart, ...rest] } }];
+                    return [
+                        {
+                            owner: entry.owner,
+                            score: field.weight * (SCORES.substringBase + (entry.lower === lowerNeedle ? SCORES.exact : 0) + (firstStart === 0 ? SCORES.prefix : 0) + (leftBound ? SCORES.leftBoundary : 0) + (rightBound ? SCORES.rightBoundary : 0)),
+                            hit: { field, element: entry.element, text: entry.text, ranges },
+                        },
+                    ];
                 },
-            }),
-        );
+            });
+        });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
