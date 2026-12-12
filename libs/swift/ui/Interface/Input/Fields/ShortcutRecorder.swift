@@ -28,7 +28,7 @@ public enum ShortcutRecorderValidation: Equatable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor private final class ShortcutCaptureSession {
-    private var capture: (monitor: Any, previouslySuspended: Bool)?
+    private var capture: (monitor: Any, suspension: GlobalHotKey.Suspension)?
 
     isolated deinit { stop() }
 
@@ -47,17 +47,11 @@ public enum ShortcutRecorderValidation: Equatable, Sendable {
                     return onEvent(event) ? nil : event
                 })
         else { return false }
-        capture = (monitor, GlobalHotKey.isSuspended)
-        GlobalHotKey.isSuspended = true
+        capture = (monitor, GlobalHotKey.Suspension())
         return true
     }
 
-    func stop() {
-        if let capture = capture.take() {
-            NSEvent.removeMonitor(capture.monitor)
-            GlobalHotKey.isSuspended = capture.previouslySuspended
-        }
-    }
+    func stop() { _ = capture.take().map { taken in NSEvent.removeMonitor(taken.monitor) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

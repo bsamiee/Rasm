@@ -15,7 +15,7 @@ internal import WindowServer
 @Suite struct InstanceEventCodecTests {
     @Test func mapsWindowServerNotificationsToWindowChanges() {
         let events: [WindowServerEvent] = [.windowCreated(10), .windowMoved(10), .windowResized(10), .windowReordered(10), .windowDestroyed(10)]
-        let mapped: [WindowNotification] = events.compactMap(WindowNotification.init(_:))
+        let mapped: [WindowNotification] = events.compactMap { event in WindowNotification.parse(event)?.notification }
         expectNoDifference(mapped, [.created, .moved, .resized, .reordered, .destroyed])
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CoreFoundation/CFBase.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -8,9 +9,15 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+enum : int32_t {
+    kLSDefaultSessionID = -2,
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] CFTypeRef _Nullable rasm_ls_permitted_front_asns_copy() CF_RETURNS_RETAINED;
+[[clang::weak_import, gnu::nothrow]] CFTypeRef _Nullable _LSCopyMetaApplicationInformationItem(int32_t session, CFStringRef key) CF_RETURNS_RETAINED;
 
 #pragma clang assume_nonnull end
 

@@ -3,13 +3,9 @@ import Concurrency
 import CoreGraphics
 import Encoding
 import Errors
-import Foundation
+package import Foundation
 import OrderedCollections
-import Vision
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let encodingFailureJSON = #"{"$error":{"_tag":"DarwinExportsError","subject":"DarwinExports","reason":"encoding","values":[],"message":"DarwinExports encoding"}}"#
+package import Vision
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,8 +32,10 @@ struct RecognizedDocument: Encodable, Sendable {
     }
 
     struct Line: Encodable, Sendable {
-        let words: [Word]
+        let text: String
         let confidence: Float
+        let quad: Quad
+        let words: [Word]
     }
 
     struct Cell: Encodable, Sendable {
@@ -51,189 +49,166 @@ struct RecognizedDocument: Encodable, Sendable {
 
     // --- [READING]
 
-    private struct Options: Decodable {
-        let languages: [String]
-        let words: [String]
-    }
-
-    private enum Owner: Hashable {
-        case title(Int)
-        case paragraph(Int)
-        case list(Int)
-        case table(Int)
-    }
-}
-
-struct RecognizedTextLine: Encodable, Sendable {
-    private struct Options: Decodable {
-        enum Level: String, Decodable, Sendable {
+    fileprivate struct Options: Decodable {
+        enum Level: String, Decodable {
             case accurate = "Accurate"
             case fast = "Fast"
-
-            var recognitionLevel: VNRequestTextRecognitionLevel {
-                switch self {
-                case .accurate: .accurate
-                case .fast: .fast
-                }
-            }
         }
 
         let languages: [String]
         let words: [String]
-        let level: Level
+        let level: Level?
     }
 
-    let text: String
-    let confidence: Float
-    let quad: RecognizedDocument.Quad
-    let words: [RecognizedDocument.Word]
+    private enum Owner: Hashable {
+        case paragraph(Int)
+        case region(Int)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RecognizedDocument {
-    init(recognizing image: CGImage, options: Data) async throws(DomainError<DarwinExportsReason>) {
-        let decoded: Options = try decodeOptions(Options.self, from: options)
-        let matched: [Locale.Language] = try validateLanguages(decoded.languages, against: RecognizeDocumentsRequest.supported)
-        let size = CGSize(width: image.width, height: image.height)
-        let documents: [DocumentObservation] = try await DomainError<DarwinExportsReason>.catching(
-            subject: "\(image.width)x\(image.height) image", as: { (error: any Error) in .vision(error as NSError) }
-        ) { try await RecognizeDocumentsRequest(languages: matched, words: decoded.words, candidates: 1, barcodes: false).perform(on: image) }
-        self.init(blocks: documents.flatMap { observation in Self.blocks(of: observation.document, in: size) })
+    fileprivate init(_ observations: [DocumentObservation], in size: CGSize) {
+        let lines = { (held: [RecognizedTextObservation]) -> [Line] in held.compactMap { line in Self.line(line, in: size) }.filter { line in !line.words.isEmpty } }
+        self.init(
+            blocks: observations.map(\.document).flatMap { (document: DocumentObservation.Container) -> [Block] in
+                let regions: [(block: Block, words: [RecognizedTextObservation])] =
+                    document.lists.map { (list: DocumentObservation.Container.List) -> (block: Block, words: [RecognizedTextObservation]) in
+                        (.list(items: list.items.map { item in lines(item.content.text.lines) }), list.items.flatMap { item in item.content.text.words ?? [] })
+                    }
+                    + document.tables.map { (table: DocumentObservation.Container.Table) -> (block: Block, words: [RecognizedTextObservation]) in
+                        let cells = OrderedSet(table.rows.joined())
+                        let block: Block = .table(
+                            cells: cells.map { cell in
+                                Cell(
+                                    rows: cell.rowRange, columns: cell.columnRange, bounds: cell.content.boundingRegion.boundingBox.toImageCoordinates(size, origin: .upperLeft),
+                                    lines: lines(cell.content.text.lines))
+                            })
+                        return (block, cells.flatMap { cell in cell.content.text.words ?? [] })
+                    }
+                let claims: [RecognizedTextObservation: Int] = Dictionary(regions.indexed().flatMap { index, region in region.words.map { word in (word, index) } }, uniquingKeysWith: min)
+                let order: OrderedSet<Owner> = OrderedSet(
+                    document.paragraphs.indexed().map { index, paragraph in paragraph.words?.firstNonNil { word in claims[word] }.map(Owner.region) ?? .paragraph(index) }
+                ).union(regions.indices.map(Owner.region))
+                return order.map { owner in
+                    switch owner {
+                    case .paragraph(let index): (document.title?.words == document.paragraphs[index].words ?? [] ? Block.title : Block.paragraph)(lines(document.paragraphs[index].lines))
+                    case .region(let index): regions[index].block
+                    }
+                }
+            })
     }
 
-    private static func blocks(of document: DocumentObservation.Container, in size: CGSize) -> [Block] {
-        let lines = { (held: [RecognizedTextObservation]) -> [Line] in held.compactMap { line in Line(line, in: size) } }
-        let regions: [(owner: Owner, texts: [DocumentObservation.Container.Text])] =
-            document.lists.indices.map { index in (Owner.list(index), document.lists[index].items.map(\.content.text)) }
-            + document.tables.indices.map { index in (Owner.table(index), document.tables[index].rows.joined().map(\.content.text)) }
-        let owned: [RecognizedTextObservation: Owner] = Dictionary(
-            regions.flatMap { region in region.texts.flatMap { text in (text.words ?? []).map { word in (word, region.owner) } } }, uniquingKeysWith: { first, _ in first })
-        let order: OrderedSet<Owner> = OrderedSet(
-            document.paragraphs.indices.map { index in
-                let words: [RecognizedTextObservation] = document.paragraphs[index].words ?? []
-                return words.firstNonNil { word in owned[word] } ?? (document.title?.words == words ? .title(index) : .paragraph(index))
-            }
-        ).union(document.lists.indices.map(Owner.list) + document.tables.indices.map(Owner.table))
-        return order.map { owner in
-            switch owner {
-            case .title(let index): .title(lines: lines(document.paragraphs[index].lines))
-            case .paragraph(let index): .paragraph(lines: lines(document.paragraphs[index].lines))
-            case .list(let index): .list(items: document.lists[index].items.map { item in lines(item.content.text.lines) })
-            case .table(let index):
-                .table(
-                    cells: OrderedSet(document.tables[index].rows.joined()).map { cell in
-                        Cell(
-                            rows: cell.rowRange, columns: cell.columnRange, bounds: cell.content.boundingRegion.boundingBox.toImageCoordinates(size, origin: .upperLeft),
-                            lines: lines(cell.content.text.lines))
-                    })
-            }
+    fileprivate static func line(_ observation: RecognizedTextObservation, in size: CGSize) -> Line? {
+        observation.topCandidates(1).first.map { candidate in
+            Line(
+                text: candidate.string, confidence: candidate.confidence, quad: Quad(observation, in: size),
+                words: candidate.string.split(whereSeparator: \.isWhitespace).compactMap { word in
+                    candidate.boundingBox(for: word.startIndex..<word.endIndex).map { box in Word(text: String(word), quad: Quad(box, in: size)) }
+                })
         }
-    }
-}
-
-extension RecognizedTextLine {
-    init?(_ observation: VNRecognizedTextObservation, in size: CGSize) {
-        guard let candidate = observation.topCandidates(1).first else { return nil }
-        self.init(text: candidate.string, confidence: candidate.confidence, quad: RecognizedDocument.Quad(observation, in: size), words: candidate.words(in: size))
-    }
-
-    static func recognize(in image: CGImage, options: Data) throws(DomainError<DarwinExportsReason>) -> [Self] {
-        let decoded: Options = try decodeOptions(Options.self, from: options)
-        let matched: [Locale.Language] = try validateLanguages(decoded.languages, against: RecognizeTextRequest.supported)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = decoded.level.recognitionLevel
-        request.automaticallyDetectsLanguage = matched.isEmpty
-        if !matched.isEmpty { request.recognitionLanguages = matched.map(\.minimalIdentifier) }
-        request.customWords = decoded.words
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try DomainError<DarwinExportsReason>.catching(subject: "\(image.width)x\(image.height) image", as: { (error: any Error) in .vision(error as NSError) }) { try handler.perform([request]) }
-        let size = CGSize(width: image.width, height: image.height)
-        return (request.results ?? []).compactMap { observation in Self(observation, in: size) }
     }
 }
 
 extension RecognizedDocument.Quad {
-    init(_ box: some QuadrilateralProviding, in size: CGSize) {
-        self.init(
-            upperLeft: box.topLeft.toImageCoordinates(size, origin: .upperLeft), upperRight: box.topRight.toImageCoordinates(size, origin: .upperLeft),
-            lowerLeft: box.bottomLeft.toImageCoordinates(size, origin: .upperLeft), lowerRight: box.bottomRight.toImageCoordinates(size, origin: .upperLeft))
-    }
-
-    init(_ box: VNRectangleObservation, in size: CGSize) {
-        self.init(
-            upperLeft: NormalizedPoint(normalizedPoint: box.topLeft).toImageCoordinates(size, origin: .upperLeft),
-            upperRight: NormalizedPoint(normalizedPoint: box.topRight).toImageCoordinates(size, origin: .upperLeft),
-            lowerLeft: NormalizedPoint(normalizedPoint: box.bottomLeft).toImageCoordinates(size, origin: .upperLeft),
-            lowerRight: NormalizedPoint(normalizedPoint: box.bottomRight).toImageCoordinates(size, origin: .upperLeft))
+    fileprivate init(_ box: some QuadrilateralProviding, in size: CGSize) {
+        let place = { (point: NormalizedPoint) -> CGPoint in point.toImageCoordinates(size, origin: .upperLeft) }
+        self.init(upperLeft: place(box.topLeft), upperRight: place(box.topRight), lowerLeft: place(box.bottomLeft), lowerRight: place(box.bottomRight))
     }
 }
 
-extension RecognizedDocument.Line {
-    init?(_ line: RecognizedTextObservation, in size: CGSize) {
-        guard let candidate = line.topCandidates(1).first else { return nil }
-        let words: [RecognizedDocument.Word] = candidate.words(in: size)
-        guard !words.isEmpty else { return nil }
-        self.init(words: words, confidence: candidate.confidence)
+extension RecognizeTextRequest {
+    static let supported: [Locale.Language] = Self().supportedRecognitionLanguages
+
+    fileprivate init(languages: [Locale.Language], words: [String], level: RecognizedDocument.Options.Level?) {
+        self.init()
+        recognitionLevel =
+            switch level {
+            case .accurate: .accurate
+            case .fast: .fast
+            case nil: recognitionLevel
+            }
+        automaticallyDetectsLanguage = languages.isEmpty
+        recognitionLanguages = languages.isEmpty ? recognitionLanguages : languages
+        customWords = words
     }
 }
 
-extension Vision.RecognizedText {
-    fileprivate func words(in size: CGSize) -> [RecognizedDocument.Word] {
-        string.ranges(of: /\S+/).compactMap { range in boundingBox(for: range).map { box in RecognizedDocument.Word(text: String(string[range]), quad: RecognizedDocument.Quad(box, in: size)) } }
+extension RecognizeDocumentsRequest {
+    // --- [LANGUAGES]
+
+    static let supported: [Locale.Language] = Self().supportedRecognitionLanguages
+
+    package static func recognitionLanguages(for requested: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
+        matchRecognitionLanguages(requested, against: supported)
+    }
+
+    // --- [REQUEST]
+
+    package init(languages: [Locale.Language], words: [String], candidates: Int, barcodes: Bool) {
+        self.init()
+        textRecognitionOptions.recognitionLanguages = languages.isEmpty ? textRecognitionOptions.recognitionLanguages : languages
+        textRecognitionOptions.minimumTextHeightFraction = 0
+        textRecognitionOptions.customWords = words
+        textRecognitionOptions.maximumCandidateCount = candidates
+        barcodeDetectionOptions.enabled = barcodes
     }
 }
 
-extension VNRecognizedText {
-    fileprivate func words(in size: CGSize) -> [RecognizedDocument.Word] {
-        string.ranges(of: /\S+/).compactMap { range in (try? boundingBox(for: range)).map { box in RecognizedDocument.Word(text: String(string[range]), quad: RecognizedDocument.Quad(box, in: size)) }
+private func matchRecognitionLanguages(_ requested: [Locale.Language], against supported: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
+    let identifiers: [String] = supported.map(\.minimalIdentifier)
+    let resolved: [(requested: Locale.Language, matched: Locale.Language?)] = requested.map { language in
+        let preferred: Locale.Language? = Bundle.preferredLocalizations(from: identifiers, forPreferences: [language.minimalIdentifier]).first.flatMap(identifiers.firstIndex(of:)).map { index in
+            supported[index]
         }
+        return (language, preferred.flatMap { found in found.languageCode == language.languageCode ? found : nil })
     }
+    return (resolved.compactMap(\.matched), resolved.compactMap { item in item.matched == nil ? item.requested : nil })
 }
 
-private func decodeOptions<Options: Decodable>(_ type: Options.Type, from data: Data) throws(DomainError<DarwinExportsReason>) -> Options {
-    try DomainError<DarwinExportsReason>.catching(subject: "recognition options", as: { (error: any Error) in .malformed(error as NSError) }) { try JSONDecoder().decode(type, from: data) }
-}
-
-private func validateLanguages(_ identifiers: [String], against supported: [Locale.Language]) throws(DomainError<DarwinExportsReason>) -> [Locale.Language] {
-    let languages = matchRecognitionLanguages(identifiers.map(Locale.Language.init(identifier:)), against: supported)
-    guard languages.unmatched.isEmpty else {
-        let unmatched: [String] = languages.unmatched.map(\.minimalIdentifier)
-        throw .init(subject: unmatched.formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
-    }
-    return languages.matched
-}
-
-private func encodeRecognition<Outcome: Encodable & Sendable>(_ outcome: Result<Outcome, DomainError<DarwinExportsReason>>) -> UnsafeMutableRawPointer? {
-    do {
-        let json = String(decoding: try JSONEncoder().encode(FiniteFloatEncoder(EncodedResult(outcome))), as: UTF8.self)
-        return unsafe Unmanaged.passRetained(json as CFString).toOpaque()
-    } catch { return unsafe Unmanaged.passRetained(encodingFailureJSON as CFString).toOpaque() }
-}
-
-private func captureOutcome<Value>(_ work: () async throws(DomainError<DarwinExportsReason>) -> Value) async -> Result<Value, DomainError<DarwinExportsReason>> {
-    do throws(DomainError<DarwinExportsReason>) { return try .success(await work()) } catch { return .failure(error) }
-}
-
-private func runAsyncRecognition<Outcome: Encodable & Sendable>(
-    _ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>, perform: @Sendable @escaping (CGImage, Data) async throws(DomainError<DarwinExportsReason>) -> Outcome
+private func recognize<Request: ImageProcessingRequest, Outcome: Encodable & Sendable>(
+    _ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>, supported: [Locale.Language], _ request: @escaping @Sendable (RecognizedDocument.Options, [Locale.Language]) -> Request,
+    outcome: @escaping @Sendable (Request.Result, CGSize) -> Outcome
 ) -> UnsafeMutableRawPointer? {
-    let picture: CGImage = unsafe Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue()
-    let request = unsafe Data(String(cString: options).utf8)
-    let answer = BlockingSlot<Result<Outcome, DomainError<DarwinExportsReason>>>()
-    Thread.detachNewThread { Task.detached { answer.deliver(await captureOutcome { () async throws(DomainError<DarwinExportsReason>) -> Outcome in try await perform(picture, request) }) } }
-    return unsafe encodeRecognition(answer.wait())
+    let (picture, json) = unsafe (Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue(), Data(bytes: options, count: strlen(options)))
+    let slot = BlockingSlot<Result<Outcome, DomainError<DarwinExportsReason>>>()
+    Task.detached {
+        slot.deliver(
+            await Result { () async throws(DomainError<DarwinExportsReason>) -> Outcome in
+                let decoded = try DomainError<DarwinExportsReason>.catching(subject: "recognition options", as: { (error: any Error) in .malformed(error as NSError) }) {
+                    try JSONDecoder().decode(RecognizedDocument.Options.self, from: json)
+                }
+                let languages: [Locale.Language] =
+                    switch matchRecognitionLanguages(decoded.languages.map(Locale.Language.init(identifier:)), against: supported) {
+                    case (let matched, []): matched
+                    case (_, let unmatched): throw .init(subject: unmatched.map(\.minimalIdentifier).formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
+                    }
+                let observations: Request.Result = try await DomainError<DarwinExportsReason>.catching(
+                    subject: "\(picture.width)x\(picture.height) image", as: { (error: any Error) in .vision(error as NSError) }
+                ) { try await request(decoded, languages).perform(on: picture) }
+                return outcome(observations, CGSize(width: picture.width, height: picture.height))
+            })
+    }
+    let encoder = JSONEncoder()
+    return unsafe [slot.wait(), .failure(.init(subject: "\(Outcome.self)", reason: .encoding))].lazy.compactMap { outcome in try? encoder.encode(FiniteFloatEncoder(EncodedResult(outcome))) }.first.map
+    { json in unsafe Unmanaged.passRetained(String(decoding: json, as: UTF8.self) as CFString).toOpaque() }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @c(rasm_recognize_document) public func recognizeDocument(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    unsafe runAsyncRecognition(image, options) { picture, request throws(DomainError<DarwinExportsReason>) in try await RecognizedDocument(recognizing: picture, options: request) }
+    unsafe recognize(image, options, supported: RecognizeDocumentsRequest.supported) { options, languages in
+        RecognizeDocumentsRequest(languages: languages, words: options.words, candidates: 1, barcodes: false)
+    } outcome: { observations, size in
+        RecognizedDocument(observations, in: size)
+    }
 }
 
 @c(rasm_recognize_text) public func recognizeText(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    let picture: CGImage = unsafe Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue()
-    let request = unsafe Data(String(cString: options).utf8)
-    let outcome = Result { () throws(DomainError<DarwinExportsReason>) -> [RecognizedTextLine] in try RecognizedTextLine.recognize(in: picture, options: request) }
-    return unsafe encodeRecognition(outcome)
+    unsafe recognize(image, options, supported: RecognizeTextRequest.supported) { options, languages in
+        RecognizeTextRequest(languages: languages, words: options.words, level: options.level)
+    } outcome: { observations, size in
+        observations.compactMap { observation in RecognizedDocument.line(observation, in: size) }
+    }
 }

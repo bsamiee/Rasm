@@ -1,5 +1,4 @@
 package import CasePaths
-package import CoreFoundation
 package import Errors
 package import Foundation
 package import LightweightCodeRequirements
@@ -9,8 +8,17 @@ package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
+package struct SecurityStatus: StatusCode {
+    package let code: OSStatus
+
+    package init(_ code: OSStatus) { self.code = code }
+
+    package static var errorDomain: String { NSOSStatusErrorDomain }
+
+    package var name: String { (SecCopyErrorMessageString(code, nil) as String?) ?? String(code) }
+}
+
 @CasePathable @ErrorReason package enum TrustReason {
-    case absent
     case itemNotFound
     case duplicateItem
     case authenticationFailed
@@ -22,10 +30,19 @@ package import System
     case process(DomainError<ProcessReason>)
     case system(Errno)
     case foundation(NSError)
+
+    package static func lifting(_ error: any Error, subject: String) -> DomainError<Self>? {
+        let failure = error as NSError
+        return switch failure.domain {
+        case NSPOSIXErrorDomain: DomainError(subject: subject, reason: .system(Errno(rawValue: Int32(truncatingIfNeeded: failure.code))))
+        case NSOSStatusErrorDomain: DomainError(subject: subject, status: OSStatus(truncatingIfNeeded: failure.code), error: failure)
+        default: nil
+        }
+    }
 }
 
 extension DomainError where Reason == TrustReason {
-    package init(subject: String, status: OSStatus, error: CFError? = nil) {
+    package init(subject: String, status: OSStatus, error: (any Error)? = nil) {
         let reason: TrustReason =
             switch status {
             case errSecItemNotFound: .itemNotFound
@@ -34,18 +51,6 @@ extension DomainError where Reason == TrustReason {
             case errSecUserCanceled: .userCanceled
             case errSecInteractionNotAllowed: .interactionNotAllowed
             default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
-            }
-        self.init(subject: subject, reason: reason)
-    }
-
-    package init(subject: String, cfError error: CFError) {
-        let domain: CFErrorDomain? = CFErrorGetDomain(error)
-        let code: CFIndex = CFErrorGetCode(error)
-        let reason: TrustReason =
-            switch domain {
-            case kCFErrorDomainPOSIX: .system(Errno(rawValue: Int32(truncatingIfNeeded: code)))
-            case kCFErrorDomainOSStatus: .security(SecurityStatus(OSStatus(truncatingIfNeeded: code)), error as NSError)
-            default: .foundation(error as NSError)
             }
         self.init(subject: subject, reason: reason)
     }

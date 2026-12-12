@@ -1,7 +1,9 @@
 #pragma once
 
 #include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFDictionary.h>
 #include <mach/message.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -12,36 +14,21 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum rasm_tcc_status : uint32_t {
-    rasm_tcc_status_granted = 0U,
-    rasm_tcc_status_denied = 1U,
-    rasm_tcc_status_unknown = 2U,
+typedef CF_ENUM(int32_t, TCCAccessPreflightResult) {
+    kTCCAccessPreflightGranted = 0,
+    kTCCAccessPreflightDenied = 1,
+    kTCCAccessPreflightUnknown = 2,
 };
 
-enum rasm_tcc_service : uint32_t {
-    rasm_tcc_service_accessibility = 0U,
-    rasm_tcc_service_apple_events = 1U,
-    rasm_tcc_service_camera = 2U,
-    rasm_tcc_service_developer_tool = 3U,
-    rasm_tcc_service_listen_event = 4U,
-    rasm_tcc_service_microphone = 5U,
-    rasm_tcc_service_pasteboard = 6U,
-    rasm_tcc_service_post_event = 7U,
-    rasm_tcc_service_screen_capture = 8U,
-    rasm_tcc_service_all_files = 9U,
-    rasm_tcc_service_desktop_folder = 10U,
-    rasm_tcc_service_documents_folder = 11U,
-    rasm_tcc_service_downloads_folder = 12U,
-    rasm_tcc_service_network_volumes = 13U,
-    rasm_tcc_service_removable_volumes = 14U,
-};
+typedef struct tcc_service* tcc_service_t;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] enum rasm_tcc_status rasm_tcc_preflight_check(enum rasm_tcc_service service);
-[[gnu::nothrow]] enum rasm_tcc_status rasm_tcc_audit_token_preflight_check(enum rasm_tcc_service service, audit_token_t token);
-[[gnu::nothrow]] bool rasm_tcc_restricted_check(enum rasm_tcc_service service);
-[[gnu::nothrow]] CFStringRef _Nullable rasm_tcc_service_notification_name_copy(enum rasm_tcc_service service) CF_RETURNS_RETAINED;
+[[clang::weak_import, gnu::nothrow]] TCCAccessPreflightResult TCCAccessPreflight(CFStringRef service, CFDictionaryRef _Nullable options);
+[[clang::weak_import, gnu::nothrow]] TCCAccessPreflightResult TCCAccessPreflightWithAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
+[[clang::weak_import, gnu::nothrow]] Boolean TCCAccessRestricted(CFStringRef service);
+[[clang::weak_import, gnu::nothrow]] tcc_service_t _Nullable tcc_service_singleton_for_CF_name(CFStringRef name);
+[[clang::weak_import, gnu::nothrow]] int32_t tcc_authorization_changed_for_service_notification_name(tcc_service_t service, char* _Nullable name, size_t size);
 
 #pragma clang assume_nonnull end
 

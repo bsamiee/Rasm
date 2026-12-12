@@ -14,8 +14,6 @@ public struct AccessibilityStatus: StatusCode {
 
     public init(_ code: AXError) { self.code = code }
 
-    public static var errorDomain: String { String(reflecting: AXError.self) }
-
     public var name: String {
         switch code {
         case .success: "kAXErrorSuccess"
@@ -66,6 +64,13 @@ extension DomainError where Reason == WindowServerReason {
     public init(_ status: GraphicsStatus, subject: String) { self.init(subject: subject, reason: .windowServer(status)) }
 
     public init(_ code: CGError, subject: String) { self.init(GraphicsStatus(code), subject: subject) }
+
+    static func check(_ code: CGError, subject: @autoclosure () -> String) throws(Self) {
+        switch code {
+        case .success: ()
+        default: throw Self(code, subject: subject())
+        }
+    }
 
     public init(_ error: AXError, subject: String, processExited: Bool = false, isAction: Bool = false, missingAccessibility: DomainError<PrivacyReason>? = nil, otherwise: (() -> Self)? = nil) {
         let fallback: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(AccessibilityStatus(error))) }

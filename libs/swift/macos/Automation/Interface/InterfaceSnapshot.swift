@@ -11,7 +11,7 @@ internal import WindowServer
 struct InterfaceSnapshot: Encodable, Sendable {
     // --- [TYPES]
 
-    struct ControlDescriptor: Encodable, Equatable, Sendable {
+    struct ControlDescriptor: Encodable, Sendable {
         let kind: Control.Kind
         let role: String
         let label: Control.Label?
@@ -27,24 +27,6 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let alternate: Locator?
         let parent: Locator?
         let positional: Bool
-
-        init(_ control: Control, locator: (Int) -> Locator) {
-            kind = control.kind
-            role = control.role.rawValue
-            label = control.label
-            labels = control.labels
-            section = control.section
-            help = control.help
-            range = control.range
-            options = control.options?.map(\.label)
-            shortcut = control.shortcut
-            mark = control.mark
-            opens = control.opens.map(locator)
-            separated = control.separated
-            alternate = control.alternate.map(locator)
-            parent = control.parent.map(locator)
-            positional = control.positional
-        }
     }
 
     struct Opener: Encodable, Sendable {
@@ -52,7 +34,7 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let control: Locator
     }
 
-    @TaggedEncodable enum Condition: Equatable, Sendable {
+    @TaggedEncodable enum Condition: Sendable {
         case value(at: Locator, value: AttributeValue.Scalar)
         case documents(held: Bool)
         case modal(at: Locator?)
@@ -85,10 +67,10 @@ struct InterfaceSnapshot: Encodable, Sendable {
     init(
         _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator
     ) throws(DomainError<AutomationReason>) {
-        let remembered: [Control] = container.controls.filter { control in control.kind != .row && control.kind != .label }
-        let keyed: [String: Control] = try Dictionary(remembered.map { control throws(DomainError<AutomationReason>) -> (String, Control) in (try control.locator.text(), control) }) { first, _ in
-            first
-        }
+        let keyed: [String: Control] = try Dictionary(
+            container.controls.filter { control in control.kind != .row && control.kind != .label }.map { control throws(DomainError<AutomationReason>) in (try control.locator.text(), control) }
+        ) { first, _ in first }
+        let held: [URL] = open.values.compactMap(\.document)
         self.build = build
         self.container = container.locator
         kind = container.kind
@@ -103,15 +85,18 @@ struct InterfaceSnapshot: Encodable, Sendable {
         self.at = at
         truncated = container.truncated
         self.opener = opener.flatMap { entry in open[entry.container].map { source in Opener(container: source.locator, control: entry.control.locator) } }
-        let held: [URL] = open.values.compactMap(\.document)
         documents = OrderedSet(held.map { url in url.pathExtension.lowercased() })
-        let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }.prefix(open.count + 1).flatMap(\.controls).compactMap { control in
-            [Control.Kind.choice, .toggle].contains(control.kind) ? control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } : nil
-        }
+        let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }.prefix(open.count + 1).flatMap(\.controls).filter { control in
+            [Control.Kind.choice, .toggle].contains(control.kind)
+        }.compactMap { control in control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } }
         conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
-        controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
-        let origin: CGPoint? = container.frame?.origin
-        layout = if let origin { keyed.compactMapValues { control -> CGRect? in control.frame?.offsetBy(dx: -origin.x, dy: -origin.y) } } else { [:] }
-        values = keyed.compactMapValues { control in control.kind.valued ? control.value?.scalar : nil }
+        controls = keyed.mapValues { control in
+            ControlDescriptor(
+                kind: control.kind, role: control.role.rawValue, label: control.label, labels: control.labels, section: control.section, help: control.help, range: control.range,
+                options: control.options?.map(\.label), shortcut: control.shortcut, mark: control.mark, opens: control.opens.map(locator), separated: control.separated,
+                alternate: control.alternate.map(locator), parent: control.parent.map(locator), positional: control.locator.positional)
+        }
+        layout = container.frame.map { shown in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -shown.origin.x, dy: -shown.origin.y) } } ?? [:]
+        values = keyed.compactMapValues { control in control.kind.traits.valued ? control.value?.scalar : nil }
     }
 }

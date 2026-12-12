@@ -2,7 +2,6 @@ package import AppleEvents
 internal import ApplicationServices.HIServices
 internal import Applications
 package import CasePaths
-internal import CoreGraphics
 package import Desktop
 package import Errors
 package import Foundation
@@ -55,8 +54,6 @@ package import WindowServer
     case cancelled
     case unmatched(SearchError)
 
-    package static var errorTag: String { "AutomationError" }
-
     package func recoverySuggestion(for _: String) -> String? {
         switch self {
         case .privacy(let error): error.recoverySuggestion
@@ -78,10 +75,7 @@ package import WindowServer
     }
 }
 
-enum AccessibilityCall: Equatable, Sendable {
-    case read
-    case action
-}
+enum AccessibilityCall { case read, action }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -165,22 +159,29 @@ extension DomainError where Reason == AutomationReason {
         self.init(subject: error.subject, reason: reason)
     }
 
-    init(_ status: CGError, subject: String) { self.init(subject: subject, reason: .windowServer(GraphicsStatus(status))) }
+    init(_ error: AXError, subject: String, process: pid_t?, call: AccessibilityCall = .read, statusSubject: @autoclosure () -> String? = nil) {
+        let exited =
+            switch (error, process) {
+            case (.cannotComplete, let pid?), (.invalidUIElement, let pid?): Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess)
+            case (_, _): false
+            }
+        let lifted = Self(
+            DomainError<WindowServerReason>(
+                error, subject: subject, processExited: exited, isAction: call == .action, missingAccessibility: error == .apiDisabled ? Permission.accessibility.missing : nil))
+        self = lifted.reason[case: \.accessibility].flatMap { status in statusSubject().map { other in Self(subject: other, reason: .accessibility(status)) } } ?? lifted
+    }
 
-    init(_ error: AXError, subject: String, process: pid_t?, instance: ProcessInstance? = nil, call: AccessibilityCall = .read, otherwise: (() -> Self)? = nil) {
-        let classified: Bool = error == .cannotComplete || error == .invalidUIElement
-        let exited: Bool =
-            switch (classified, instance, process) {
-            case (true, let held?, _): held.hasExited
-            case (true, nil, let pid?): Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess)
-            default: false
-            }
-        let classifiedError = DomainError<WindowServerReason>(
-            error, subject: subject, processExited: exited, isAction: call == .action, missingAccessibility: error == .apiDisabled ? Permission.accessibility.missing : nil)
-        self =
-            switch (classifiedError.reason, otherwise) {
-            case (.accessibility, let fallback?): fallback()
-            case (_, _): Self(classifiedError)
-            }
+    static func joined(_ failures: [Self?], subject: @autoclosure () -> String) -> Self? {
+        let found = failures.compactMap(\.self)
+        return found.count > 1 ? Self(subject: subject(), reason: .attempts(found)) : found.first
+    }
+}
+
+extension Result {
+    var error: Failure? {
+        switch self {
+        case .success: nil
+        case .failure(let error): error
+        }
     }
 }

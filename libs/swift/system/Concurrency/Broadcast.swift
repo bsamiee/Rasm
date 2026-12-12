@@ -7,6 +7,22 @@ public final class Broadcast<Element: Sendable>: Sendable {
         var nextID: UInt64 = 0
         var continuations: [UInt64: AsyncStream<Element>.Continuation] = [:]
         var stop: (@Sendable () -> Void)?
+
+        mutating func subscribe<Failure: Error>(_ continuation: AsyncStream<Element>.Continuation, source start: () throws(Failure) -> (@Sendable () -> Void)?) throws(Failure) -> UInt64 {
+            stop =
+                switch stop {
+                case let running?: running
+                case nil: try start()
+                }
+            defer { nextID += 1 }
+            continuations[nextID] = continuation
+            return nextID
+        }
+
+        mutating func unsubscribe(_ id: UInt64) {
+            continuations[id] = nil
+            (continuations.isEmpty ? stop.take() : nil)?()
+        }
     }
 
     private let state = Mutex<Open?>(Open())
@@ -15,32 +31,17 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     deinit { finish() }
 
-    public func stream(initial: Element? = nil, bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
+    public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
         stream(initial: initial, bufferingPolicy: bufferingPolicy) { nil }
     }
 
     public func stream<Failure: Error>(
-        initial: Element? = nil, bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: () throws(Failure) -> (@Sendable () -> Void)?
+        initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: () throws(Failure) -> (@Sendable () -> Void)?
     ) throws(Failure) -> AsyncStream<Element> {
         let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
-        _ = initial.map { value in continuation.yield(value) }
-        let id = try state.withLock { held throws(Failure) -> UInt64? in
-            guard var open = held.take() else { return nil }
-            defer { held = open }
-            if open.stop == nil { open.stop = try start() }
-            let id = open.nextID
-            open.nextID += 1
-            open.continuations[id] = continuation
-            return id
-        }
-        switch id {
-        case .some(let id):
-            continuation.onTermination = { [weak self] _ in
-                self?.state.withLock { held in
-                    held?.continuations[id] = nil
-                    if held?.continuations.isEmpty == true { held?.stop.take()?() }
-                }
-            }
+        initial.forEach { value in continuation.yield(value) }
+        switch try state.withLock({ held throws(Failure) in try held?.subscribe(continuation, source: start) }) {
+        case let id?: continuation.onTermination = { [weak self] _ in self?.state.withLock { held in held?.unsubscribe(id) } }
         case nil: continuation.finish()
         }
         return stream

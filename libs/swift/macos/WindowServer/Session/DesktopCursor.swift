@@ -7,7 +7,11 @@ internal import CryptoKit
 internal import Dispatch
 public import Encoding
 internal import Foundation
-internal import PrivateSPI.SkyLightCursor
+internal import PrivateSPI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@objc private protocol CoreCursorTyped { @objc(_coreCursorType) var coreCursorType: Int { get } }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,8 +60,8 @@ public final class CursorController: Sendable {
             cursorLocation: { connection.withQueryConnection(readCursorLocation) },
             current: { draggingFrame in await SkyLightCursorCache.shared.current(connection: connection, draggingFrame: draggingFrame) },
             warp: { location throws(DomainError<WindowServerReason>) in
-                let status = CGError(rawValue: rasm_sls_cursor_warp(connection.sharedConnectionID, location)) ?? .failure
-                guard status == .success else { throw DomainError<WindowServerReason>(status, subject: "SLSWarpCursorPosition") }
+                let status: CGError = if #_hasSymbol(SLSWarpCursorPosition) { SLSWarpCursorPosition(connection.sharedConnectionID, location) } else { .notImplemented }
+                try DomainError<WindowServerReason>.check(status, subject: "SLSWarpCursorPosition")
             })
     }
 
@@ -93,28 +97,42 @@ private actor SkyLightCursorCache {
         case core(Int32)
         case system(Int32)
 
-        func read(connectionID: Int32) -> (bytes: [UInt8], info: SLSCursorImageInfo)? {
-            var size: Int32 = 0
-            let sizeStatus =
+        func read(connectionID id: Int32) -> (bytes: [UInt8], hotSpot: CGPoint, size: CGSize)? {
+            var (size, bounds, hotSpot, frames, duration): (Int32, CGRect, CGPoint, Int32, Int32) = (0, .zero, .zero, 0, 0)
+            let sized: CGError =
                 switch self {
-                case .global: unsafe rasm_sls_global_cursor_data_size_get(connectionID, &size)
-                case .core(let type): unsafe rasm_sls_core_cursor_data_size_get(connectionID, type, &size)
-                case .system(let id): unsafe rasm_sls_system_cursor_data_size_get(connectionID, id, &size)
+                case .global: if #_hasSymbol(unsafe SLSGetGlobalCursorDataSize) { unsafe SLSGetGlobalCursorDataSize(id, &size) } else { .notImplemented }
+                case .core(let type): if #_hasSymbol(unsafe CoreCursorGetDataSize) { unsafe CoreCursorGetDataSize(id, type, &size) } else { .notImplemented }
+                case .system(let cursor): if #_hasSymbol(unsafe SLSGetSystemDefinedCursorDataSize) { unsafe SLSGetSystemDefinedCursorDataSize(id, cursor, &size) } else { .notImplemented }
                 }
-            guard sizeStatus == CGError.success.rawValue, size > 0 else { return nil }
-            var buffer = [UInt8](repeating: 0, count: Int(size))
-            var length = 0
-            var info = SLSCursorImageInfo()
-            let readStatus: Int32 = {
-                var span = buffer.mutableSpan
-                return switch self {
-                case .global: unsafe rasm_sls_global_cursor_data_read(connectionID, &span, &length, &info)
-                case .core(let type): unsafe rasm_sls_core_cursor_data_read(connectionID, type, &span, &length, &info)
-                case .system(let id): unsafe rasm_sls_system_cursor_data_read(connectionID, id, &span, &length, &info)
+            let bytes = (sized == .success && size > 0 ? size : nil).map { capacity in
+                unsafe [UInt8](unsafeUninitializedCapacity: Int(capacity)) { buffer, count in
+                    var length = capacity
+                    let read: CGError =
+                        switch self {
+                        case .global:
+                            if #_hasSymbol(unsafe SLSGetGlobalCursorData) {
+                                unsafe SLSGetGlobalCursorData(id, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
+                            } else {
+                                .notImplemented
+                            }
+                        case .core(let type):
+                            if #_hasSymbol(unsafe CoreCursorGetData) {
+                                unsafe CoreCursorGetData(id, type, buffer.baseAddress, &length, nil, &bounds.size, &hotSpot, nil, nil, nil, &frames, &duration)
+                            } else {
+                                .notImplemented
+                            }
+                        case .system(let cursor):
+                            if #_hasSymbol(unsafe SLSGetSystemDefinedCursorData) {
+                                unsafe SLSGetSystemDefinedCursorData(id, cursor, buffer.baseAddress, &length, nil, &bounds, &hotSpot, nil, nil, nil)
+                            } else {
+                                .notImplemented
+                            }
+                        }
+                    count = read == .success && length <= capacity ? Int(max(length, 0)) : 0
                 }
-            }()
-            guard readStatus == CGError.success.rawValue, length > 0, length == Int(info.length), length <= buffer.count else { return nil }
-            return (Array(buffer.prefix(length)), info)
+            }
+            return bytes.flatMap { bytes in bytes.isEmpty ? nil : (bytes, hotSpot, bounds.size) }
         }
     }
 
@@ -132,17 +150,17 @@ private actor SkyLightCursorCache {
         return connection.withQueryConnection { id in
             guard let location = readCursorLocation(connectionID: id) else { return nil }
             var scale: Float = 1
-            let scaleStatus = unsafe rasm_sls_cursor_scale_get(id, &scale)
+            let scaled: CGError = if #_hasSymbol(unsafe SLSGetCursorScale) { unsafe SLSGetCursorScale(id, &scale) } else { .notImplemented }
+            let seed: Int32 = if #_hasSymbol(SLSCurrentCursorSeed) { SLSCurrentCursorSeed() } else { 0 }
             let shape: DesktopCursor.Shape? =
                 if names.isEmpty { nil } else {
                     Image.global.read(connectionID: id).map { image in
                         let digest = Self.digest(image.bytes)
                         return names[digest].map(DesktopCursor.Shape.system(name:))
-                            ?? .custom(digest: digest, hotSpot: image.info.hot_spot, size: CGSize(width: image.info.bounds.width.rounded(), height: image.info.bounds.height.rounded()))
+                            ?? .custom(digest: digest, hotSpot: image.hotSpot, size: CGSize(width: image.size.width.rounded(), height: image.size.height.rounded()))
                     }
                 }
-            return DesktopCursor(
-                location: location, scale: scaleStatus == CGError.success.rawValue && scale > 0 ? Double(scale) : 1, seed: rasm_sls_cursor_seed_get(), shape: shape, draggingFrame: draggingFrame)
+            return DesktopCursor(location: location, scale: scaled == .success && scale > 0 ? Double(scale) : 1, seed: seed, shape: shape, draggingFrame: draggingFrame)
         }
     }
 
@@ -160,11 +178,7 @@ private actor SkyLightCursorCache {
 
     private static func systemCursorNames(connection: ServerConnection) async -> [String: String] {
         let coreEntries = await MainActor.run {
-            systemCursorTable.compactMap { entry -> (name: String, coreType: Int32)? in
-                var type: Int32 = 0
-                guard unsafe rasm_sls_cursor_core_type_get(entry.cursor as CFTypeRef, &type) else { return nil }
-                return (entry.name, type)
-            }
+            systemCursorTable.compactMap { entry in (entry.cursor as AnyObject).coreCursorType.flatMap { type in Int32(exactly: type) }.map { type in (name: entry.name, coreType: type) } }
         }
         let corePairs: [(String, String)] = coreEntries.compactMap { entry in
             connection.withQueryConnection { id in Image.core(entry.coreType).read(connectionID: id) }.map { image in (digest(image.bytes), entry.name) }
@@ -173,7 +187,7 @@ private actor SkyLightCursorCache {
             guard state.unknownCount < consecutiveUnknownCursorLimit, state.cursorID < Int32.max else { return nil }
             let cursorID = state.cursorID
             state.cursorID += 1
-            let name = unsafe rasm_sls_system_cursor_name_get(cursorID).map { unsafe String(cString: $0) }
+            let name: String? = if #_hasSymbol(unsafe SLSCursorNameForSystemCursor) { unsafe SLSCursorNameForSystemCursor(cursorID).map { unsafe String(cString: $0) } } else { nil }
             let image = connection.withQueryConnection { id in Image.system(cursorID).read(connectionID: id) }
             state.unknownCount = name == nil && image == nil ? state.unknownCount + 1 : 0
             let pair: (String, String)? =
@@ -202,6 +216,6 @@ private actor SkyLightCursorCache {
 
 private func readCursorLocation(connectionID: Int32) -> CGPoint? {
     var location = CGPoint.zero
-    let status = unsafe rasm_sls_cursor_location_get(connectionID, &location)
-    return status == CGError.success.rawValue ? location : CGEvent(source: nil)?.location
+    let status: CGError = if #_hasSymbol(unsafe SLSGetCurrentCursorLocation) { unsafe SLSGetCurrentCursorLocation(connectionID, &location) } else { .notImplemented }
+    return status == .success ? location : CGEvent(source: nil)?.location
 }

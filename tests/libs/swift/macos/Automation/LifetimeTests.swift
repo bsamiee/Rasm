@@ -27,7 +27,7 @@ internal import Testing
         await clock.advance(by: .seconds(5))
         let states = await collected.value
         let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
-        expectNoDifference(ends, [.statusWithheld(detail: [.memory]), .statusWithheld(detail: [.memory])])
+        expectNoDifference(ends, [.statusWithheld(detail: [.memory])])
     }
 
     @Test(.temporaryDirectory) func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
@@ -81,6 +81,6 @@ internal import Testing
         await clock.advance(by: .seconds(5))
         let states = await collected.value
         let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
-        expectNoDifference(ends, [.unobserved(nil), .unobserved(nil)])
+        expectNoDifference(ends, [.unobserved(nil)])
     }
 }

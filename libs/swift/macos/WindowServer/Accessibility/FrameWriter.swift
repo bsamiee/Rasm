@@ -4,7 +4,6 @@ public import AppKit
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop
-internal import PrivateSPI.SkyLightProcesses
 package import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -116,13 +115,13 @@ public struct FrameWritePolicy: Equatable, Sendable {
     public func setFrame(_ frame: CGRect, for windowID: CGWindowID) -> Bool {
         pruneDead()
         guard let window = entries[windowID]?.window else { return false }
-        window.setFrame(frame.applying(Self.quartzToAppKit), display: true, animate: false)
+        window.setFrame(frame.applying(.quartzToAppKit), display: true, animate: false)
         return true
     }
 
     public func frame(for windowID: CGWindowID) -> CGRect? {
         pruneDead()
-        return entries[windowID]?.window?.frame.applying(Self.quartzToAppKit)
+        return entries[windowID]?.window?.frame.applying(.quartzToAppKit)
     }
 
     public func focus(windowID: CGWindowID) -> Bool {
@@ -133,8 +132,6 @@ public struct FrameWritePolicy: Equatable, Sendable {
     }
 
     private func pruneDead() { entries = entries.filter { _, box in box.window != nil } }
-
-    private static var quartzToAppKit: CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) }
 }
 
 package struct FocusDriver: Sendable {
@@ -147,18 +144,8 @@ package struct FocusDriver: Sendable {
     // --- [CONSTANTS]
 
     package static let skyLight = Self(
-        processSerialNumber: { pid in
-            var psn: UInt64 = 0
-            return unsafe rasm_sls_pid_psn_get(pid, &psn) ? psn : nil
-        },
-        postHandoff: { psn throws(DomainError<WindowServerReason>) in
-            let status = CGError(rawValue: rasm_sls_focus_handoff_post(psn)) ?? .failure
-            guard status == .success else { throw DomainError<WindowServerReason>(status, subject: "rasm_sls_focus_handoff_post(\(psn))") }
-        },
-        focusKeyWindow: { psn, windowID, frontOptions throws(DomainError<WindowServerReason>) in
-            let status = CGError(rawValue: rasm_sls_focus_key_window_post(psn, windowID, frontOptions)) ?? .failure
-            guard status == .success else { throw DomainError<WindowServerReason>(status, subject: "rasm_sls_focus_key_window_post(\(windowID))") }
-        })
+        processSerialNumber: { pid in ProcessSerial(process: pid)?.number }, postHandoff: { psn throws(DomainError<WindowServerReason>) in try ProcessSerial(number: psn).postFocusHandoff() },
+        focusKeyWindow: { psn, windowID, frontOptions throws(DomainError<WindowServerReason>) in try ProcessSerial(number: psn).focusKeyWindow(windowID, options: frontOptions) })
 
     // --- [INITIALIZATION]
 
@@ -317,12 +304,6 @@ package enum FrameWriter {
         }
     }
 
-    // --- [SYSTEM_MENU]
-
-    package static func invokeSystemTilingMenu(_ action: SystemWindowAction, windowID: CGWindowID, pid: pid_t, accessor: AXWindowAccess) throws(DomainError<WindowServerReason>) {
-        try accessor.performSystemMenuAction(action, windowID, pid)
-    }
-
     // --- [WRITE_SEQUENCE]
 
     package static func writeSequence(for mode: FrameWriteMode, from current: CGRect?, to target: CGRect, in workAreas: [DisplayFrame], tolerance: Double) -> [NSAccessibility.Attribute] {
@@ -379,3 +360,7 @@ package enum FrameWriter {
         abs(lhs.origin.x - rhs.origin.x) <= tolerance && abs(lhs.origin.y - rhs.origin.y) <= tolerance && abs(lhs.width - rhs.width) <= tolerance && abs(lhs.height - rhs.height) <= tolerance
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGAffineTransform { package static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }

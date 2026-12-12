@@ -2,51 +2,38 @@ internal import Carbon.HIToolbox
 public import CoreGraphics
 internal import Encoding
 public import Errors
-internal import Foundation
 internal import IOKit.hidsystem
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
-    case command
-    case shift
-    case option
-    case control
-    case function
+    case command, shift, option, control, function
 
     public static let byCode: [CGKeyCode: CGEventFlags] = Dictionary(
         uniqueKeysWithValues: allCases.flatMap { modifier -> [(CGKeyCode, CGEventFlags)] in
-            [(modifier.key.code, modifier.key.flag)] + (modifier.rightKey.map { right in [(right.code, right.flag)] } ?? [])
+            [modifier.traits.left, modifier.traits.right].compactMap { key in key.map { key in (CGKeyCode(key.code), key.side.cgEventFlags) } }
         })
 
-    public var key: (code: CGKeyCode, flag: CGEventFlags, logicalFlag: CGEventFlags, carbon: Int) {
-        let (code, logicalFlag, device, carbon): (Int, CGEventFlags, Int32, Int) =
-            switch self {
-            case .command: (kVK_Command, .maskCommand, NX_DEVICELCMDKEYMASK, cmdKey)
-            case .shift: (kVK_Shift, .maskShift, NX_DEVICELSHIFTKEYMASK, shiftKey)
-            case .option: (kVK_Option, .maskAlternate, NX_DEVICELALTKEYMASK, optionKey)
-            case .control: (kVK_Control, .maskControl, NX_DEVICELCTLKEYMASK, controlKey)
-            case .function: (kVK_Function, .maskSecondaryFn, 0, kEventKeyModifierFnMask)
-            }
-        return (CGKeyCode(code), logicalFlag.union(CGEventFlags(rawValue: UInt64(device))), logicalFlag, carbon)
-    }
-
-    public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? {
+    private var traits: (mask: ModifierMask, left: (code: Int, side: SidedModifierMask), right: (code: Int, side: SidedModifierMask)?) {
         switch self {
-        case .command: (CGKeyCode(kVK_RightCommand), CGEventFlags.maskCommand.union(CGEventFlags(rawValue: UInt64(NX_DEVICERCMDKEYMASK))))
-        case .shift: (CGKeyCode(kVK_RightShift), CGEventFlags.maskShift.union(CGEventFlags(rawValue: UInt64(NX_DEVICERSHIFTKEYMASK))))
-        case .option: (CGKeyCode(kVK_RightOption), CGEventFlags.maskAlternate.union(CGEventFlags(rawValue: UInt64(NX_DEVICERALTKEYMASK))))
-        case .control: (CGKeyCode(kVK_RightControl), CGEventFlags.maskControl.union(CGEventFlags(rawValue: UInt64(NX_DEVICERCTLKEYMASK))))
-        case .function: nil
+        case .command: (.command, (kVK_Command, .leftCommand), (kVK_RightCommand, .rightCommand))
+        case .shift: (.shift, (kVK_Shift, .leftShift), (kVK_RightShift, .rightShift))
+        case .option: (.option, (kVK_Option, .leftOption), (kVK_RightOption, .rightOption))
+        case .control: (.control, (kVK_Control, .leftControl), (kVK_RightControl, .rightControl))
+        case .function: (.function, (kVK_Function, .function), nil)
         }
     }
 
-    var layoutState: UInt32 {
-        switch self {
-        case .command, .shift, .option, .control: UInt32(key.carbon >> 8)
-        case .function: 0
-        }
+    public var key: (code: CGKeyCode, flag: CGEventFlags, logicalFlag: CGEventFlags) {
+        let (mask, left, _) = traits
+        return (CGKeyCode(left.code), left.side.cgEventFlags, mask.cgEventFlags)
     }
+
+    public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? { traits.right.map { right in (CGKeyCode(right.code), right.side.cgEventFlags) } }
+
+    var mask: ModifierMask { traits.mask }
+
+    var layoutState: UInt32 { mask.carbonModifiers >> 8 & 0xFF }
 }
 
 public struct ModifierMask: OptionSet, Codable, Hashable, Sendable {
@@ -65,34 +52,22 @@ public struct ModifierMask: OptionSet, Codable, Hashable, Sendable {
 
     // --- [CONVERSION]
 
-    private static let table: [(mask: Self, flag: CGEventFlags, carbon: Int, modifier: Modifier?)] = [
-        (.command, .maskCommand, cmdKey, .command), (.shift, .maskShift, shiftKey, .shift), (.option, .maskAlternate, optionKey, .option), (.control, .maskControl, controlKey, .control),
-        (.function, .maskSecondaryFn, kEventKeyModifierFnMask, .function), (.capsLock, .maskAlphaShift, alphaLock, nil)
+    private static let table: [(mask: Self, flag: CGEventFlags, carbon: Int)] = [
+        (.command, .maskCommand, cmdKey), (.shift, .maskShift, shiftKey), (.option, .maskAlternate, optionKey), (.control, .maskControl, controlKey),
+        (.function, .maskSecondaryFn, kEventKeyModifierFnMask), (.capsLock, .maskAlphaShift, alphaLock)
     ]
 
-    public init(flags: CGEventFlags) { self = Self.table.reduce(into: []) { combined, entry in if flags.contains(entry.flag) { combined.insert(entry.mask) } } }
+    public init(flags: CGEventFlags) { self.init(Self.table.lazy.filter { row in flags.contains(row.flag) }.map(\.mask)) }
 
-    public init(carbonModifiers: Int) { self = Self.table.reduce(into: []) { combined, entry in if carbonModifiers & entry.carbon != 0 { combined.insert(entry.mask) } } }
+    public init(carbonModifiers: Int) { self.init(Self.table.lazy.filter { row in carbonModifiers & row.carbon != 0 }.map(\.mask)) }
 
-    public init(modifiers: some Sequence<Modifier>) {
-        self = modifiers.reduce(into: []) { combined, modifier in
-            let bit: Self =
-                switch modifier {
-                case .command: .command
-                case .shift: .shift
-                case .option: .option
-                case .control: .control
-                case .function: .function
-                }
-            combined.insert(bit)
-        }
-    }
+    public init(modifiers: some Sequence<Modifier>) { self.init(modifiers.lazy.map(\.mask)) }
 
-    public var cgEventFlags: CGEventFlags { Self.table.reduce(into: CGEventFlags()) { flags, entry in if contains(entry.mask) { flags.insert(entry.flag) } } }
+    public var cgEventFlags: CGEventFlags { CGEventFlags(Self.table.lazy.filter { row in contains(row.mask) }.map(\.flag)) }
 
-    public var carbonModifiers: UInt32 { Self.table.reduce(UInt32(0)) { combined, entry in contains(entry.mask) ? combined | UInt32(entry.carbon) : combined } }
+    public var carbonModifiers: UInt32 { Self.table.lazy.filter { row in contains(row.mask) }.reduce(0) { carbon, row in carbon | UInt32(row.carbon) } }
 
-    public var modifiers: Set<Modifier> { Set(Self.table.compactMap { entry in contains(entry.mask) ? entry.modifier : nil }) }
+    public var modifiers: Set<Modifier> { Set(Modifier.allCases.lazy.filter { modifier in contains(modifier.mask) }) }
 }
 
 public struct SidedModifierMask: OptionSet, Codable, Hashable, Sendable {
@@ -120,26 +95,18 @@ public struct SidedModifierMask: OptionSet, Codable, Hashable, Sendable {
 
     // --- [CONVERSION]
 
-    private static let table: [(mask: Self, deviceFlag: CGEventFlags, logicalFlag: CGEventFlags, logicalMask: ModifierMask)] = [
-        (.leftCommand, CGEventFlags(rawValue: UInt64(NX_DEVICELCMDKEYMASK)), .maskCommand, .command), (.rightCommand, CGEventFlags(rawValue: UInt64(NX_DEVICERCMDKEYMASK)), .maskCommand, .command),
-        (.leftShift, CGEventFlags(rawValue: UInt64(NX_DEVICELSHIFTKEYMASK)), .maskShift, .shift), (.rightShift, CGEventFlags(rawValue: UInt64(NX_DEVICERSHIFTKEYMASK)), .maskShift, .shift),
-        (.leftOption, CGEventFlags(rawValue: UInt64(NX_DEVICELALTKEYMASK)), .maskAlternate, .option), (.rightOption, CGEventFlags(rawValue: UInt64(NX_DEVICERALTKEYMASK)), .maskAlternate, .option),
-        (.leftControl, CGEventFlags(rawValue: UInt64(NX_DEVICELCTLKEYMASK)), .maskControl, .control), (.rightControl, CGEventFlags(rawValue: UInt64(NX_DEVICERCTLKEYMASK)), .maskControl, .control),
-        (.function, .maskSecondaryFn, .maskSecondaryFn, .function), (.capsLock, .maskAlphaShift, .maskAlphaShift, .capsLock)
-    ]
+    private static let table: [(mask: Self, device: CGEventFlags, logical: ModifierMask)] =
+        ([
+            (.leftCommand, NX_DEVICELCMDKEYMASK, .command), (.rightCommand, NX_DEVICERCMDKEYMASK, .command), (.leftShift, NX_DEVICELSHIFTKEYMASK, .shift),
+            (.rightShift, NX_DEVICERSHIFTKEYMASK, .shift), (.leftOption, NX_DEVICELALTKEYMASK, .option), (.rightOption, NX_DEVICERALTKEYMASK, .option), (.leftControl, NX_DEVICELCTLKEYMASK, .control),
+            (.rightControl, NX_DEVICERCTLKEYMASK, .control), (.function, NX_SECONDARYFNMASK, .function), (.capsLock, NX_ALPHASHIFTMASK, .capsLock)
+        ] as [(Self, Int32, ModifierMask)]).map { mask, device, logical in (mask, CGEventFlags(rawValue: UInt64(device)), logical) }
 
-    public init(flags: CGEventFlags) { self = Self.table.reduce(into: []) { combined, entry in if flags.contains(entry.deviceFlag) { combined.insert(entry.mask) } } }
+    public init(flags: CGEventFlags) { self.init(Self.table.lazy.filter { row in flags.contains(row.device) }.map(\.mask)) }
 
-    public var cgEventFlags: CGEventFlags {
-        Self.table.reduce(into: CGEventFlags()) { flags, entry in
-            if contains(entry.mask) {
-                flags.insert(entry.deviceFlag)
-                flags.insert(entry.logicalFlag)
-            }
-        }
-    }
+    public var cgEventFlags: CGEventFlags { CGEventFlags(Self.table.lazy.filter { row in contains(row.mask) }.map { row in row.device.union(row.logical.cgEventFlags) }) }
 
-    public var logical: ModifierMask { Self.table.reduce(into: []) { combined, entry in if contains(entry.mask) { combined.insert(entry.logicalMask) } } }
+    public var logical: ModifierMask { ModifierMask(Self.table.lazy.filter { row in contains(row.mask) }.map(\.logical)) }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -150,18 +117,9 @@ public struct SystemShortcut: Codable, Hashable, Sendable {
 
     public var modifierMask: ModifierMask { ModifierMask(modifiers: modifiers) }
 
-    public var carbonModifiers: UInt32 { modifierMask.carbonModifiers }
-
     public init(keyCode: CGKeyCode, modifiers: Set<Modifier>) { (self.keyCode, self.modifiers) = (keyCode, modifiers) }
 
     public init(keyCode: CGKeyCode, modifierMask: ModifierMask) { self.init(keyCode: keyCode, modifiers: modifierMask.modifiers) }
-
-    public init(keyCode: CGKeyCode, carbonModifiers: Int) { self.init(keyCode: keyCode, modifiers: ModifierMask(carbonModifiers: carbonModifiers).modifiers) }
-
-    public init?(event: CGEvent) {
-        guard event.type == .keyDown, let code = CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)), code != Key.unmappedCode else { return nil }
-        self.init(keyCode: code, modifiers: ModifierMask(flags: event.flags).modifiers)
-    }
 }
 
 public struct Stroke: Equatable, Sendable {
@@ -177,16 +135,7 @@ public struct Stroke: Equatable, Sendable {
     public init(code: CGKeyCode, flags: CGEventFlags, text: Text?) { (self.code, self.flags, self.text) = (code, flags, text) }
 }
 
-public enum TextSegment: Equatable, Hashable, Sendable {
-    case special(Key.Special)
-    case unicode(String)
-}
-
 public enum Key: Codable, Hashable, Sendable {
-    // --- [CONSTANTS]
-
-    public static let unmappedCode: CGKeyCode = 0xFFFF
-
     // --- [KEYS]
 
     public enum Special: String, CaseIterable, Codable, Hashable, Sendable {
@@ -194,21 +143,8 @@ public enum Key: Codable, Hashable, Sendable {
         case f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20
         case globe, fn, capsLock, volumeUp, volumeDown, mute
 
-        private static let globeKeyCode = 0xB3
-        private static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
-
-        public init?(glyph: Int) {
-            guard let special = Self.glyphs[glyph] else { return nil }
-            self = special
-        }
-
-        public init?(character: Character) {
-            switch character {
-            case "\r\n", "\n", "\r": self = .return
-            case "\t": self = .tab
-            default: return nil
-            }
-        }
+        public static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
+        static let characters: [Character: Self] = ["\r\n": .return, "\n": .return, "\r": .return, "\t": .tab]
 
         public var codes: (key: CGKeyCode, glyph: Int?) {
             let (key, glyph): (Int, Int?) =
@@ -253,7 +189,7 @@ public enum Key: Codable, Hashable, Sendable {
                 case .f18: (kVK_F18, kMenuF18Glyph)
                 case .f19: (kVK_F19, kMenuF19Glyph)
                 case .f20: (kVK_F20, nil)
-                case .globe: (Self.globeKeyCode, nil)
+                case .globe: (0xB3, nil)
                 case .fn: (kVK_Function, nil)
                 case .capsLock: (kVK_CapsLock, kMenuCapsLockGlyph)
                 case .volumeUp: (kVK_VolumeUp, nil)
@@ -262,36 +198,40 @@ public enum Key: Codable, Hashable, Sendable {
                 }
             return (CGKeyCode(key), glyph)
         }
+
+        var stroke: Stroke { Stroke(code: codes.key, flags: [], text: nil) }
     }
 
     case special(Special)
     case character(Character)
     case code(CGKeyCode)
 
+    public static let unmappedCode: CGKeyCode = 0xFFFF
+
+    public init(_ character: Character) { self = Special.characters[character].map(Self.special) ?? .character(character) }
+
     // --- [CODING]
 
     public init(from decoder: any Decoder) throws {
         let value = try decoder.singleValueContainer()
-        if let code = try value.decodeIfMatching(CGKeyCode.self) {
-            self = .code(code)
-            return
-        }
-        let text = try value.decode(String.self)
+        let (code, text) = (try value.decodeIfMatching(CGKeyCode.self), try value.decodeIfMatching(String.self))
         self =
-            switch (Special(rawValue: text), text.count) {
-            case (.some(let special), _): .special(special)
-            case (.none, 1): Special(character: Character(text)).map(Self.special) ?? .character(Character(text))
-            case (.none, _): throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text.debugDescription)")
+            switch (code, text.flatMap(Special.init(rawValue:)), text.flatMap { text in text.count == 1 ? text.first : nil }) {
+            case (let code?, _, _): .code(code)
+            case (nil, let special?, _): .special(special)
+            case (nil, nil, let character?): Self(character)
+            case (nil, nil, nil): throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text ?? "")")
             }
     }
 
     public func encode(to encoder: any Encoder) throws {
-        var value = encoder.singleValueContainer()
-        switch self {
-        case .special(let special): try value.encode(special)
-        case .character(let character): try value.encode(String(character))
-        case .code(let code): try value.encode(code)
-        }
+        let wire: any Encodable =
+            switch self {
+            case .special(let special): special
+            case .character(let character): String(character)
+            case .code(let code): code
+            }
+        try wire.encode(to: encoder)
     }
 
     // --- [STROKES]
@@ -300,63 +240,46 @@ public enum Key: Codable, Hashable, Sendable {
         let typed: [Stroke] =
             switch self {
             case .code(let code): [Stroke(code: code, flags: [], text: nil)]
-            case .special(let special): [Stroke(code: special.codes.key, flags: [], text: nil)]
-            case .character(let character): try Self.characterStrokes(character, holding: modifiers, on: layout)
+            case .special(let special): [special.stroke]
+            case .character(let character):
+                switch (Special.characters[character].map { special in [special.stroke] } ?? layout(character, modifiers), modifiers.isEmpty) {
+                case (let mapped?, _): mapped
+                case (nil, true): Stroke.typing(String(character))
+                case (nil, false):
+                    throw DomainError<KeyLayoutReason>(subject: (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [String(character)]).joined(separator: "+"), reason: .absent)
+                }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
         return typed.map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
-    }
-
-    private static func characterStrokes(_ character: Character, holding modifiers: Set<Modifier>, on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(DomainError<KeyLayoutReason>) -> [Stroke]
-    {
-        let mapped: [Stroke]? = Special(character: character).map { special in [Stroke(code: special.codes.key, flags: [], text: nil)] } ?? layout(character, modifiers)
-        return switch (mapped, modifiers.isEmpty) {
-        case (let resolved?, _): resolved
-        case (nil, true):
-            String(character).unicodeInputSegments().compactMap { segment in
-                switch segment {
-                case .unicode(let text): Stroke(code: Self.unmappedCode, flags: [], text: .unicode(text))
-                case .special: nil
-                }
-            }
-        case (nil, false): throw DomainError<KeyLayoutReason>(subject: (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [String(character)]).joined(separator: "+"), reason: .absent)
-        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension String {
-    public func unicodeInputSegments() -> [TextSegment] {
-        let utf16UnitLimit = 20
-        let tokens: [TextSegment] = flatMap { character -> [TextSegment] in
-            switch (Key.Special(character: character), character.utf16.count > utf16UnitLimit) {
-            case (let special?, _): [TextSegment.special(special)]
-            case (nil, true): character.unicodeScalars.map { scalar in TextSegment.unicode(String(scalar)) }
-            case (nil, false): [TextSegment.unicode(String(character))]
-            }
-        }
-        return Array(
-            sequence(state: tokens[...]) { pending -> TextSegment? in
-                guard let first = pending.first else { return nil }
-                pending = pending.dropFirst()
-                guard case .unicode(let head) = first else { return first }
-                var total = head.utf16.count
-                let following = pending.prefix { segment in
-                    guard case .unicode(let text) = segment, total + text.utf16.count <= utf16UnitLimit else { return false }
-                    total += text.utf16.count
-                    return true
+extension Stroke {
+    public static func typing(_ text: String) -> [Self] {
+        let limit = 20
+        return text.lazy.flatMap { (character: Character) -> [Self] in
+            Key.Special.characters[character].map { special in [special.stroke] }
+                ?? (character.utf16.count > limit ? character.unicodeScalars.map { scalar in String(scalar) } : [String(character)]).map { chunk in
+                    Self(code: Key.unmappedCode, flags: [], text: .unicode(chunk))
                 }
-                pending = pending.dropFirst(following.count)
-                let chunks: [String] =
-                    [head]
-                    + following.compactMap { segment in
-                        switch segment {
-                        case .unicode(let text): text
-                        case .special: nil
-                        }
-                    }
-                return .unicode(chunks.joined())
-            })
+        }.reduce(into: [Self]()) { strokes, stroke in
+            let (merged, next): (Int, Self) =
+                switch (strokes.last?.text, stroke.text) {
+                case (.unicode(let head), .unicode(let tail)) where head.utf16.count + tail.utf16.count <= limit: (1, Self(code: Key.unmappedCode, flags: [], text: .unicode(head + tail)))
+                case (_, _): (0, stroke)
+                }
+            strokes.replaceSubrange((strokes.endIndex - merged)..., with: CollectionOfOne(next))
+        }
+    }
+}
+
+extension CGEvent {
+    public var systemShortcut: SystemShortcut? {
+        switch (type, CGKeyCode(exactly: getIntegerValueField(.keyboardEventKeycode))) {
+        case (.keyDown, let code?) where code != Key.unmappedCode: SystemShortcut(keyCode: code, modifierMask: ModifierMask(flags: flags))
+        case (_, _): nil
+        }
     }
 }

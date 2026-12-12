@@ -115,7 +115,10 @@ public struct ZonePreviewHandle: Sendable {
         let workAreas = Desktop.Display.workAreas()
         guard let activeArea = workAreas.first(where: { area in area.bounds.contains(quartzCursor) }) else { return nil }
         let others = workAreas.filter { area in area.id != activeArea.id }
-        guard let snap = EdgeSnapState<DisplayFrame.ID>.resolve(cursor: quartzCursor, on: activeArea, velocity: velocity, otherDisplays: others, previous: previous, policy: policy) else { return nil }
+        guard
+            let snap = EdgeSnapState<DisplayFrame.ID>.resolve(
+                cursor: quartzCursor, on: .init(activeArea), velocity: velocity, otherDisplays: others.map(EdgeSnapState.DisplayTarget.init), previous: previous, policy: policy)
+        else { return nil }
         return (snap, WindowSnapCoordinateMath.appKitRect(quartzRect: snap.previewFrame, in: activeArea))
     }
 

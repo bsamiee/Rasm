@@ -47,20 +47,17 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
 @MainActor package struct HotKeyClient {
     package var reservedShortcuts: @MainActor () throws(DomainError<KeyLayoutReason>) -> Set<SystemShortcut>
     package var isSecureInputActive: @MainActor () -> Bool
-    package var setSuspended: @MainActor (Bool) -> Void
     package var isSymbolicHotKeyEnabled: @MainActor (UInt32) -> Bool
     package var setSymbolicHotKey: @MainActor (UInt32, Bool) -> Bool
     package var register: @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) throws(DomainError<KeyLayoutReason>) -> AnyObject
 
     package init(
         reservedShortcuts: @escaping @MainActor () throws(DomainError<KeyLayoutReason>) -> Set<SystemShortcut> = { [] }, isSecureInputActive: @escaping @MainActor () -> Bool = { false },
-        setSuspended: @escaping @MainActor (Bool) -> Void = { _ in }, isSymbolicHotKeyEnabled: @escaping @MainActor (UInt32) -> Bool = { _ in false },
-        setSymbolicHotKey: @escaping @MainActor (UInt32, Bool) -> Bool = { _, _ in false },
+        isSymbolicHotKeyEnabled: @escaping @MainActor (UInt32) -> Bool = { _ in false }, setSymbolicHotKey: @escaping @MainActor (UInt32, Bool) -> Bool = { _, _ in false },
         register: @escaping @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) throws(DomainError<KeyLayoutReason>) -> AnyObject = { _, _ in NSObject() }
     ) {
         self.reservedShortcuts = reservedShortcuts
         self.isSecureInputActive = isSecureInputActive
-        self.setSuspended = setSuspended
         self.isSymbolicHotKeyEnabled = isSymbolicHotKeyEnabled
         self.setSymbolicHotKey = setSymbolicHotKey
         self.register = register
@@ -68,8 +65,7 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
 
     package static let carbon = Self(
         reservedShortcuts: { () throws(DomainError<KeyLayoutReason>) -> Set<SystemShortcut> in try KeyboardLayout.reservedShortcuts }, isSecureInputActive: { isSecureInputEnabled() },
-        setSuspended: { suspended in GlobalHotKey.isSuspended = suspended }, isSymbolicHotKeyEnabled: { hotKeyID in SymbolicHotKeys.isEnabled(hotKeyID) },
-        setSymbolicHotKey: { hotKeyID, enabled in (try? SymbolicHotKeys.setEnabled(hotKeyID, enabled: enabled)) != nil },
+        isSymbolicHotKeyEnabled: { hotKeyID in SymbolicHotKeys.isEnabled(hotKeyID) }, setSymbolicHotKey: { hotKeyID, enabled in (try? SymbolicHotKeys.setEnabled(hotKeyID, enabled: enabled)) != nil },
         register: { shortcut, handler throws(DomainError<KeyLayoutReason>) -> AnyObject in try GlobalHotKey(shortcut: shortcut, handler: handler) })
 }
 
@@ -113,7 +109,6 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
 
     isolated deinit {
         entries.removeAll()
-        client.setSuspended(false)
         do { try restoreSymbolicHotKeys() } catch { Logger().error("Failed to save symbolic hotkey restoration: \(error.localizedDescription)") }
     }
 
@@ -179,15 +174,9 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
 
     // --- [SUSPENSION]
 
-    public func suspend() {
-        isSuspended = true
-        client.setSuspended(true)
-    }
+    public func suspend() { isSuspended = true }
 
-    public func resume() {
-        isSuspended = false
-        client.setSuspended(false)
-    }
+    public func resume() { isSuspended = false }
 
     // --- [EVENTS]
 
@@ -222,6 +211,6 @@ public struct SymbolicHotKeyJournalEntry: Codable, Equatable, Hashable, Sendable
             secureInputActive = enabled
             broadcaster.yield(.secureInputChanged(enabled: enabled))
         }
-        broadcaster.yield(.hotKey(bindingID: bindingID, event: GlobalHotKeyEvent(shortcut: shortcut, kind: kind)))
+        broadcaster.yield(.hotKey(bindingID: bindingID, shortcut: shortcut, kind: kind))
     }
 }

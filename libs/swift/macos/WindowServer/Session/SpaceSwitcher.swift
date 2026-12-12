@@ -2,7 +2,7 @@ public import Errors
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
 public import Foundation
-internal import PrivateSPI.SkyLightSpaces
+internal import PrivateSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -138,7 +138,7 @@ private struct TrackpadIdentity: Hashable {
 
     // --- [STREAMS]
 
-    public func frames() -> AsyncStream<TrackpadFrame?> { broadcast.stream(initial: .some(reducer.current), bufferingPolicy: .bufferingNewest(1)) }
+    public func frames() -> AsyncStream<TrackpadFrame?> { broadcast.stream(initial: [reducer.current], bufferingPolicy: .bufferingNewest(1)) }
 
     // --- [LIFECYCLE]
 

@@ -36,18 +36,18 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustReason)] = [
 
     @Test func trustErrorMapsCFErrorDomainsAndBridgesUnderlyingError() throws {
         let posixError = CFErrorCreate(nil, kCFErrorDomainPOSIX, CFIndex(ENOENT), nil)
-        let mappedPosix = DomainError<TrustReason>(subject: "path", cfError: try #require(posixError))
+        let mappedPosix = DomainError<TrustReason>(subject: "path", try #require(posixError))
         expectNoDifference(mappedPosix.reason, .system(.noSuchFileOrDirectory))
 
         let osStatusError = CFErrorCreate(nil, kCFErrorDomainOSStatus, CFIndex(errSecCSUnsigned), nil)
-        let mappedStatus = DomainError<TrustReason>(subject: "binary", cfError: try #require(osStatusError))
+        let mappedStatus = DomainError<TrustReason>(subject: "binary", try #require(osStatusError))
         expectNoDifference(mappedStatus.reason, .security(SecurityStatus(errSecCSUnsigned), try #require(osStatusError) as NSError))
 
         let customDomainError = CFErrorCreate(nil, "com.example.custom" as CFString, 42, nil)
-        let mappedCustom = DomainError<TrustReason>(subject: "custom", cfError: try #require(customDomainError))
+        let mappedCustom = DomainError<TrustReason>(subject: "custom", try #require(customDomainError))
         expectNoDifference(mappedCustom.reason, .foundation(try #require(customDomainError) as NSError))
 
-        let selfError = DomainError<TrustReason>(subject: "original", reason: .absent)
+        let selfError = DomainError<TrustReason>(subject: "original", reason: .invalidData)
         expectNoDifference(DomainError<TrustReason>(subject: "ignored", selfError), selfError)
         expectNoDifference(DomainError<TrustReason>(subject: "posix", Errno.permissionDenied).reason, .system(.permissionDenied))
 
@@ -77,19 +77,17 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustReason)] = [
         expectNoDifference(decoded["count"], .integer(42))
         expectNoDifference(decoded["ratio"], .number(1.5))
         expectNoDifference(decoded["groups"], .array([.string("a"), .string("b")]))
-
-        expectNoDifference(CodeSignature.VerificationOptions.standard, [.strict, .allArchitectures, .nestedCode, .trustedAnchors])
     }
 
     @Test func runningInspectsCurrentProcessViaStaticCodeWithoutUnsafeDowncast() throws {
-        let running = try CodeSignature.running(of: ProcessInstance.current())
+        let running = try #require(try CodeSignature.of(ProcessInstance.current()))
         #expect(!running.location.path(percentEncoded: false).isEmpty)
     }
 
     @Test(.temporaryDirectory) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
         let folder = try #require(TemporaryDirectory.current)
         let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
-        let thrown = #expect(throws: DomainError<TrustReason>.self) { _ = try CodeSignature(at: missing) }
+        let thrown = #expect(throws: DomainError<TrustReason>.self) { _ = try CodeSignature.of(missing) }
         expectNoDifference(thrown?.subject, missing.string)
         let isSecurity: Bool =
             switch thrown?.reason {

@@ -1,4 +1,3 @@
-package import Errors
 internal import AppKit
 package import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
@@ -6,13 +5,18 @@ internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
+internal import CoreGraphics
 internal import Diagnostics
 internal import Dispatch
 internal import Encoding
+package import Errors
+internal import Files
 package import Foundation
+internal import Logging
 internal import OrderedCollections
 package import Processes
 internal import Synchronization
+internal import System
 internal import Tagged
 internal import WindowLayout
 internal import WindowServer
@@ -70,22 +74,22 @@ package actor ApplicationSession {
         case unmanaged
     }
 
-    @CasePathable enum Message: Sendable {
+    @CasePathable @dynamicMemberLookup enum Message: Sendable {
         case state(InstanceState)
         case event(InstanceEvent)
         case observation(SessionSnapshot)
         case failure(DomainError<AutomationReason>)
     }
 
-    @CasePathable enum Processed: Sendable {
+    enum Processed: Equatable, Sendable {
         case event(userData: Int64, stateID: Int64)
         case idle
 
-        init?(_ name: NSAccessibility.Notification, fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) {
+        static func decoded(_ name: NSAccessibility.Notification, fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) -> Self? {
             switch (name, fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
-            case (.mainThreadIdle, _, _, _): self = .idle
-            case (.eventProcessed, .some(process), .some(let userData), .some(let stateID)): self = .event(userData: userData, stateID: stateID)
-            case (_, _, _, _): return nil
+            case (.mainThreadIdle, _, _, _): .idle
+            case (.eventProcessed, .some(process), .some(let userData), .some(let stateID)): .event(userData: userData, stateID: stateID)
+            case (_, _, _, _): nil
             }
         }
     }
@@ -138,6 +142,7 @@ package actor ApplicationSession {
     let connection: ServerConnection
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
+    nonisolated let dictionaries: ScriptingDictionaries
     let build: String?
     package var language: Locale.Language
     let applicationElement: AXUIElement
@@ -145,14 +150,14 @@ package actor ApplicationSession {
 
     private let queue: DispatchSerialQueue
     var observer: Result<AXObserverSession, DomainError<AutomationReason>>?
-    let updates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let pendingNotifications: Mutex<[AXUIElement: Set<NSAccessibility.Notification>]> = Mutex([:])
+    let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let pendingNotifications = Mutex<[AXUIElement: Set<NSAccessibility.Notification>]>([:])
     let announced = Mutex<[(text: String, priority: InstanceEvent.Change.Priority?)]>([])
-    let notificationStreams = Mutex<[NSAccessibility.Notification: Broadcast<Void>]?>([:])
-    let subscribers = Broadcast<Message>()
+    let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
+    let live = Broadcast<Message>()
     let processing = Broadcast<Processed>()
-    let processingCount = Mutex<Int>(0)
-    let windowUpdates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let processingFollowed = Mutex(false)
     var closed = false
     var revealing = false
     var quitSent = false
@@ -161,7 +166,7 @@ package actor ApplicationSession {
     var handleStore: HandleStore
     var mode: ObservationMode = .passive
     var assistance: Assistance = .undecided
-    var observations: [NotificationCenter.ObservationToken] = []
+    var observations: [NSKeyValueObservation] = []
     var answered: Set<NSAccessibility.Notification> = []
     var supported: Set<NSAccessibility.Notification>?
     var steps: (running: Int, waiting: [CheckedContinuation<Void, Never>]) = (0, [])
@@ -184,8 +189,8 @@ package actor ApplicationSession {
 
     // --- [INITIALIZATION]
 
-    init(_ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant) {
-        self.foregroundGrant = foregroundGrant
+    init(_ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries) {
+        (self.foregroundGrant, self.dictionaries) = (foregroundGrant, dictionaries)
         self.instance = instance
         self.connection = connection
         self.policy = policy
@@ -194,7 +199,7 @@ package actor ApplicationSession {
         let localization: String? = bundle.flatMap { bundle in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization }
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
-        applicationElement = AXUIElement.application(for: instance.process.pid)
+        applicationElement = AXUIElementCreateApplication(instance.process.pid)
         activation = (instance.isActive, instance.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial(process: instance.process.pid)
@@ -204,48 +209,25 @@ package actor ApplicationSession {
 
     // --- [STREAMS]
 
-    func messages(replaying: Bool = true) -> AsyncStream<Message> {
-        let live = subscribers.stream()
-        guard replaying else { return live }
-        let replay: [Message] =
-            [
-                .state(state),
-                .event(
-                    InstanceEvent(
-                        instance: instance.process, sequence: sequence, at: .now, change: .started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundlePathURL)))
-            ] + (observer.flatMap { result in result[case: \.failure] }.map { failure in [Message.failure(failure)] } ?? [])
-            + open.values.filter(\.prompting).map { container in
-                let activation: ActivationState? = secured[container.ref].map { _ in instance.isActive ? .foreground : .background }
-                let prompting = InstanceEvent.Change(opened: container, secure: secured[container.ref], activation: activation)
-                return .event(InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: prompting))
-            }
-        let (stream, continuation) = AsyncStream<Message>.makeStream()
-        replay.forEach { message in _ = continuation.yield(message) }
-        let forwarder = Task {
-            defer { continuation.finish() }
-            for await message in live { if case .terminated = continuation.yield(message) { break } }
+    func messages() -> AsyncStream<Message> {
+        let replayed: [Message?] = [
+            .state(state), .event(stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundlePathURL))), observer?[case: \.failure].map(Message.failure)
+        ]
+        let prompting: [Message] = open.values.filter(\.prompting).map { container in
+            .event(stamped(InstanceEvent.Change(opened: container, secure: secured[container.ref], activation: secured[container.ref].map { _ in instance.isActive ? .foreground : .background })))
         }
-        continuation.onTermination = { _ in forwarder.cancel() }
-        return stream
+        return live.stream(initial: replayed.compactMap(\.self) + prompting)
     }
 
-    func states() -> some AsyncSequence<InstanceState, Never> & Sendable { messages().compactMap { message in message[case: \.state] } }
+    func states() -> some AsyncSequence<InstanceState, Never> & Sendable { messages().compactMap(\.state) }
 
-    nonisolated func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> {
-        let broadcast = notificationStreams.withLock { held -> Broadcast<Void>? in
-            guard held != nil else { return nil }
-            let channel = held?[name] ?? Broadcast<Void>()
-            held?[name] = channel
-            return channel
-        }
-        return broadcast?.stream() ?? .finished
-    }
+    nonisolated func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> { notified[name]?.stream() ?? .finished }
 
-    func send(_ message: Message) { subscribers.yield(message) }
+    func send(_ message: Message) { live.yield(message) }
 
     func emit(_ change: InstanceEvent.Change) {
         sequence += 1
-        send(.event(InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: change)))
+        send(.event(stamped(change)))
     }
 
     func emit(_ read: Result<InstanceEvent.Change, DomainError<DiagnosticReason>>) {
@@ -253,5 +235,74 @@ package actor ApplicationSession {
         case .success(let change): emit(change)
         case .failure(let failure): send(.failure(DomainError<AutomationReason>(subject: "Diagnostics of \(instance.displayName)", reason: .foundation(failure as NSError))))
         }
+    }
+
+    private func stamped(_ change: InstanceEvent.Change) -> InstanceEvent { InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: change) }
+}
+
+extension ApplicationSession {
+    struct HandleStore: ~Copyable {
+        // --- [PROPERTIES]
+
+        let tableFile: (url: URL, handle: Result<FileDescriptor, DomainError<AutomationReason>>)
+        private(set) var locators: OrderedSet<Locator>
+        private(set) var table: [AXUIElement: AccessibilityElement.ID] = [:]
+        private(set) var handles: [AccessibilityElement.ID: AXUIElement] = [:]
+        private var next = 0
+        var located: [Int: AccessibilityElement.ID] = [:]
+        var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
+        var owners: [AccessibilityElement.ID: Int] = [:]
+        var controls: [Int: (control: Control, container: Int)] = [:]
+        var lists: [Int: Int] = [:]
+
+        // --- [LIFECYCLE]
+
+        init(_ process: ProcessInstance, tables: URL) {
+            let url: URL = tables.appending(component: process.rawValue)
+            let opened = Result { () throws -> (OrderedSet<Locator>, FileDescriptor) in
+                let decoder = JSONDecoder()
+                let lines: [Data] = try url.ifPresent { () throws -> Data in try Data(contentsOf: url) }?.split(separator: UInt8(ascii: "\n")) ?? []
+                let seed = OrderedSet(try lines.map { line throws -> Locator in Locator(steps: try JSONLines.decode([Locator.Step].self, from: line, using: decoder)) })
+                try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true)
+                return (seed, try FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite))
+            }
+            (locators, tableFile) =
+                switch opened {
+                case .success(let (seed, descriptor)): (seed, (url, .success(descriptor)))
+                case .failure(let error): ([], (url, .failure(DomainError(file: url, error))))
+                }
+        }
+
+        deinit {
+            _ = tableFile.handle.map { descriptor in
+                do throws(Errno) { try descriptor.closeTyped() } catch { Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error) }
+            }
+        }
+
+        // --- [INTERNING]
+
+        mutating func intern(_ element: AXUIElement) -> AccessibilityElement.ID {
+            table[element]
+                ?? {
+                    let id = AccessibilityElement.ID(rawValue: next)
+                    (table[element], handles[id], next) = (id, element, next + 1)
+                    return id
+                }()
+        }
+
+        mutating func intern(_ locator: Locator) -> (ref: Int, refused: DomainError<AutomationReason>?) {
+            locators.firstIndex(of: locator).map { ref in (ref, nil) } ?? (
+                locators.append(locator).index,
+                Result { () throws(DomainError<AutomationReason>) -> Int in
+                    try DomainError<AutomationReason>.catching(subject: tableFile.url.path(percentEncoded: false)) { try tableFile.handle.get().writeAll(JSONLines.encode(locator.steps)) }
+                }[case: \.failure]
+            )
+        }
+
+        func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handles[id] } }
+
+        func locator(_ ref: Int) -> Locator? { locators.indices.contains(ref) ? locators[ref] : nil }
+
+        mutating func forget(_ element: AXUIElement) { table.removeValue(forKey: element).map { id in (handles[id], owners[id]) = (nil, nil) } }
     }
 }

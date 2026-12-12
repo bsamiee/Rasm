@@ -1,11 +1,11 @@
 internal import AppKit
 internal import Applications
-internal import CoreGraphics
 internal import Errors
 internal import Foundation
 internal import Logging
 internal import System
 internal import Tagged
+internal import UniformTypeIdentifiers
 internal import WindowLayout
 internal import WindowServer
 
@@ -15,24 +15,15 @@ struct WindowServerSession: Sendable {
     let connection: ServerConnection
     let catalog: WindowCatalog
     let parkRegistry: UnmanagedSpaceRegistry
-    let spaceSwitcher: SpaceSwitcher
-    let cursor: CursorController
     let accessor: AXWindowAccess
     let batchWriter: FrameBatchWriter
-    let capture: CaptureService
 
-    init(stateDirectory: FilePath?, clock: any Clock<Duration>) throws(DomainError<WindowServerReason>) {
-        let connection = try ServerConnection()
-        let catalog = WindowCatalog(connection: connection)
-        let accessor = AXWindowAccess.live(connectionID: connection.sharedConnectionID)
-        self.connection = connection
-        self.catalog = catalog
-        self.parkRegistry = UnmanagedSpaceRegistry(connection: connection, stateDirectory: stateDirectory)
-        self.spaceSwitcher = SpaceSwitcher(connection: connection, catalog: catalog, clock: clock)
-        self.cursor = CursorController(connection: connection)
-        self.accessor = accessor
-        self.batchWriter = FrameBatchWriter(accessor: accessor)
-        self.capture = CaptureService(connection: connection, catalog: catalog)
+    init(stateDirectory: FilePath?) throws(DomainError<WindowServerReason>) {
+        connection = try ServerConnection()
+        catalog = WindowCatalog(connection: connection)
+        parkRegistry = UnmanagedSpaceRegistry(connection: connection, stateDirectory: stateDirectory)
+        accessor = .live(connectionID: connection.sharedConnectionID)
+        batchWriter = FrameBatchWriter(accessor: accessor)
     }
 }
 
@@ -43,109 +34,71 @@ struct LiveEffectExecutor: Sendable {
     let clock: any Clock<Duration>
 
     func perform(_ effect: DesktopEffect, policy: DesktopPolicy) async {
-        do throws(DomainError<WindowServerReason>) {
+        do {
             switch effect {
-            case .writeFrames(let requests): await writeFrames(requests)
+            case .writeFrames(let requests): await write(requests)
             case .focusWindow(let windowID, let pid, let sameAppHandoff):
                 try await FrameWriter.focusWindow(windowID: windowID.rawValue, pid: pid, accessor: session.accessor, sameAppHandoff: sameAppHandoff, clock: clock)
-            case .warpCursor(let point): try session.cursor.warp(to: point)
+            case .warpCursor(let point): try CursorController(connection: session.connection).warp(to: point)
             case .setWindowAlpha(let windowID, let alpha): try session.connection.setWindowAlpha(windowID.rawValue, alpha: alpha)
             case .setWindowTransform(let windowID, let transform): try session.connection.setWindowTransform(windowID.rawValue, transform: transform)
-            case .performSystemCommand(let windowID, let pid, _, let command): try performSystemCommand(command, windowID: windowID, pid: pid)
-            case .parkWindow(let windowID, let pid, let originalFrame, let displayBounds, let currentSpaceID):
-                let parked = try session.parkRegistry.park(windowID: windowID.rawValue, originalFrame: originalFrame, displayBounds: displayBounds, currentSpaceID: currentSpaceID?.rawValue)
-                if case .offscreenCorner(let origin) = parked.destination {
-                    await writeFrames([FrameWriteRequest(windowID: windowID.rawValue, pid: pid, targetFrame: CGRect(origin: origin, size: originalFrame.size), lane: .park)])
-                }
-            case .unparkWindow(let windowID, _, let targetSpaceID): _ = try session.parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: targetSpaceID?.rawValue)
-            case .switchNativeSpace(let target): try await session.spaceSwitcher.switchToNativeSpace(target)
-            case .presentRadialMenu(let state, let pointer, let bounds, let isCenterSelected):
-                await hud.presentRadialMenu(state: state, pointer: pointer, displayBounds: bounds, isCenterSelected: isCenterSelected, policy: policy)
+            case .performSystemCommand(_, let pid, _, .hide): _ = NSRunningApplication(processIdentifier: pid)?.hide()
+            case .performSystemCommand(_, let pid, _, .quit): _ = NSRunningApplication(processIdentifier: pid)?.terminate()
+            case .performSystemCommand(let windowID, let pid, _, .fullscreen): try session.accessor.performSystemMenuAction(.enterFullScreen, windowID.rawValue, pid)
+            case .performSystemCommand(let windowID, let pid, _, .minimize): try session.accessor.performSystemMenuAction(.minimize, windowID.rawValue, pid)
+            case .performSystemCommand(let windowID, let pid, _, .minimizeOthers): try session.accessor.performSystemMenuAction(.minimizeAll, windowID.rawValue, pid)
+            case .performSystemCommand(let windowID, let pid, _, .close): try session.accessor.performSystemMenuAction(.close, windowID.rawValue, pid)
+            case .parkWindow(let windowID, let pid, let frame, let displayBounds, let spaceID):
+                let parked = try session.parkRegistry.park(windowID: windowID.rawValue, originalFrame: frame, displayBounds: displayBounds, currentSpaceID: spaceID?.rawValue)
+                await write(parked.parkedFrame.map { offscreen in [FrameWriteRequest(windowID: parked.windowID, pid: pid, targetFrame: offscreen, lane: .park)] } ?? [])
+            case .unparkWindow(let windowID, _, let spaceID): _ = try session.parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
+            case .switchNativeSpace(let target): try await SpaceSwitcher(connection: session.connection, catalog: session.catalog, clock: clock).switchToNativeSpace(target)
+            case .presentRadialMenu(let state, let pointer, let displayBounds, let isCenterSelected):
+                await hud.presentRadialMenu(state: state, pointer: pointer, displayBounds: displayBounds, isCenterSelected: isCenterSelected, policy: policy)
             case .hideRadialMenu: await hud.hideRadialMenu()
             case .presentZonePreview(let snapshot, let cursor): await hud.presentZonePreview(snapshot: snapshot, cursor: cursor)
             case .hideZonePreview: await hud.hideZonePreview()
-            case .presentFocusBorder(let target): await hud.presentFocusBorder(target, connection: session.connection)
+            case .presentFocusBorder(let window): try await hud.presentFocusBorder(window, connection: session.connection)
             case .hideFocusBorder: await hud.hideFocusBorder()
-            case .presentStripEdgePeeks(let workspace, let bounds, let otherBounds, let gap):
-                await hud.presentStripEdgePeeks(workspace: workspace, displayBounds: bounds, otherDisplayBounds: otherBounds, gap: gap)
+            case .presentStripEdgePeeks(let workspace, let displayBounds, let otherDisplayBounds, let gap):
+                await hud.presentStripEdgePeeks(workspace: workspace, displayBounds: displayBounds, otherDisplayBounds: otherDisplayBounds, gap: gap)
             case .hideStripEdgePeeks: await hud.hideStripEdgePeeks()
-            case .presentSwitcher(let switcher): await hud.presentSwitcher(switcher, capture: session.capture)
+            case .presentSwitcher(let switcher):
+                await hud.presentSwitcher(switcher, profiles: policy.switcherProfiles, capture: CaptureService(connection: session.connection, catalog: session.catalog))
             case .hideSwitcher: await hud.hideSwitcher()
             case .presentZoneEditor(let editState): await hud.presentZoneEditor(editState)
             case .hideZoneEditor: await hud.hideZoneEditor()
             case .flashToast(let title, let subtitle, let displayID, let duration): await hud.presentFlashToast(title: title, subtitle: subtitle, displayID: displayID, duration: duration)
-            case .launchTarget(let target, let bundleID): await Self.launch(target, fallbackBundleID: bundleID, logger: logger)
+            case .launchTarget(let target, let bundleID): try await launch(target, fallbackBundleID: bundleID)
             case .syncWindowNotifications(let windowIDs): session.connection.setObservedWindows(windowIDs.map(\.rawValue))
             case .persistWorkspaceLayout, .deleteWorkspaceLayout, .scheduleStashReveal, .cancelStashReveal: break
             }
         } catch { logger.error("Desktop effect failed: \(error)") }
     }
 
-    private func writeFrames(_ requests: [FrameWriteRequest]) async {
-        guard !requests.isEmpty else { return }
+    private func write(_ requests: [FrameWriteRequest]) async {
         session.batchWriter.enqueue(requests)
-        let report = await session.batchWriter.flush()
-        for (windowID, error) in report.failures { logger.error("Frame write failed for window \(windowID): \(error)") }
+        await session.batchWriter.flush().failures.forEach { windowID, error in logger.error("Frame write failed for window \(windowID): \(error)") }
     }
 
-    private func performSystemCommand(_ command: SystemWindowCommand, windowID: WindowSnapshot.ID, pid: pid_t) throws(DomainError<WindowServerReason>) {
-        let action: SystemWindowAction? =
-            switch command {
-            case .hide, .quit: nil
-            case .fullscreen: .enterFullScreen
-            case .minimize: .minimize
-            case .minimizeOthers: .minimizeAll
-            case .close: .close
+    private func launch(_ target: WorkspaceLaunchTarget, fallbackBundleID: String) async throws {
+        let workspace = NSWorkspace.shared
+        let (application, document, arguments): (URL?, URL?, [String]) =
+            switch target {
+            case .appBundle(let bundleID): (workspace.urlForApplication(withBundleIdentifier: bundleID) ?? workspace.urlForApplication(withBundleIdentifier: fallbackBundleID), nil, [])
+            case .file(let path): (workspace.urlForApplication(withBundleIdentifier: fallbackBundleID), URL(filePath: path), [])
+            case .url(let url): (nil, url, [])
+            case .executable(let path, let arguments): (URL(filePath: path), nil, arguments)
             }
-        switch (command, action) {
-        case (.hide, _): _ = NSRunningApplication(processIdentifier: pid)?.hide()
-        case (.quit, _): _ = NSRunningApplication(processIdentifier: pid)?.terminate()
-        case (_, let action?): try FrameWriter.invokeSystemTilingMenu(action, windowID: windowID.rawValue, pid: pid, accessor: session.accessor)
-        case (_, nil): break
+        switch (application, try application?.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType, document) {
+        case (let bundle?, .applicationBundle, _): _ = try await Installation(at: bundle).open(documents: [document].compactMap(\.self)) { configuration in configuration.arguments = arguments }
+        case (let executable?, _, _):
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.arguments = arguments
+            configuration.activates = false
+            _ = try await workspace.openApplication(at: executable, configuration: configuration)
+        case (nil, _, let document?): _ = try await workspace.open(document, configuration: NSWorkspace.OpenConfiguration())
+        case (nil, _, nil): throw DomainError<ApplicationReason>(subject: fallbackBundleID, reason: .absent)
         }
-    }
-
-    static func launch(_ target: WorkspaceLaunchTarget, fallbackBundleID: String, logger: Logger) async {
-        switch target {
-        case .appBundle(let bundleID): await launchBundle(bundleID.isEmpty ? fallbackBundleID : bundleID, documents: [], arguments: [], logger: logger)
-        case .file(let path):
-            let fileURL = URL(filePath: path)
-            if fallbackBundleID.isEmpty {
-                await MainActor.run { _ = NSWorkspace.shared.open(fileURL) }
-            } else {
-                await launchBundle(fallbackBundleID, documents: [fileURL], arguments: [], logger: logger)
-            }
-        case .url(let urlString):
-            guard let url = URL(string: urlString) else { return }
-            await MainActor.run { _ = NSWorkspace.shared.open(url) }
-        case .executable(let path, let arguments): await launchExecutable(at: path, arguments: arguments, logger: logger)
-        }
-    }
-
-    private static func launchExecutable(at path: String, arguments: [String], logger: Logger) async {
-        let executableURL = URL(filePath: path)
-        guard executableURL.pathExtension.lowercased() != "app" else {
-            await openApplicationBundle(at: executableURL, documents: [], arguments: arguments, label: path, logger: logger)
-            return
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = arguments
-        configuration.activates = false
-        do { _ = try await NSWorkspace.shared.openApplication(at: executableURL, configuration: configuration) } catch { logger.error("Failed to launch executable \(path): \(error)") }
-    }
-
-    private static func launchBundle(_ bundleID: String, documents: [URL], arguments: [String], logger: Logger) async {
-        guard !bundleID.isEmpty, let bundleURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            logger.error("Application bundle \(bundleID) not found")
-            return
-        }
-        await openApplicationBundle(at: bundleURL, documents: documents, arguments: arguments, label: bundleID, logger: logger)
-    }
-
-    private static func openApplicationBundle(at bundleURL: URL, documents: [URL], arguments: [String], label: String, logger: Logger) async {
-        do throws(DomainError<ApplicationReason>) {
-            let installation = try Installation(at: bundleURL)
-            _ = try await ApplicationLaunch.open(installation, documents: documents) { configuration in configuration.arguments = arguments }
-        } catch { logger.error("Failed to launch \(label): \(error)") }
     }
 }

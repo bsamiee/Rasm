@@ -59,11 +59,9 @@ public enum Telemetry: Sendable {
     public struct PreferenceSync: Sendable {
         public let initial: [AbsoluteConfigKey: ConfigValue]
         public let file: URL?
-        public let sync: @Sendable (_ previous: Set<AbsoluteConfigKey>) -> Set<AbsoluteConfigKey>
+        public let sync: @Sendable () -> Void
 
-        public init(initial: [AbsoluteConfigKey: ConfigValue] = [:], file: URL? = nil, sync: @escaping @Sendable (_ previous: Set<AbsoluteConfigKey>) -> Set<AbsoluteConfigKey> = \.self) {
-            (self.initial, self.file, self.sync) = (initial, file, sync)
-        }
+        public init(initial: [AbsoluteConfigKey: ConfigValue] = [:], file: URL? = nil, sync: @escaping @Sendable () -> Void = {}) { (self.initial, self.file, self.sync) = (initial, file, sync) }
     }
 
     public struct Configuration: Sendable {
@@ -242,10 +240,9 @@ public enum Telemetry: Sendable {
     package static func reloadSettings(configuration: Configuration, filter: LogFilter, reporting logger: Logging.Logger) -> ClosureService? {
         guard let file = configuration.preferences.file else { return nil }
         return ClosureService {
-            var known = Set(configuration.preferences.initial.keys)
             for await change in FileEvent.events(of: [file]).cancelOnGracefulShutdown() {
                 if case .failure(let failure) = change { logger.warning("Settings watch failed", error: failure) }
-                known = configuration.preferences.sync(known)
+                configuration.preferences.sync()
                 filter.rules = rules(for: configuration)
                 configuration.diagnostics.logUnrecognized(logger)
             }

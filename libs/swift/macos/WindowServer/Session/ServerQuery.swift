@@ -1,8 +1,7 @@
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Foundation
-internal import PrivateSPI.SkyLightQuery
-internal import PrivateSPI.SkyLightSpaces
+internal import PrivateSPI
 public import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,8 +11,8 @@ public struct WindowQueryOptions: OptionSet, Hashable, Sendable {
 
     public init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    public static let spaces = Self(rawValue: SLSWindowQueryOptions.spaces.rawValue)
-    public static let managedDisplays = Self(rawValue: SLSWindowQueryOptions.managedDisplays.rawValue)
+    public static let spaces = Self(rawValue: 1 << 2)
+    public static let managedDisplays = Self(rawValue: 1 << 3)
 }
 
 public struct WindowSnapshotFields: OptionSet, Hashable, Sendable {
@@ -21,7 +20,7 @@ public struct WindowSnapshotFields: OptionSet, Hashable, Sendable {
 
     public init(rawValue: UInt32) { self.rawValue = rawValue }
 
-    public static let cornerRadii = Self(rawValue: SLSWindowSnapshotFlags.cornerRadii.rawValue)
+    public static let cornerRadii = Self(rawValue: 1 << 0)
     public static let title = Self(rawValue: 1 << 1)
     public static let standard: Self = [.cornerRadii, .title]
 }
@@ -31,7 +30,7 @@ public struct SpaceAttributes: OptionSet, Hashable, Sendable {
 
     public init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    public static let orderedIn = Self(rawValue: SLSSpaceAttributes.orderedIn.rawValue)
+    public static let orderedIn = Self(rawValue: 1 << 0)
 }
 
 public struct WindowTags: OptionSet, Hashable, Sendable {
@@ -39,33 +38,33 @@ public struct WindowTags: OptionSet, Hashable, Sendable {
 
     public init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    public static let document = Self(rawValue: SLSWindowTags.document.rawValue)
-    public static let floating = Self(rawValue: SLSWindowTags.floating.rawValue)
-    public static let noDockBadge = Self(rawValue: SLSWindowTags.noDockBadge.rawValue)
-    public static let disableShadow = Self(rawValue: SLSWindowTags.disableShadow.rawValue)
-    public static let attached = Self(rawValue: SLSWindowTags.attached.rawValue)
-    public static let ignoreEvents = Self(rawValue: SLSWindowTags.ignoreEvents.rawValue)
-    public static let sticky = Self(rawValue: SLSWindowTags.sticky.rawValue)
-    public static let hideOnDeactivate = Self(rawValue: SLSWindowTags.hideOnDeactivate.rawValue)
-    public static let avoidsActivation = Self(rawValue: SLSWindowTags.avoidsActivation.rawValue)
-    public static let preventsActivation = Self(rawValue: SLSWindowTags.preventsActivation.rawValue)
-    public static let ignoresCycle = Self(rawValue: SLSWindowTags.ignoresCycle.rawValue)
-    public static let ignoreAsFront = Self(rawValue: SLSWindowTags.ignoreAsFront.rawValue)
-    public static let permittedBeforeLogin = Self(rawValue: SLSWindowTags.permittedBeforeLogin.rawValue)
-    public static let modal = Self(rawValue: SLSWindowTags.modal.rawValue)
-    public static let avoidsCapture = Self(rawValue: SLSWindowTags.avoidsCapture.rawValue)
-    public static let ignoreForExpose = Self(rawValue: SLSWindowTags.ignoreForExpose.rawValue)
-    public static let hidden = Self(rawValue: SLSWindowTags.hidden.rawValue)
-    public static let includeInCycle = Self(rawValue: SLSWindowTags.includeInCycle.rawValue)
-    public static let fullscreen = Self(rawValue: SLSWindowTags.fullscreen.rawValue)
-    public static let superSticky = Self(rawValue: SLSWindowTags.superSticky.rawValue)
-    public static let attachesToMenuBar = Self(rawValue: SLSWindowTags.attachesToMenuBar.rawValue)
-    public static let mergesWithMenuBar = Self(rawValue: SLSWindowTags.mergesWithMenuBar.rawValue)
-    public static let desktopPicture = Self(rawValue: SLSWindowTags.desktopPicture.rawValue)
-    public static let neverFlattenDuringSwipes = Self(rawValue: SLSWindowTags.neverFlattenDuringSwipes.rawValue)
-    public static let fullscreenCapable = Self(rawValue: SLSWindowTags.fullscreenCapable.rawValue)
-    public static let fullscreenTileCapable = Self(rawValue: SLSWindowTags.fullscreenTileCapable.rawValue)
-    public static let minimized = Self(rawValue: SLSWindowTags.minimized.rawValue)
+    public static let document = Self(rawValue: 1 << 0)
+    public static let floating = Self(rawValue: 1 << 1)
+    public static let noDockBadge = Self(rawValue: 1 << 2)
+    public static let disableShadow = Self(rawValue: 1 << 3)
+    public static let attached = Self(rawValue: 1 << 7)
+    public static let ignoreEvents = Self(rawValue: 1 << 9)
+    public static let sticky = Self(rawValue: 1 << 11)
+    public static let hideOnDeactivate = Self(rawValue: 1 << 14)
+    public static let avoidsActivation = Self(rawValue: 1 << 15)
+    public static let preventsActivation = Self(rawValue: 1 << 16)
+    public static let ignoresCycle = Self(rawValue: 1 << 18)
+    public static let ignoreAsFront = Self(rawValue: 1 << 21)
+    public static let permittedBeforeLogin = Self(rawValue: 1 << 30)
+    public static let modal = Self(rawValue: 1 << 31)
+    public static let avoidsCapture = Self(rawValue: 1 << 38)
+    public static let ignoreForExpose = Self(rawValue: 1 << 39)
+    public static let hidden = Self(rawValue: 1 << 40)
+    public static let includeInCycle = Self(rawValue: 1 << 41)
+    public static let fullscreen = Self(rawValue: 1 << 43)
+    public static let superSticky = Self(rawValue: 1 << 45)
+    public static let attachesToMenuBar = Self(rawValue: 1 << 46)
+    public static let mergesWithMenuBar = Self(rawValue: 1 << 47)
+    public static let desktopPicture = Self(rawValue: 1 << 49)
+    public static let neverFlattenDuringSwipes = Self(rawValue: 1 << 52)
+    public static let fullscreenCapable = Self(rawValue: 1 << 53)
+    public static let fullscreenTileCapable = Self(rawValue: 1 << 54)
+    public static let minimized = Self(rawValue: 1 << 60)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -110,6 +109,7 @@ public struct WindowRecord: Equatable, Hashable, Sendable {
 
     // --- [PREDICATES]
 
+    public var isOrderedIn: Bool { attributes & (1 << 1) != 0 }
     public var isMinimized: Bool { tags.contains(.minimized) }
     public var isFloating: Bool { tags.contains(.floating) }
     public var isModal: Bool { tags.contains(.modal) }
@@ -291,16 +291,11 @@ public final class WindowCatalog: Sendable {
     }
 
     public func window(at point: CGPoint, excludingWindowID: CGWindowID? = nil) -> WindowRecord? {
-        let hit: (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? = connection.withQueryConnection { queryID in
-            if let source { return source.geometryWindowAtPoint(point, queryID) ?? source.windowUnderPoint(point, queryID) }
-            if let geometryHit = unsafe Self.findWindow(at: point, connectionID: queryID, finder: { conn, pt, local, wid, owner in unsafe rasm_sls_geometry_window_find(conn, pt, local, wid, owner) })
-            {
-                return geometryHit
-            }
-            return unsafe Self.findWindow(at: point, connectionID: queryID, finder: { conn, pt, local, wid, owner in unsafe rasm_sls_window_and_owner_find(conn, pt, local, wid, owner) })
+        let hit = connection.withQueryConnection { queryID in
+            source.map { source in source.geometryWindowAtPoint(point, queryID) ?? source.windowUnderPoint(point, queryID) } ?? Self.findWindow(at: point, connectionID: queryID)
         }
-        if let hit, hit.windowID != excludingWindowID, let matched = window(id: hit.windowID) { return matched }
-        return allWindows(options: [.spaces]).first { record in record.id != excludingWindowID && record.bounds.contains(point) }
+        return hit.flatMap { hit in hit.windowID == excludingWindowID ? nil : window(id: hit.windowID) }
+            ?? allWindows(options: [.spaces]).first { record in record.id != excludingWindowID && record.bounds.contains(point) }
     }
 
     public func managedDisplays() -> [ManagedDisplayRecord] { connection.withQueryConnection { queryID in source?.managedDisplays(queryID) ?? Self.queryManagedDisplays(connectionID: queryID) } }
@@ -322,64 +317,78 @@ public final class WindowCatalog: Sendable {
     }
 
     private static func queryManagedDisplays(connectionID: Int32) -> [ManagedDisplayRecord] {
-        let queryOptions: SLSWindowQueryOptions = [.spaces, .managedDisplays]
-        guard let query = rasm_sls_window_query_windows_create(connectionID, [] as CFArray, queryOptions), let iterator = query.managedDisplays() else { return [] }
-        return sequence(state: iterator) { iter in rasm_sls_managed_display_iterator_advance(iter) ? iter : nil }.map { iter in
-            ManagedDisplayRecord(displayUUID: makeUUID(from: rasm_sls_managed_display_iterator_uuid_bytes_get(iter)), spaces: readSpaces(rasm_sls_managed_display_iterator_spaces_copy(iter)))
+        if #_hasSymbol(SLSWindowQueryWindows), #_hasSymbol(SLSWindowQueryResultCopyManagedDisplays), #_hasSymbol(SLSManagedDisplayIteratorAdvance), #_hasSymbol(SLSManagedDisplayIteratorGetUUIDBytes),
+            #_hasSymbol(SLSManagedDisplayIteratorCopyManagedSpaces)
+        {
+            SLSWindowQueryWindows(connectionID, [] as CFArray, ([.spaces, .managedDisplays] as WindowQueryOptions).rawValue).flatMap(SLSWindowQueryResultCopyManagedDisplays).map { displays in
+                sequence(state: displays) { SLSManagedDisplayIteratorAdvance($0) ? $0 : nil }.map { display in
+                    ManagedDisplayRecord(
+                        displayUUID: withUnsafeBytes(of: SLSManagedDisplayIteratorGetUUIDBytes(display)) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) },
+                        spaces: spaces(SLSManagedDisplayIteratorCopyManagedSpaces(display)))
+                }
+            } ?? []
+        } else {
+            []
         }
     }
 
-    private static func queryWindows(connectionID: Int32, windowIDs: [CGWindowID], options: WindowQueryOptions, fields: WindowSnapshotFields) -> [WindowRecord] {
-        let cfIDs = windowIDs.map(NSNumber.init(value:)) as CFArray
-        let spiOptions = SLSWindowQueryOptions(rawValue: options.rawValue)
-        guard let query = rasm_sls_window_query_windows_create(connectionID, cfIDs, spiOptions), let iterator = query.windows() else { return [] }
-        let snapshotFlags: SLSWindowSnapshotFlags = fields.contains(.cornerRadii) ? [.cornerRadii] : []
-        let fetchTitle = fields.contains(.title)
-        let fetchSpaces = options.contains(.spaces)
-        return sequence(state: iterator) { iter -> WindowRecord?? in
-            var snapshot = SLSWindowSnapshot()
-            guard unsafe iter.next(flags: snapshotFlags, into: &snapshot) else { return nil }
-            guard snapshot.window_id != kCGNullWindowID else { return .some(nil) }
-            let cornerRadii: BezelRadii? =
-                snapshot.has_corner_radii != 0
-                ? BezelRadii(
-                    topLeading: snapshot.corner_radii.top_leading, topTrailing: snapshot.corner_radii.top_trailing, bottomLeading: snapshot.corner_radii.bottom_leading,
-                    bottomTrailing: snapshot.corner_radii.bottom_trailing) : nil
-            let title: String? = fetchTitle ? (iter.copyTitle() as String?) : nil
-            let spaceIDs: [UInt64] = fetchSpaces ? readSpaces(iter.copySpaces()).map(\.id) : []
-            return .some(
-                WindowRecord(
-                    id: snapshot.window_id, ownerPID: snapshot.owner_pid, bounds: snapshot.bounds, parentID: snapshot.parent_id == kCGNullWindowID ? nil : snapshot.parent_id,
-                    ownerConnection: snapshot.owner_connection, level: snapshot.level, title: title, alpha: snapshot.alpha, attributes: snapshot.attributes, tags: WindowTags(rawValue: snapshot.tags),
-                    cornerRadii: cornerRadii, spaceIDs: spaceIDs))
-        }.compactMap(\.self)
+    static func queryWindows(connectionID: Int32, windowIDs: [CGWindowID], options: WindowQueryOptions, fields: WindowSnapshotFields) -> [WindowRecord] {
+        if #_hasSymbol(SLSWindowQueryWindows), #_hasSymbol(SLSWindowQueryResultCopyWindows), #_hasSymbol(SLSWindowIteratorAdvance), #_hasSymbol(SLSWindowIteratorGetWindowID),
+            #_hasSymbol(SLSWindowIteratorGetParentID), #_hasSymbol(SLSWindowIteratorGetPID), #_hasSymbol(SLSWindowIteratorGetOwner), #_hasSymbol(SLSWindowIteratorGetLevel),
+            #_hasSymbol(SLSWindowIteratorGetBounds), #_hasSymbol(SLSWindowIteratorGetAttributes), #_hasSymbol(SLSWindowIteratorGetAlpha), #_hasSymbol(SLSWindowIteratorGetTags),
+            #_hasSymbol(SLSWindowIteratorCopyTitle), #_hasSymbol(SLSWindowIteratorGetResolvedCornerRadii), #_hasSymbol(SLSWindowIteratorCopySpaces)
+        {
+            SLSWindowQueryWindows(connectionID, windowIDs as CFArray, options.rawValue).flatMap(SLSWindowQueryResultCopyWindows).map { windows in
+                sequence(state: windows) { SLSWindowIteratorAdvance($0) ? $0 : nil }.compactMap { window in
+                    switch (SLSWindowIteratorGetWindowID(window), SLSWindowIteratorGetParentID(window)) {
+                    case (kCGNullWindowID, _): nil
+                    case let (id, parent):
+                        WindowRecord(
+                            id: id, ownerPID: SLSWindowIteratorGetPID(window), bounds: SLSWindowIteratorGetBounds(window), parentID: parent == kCGNullWindowID ? nil : parent,
+                            ownerConnection: SLSWindowIteratorGetOwner(window), level: SLSWindowIteratorGetLevel(window),
+                            title: fields.contains(.title) ? SLSWindowIteratorCopyTitle(window) as String? : nil, alpha: SLSWindowIteratorGetAlpha(window),
+                            attributes: SLSWindowIteratorGetAttributes(window), tags: WindowTags(rawValue: SLSWindowIteratorGetTags(window)),
+                            cornerRadii: fields.contains(.cornerRadii)
+                                ? (SLSWindowIteratorGetResolvedCornerRadii(window) as? [NSNumber]).flatMap { radii in
+                                    radii.count == 4
+                                        ? BezelRadii(topLeading: radii[0].doubleValue, topTrailing: radii[1].doubleValue, bottomLeading: radii[3].doubleValue, bottomTrailing: radii[2].doubleValue)
+                                        : nil
+                                } : nil, spaceIDs: options.contains(.spaces) ? spaces(SLSWindowIteratorCopySpaces(window)).map(\.id) : [])
+                    }
+                }
+            } ?? []
+        } else {
+            []
+        }
     }
 
-    @unsafe private static func findWindow(
-        at point: CGPoint, connectionID: Int32, finder: (Int32, CGPoint, UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<Int32>) -> Int32
+    private static func findWindow(at point: CGPoint, connectionID: Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? {
+        if #_hasSymbol(unsafe SLSFindWindowByGeometry), #_hasSymbol(unsafe SLSFindWindowAndOwner) {
+            unsafe hit { local, window, owner in unsafe SLSFindWindowByGeometry(connectionID, 0, 1, 0, [point], local, window, owner) }
+                ?? hit { local, window, owner in unsafe SLSFindWindowAndOwner(connectionID, 0, 1, 0, [point], local, window, owner) }
+        } else {
+            nil
+        }
+    }
+
+    @unsafe private static func hit(
+        _ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError
     ) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? {
         var localPoint = CGPoint.zero
-        var windowID: UInt32 = 0
+        var windowID = kCGNullWindowID
         var ownerConnection: Int32 = 0
-        let status = unsafe CGError(rawValue: finder(connectionID, point, &localPoint, &windowID, &ownerConnection)) ?? .failure
-        guard status == .success, windowID != kCGNullWindowID else { return nil }
-        return (windowID, ownerConnection, localPoint)
+        return unsafe find(&localPoint, &windowID, &ownerConnection) == .success && windowID != kCGNullWindowID ? (windowID, ownerConnection, localPoint) : nil
     }
 
-    private static func readSpaces(_ iterator: SLSSpaceIterator?) -> [SpaceRecord] {
-        guard let iterator else { return [] }
-        return sequence(state: iterator) { iter in rasm_sls_space_iterator_advance(iter) ? iter : nil }.map { iter in
-            SpaceRecord(id: rasm_sls_space_iterator_id_get(iter), rawType: rasm_sls_space_iterator_type_get(iter), attributes: SpaceAttributes(rawValue: rasm_sls_space_iterator_attributes_get(iter)))
+    private static func spaces(_ iterator: SLSSpaceIterator?) -> [SpaceRecord] {
+        if #_hasSymbol(SLSSpaceIteratorAdvance), #_hasSymbol(SLSSpaceIteratorGetSpaceID), #_hasSymbol(SLSSpaceIteratorGetType), #_hasSymbol(SLSSpaceIteratorGetAttributes) {
+            iterator.map { spaces in
+                sequence(state: spaces) { SLSSpaceIteratorAdvance($0) ? $0 : nil }.map { space in
+                    SpaceRecord(id: SLSSpaceIteratorGetSpaceID(space), rawType: SLSSpaceIteratorGetType(space), attributes: SpaceAttributes(rawValue: SLSSpaceIteratorGetAttributes(space)))
+                }
+            } ?? []
+        } else {
+            []
         }
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func makeUUID(from bytes: CFUUIDBytes) -> UUID {
-    UUID(
-        uuid: (
-            bytes.byte0, bytes.byte1, bytes.byte2, bytes.byte3, bytes.byte4, bytes.byte5, bytes.byte6, bytes.byte7, bytes.byte8, bytes.byte9, bytes.byte10, bytes.byte11, bytes.byte12, bytes.byte13,
-            bytes.byte14, bytes.byte15
-        ))
 }

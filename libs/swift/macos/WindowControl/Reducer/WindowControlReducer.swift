@@ -104,7 +104,7 @@ public enum WindowControlReducer: Sendable {
 
     private static func reduceInput(_ input: InputEvent, state: inout DesktopState) -> [DesktopEffect] {
         switch input {
-        case .hotKey(_, let event) where event.kind == .pressed: executeBinding(for: event.shortcut, state: &state)
+        case .hotKey(_, let shortcut, .pressed): executeBinding(for: shortcut, state: &state)
         case .hotKey: []
         case .keyChord(let shortcut): executeBinding(for: shortcut, state: &state)
 

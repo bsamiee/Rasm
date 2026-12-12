@@ -166,9 +166,10 @@ let internalModules: [Target] = [
     .target(
         name: "Applications",
         dependencies: [
-            "Encoding", "Errors", "Files", "Processes", "Trust", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
-            .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Sparkle", package: "Sparkle")
+            "AppleEvents", "Encoding", "Errors", "Files", "Processes", "Trust", .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Sparkle", package: "Sparkle")
         ], path: "libs/swift/macos/Applications"),
     .target(
         name: "Automation",

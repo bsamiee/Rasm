@@ -18,7 +18,6 @@ internal import TestSupport
     var reserved: Set<SystemShortcut> = []
     var reservedQueryCount = 0
     var secureInput = false
-    var suspendedCalls: [Bool] = []
     var enabledSymbolic: Set<UInt32> = [79]
     var failingSymbolic: Set<UInt32> = []
     var symbolicUpdates: [(id: UInt32, enabled: Bool)] = []
@@ -29,8 +28,7 @@ internal import TestSupport
             reservedShortcuts: { [self] () throws(DomainError<KeyLayoutReason>) -> Set<SystemShortcut> in
                 reservedQueryCount += 1
                 return reserved
-            }, isSecureInputActive: { [self] in secureInput }, setSuspended: { [self] suspended in suspendedCalls.append(suspended) },
-            isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
+            }, isSecureInputActive: { [self] in secureInput }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
             setSymbolicHotKey: { [self] hotKeyID, enabled in
                 symbolicUpdates.append((hotKeyID, enabled))
                 guard !failingSymbolic.contains(hotKeyID) else { return false }
@@ -87,9 +85,8 @@ internal import TestSupport
         expectNoDifference(
             collected,
             [
-                .secureInputChanged(enabled: true), .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .pressed)),
-                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .released)), .secureInputChanged(enabled: false),
-                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .pressed))
+                .secureInputChanged(enabled: true), .hotKey(bindingID: "space-1", shortcut: shortcut, kind: .pressed), .hotKey(bindingID: "space-1", shortcut: shortcut, kind: .released),
+                .secureInputChanged(enabled: false), .hotKey(bindingID: "space-1", shortcut: shortcut, kind: .pressed)
             ])
     }
 
@@ -119,7 +116,7 @@ internal import TestSupport
         menuOpen.withLock { value in value = false }
         double.trigger(rightShortcut, kind: .released)
         let events = await Array(stream.prefix(1))
-        expectNoDifference(events, [.hotKey(bindingID: "right", event: GlobalHotKeyEvent(shortcut: rightShortcut, kind: .released))])
+        expectNoDifference(events, [.hotKey(bindingID: "right", shortcut: rightShortcut, kind: .released)])
 
         double.enabledSymbolic = [79, 80]
         try registrar.takeOverSymbolicHotKeys([79, 81, 79])

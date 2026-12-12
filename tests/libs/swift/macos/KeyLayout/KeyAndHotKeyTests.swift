@@ -27,8 +27,9 @@ import Testing
     }
 
     @Test func specialKeysRoundTripMenuGlyphCodes() {
-        for special in Key.Special.allCases { if let glyph = special.codes.glyph { expectNoDifference(Key.Special(glyph: glyph), special) } }
-        expectNoDifference(Key.Special(glyph: -999), nil)
+        expectNoDifference(
+            Key.Special.allCases.compactMap { special in special.codes.glyph.flatMap { glyph in Key.Special.glyphs[glyph] } }, Key.Special.allCases.filter { special in special.codes.glyph != nil })
+        expectNoDifference(Key.Special.glyphs[-999], nil)
         expectNoDifference(Key.Special.globe.codes.key, 0xB3)
         expectNoDifference(Key.Special.f20.codes.key, 0x5A)
         expectNoDifference(Key.Special.capsLock.codes.key, 0x39)
@@ -39,19 +40,25 @@ import Testing
         expectNoDifference(Set(Key.Special.allCases.map(\.codes.key)).count, Key.Special.allCases.count)
     }
 
-    @Test func unicodeInputSegmentsChunkAtTwentyUTF16UnitsAndSplitSpecialKeys() {
-        expectNoDifference("".unicodeInputSegments(), [])
-        expectNoDifference("hello\tworld\r\n!".unicodeInputSegments(), [.unicode("hello"), .special(.tab), .unicode("world"), .special(.return), .unicode("!")])
+    @Test func typingStrokesChunkAtTwentyUTF16UnitsAndSplitSpecialKeys() {
+        let unicode = { (text: String) in Stroke(code: Key.unmappedCode, flags: [], text: .unicode(text)) }
+        expectNoDifference(Stroke.typing(""), [])
+        expectNoDifference(Stroke.typing("hello\tworld\r\n!"), [unicode("hello"), Key.Special.tab.stroke, unicode("world"), Key.Special.return.stroke, unicode("!")])
 
         let twentyOneASCII = String(repeating: "a", count: 21)
-        expectNoDifference(twentyOneASCII.unicodeInputSegments(), [.unicode(String(repeating: "a", count: 20)), .unicode("a")])
+        expectNoDifference(Stroke.typing(twentyOneASCII), [unicode(String(repeating: "a", count: 20)), unicode("a")])
 
         let longEmojiCluster = String(repeating: "\u{1F600}\u{200D}", count: 10) + "\u{1F600}"
-        let segments = longEmojiCluster.unicodeInputSegments()
-        let hasMultipleSegments = segments.count >= 2
+        let strokes = Stroke.typing(longEmojiCluster)
+        let hasMultipleSegments = strokes.count >= 2
         #expect(hasMultipleSegments)
-        let unitCounts: [Int] = segments.compactMap { segment in if case .unicode(let text) = segment { text.utf16.count } else { nil } }
-        expectNoDifference(unitCounts.count, segments.count)
+        let unitCounts: [Int] = strokes.compactMap { stroke in
+            switch stroke.text {
+            case .unicode(let text): text.utf16.count
+            case .deadKey, nil: nil
+            }
+        }
+        expectNoDifference(unitCounts.count, strokes.count)
         #expect(unitCounts.allSatisfy { count in count <= 20 })
     }
 
@@ -90,27 +97,18 @@ import Testing
 
     @Test func systemShortcutConvertsCarbonModifiersAndExtractsCGEvent() throws {
         let shortcut = SystemShortcut(keyCode: 49, modifiers: [.command, .shift])
-        let roundTripped = SystemShortcut(keyCode: 49, carbonModifiers: Int(shortcut.carbonModifiers))
+        let roundTripped = SystemShortcut(keyCode: 49, modifierMask: ModifierMask(carbonModifiers: Int(shortcut.modifierMask.carbonModifiers)))
         expectNoDifference(roundTripped, shortcut)
 
         let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
         event.flags = [.maskCommand, .maskShift]
-        expectNoDifference(SystemShortcut(event: event), shortcut)
+        expectNoDifference(event.systemShortcut, shortcut)
     }
 
-    @Test @MainActor func globalHotKeySuspensionTogglesStateCleanly() {
-        let original = GlobalHotKey.isSuspended
-        defer { GlobalHotKey.isSuspended = original }
-        GlobalHotKey.isSuspended = true
-        let suspended = GlobalHotKey.isSuspended
-        #expect(suspended)
-        GlobalHotKey.isSuspended = false
-        let resumed = GlobalHotKey.isSuspended
-        #expect(!resumed)
-
-        GlobalHotKey.withSuspended {
+    @Test @MainActor func globalHotKeySuspensionHoldsUntilEverySuspensionEnds() {
+        withExtendedLifetime(GlobalHotKey.Suspension()) {
             #expect(GlobalHotKey.isSuspended)
-            GlobalHotKey.withSuspended { #expect(GlobalHotKey.isSuspended) }
+            withExtendedLifetime(GlobalHotKey.Suspension()) { #expect(GlobalHotKey.isSuspended) }
             #expect(GlobalHotKey.isSuspended)
         }
         #expect(!GlobalHotKey.isSuspended)

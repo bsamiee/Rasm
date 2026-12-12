@@ -1,5 +1,3 @@
-internal import Algorithms
-package import CasePaths
 internal import Darwin
 package import Encoding
 package import Errors
@@ -7,43 +5,60 @@ package import Foundation
 package import System
 internal import launch
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private protocol LaunchdDictionary: Codable {
+    static var keys: [LaunchdKey<Self>] { get }
+
+    init()
+}
+
+extension LaunchdDictionary {
+    package init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: StringCodingKey.self)
+        self = try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: StringCodingKey.self)
+        try Self.keys.forEach { key in try key.encode(self, &fields) }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct LaunchdPlist: Codable, Equatable, Sendable {
+private struct LaunchdKey<Root> {
+    let decode: @Sendable (inout Root, KeyedDecodingContainer<StringCodingKey>) throws -> Void
+    let encode: @Sendable (Root, inout KeyedEncodingContainer<StringCodingKey>) throws -> Void
+
+    init<Value, Decoded: Decodable & SendableMetatype, Encoded: Encodable & SendableMetatype>(
+        _ name: String, _ path: any WritableKeyPath<Root, Value?> & Sendable, decoding: @escaping @Sendable (Decoded) -> Value, encoding: @escaping @Sendable (Value) -> Encoded
+    ) {
+        let key = StringCodingKey(stringValue: name)
+        decode = { root, fields in root[keyPath: path] = try fields.decodeIfPresent(Decoded.self, forKey: key).map(decoding) }
+        encode = { root, fields in try fields.encodeIfPresent(root[keyPath: path].map(encoding), forKey: key) }
+    }
+
+    init<Value: Codable & SendableMetatype>(_ name: String, _ path: any WritableKeyPath<Root, Value?> & Sendable) { self.init(name, path, decoding: \Value.self, encoding: \Value.self) }
+}
+
+package struct LaunchdPlist: Equatable, Sendable {
     // --- [TYPES]
 
-    package enum SocketType: String, Codable, Equatable, Hashable, Sendable {
-        case stream
-        case dgram
-        case seqpacket
-    }
+    package enum SocketType: String, Codable, Sendable { case stream, dgram, seqpacket }
 
-    package enum SocketFamily: String, Codable, Equatable, Hashable, Sendable {
-        case ipv4 = "IPv4"
-        case ipv6 = "IPv6"
-        case ipv4v6 = "IPv4v6"
-        case unix = "Unix"
-    }
+    package enum SocketFamily: String, Codable, Sendable { case ipv4 = "IPv4", ipv6 = "IPv6", ipv4v6 = "IPv4v6", unix = "Unix" }
 
-    package enum SocketProtocol: String, Codable, Equatable, Hashable, Sendable {
-        case tcp = "TCP"
-        case udp = "UDP"
-    }
+    package enum SocketProtocol: String, Codable, Sendable { case tcp = "TCP", udp = "UDP" }
 
-    package enum ProcessType: String, Codable, Equatable, Hashable, Sendable {
-        case background = "Background"
-        case standard = "Standard"
-        case adaptive = "Adaptive"
-        case interactive = "Interactive"
-    }
+    package enum ProcessType: String, Codable, Sendable { case background = "Background", standard = "Standard", adaptive = "Adaptive", interactive = "Interactive" }
 
-    @CasePathable package enum ExitTimeOut: Codable, Equatable, Sendable {
+    package enum ExitTimeOut: RawRepresentable, Codable, Equatable, Sendable {
         case systemDefined
         case infinite
         case bounded(Duration)
 
-        package init(from decoder: any Decoder) throws {
-            let seconds: Int = try decoder.singleValueContainer().decode(Int.self)
+        package init(rawValue seconds: Int) {
             self =
                 switch seconds {
                 case 1...: .bounded(.seconds(seconds))
@@ -52,12 +67,11 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
                 }
         }
 
-        package func encode(to encoder: any Encoder) throws {
-            var container = encoder.singleValueContainer()
+        package var rawValue: Int {
             switch self {
-            case .systemDefined: try container.encode(-1)
-            case .infinite: try container.encode(0)
-            case .bounded(let duration): try container.encode(max(1, Int(duration.components.seconds)))
+            case .systemDefined: -1
+            case .infinite: 0
+            case .bounded(let duration): max(1, Int(duration.components.seconds))
             }
         }
     }
@@ -66,116 +80,50 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         case always(Bool)
         case conditions(Conditions)
 
-        package struct Conditions: Codable, Equatable, Sendable {
-            private enum CodingKeys: String, CodingKey {
-                case successfulExit = "SuccessfulExit"
-                case crashed = "Crashed"
-                case networkState = "NetworkState"
-                case afterInitialDemand = "AfterInitialDemand"
-                case pathState = "PathState"
-                case otherJobEnabled = "OtherJobEnabled"
-            }
-
+        package struct Conditions: Equatable, Sendable {
             package var successfulExit: Bool?
             package var crashed: Bool?
             package var networkState: Bool?
             package var afterInitialDemand: Bool?
             package var pathState: [String: Bool]?
             package var otherJobEnabled: [String: Bool]?
-
-            package init(
-                successfulExit: Bool? = nil, crashed: Bool? = nil, networkState: Bool? = nil, afterInitialDemand: Bool? = nil, pathState: [String: Bool]? = nil, otherJobEnabled: [String: Bool]? = nil
-            ) {
-                self.successfulExit = successfulExit
-                self.crashed = crashed
-                self.networkState = networkState
-                self.afterInitialDemand = afterInitialDemand
-                self.pathState = pathState
-                self.otherJobEnabled = otherJobEnabled
-            }
         }
 
         package init(from decoder: any Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            self = try container.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(try container.decode(Conditions.self))
+            let value = try decoder.singleValueContainer()
+            self = try value.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(value.decode(Conditions.self))
         }
 
         package func encode(to encoder: any Encoder) throws {
-            var container = encoder.singleValueContainer()
             switch self {
-            case .always(let flag): try container.encode(flag)
-            case .conditions(let conditions): try container.encode(conditions)
+            case .always(let flag): try flag.encode(to: encoder)
+            case .conditions(let conditions): try conditions.encode(to: encoder)
             }
         }
     }
 
-    package struct CalendarInterval: Codable, Equatable, Sendable {
-        private enum CodingKeys: String, CodingKey {
-            case minute = "Minute"
-            case hour = "Hour"
-            case day = "Day"
-            case weekday = "Weekday"
-            case month = "Month"
-        }
-
+    package struct CalendarInterval: Equatable, Sendable {
         package var minute: Int?
         package var hour: Int?
         package var day: Int?
         package var weekday: Int?
         package var month: Int?
-
-        package init(minute: Int? = nil, hour: Int? = nil, day: Int? = nil, weekday: Int? = nil, month: Int? = nil) {
-            (self.minute, self.hour, self.day, self.weekday, self.month) = (minute, hour, day, weekday, month)
-        }
     }
 
-    package struct Socket: Codable, Equatable, Sendable {
-        private enum Service: Codable, Equatable, Sendable {
+    package struct Socket: Equatable, Sendable {
+        package enum Service: Codable, Equatable, Sendable {
             case name(String)
             case port(Int)
 
-            var stringValue: String {
-                switch self {
-                case .name(let name): name
-                case .port(let port): String(port)
-                }
-            }
-
-            init(from decoder: any Decoder) throws {
+            package init(from decoder: any Decoder) throws {
                 let value = try decoder.singleValueContainer()
                 self = try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
             }
 
-            func encode(to encoder: any Encoder) throws {
-                var value = encoder.singleValueContainer()
+            package func encode(to encoder: any Encoder) throws {
                 switch self {
-                case .name(let name): try value.encode(name)
-                case .port(let port): try value.encode(port)
-                }
-            }
-        }
-
-        private enum CodingKeys: CaseIterable, CodingKey {
-            case type, passive, pathName, pathMode, nodeName, service, family, `protocol`, secureWithKey
-
-            private static let named: [String: Self] = allCases.keyed(by: \.stringValue)
-
-            init?(stringValue: String) {
-                guard let key = Self.named[stringValue] else { return nil }
-                self = key
-            }
-
-            var stringValue: String {
-                switch self {
-                case .type: LAUNCH_JOBSOCKETKEY_TYPE
-                case .passive: LAUNCH_JOBSOCKETKEY_PASSIVE
-                case .pathName: LAUNCH_JOBSOCKETKEY_PATHNAME
-                case .pathMode: LAUNCH_JOBSOCKETKEY_PATHMODE
-                case .nodeName: LAUNCH_JOBSOCKETKEY_NODENAME
-                case .service: LAUNCH_JOBSOCKETKEY_SERVICENAME
-                case .family: LAUNCH_JOBSOCKETKEY_FAMILY
-                case .protocol: LAUNCH_JOBSOCKETKEY_PROTOCOL
-                case .secureWithKey: LAUNCH_JOBSOCKETKEY_SECUREWITHKEY
+                case .name(let name): try name.encode(to: encoder)
+                case .port(let port): try port.encode(to: encoder)
                 }
             }
         }
@@ -185,101 +133,10 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         package var pathName: String?
         package var pathMode: Int?
         package var nodeName: String?
-        private var service: Service?
+        package var serviceName: Service?
         package var family: SocketFamily?
         package var `protocol`: SocketProtocol?
         package var secureWithKey: String?
-
-        package var serviceName: String? {
-            get { service?.stringValue }
-            set { service = newValue.map(Service.name) }
-        }
-
-        package init(
-            type: SocketType? = nil, passive: Bool? = nil, pathName: String? = nil, pathMode: Int? = nil, nodeName: String? = nil, serviceName: String? = nil, family: SocketFamily? = nil,
-            protocol: SocketProtocol? = nil, secureWithKey: String? = nil
-        ) {
-            self.type = type
-            self.passive = passive
-            self.pathName = pathName
-            self.pathMode = pathMode
-            self.nodeName = nodeName
-            service = serviceName.map(Service.name)
-            self.family = family
-            self.protocol = `protocol`
-            self.secureWithKey = secureWithKey
-        }
-    }
-
-    private struct EnabledEntry: Decodable, Equatable, Sendable {
-        let isEnabled: Bool
-
-        init(from decoder: any Decoder) throws { isEnabled = try decoder.singleValueContainer().decodeIfMatching(Bool.self) ?? true }
-    }
-
-    private enum CodingKeys: CaseIterable, CodingKey {
-        case label
-        case disabled
-        case bundleProgram
-        case program
-        case programArguments
-        case workingDirectory
-        case environmentVariables
-        case runAtLoad
-        case keepAlive
-        case exitTimeOut
-        case throttleInterval
-        case startInterval
-        case startCalendarInterval
-        case watchPaths
-        case queueDirectories
-        case sockets
-        case machServices
-        case launchEvents
-        case standardInPath
-        case standardOutPath
-        case standardErrorPath
-        case processType
-        case enableTransactions
-        case enablePressuredExit
-        case associatedBundleIdentifiers
-
-        private static let named: [String: Self] = allCases.keyed(by: \.stringValue)
-
-        init?(stringValue: String) {
-            guard let key = Self.named[stringValue] else { return nil }
-            self = key
-        }
-
-        var stringValue: String {
-            switch self {
-            case .label: LAUNCH_JOBKEY_LABEL
-            case .disabled: LAUNCH_JOBKEY_DISABLED
-            case .bundleProgram: LAUNCH_JOBKEY_BUNDLEPROGRAM
-            case .program: LAUNCH_JOBKEY_PROGRAM
-            case .programArguments: LAUNCH_JOBKEY_PROGRAMARGUMENTS
-            case .workingDirectory: LAUNCH_JOBKEY_WORKINGDIRECTORY
-            case .environmentVariables: LAUNCH_JOBKEY_ENVIRONMENTVARIABLES
-            case .runAtLoad: LAUNCH_JOBKEY_RUNATLOAD
-            case .keepAlive: LAUNCH_JOBKEY_KEEPALIVE
-            case .exitTimeOut: LAUNCH_JOBKEY_EXITTIMEOUT
-            case .throttleInterval: LAUNCH_JOBKEY_THROTTLEINTERVAL
-            case .startInterval: LAUNCH_JOBKEY_STARTINTERVAL
-            case .startCalendarInterval: LAUNCH_JOBKEY_STARTCALENDARINTERVAL
-            case .watchPaths: LAUNCH_JOBKEY_WATCHPATHS
-            case .queueDirectories: LAUNCH_JOBKEY_QUEUEDIRECTORIES
-            case .sockets: LAUNCH_JOBKEY_SOCKETS
-            case .machServices: LAUNCH_JOBKEY_MACHSERVICES
-            case .launchEvents: LAUNCH_JOBKEY_LAUNCHEVENTS
-            case .standardInPath: LAUNCH_JOBKEY_STANDARDINPATH
-            case .standardOutPath: LAUNCH_JOBKEY_STANDARDOUTPATH
-            case .standardErrorPath: LAUNCH_JOBKEY_STANDARDERRORPATH
-            case .processType: LAUNCH_JOBKEY_PROCESSTYPE
-            case .enableTransactions: LAUNCH_JOBKEY_ENABLETRANSACTIONS
-            case .enablePressuredExit: LAUNCH_JOBKEY_ENABLEPRESSUREDEXIT
-            case .associatedBundleIdentifiers: LAUNCH_JOBKEY_ASSOCIATEDBUNDLEIDENTIFIERS
-            }
-        }
     }
 
     // --- [STATE]
@@ -299,9 +156,9 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     package var startCalendarInterval: [CalendarInterval]?
     package var watchPaths: [String]?
     package var queueDirectories: [String]?
-    package var sockets: [String: Socket]?
-    package var machServices: Set<String>
-    package var launchEvents: [String: [String: JSONValue]]
+    package var sockets: [String: [Socket]]?
+    package var machServices: Set<String>?
+    package var launchEvents: [String: [String: JSONValue]]?
     package var standardInPath: String?
     package var standardOutPath: String?
     package var standardErrorPath: String?
@@ -309,105 +166,59 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     package var enableTransactions: Bool?
     package var enablePressuredExit: Bool?
     package var associatedBundleIdentifiers: [String]?
+}
 
-    package init(
-        label: String, disabled: Bool? = nil, bundleProgram: String? = nil, program: String? = nil, programArguments: [String]? = nil, workingDirectory: String? = nil,
-        environmentVariables: [String: String]? = nil, runAtLoad: Bool? = nil, keepAlive: KeepAlive? = nil, exitTimeOut: ExitTimeOut? = nil, throttleInterval: Int? = nil, startInterval: Int? = nil,
-        startCalendarInterval: [CalendarInterval]? = nil, watchPaths: [String]? = nil, queueDirectories: [String]? = nil, sockets: [String: Socket]? = nil, machServices: Set<String> = [],
-        launchEvents: [String: [String: JSONValue]] = [:], standardInPath: String? = nil, standardOutPath: String? = nil, standardErrorPath: String? = nil, processType: ProcessType? = nil,
-        enableTransactions: Bool? = nil, enablePressuredExit: Bool? = nil, associatedBundleIdentifiers: [String]? = nil
-    ) {
-        self.label = label
-        self.disabled = disabled
-        self.bundleProgram = bundleProgram
-        self.program = program
-        self.programArguments = programArguments
-        self.workingDirectory = workingDirectory
-        self.environmentVariables = environmentVariables
-        self.runAtLoad = runAtLoad
-        self.keepAlive = keepAlive
-        self.exitTimeOut = exitTimeOut
-        self.throttleInterval = throttleInterval
-        self.startInterval = startInterval
-        self.startCalendarInterval = startCalendarInterval
-        self.watchPaths = watchPaths
-        self.queueDirectories = queueDirectories
-        self.sockets = sockets
-        self.machServices = machServices
-        self.launchEvents = launchEvents
-        self.standardInPath = standardInPath
-        self.standardOutPath = standardOutPath
-        self.standardErrorPath = standardErrorPath
-        self.processType = processType
-        self.enableTransactions = enableTransactions
-        self.enablePressuredExit = enablePressuredExit
-        self.associatedBundleIdentifiers = associatedBundleIdentifiers
-    }
+extension LaunchdPlist: Codable {
+    private static let labelKey = StringCodingKey(stringValue: LAUNCH_JOBKEY_LABEL)
+    private static let keys: [LaunchdKey<Self>] = [
+        .init(LAUNCH_JOBKEY_DISABLED, \.disabled), .init(LAUNCH_JOBKEY_BUNDLEPROGRAM, \.bundleProgram), .init(LAUNCH_JOBKEY_PROGRAM, \.program),
+        .init(LAUNCH_JOBKEY_PROGRAMARGUMENTS, \.programArguments), .init(LAUNCH_JOBKEY_WORKINGDIRECTORY, \.workingDirectory), .init(LAUNCH_JOBKEY_ENVIRONMENTVARIABLES, \.environmentVariables),
+        .init(LAUNCH_JOBKEY_RUNATLOAD, \.runAtLoad), .init(LAUNCH_JOBKEY_KEEPALIVE, \.keepAlive), .init(LAUNCH_JOBKEY_EXITTIMEOUT, \.exitTimeOut),
+        .init(LAUNCH_JOBKEY_THROTTLEINTERVAL, \.throttleInterval), .init(LAUNCH_JOBKEY_STARTINTERVAL, \.startInterval),
+        .init(LAUNCH_JOBKEY_STARTCALENDARINTERVAL, \.startCalendarInterval, decoding: \OneOrMany<CalendarInterval>.elements, encoding: \.self), .init(LAUNCH_JOBKEY_WATCHPATHS, \.watchPaths),
+        .init(LAUNCH_JOBKEY_QUEUEDIRECTORIES, \.queueDirectories),
+        .init(LAUNCH_JOBKEY_SOCKETS, \.sockets, decoding: { (sockets: [String: OneOrMany<Socket>]) in sockets.mapValues(\.elements) }, encoding: \.self),
+        .init(
+            LAUNCH_JOBKEY_MACHSERVICES, \.machServices, decoding: { (services: [String: JSONValue]) in Set(services.filter { _, value in value != .bool(false) }.keys) },
+            encoding: { names in Dictionary(uniqueKeysWithValues: names.map { name in (name, true) }) }), .init(LAUNCH_JOBKEY_LAUNCHEVENTS, \.launchEvents),
+        .init(LAUNCH_JOBKEY_STANDARDINPATH, \.standardInPath), .init(LAUNCH_JOBKEY_STANDARDOUTPATH, \.standardOutPath), .init(LAUNCH_JOBKEY_STANDARDERRORPATH, \.standardErrorPath),
+        .init(LAUNCH_JOBKEY_PROCESSTYPE, \.processType), .init(LAUNCH_JOBKEY_ENABLETRANSACTIONS, \.enableTransactions), .init(LAUNCH_JOBKEY_ENABLEPRESSUREDEXIT, \.enablePressuredExit),
+        .init(LAUNCH_JOBKEY_ASSOCIATEDBUNDLEIDENTIFIERS, \.associatedBundleIdentifiers, decoding: \OneOrMany<String>.elements, encoding: \.self)
+    ]
 
     package init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        label = try fields.decode(String.self, forKey: .label)
-        disabled = try fields.decodeIfPresent(Bool.self, forKey: .disabled)
-        bundleProgram = try fields.decodeIfPresent(String.self, forKey: .bundleProgram)
-        program = try fields.decodeIfPresent(String.self, forKey: .program)
-        programArguments = try fields.decodeIfPresent([String].self, forKey: .programArguments)
-        workingDirectory = try fields.decodeIfPresent(String.self, forKey: .workingDirectory)
-        environmentVariables = try fields.decodeIfPresent([String: String].self, forKey: .environmentVariables)
-        runAtLoad = try fields.decodeIfPresent(Bool.self, forKey: .runAtLoad)
-        keepAlive = try fields.decodeIfPresent(KeepAlive.self, forKey: .keepAlive)
-        exitTimeOut = try fields.decodeIfPresent(ExitTimeOut.self, forKey: .exitTimeOut)
-        throttleInterval = try fields.decodeIfPresent(Int.self, forKey: .throttleInterval)
-        startInterval = try fields.decodeIfPresent(Int.self, forKey: .startInterval)
-        startCalendarInterval = try Self.decodeOneOrMany(CalendarInterval.self, from: fields, forKey: .startCalendarInterval)
-        watchPaths = try fields.decodeIfPresent([String].self, forKey: .watchPaths)
-        queueDirectories = try fields.decodeIfPresent([String].self, forKey: .queueDirectories)
-        sockets = try fields.decodeIfPresent([String: Socket].self, forKey: .sockets)
-        machServices = Set((try fields.decodeIfPresent([String: EnabledEntry].self, forKey: .machServices) ?? [:]).filter(\.value.isEnabled).keys)
-        launchEvents = try fields.decodeIfPresent([String: [String: JSONValue]].self, forKey: .launchEvents) ?? [:]
-        standardInPath = try fields.decodeIfPresent(String.self, forKey: .standardInPath)
-        standardOutPath = try fields.decodeIfPresent(String.self, forKey: .standardOutPath)
-        standardErrorPath = try fields.decodeIfPresent(String.self, forKey: .standardErrorPath)
-        processType = try fields.decodeIfPresent(ProcessType.self, forKey: .processType)
-        enableTransactions = try fields.decodeIfPresent(Bool.self, forKey: .enableTransactions)
-        enablePressuredExit = try fields.decodeIfPresent(Bool.self, forKey: .enablePressuredExit)
-        associatedBundleIdentifiers = try Self.decodeOneOrMany(String.self, from: fields, forKey: .associatedBundleIdentifiers)
-    }
-
-    private static func decodeOneOrMany<Element: Decodable>(_: Element.Type, from fields: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) throws -> [Element]? {
-        guard fields.contains(key), try !fields.decodeNil(forKey: key) else { return nil }
-        do { return try fields.decode([Element].self, forKey: key) } catch DecodingError.typeMismatch(_, let context) where context.codingPath.count == fields.codingPath.count + 1 {
-            return [try fields.decode(Element.self, forKey: key)]
-        }
+        let fields = try decoder.container(keyedBy: StringCodingKey.self)
+        self = try Self.keys.reduce(into: Self(label: fields.decode(String.self, forKey: Self.labelKey))) { plist, key in try key.decode(&plist, fields) }
     }
 
     package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(label, forKey: .label)
-        try fields.encodeIfPresent(disabled, forKey: .disabled)
-        try fields.encodeIfPresent(bundleProgram, forKey: .bundleProgram)
-        try fields.encodeIfPresent(program, forKey: .program)
-        try fields.encodeIfPresent(programArguments, forKey: .programArguments)
-        try fields.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
-        try fields.encodeIfPresent(environmentVariables, forKey: .environmentVariables)
-        try fields.encodeIfPresent(runAtLoad, forKey: .runAtLoad)
-        try fields.encodeIfPresent(keepAlive, forKey: .keepAlive)
-        try fields.encodeIfPresent(exitTimeOut, forKey: .exitTimeOut)
-        try fields.encodeIfPresent(throttleInterval, forKey: .throttleInterval)
-        try fields.encodeIfPresent(startInterval, forKey: .startInterval)
-        try fields.encodeIfPresent(startCalendarInterval, forKey: .startCalendarInterval)
-        try fields.encodeIfPresent(watchPaths, forKey: .watchPaths)
-        try fields.encodeIfPresent(queueDirectories, forKey: .queueDirectories)
-        try fields.encodeIfPresent(sockets, forKey: .sockets)
-        if !machServices.isEmpty { try fields.encode(Dictionary(uniqueKeysWithValues: machServices.map { name in (name, true) }), forKey: .machServices) }
-        if !launchEvents.isEmpty { try fields.encode(launchEvents, forKey: .launchEvents) }
-        try fields.encodeIfPresent(standardInPath, forKey: .standardInPath)
-        try fields.encodeIfPresent(standardOutPath, forKey: .standardOutPath)
-        try fields.encodeIfPresent(standardErrorPath, forKey: .standardErrorPath)
-        try fields.encodeIfPresent(processType, forKey: .processType)
-        try fields.encodeIfPresent(enableTransactions, forKey: .enableTransactions)
-        try fields.encodeIfPresent(enablePressuredExit, forKey: .enablePressuredExit)
-        try fields.encodeIfPresent(associatedBundleIdentifiers, forKey: .associatedBundleIdentifiers)
+        var fields = encoder.container(keyedBy: StringCodingKey.self)
+        try fields.encode(label, forKey: Self.labelKey)
+        try Self.keys.forEach { key in try key.encode(self, &fields) }
     }
+}
+
+extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
+    fileprivate static let keys: [LaunchdKey<Self>] = [
+        .init(LAUNCH_JOBKEY_KEEPALIVE_SUCCESSFULEXIT, \.successfulExit), .init(LAUNCH_JOBKEY_KEEPALIVE_CRASHED, \.crashed), .init(LAUNCH_JOBKEY_KEEPALIVE_NETWORKSTATE, \.networkState),
+        .init(LAUNCH_JOBKEY_KEEPALIVE_AFTERINITIALDEMAND, \.afterInitialDemand), .init(LAUNCH_JOBKEY_KEEPALIVE_PATHSTATE, \.pathState),
+        .init(LAUNCH_JOBKEY_KEEPALIVE_OTHERJOBENABLED, \.otherJobEnabled)
+    ]
+}
+
+extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
+    fileprivate static let keys: [LaunchdKey<Self>] = [
+        .init(LAUNCH_JOBKEY_CAL_MINUTE, \.minute), .init(LAUNCH_JOBKEY_CAL_HOUR, \.hour), .init(LAUNCH_JOBKEY_CAL_DAY, \.day), .init(LAUNCH_JOBKEY_CAL_WEEKDAY, \.weekday),
+        .init(LAUNCH_JOBKEY_CAL_MONTH, \.month)
+    ]
+}
+
+extension LaunchdPlist.Socket: LaunchdDictionary {
+    fileprivate static let keys: [LaunchdKey<Self>] = [
+        .init(LAUNCH_JOBSOCKETKEY_TYPE, \.type), .init(LAUNCH_JOBSOCKETKEY_PASSIVE, \.passive), .init(LAUNCH_JOBSOCKETKEY_PATHNAME, \.pathName), .init(LAUNCH_JOBSOCKETKEY_PATHMODE, \.pathMode),
+        .init(LAUNCH_JOBSOCKETKEY_NODENAME, \.nodeName), .init(LAUNCH_JOBSOCKETKEY_SERVICENAME, \.serviceName), .init(LAUNCH_JOBSOCKETKEY_FAMILY, \.family),
+        .init(LAUNCH_JOBSOCKETKEY_PROTOCOL, \.protocol), .init(LAUNCH_JOBSOCKETKEY_SECUREWITHKEY, \.secureWithKey)
+    ]
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -419,8 +230,7 @@ extension LaunchdPlist {
 
     package init(contentsOf url: URL) throws(DomainError<ApplicationReason>) {
         let path = url.path(percentEncoded: false)
-        let data = try DomainError<ApplicationReason>.catching(subject: path) { try Data(contentsOf: url) }
-        try self.init(data: data, subject: path)
+        try self.init(data: DomainError<ApplicationReason>.catching(subject: path) { try Data(contentsOf: url) }, subject: path)
     }
 
     package func encodePropertyList() throws(DomainError<ApplicationReason>) -> Data {
@@ -432,16 +242,14 @@ extension LaunchdPlist {
     package func resolveExecutable(
         in bundle: URL? = nil, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }
     ) -> FilePath? {
-        if let relative = bundleProgram {
-            guard !relative.isEmpty else { return nil }
-            return bundle.map { bundle in FilePath(bundle.path(percentEncoded: false)).appending(relative) }
+        let directory = FilePath("/").pushing(FilePath(workingDirectory ?? "/"))
+        return switch (bundleProgram, program, programArguments?.first) {
+        case ("", _, _), (nil, "", _), (nil, nil, ""), (nil, nil, nil): nil
+        case (let relative?, _, _): bundle.map { bundle in FilePath(bundle.path(percentEncoded: false)).appending(relative) }
+        case (nil, let program?, _): directory.pushing(FilePath(program))
+        case (nil, nil, let command?) where FilePath.Component(command)?.kind == .regular:
+            _PATH_STDPATH.split(separator: ":").lazy.map { searched in FilePath(String(searched)).appending(command) }.first(where: isExecutable)
+        case (nil, nil, let command?): directory.pushing(FilePath(command))
         }
-        guard let target = program ?? programArguments?.first, !target.isEmpty else { return nil }
-        let path = FilePath(target)
-        if path.isAbsolute { return path }
-        if let component = FilePath.Component(target), component.kind == .regular {
-            return _PATH_STDPATH.split(separator: ":").lazy.map { directory in FilePath(String(directory)).appending(component) }.first(where: isExecutable)
-        }
-        return FilePath("/").pushing(FilePath(workingDirectory ?? "/")).pushing(path)
     }
 }

@@ -1,10 +1,10 @@
 package import Darwin
 internal import Concurrency
-internal import Dispatch
+package import Dispatch
 internal import Encoding
 package import Errors
 internal import Files
-internal import Foundation
+package import Foundation
 internal import Processes
 internal import Synchronization
 package import System
@@ -155,23 +155,11 @@ package enum UnixSocketServer {
             _ = Darwin.close(client.rawValue)
             if error != 0, error != ECANCELED { onDrop(DomainError<RPCReason>(subject: subject, cause: Errno(rawValue: error))) }
         }
-        channel.setLimit(lowWater: 1)
-        let chunks = AsyncThrowingStream<Data, any Error> { continuation in
-            continuation.onTermination = { _ in channel.close(flags: .stop) }
-            channel.read(offset: 0, length: .max, queue: queue) { done, data, error in
-                if let data, !data.isEmpty { continuation.yield(Data(data)) }
-                switch (error, done) {
-                case (ECANCELED, _), (0, true): continuation.finish()
-                case (let code, _) where code != 0: continuation.finish(throwing: Errno(rawValue: code))
-                default: break
-                }
-            }
-        }
         defer { channel.close(flags: .stop) }
         do throws(DomainError<RPCReason>) {
             try await RPCServer.serve(
-                reading: JSONLines.chunks(chunks, maxBytes: maxLineBytes), writing: { line in try await writeLine(line, to: channel, queue: queue) }, maxConcurrentCalls: maxConcurrentCalls,
-                onDrop: onDrop, perform)
+                reading: JSONLines.chunks(channel.chunks(on: queue), maxBytes: maxLineBytes), writing: { line in try await writeLine(line, to: channel, queue: queue) },
+                maxConcurrentCalls: maxConcurrentCalls, onDrop: onDrop, perform)
         } catch { onDrop(error) }
     }
 
@@ -182,6 +170,28 @@ package enum UnixSocketServer {
             channel.write(offset: 0, data: payload, queue: queue) { done, _, error in
                 guard done || error != 0 else { return }
                 slot.withLock { held in held.take() }?.resume(with: error == 0 ? .success(()) : .failure(Errno(rawValue: error)))
+            }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DispatchIO {
+    package func chunks(on queue: DispatchQueue) -> AsyncThrowingStream<Data, any Error> {
+        setLimit(lowWater: 1)
+        setLimit(highWater: 64 << 10)
+        return AsyncThrowingStream { continuation in
+            continuation.onTermination = { _ in self.close(flags: .stop) }
+            read(offset: 0, length: .max, queue: queue) { done, data, error in
+                continuation.yield(Data(data ?? .empty))
+                switch error {
+                case ECANCELED,
+                    0 where done:
+                    continuation.finish()
+                case 0: break
+                case let code: continuation.finish(throwing: Errno(rawValue: code))
+                }
             }
         }
     }

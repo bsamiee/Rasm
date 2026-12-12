@@ -27,7 +27,7 @@ private let availabilityCases: [(onConsole: Bool, locked: Bool, asleep: Bool, ex
         ]
         let cursor = Mutex(0)
         let (triggers, trigger) = AsyncStream<Void>.makeStream()
-        for _ in 0..<(samples.count - 1) { trigger.yield() }
+        samples.dropFirst().forEach { _ in trigger.yield() }
         trigger.finish()
 
         let observed = await LoginSession.changes(extraTriggers: triggers) {

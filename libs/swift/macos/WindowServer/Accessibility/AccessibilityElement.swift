@@ -5,7 +5,7 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Foundation
-internal import PrivateSPI.Accessibility
+internal import PrivateSPI
 package import Privacy
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,19 +45,19 @@ public let kAXSelectTextReplacementString = "AXSelectTextReplacementString"
 public let kAXSelectTextSearchStrings = "AXSelectTextSearchStrings"
 public let kAXVisibleOnlyKey = "AXVisibleOnly"
 
-extension AXMenuItemModifiers { public static var function: Self { Self(rawValue: rasm_ax_menu_item_modifier_function_get()) } }
+extension AXMenuItemModifiers { public static let function = Self(rawValue: 1 << 4) }
 
 extension NSAccessibility.Attribute {
     // --- [PRIVATE_SPI]
 
-    public static var contentSize: Self { Self(rawValue: accessibilitySymbol(.attributeContentSize)) }
-    public static var enhancedUserInterface: Self { Self(rawValue: accessibilitySymbol(.attributeEnhancedUserInterface)) }
-    public static var fullScreen: Self { Self(rawValue: accessibilitySymbol(.attributeFullScreen)) }
-    public static var preferredLanguage: Self { Self(rawValue: accessibilitySymbol(.attributePreferredLanguage)) }
-    public static var sections: Self { Self(rawValue: accessibilitySymbol(.attributeSections)) }
-    public static var supportsEventProcessedNotification: Self { Self(rawValue: accessibilitySymbol(.attributeSupportsEventProcessedNotification)) }
-    public static var supportsMainThreadIdleNotification: Self { Self(rawValue: accessibilitySymbol(.attributeSupportsMainThreadIdleNotification)) }
-    public static var userInputLabels: Self { Self(rawValue: accessibilitySymbol(.attributeUserInputLabels)) }
+    public static let contentSize = Self(rawValue: "AXContentSize")
+    public static let enhancedUserInterface = Self(rawValue: "AXEnhancedUserInterface")
+    public static let fullScreen = Self(rawValue: "AXFullScreen")
+    public static let preferredLanguage = Self(rawValue: "AXPreferredLanguage")
+    public static let sections = Self(rawValue: "AXSections")
+    public static let supportsEventProcessedNotification = Self(rawValue: "AXSupportsEventProcessedAttribute")
+    public static let supportsMainThreadIdleNotification = Self(rawValue: "AXSupportsMainThreadIdleNotification")
+    public static let userInputLabels = Self(rawValue: "AXUserInputLabels")
 
     // --- [PUBLIC_ATTRIBUTES]
 
@@ -93,7 +93,7 @@ extension NSAccessibility.Role {
 }
 
 extension NSAccessibility.Subrole {
-    public static var segment: Self { Self(rawValue: accessibilitySymbol(.subroleSegment)) }
+    public static let segment = Self(rawValue: "AXSegment")
     public static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
     public static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
 }
@@ -101,11 +101,11 @@ extension NSAccessibility.Subrole {
 extension NSAccessibility.Notification {
     // --- [PRIVATE_SPI]
 
-    public static var eventProcessed: Self { Self(rawValue: accessibilitySymbol(.notificationEventProcessed)) }
-    public static var focusedTabChanged: Self { Self(rawValue: accessibilitySymbol(.notificationFocusedTabChanged)) }
-    public static var mainThreadIdle: Self { Self(rawValue: accessibilitySymbol(.notificationMainThreadIdle)) }
-    public static var remoteApplicationElementsAdded: Self { Self(rawValue: accessibilitySymbol(.notificationRemoteApplicationElementsAdded)) }
-    public static var remoteApplicationElementsRemoved: Self { Self(rawValue: accessibilitySymbol(.notificationRemoteApplicationElementsRemoved)) }
+    public static let eventProcessed = Self(rawValue: "AXEventProcessed")
+    public static let focusedTabChanged = Self(rawValue: "AXFocusedTabChanged")
+    public static let mainThreadIdle = Self(rawValue: "AXMainThreadIdle")
+    public static let remoteApplicationElementsAdded = Self(rawValue: "AXRemoteApplicationElementsAdded")
+    public static let remoteApplicationElementsRemoved = Self(rawValue: "AXRemoteApplicationElementsRemoved")
 
     // --- [PUBLIC_NOTIFICATIONS]
 
@@ -118,14 +118,14 @@ extension NSAccessibility.Notification {
 }
 
 extension NSAccessibility.NotificationUserInfoKey {
-    public static var eventSourceProcessID: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyEventSourceProcessID)) }
-    public static var eventSourceStateID: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyEventSourceStateID)) }
-    public static var eventSourceUserData: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyEventSourceUserData)) }
-    public static var remoteApplicationElements: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyRemoteApplicationElements)) }
+    public static let eventSourceProcessID = Self(rawValue: "AXEventSourceProcessIDKey")
+    public static let eventSourceStateID = Self(rawValue: "AXEventSourceStateID")
+    public static let eventSourceUserData = Self(rawValue: "AXEventSourceUserDataKey")
+    public static let remoteApplicationElements = Self(rawValue: "AXRemoteApplicationElementsKey")
 }
 
 extension NSAccessibility.ParameterizedAttribute {
-    public static var scrollToShowDescendant: Self { Self(rawValue: accessibilitySymbol(.parameterizedAttributeScrollToShowDescendant)) }
+    public static let scrollToShowDescendant = Self(rawValue: "AXScrollToShowDescendant")
     public static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
     public static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
     public static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
@@ -134,11 +134,9 @@ extension NSAccessibility.ParameterizedAttribute {
 }
 
 public enum AccessibilitySectionKey: Sendable {
-    public static var description: String { accessibilitySymbol(.sectionKeyDescription) }
-    public static var object: String { accessibilitySymbol(.sectionKeyObject) }
+    public static let description = "SectionDescription"
+    public static let object = "SectionObject"
 }
-
-private func accessibilitySymbol(_ symbol: AXSymbol) -> String { (rasm_ax_symbol_get(symbol) as String?) ?? "" }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -166,14 +164,11 @@ extension AXUIElement {
 
     public var actualProcess: pid_t? {
         var pid: pid_t = 0
-        return unsafe rasm_ax_actual_pid_get(self, &pid) == AXError.success.rawValue ? pid : nil
+        let answer = if #_hasSymbol(unsafe _AXUIElementGetActualPid) { unsafe _AXUIElementGetActualPid(self, &pid) } else { AXError.cannotComplete }
+        return answer == .success ? pid : nil
     }
 
-    public var drawingWindowID: CGWindowID? {
-        var windowID: UInt32 = 0
-        let status = unsafe rasm_ax_window_id_get(self, &windowID)
-        return status == AXError.success.rawValue && windowID != kCGNullWindowID ? CGWindowID(windowID) : nil
-    }
+    public var drawingWindowID: CGWindowID? { readWindowCandidate().window }
 
     public func setMessagingTimeout(_ seconds: Float) -> AXError { AXUIElementSetMessagingTimeout(self, seconds) }
 
@@ -340,10 +335,9 @@ extension AXUIElement {
     }
 
     private func readWindowCandidate() -> (answer: AXError, window: CGWindowID?) {
-        var wid: UInt32 = 0
-        let status = unsafe rasm_ax_window_id_get(self, &wid)
-        let axStatus = AXError(rawValue: status) ?? .cannotComplete
-        return (axStatus, axStatus == .success && wid != kCGNullWindowID ? CGWindowID(wid) : nil)
+        var window = kCGNullWindowID
+        let answer = if #_hasSymbol(unsafe _AXUIElementGetWindow) { unsafe _AXUIElementGetWindow(self, &window) } else { AXError.cannotComplete }
+        return (answer, answer == .success && window != kCGNullWindowID ? window : nil)
     }
 
     package func makeFailure(

@@ -1,4 +1,3 @@
-internal import Carbon.OpenScripting
 public import CasePaths
 internal import CoreServices.AE
 public import Errors
@@ -42,7 +41,7 @@ public struct AppleEventStatus: StatusCode {
     case unmatched(SearchError)
     case encodingFailed
     case activating
-    case notPermitted(AppleEventStatus, settings: URL)
+    case notPermitted(AppleEventStatus)
     case undelivered(AppleEventStatus)
     case unanswered(AppleEventStatus)
     case replied(AppleEventStatus, message: String?, offending: String?)
@@ -50,7 +49,7 @@ public struct AppleEventStatus: StatusCode {
 
     public func recoverySuggestion(for subject: String) -> String? {
         switch self {
-        case .notPermitted(_, let settings): "Allow Automation access for \(subject) in System Settings (\(settings.absoluteString))."
+        case .notPermitted: "Allow Automation access for \(subject) in System Settings (x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation)."
         case .undeclared, .osa, .foundation, .unmatched, .encodingFailed, .activating, .undelivered, .unanswered, .replied, .cancelled: nil
         }
     }

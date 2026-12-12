@@ -86,7 +86,7 @@ public struct NotchGeometry: Equatable, Sendable {
     }
 
     @MainActor public static func resolve(for screen: NSScreen, expandedSize: CGSize = Self.defaultExpandedSize, clearance: MenuBarClearance? = nil) -> Self {
-        let workArea = Desktop.Display.WorkArea(screen: screen)
+        let workArea = screen.workArea
         let leftArea = screen.auxiliaryTopLeftArea ?? .zero
         let rightArea = screen.auxiliaryTopRightArea ?? .zero
         let visibleBarHeight = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
@@ -263,7 +263,7 @@ public enum PanelPlacement: Equatable, Sendable {
     }
 
     internal static func matchedScreen(uuid: UUID?, displayID: CGDirectDisplayID?, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
-        let byUUID: NSScreen? = uuid.flatMap { target in screens.first { screen in Desktop.Display.WorkArea(screen: screen)?.uuid == target } }
+        let byUUID: NSScreen? = uuid.flatMap { target in screens.first { screen in screen.workArea?.uuid == target } }
         let byDisplayID: NSScreen? = displayID.flatMap { target in screens.first { screen in screen.cgDirectDisplayID == target } }
         return byUUID ?? byDisplayID ?? fallback ?? NSScreen.main
     }

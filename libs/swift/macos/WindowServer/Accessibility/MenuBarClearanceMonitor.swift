@@ -142,7 +142,7 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
 
     // --- [TRIGGERS]
 
-    private static func openDisplayChanges() throws(DomainError<WindowServerReason>) -> AsyncStream<Void> {
+    private static func openDisplayChanges() throws(DomainError<WindowServerReason>) -> some AsyncSequence<Void, Never> & Sendable {
         try DomainError<WindowServerReason>.catching(subject: "display changes") { try Display.changes() }
     }
 

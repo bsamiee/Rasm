@@ -206,7 +206,7 @@ public actor ThemeStore {
     // --- [OBSERVATION]
 
     public func updates() throws(DomainError<ThemeReason>) -> AsyncStream<Result<Catalog, DomainError<ThemeReason>>> {
-        try broadcast.stream(initial: .success(read()), bufferingPolicy: .bufferingNewest(2)) { () throws(DomainError<ThemeReason>) in try startWatcher() }
+        try broadcast.stream(initial: [.success(read())], bufferingPolicy: .bufferingNewest(2)) { () throws(DomainError<ThemeReason>) in try startWatcher() }
     }
 
     private func startWatcher() throws(DomainError<ThemeReason>) -> @Sendable () -> Void {

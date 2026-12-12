@@ -1,16 +1,14 @@
+internal import Algorithms
 internal import AppKit
 internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
-internal import Encoding
 internal import Errors
 internal import Foundation
 internal import KeyLayout
-internal import OrderedCollections
 internal import Processes
-internal import Synchronization
 internal import System
 internal import Tagged
 internal import WindowLayout
@@ -22,443 +20,387 @@ extension ActionStep {
     // --- [PLANNING]
 
     func plan(
-        on element: AXUIElement?, presented: Bool, catalog: WindowCatalog, connectionID: Int32, policy: ActionPolicy, timeout: Duration, workAreas: [Display.WorkArea] = [],
-        windowRecords: [WindowRecord] = [], beforeFrameWrite: (CGWindowID) -> CGRect? = { _ in nil }, recordFrame: (CGWindowID, CGRect, CGRect) -> Void = { _, _, _ in }
+        on element: AXUIElement, in session: ApplicationSession, presented: Bool, policy: ActionPolicy
     ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) {
-        guard let element else { throw .init(subject: action.ref.map { ref in "ref \(ref)" } ?? description, reason: .notOpen(nearest: [])) }
-        let accessible: Bool = from.map { kind in kind == .accessibility } ?? true
-        let initialRead = try element.element()
-        let initialWindow = initialRead.element.window ?? element.drawingWindowID
-        let secure: Bool =
-            switch action {
-            case .press: false
-            case .arrange, .set, .select, .replace, .input: try initialRead.element.subrole == .secureTextField ? !element.settable(.value) : false
-            }
-        guard !secure else { throw .init(subject: element.diagnosticName, reason: .secureField) }
-        if case .set(_, .rect(let frame)) = action {
-            guard initialRead.element.values[.enabled]?.bool != false else { throw .init(subject: element.diagnosticName, reason: .disabled) }
-            let before = element.frame
-            let role = initialRead.element.role
-            let window = role == .window ? element.drawingWindow(using: windowRecords) : nil
-            let initial = window.flatMap(beforeFrameWrite) ?? before
-            guard let targetWindow = window ?? initialWindow else { throw .init(subject: "window of \(element.diagnosticName)", reason: .absent) }
-            let after = try await Self.applyFrame(frame, to: targetWindow, on: element, from: before, role: role, workAreas: workAreas, connectionID: connectionID, policy: policy.frameWrite)
-            if let window, let initial { recordFrame(window, initial, after) }
-            return (initialWindow, .proven(.value), [])
+        let (read, handles) = try element.element()
+        let accessible = (from ?? .accessibility) == .accessibility
+        let catalog = WindowCatalog(connection: session.connection)
+        let window: AXUIElement? = read.values[.window]?.element.map { id in handles[id.rawValue] }
+        let named: CGWindowID? = read.window ?? element.drawingWindowID
+        let sample: Input.Sample? = (read.activation ?? read.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }).map { point in
+            Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil)
         }
-        let point: CGPoint? = initialRead.element.activation ?? initialRead.element.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }
-        let sample: Input.Sample? = point.map { point in Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil) }
-        let answering: pid_t? = element.process
-        let drawn: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? =
-            try initialWindow == nil
-            ? answering.flatMap { process throws(DomainError<AutomationReason>) in
-                try sample.flatMap { sample throws(DomainError<AutomationReason>) in
-                    try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, catalog: catalog, policy: policy)
+        let drawn: (number: CGWindowID, hosted: Bool)? =
+            switch (named, element.process, sample) {
+            case (.none, let process?, let sample?):
+                try Self.window(holding: sample, of: process, among: [], windowRecords: catalog.allWindows(), catalog: catalog, policy: policy).map { found in
+                    (number: found.number, hosted: found.owner != process)
                 }
-            } : nil
-        let hosted: Bool = drawn.map { drawn in drawn.owner != answering } == true
-        let resolvedWindow = initialWindow ?? drawn?.number
-        let read: (element: AccessibilityElement, handles: [AXUIElement]) = (
-            AccessibilityElement(
-                id: initialRead.element.id, values: initialRead.element.values, actions: initialRead.element.actions, window: resolvedWindow, descriptions: initialRead.element.descriptions,
-                settable: initialRead.element.settable, rows: initialRead.element.rows), initialRead.handles
-        )
-        let drawing: CGWindowID? = drawn?.number ?? element.drawingWindow(using: windowRecords)
-        let click: Result<ExecutionPlan, DomainError<AutomationReason>> =
-            switch (sample, drawing) {
-            case (.some(let sample), .some(let number)):
-                .success(
-                    .posting(
-                        route: .window(number: number), inputs: [Input(contact: .button(.left), path: [sample], hold: .zero, modifiers: [], schedule: Self.once, edges: Self.everyEdge)],
-                        readBack: .change))
-            case (.some(let sample), .none): .failure(DomainError<AutomationReason>(subject: "window at \(sample)", reason: .absent))
-            case (.none, _): .failure(DomainError<AutomationReason>(subject: "position of \(element.diagnosticName)", reason: .absent))
+            case (.some, _, _), (.none, .none, _), (.none, .some, .none): nil
             }
-        let unpressable: Bool =
+        let masked = read.subrole == .secureTextField
+        let secure = try masked ? !element.settable(.value) : false
+        let pressable: [AXUIElement] =
             switch action {
-            case .press(_, NSAccessibility.Action.press): accessible && !read.element.actions.contains(.press) && read.element.role != .row
-            case .arrange, .press, .set, .select, .replace, .input: false
+            case .press(_, NSAccessibility.Action.press) where accessible && !read.actions.contains(.press) && read.role != .row:
+                try element.elements(.children).filter { child throws(DomainError<AutomationReason>) in try child.offers(.press) }
+            case .arrange, .press, .set, .select, .replace, .input: []
             }
-        let pressable: [AXUIElement] = try (unpressable ? element.elements(.children) : []).filter { (child: AXUIElement) throws(DomainError<AutomationReason>) -> Bool in
-            let offered: (answer: AXError, actions: [NSAccessibility.Action]) = child.actions()
-            return try child.answered(offered.answer, offered.actions, reading: "actions")?.contains(.press) == true
-        }
-        switch (action, read.element.values[.enabled]?.bool) {
-        case (.press, false), (.set, false), (.select, false), (.replace, false): throw .init(subject: element.diagnosticName, reason: .disabled)
-        case (.press, _) where presented: return (read.element.window, .proven(.change), [])
-        case (.press, _) where pressable.count == 1:
-            let inner: (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) = try await plan(
-                on: pressable[0], presented: presented, catalog: catalog, connectionID: connectionID, policy: policy, timeout: timeout, windowRecords: windowRecords)
-            guard case .opening(let opening) = inner.plan else { return inner }
-            let answer = try await ApplicationSession.press(pressable[0], action: opening, within: timeout)
-            guard answer == .success else { throw .init(answer, subject: opening.rawValue, process: pressable[0].process, call: .action) }
-            return (inner.window ?? read.element.window, .answered(.change), [])
-        case (.press, _) where pressable.count > 1:
-            throw .init(subject: element.diagnosticName, reason: .unmatched(SearchError(subject: "item", query: nil, candidates: pressable.map(\.diagnosticName))))
-        case (.press(_, NSAccessibility.Action.press), _) where hosted: return try (read.element.window, click.get(), [])
-        case (.press(_, let action), _) where action == .showMenu || accessible && action == .press && read.element.actions.contains(action) && read.element.opensPopup:
-            return (read.element.window, .opening(action: action), [])
-        case (.press(_, NSAccessibility.Action.press), _) where accessible && read.element.role == .row && !read.element.actions.contains(.press): return try select(element, read: read, click: click)
-        case (.press(_, let action), _) where accessible || action != .press:
-            let named: NSAccessibility.Action? = read.element.actions.contains(action) ? action : read.element.descriptions.first { _, text in text == action.rawValue }?.key
-            let answer: AXError = named.map { named in element.performAction(named) } ?? .actionUnsupported
-            let refusal = DomainError<AutomationReason>(answer, subject: action.rawValue, process: answering, call: .action)
-            switch (answer, action == .press, click) {
-            case (.success, _, _): return (read.element.window, .proven(.accepted), [])
-            case (.actionUnsupported, true, .success(let click)): return (read.element.window, click, [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
-            case (.actionUnsupported, _, _):
-                let taken: [String] = read.element.actions.filter { held in held != named }.map(\.rawValue)
-                throw .init(subject: element.diagnosticName, reason: .unmatched(SearchError(subject: "action", query: action.rawValue, candidates: taken)))
-            case (.failure, true, .success(let click)): return (read.element.window, click, [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
-            case (_, _, _): throw refusal
-            }
-        case (.press, _): return try (read.element.window, click.get(), [])
-        case (.arrange, _): throw .init(subject: description, reason: .refused)
-        case (.set(let ref, let value), _):
-            return try await assign(
-                value, to: element, at: ref, read: read, click: click, presented: presented, accessible: accessible, catalog: catalog, connectionID: connectionID, windowRecords: windowRecords,
-                policy: policy, timeout: timeout)
-        case (.select(_, let range), _): return try select(range, in: element, read: read, replacing: nil)
-        case (.replace(_, let range, let text), _): return try select(range, in: element, read: read, replacing: text)
-        case (.input(let contact, _, _, let hold, let modifiers, let schedule, let edges, _), _):
-            let typed = Input(contact: contact, path: [], hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)
-            return try aim([typed], at: element, read: read, click: click, accessible: accessible, readBack: ReadBack(contact: contact, edges: edges))
-        }
-    }
 
-    // --- [CONTROL_ACTIONS]
+        func click() throws(DomainError<AutomationReason>) -> ExecutionPlan {
+            switch (sample, drawn?.number ?? element.drawingWindow(using: catalog.allWindows())) {
+            case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
+            case (let sample?, .none): throw .init(subject: "window at \(sample)", reason: .absent)
+            case (.none, _): throw .init(subject: "position of \(element.diagnosticName)", reason: .absent)
+            }
+        }
 
-    private func select(
-        _ row: AXUIElement, read: (element: AccessibilityElement, handles: [AXUIElement]), click: Result<ExecutionPlan, DomainError<AutomationReason>>
-    ) throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) {
-        let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
-        let findOwner = { () throws(DomainError<AutomationReason>) -> (element: AXUIElement, listed: [NSAccessibility.Attribute])? in
-            for link in row.parentChain.dropFirst() {
-                let ancestor: AXUIElement = try DomainError<AutomationReason>.catching { try link.get() }
-                let attributeResult = ancestor.attributeNames()
-                guard attributeResult.answer == .success else { throw ancestor.failure(attributeResult.answer, reading: "attributes") }
-                let names = Set(attributeResult.names)
-                let listed = selecting.filter(names.contains)
-                if !listed.isEmpty { return (ancestor, listed) }
+        func makeMain() throws(DomainError<AutomationReason>) -> AXError {
+            switch window {
+            case let window?: try window.settable(.main) ? window.writeAttribute(.main, value: true as NSNumber) : .success
+            case .none: .success
             }
-            return nil
         }
-        let owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])? = try findOwner()
-        let settable: [NSAccessibility.Attribute] =
-            try owner.map { owner throws(DomainError<AutomationReason>) in try owner.listed.filter { attribute throws(DomainError<AutomationReason>) in try owner.element.settable(attribute) } } ?? []
-        let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = owner.flatMap { owner in settable.first.map { attribute in (element: owner.element, attribute: attribute) } }
-        let answer: AXError? = chosen.map { chosen in chosen.element.writeAttribute(chosen.attribute, value: [row] as CFArray) }
-        let selected: Bool = try chosen.map { chosen throws(DomainError<AutomationReason>) in try chosen.element.elements(chosen.attribute).contains { held in CFEqual(held, row) } } ?? false
-        guard !(answer == .success && selected) else { return (read.element.window, .proven(.value), []) }
-        let subject = "selection of \(row.diagnosticName)"
-        let refusal: DomainError<AutomationReason> =
-            switch (owner, answer) {
-            case (.none, _): DomainError<AutomationReason>(subject: subject, reason: .unmatched(SearchError(subject: "list", query: nil, candidates: selecting.map(\.rawValue))))
-            case (.some, .none): DomainError<AutomationReason>(subject: subject, reason: .refused)
-            case (.some, .success): DomainError<AutomationReason>(subject: subject, reason: .readBack(nil))
-            case (.some(let owner), .some(let answer)): DomainError<AutomationReason>(answer, subject: subject, process: owner.element.process, call: .action)
-            }
-        return try (read.element.window, click.get(), [StepOutcome.Attempt(route: .accessibility, failure: refusal)])
-    }
 
-    private func select(
-        _ range: TextRange, in element: AXUIElement, read: (element: AccessibilityElement, handles: [AXUIElement]), replacing text: String?
-    ) throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) {
-        let parameterized: Set<NSAccessibility.ParameterizedAttribute> = try element.readParameterizedAttributes()
-        let unmatched = DomainError<AutomationReason>(subject: "text of \(element.diagnosticName)", reason: .unmatched(SearchError(subject: "text", query: "\(range)", candidates: [])))
-        if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
-            let replacing: [String: Any] = text.map { text in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
-            let criteria: [String: Any] = replacing.merging([kAXSelectTextSearchStrings: [sought]]) { first, _ in first }
-            let rawCriteria: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary)
-            let chosen: String? = rawCriteria as? String
-            guard let chosen, !chosen.isEmpty else { throw unmatched }
-            let shown: String? = try element.value(.selectedText)?.text
-            guard shown == chosen else { throw .init(subject: "selection of \(element.diagnosticName)", reason: .readBack(shown.map(AttributeValue.Scalar.text))) }
-            return (read.element.window, .proven(.value), [])
-        }
-        let value: String = read.element.text(.value) ?? ""
-        let span: NSRange? =
-            switch range {
-            case .characters(let span): span.upperBound <= value.utf16.count ? NSRange(span) : nil
-            case .text(let sought): value.range(of: sought).map { found in NSRange(found, in: value) }
+        @discardableResult func opened(_ target: AXUIElement, by action: NSAccessibility.Action) async throws(DomainError<AutomationReason>) -> ExecutionPlan {
+            switch try await ApplicationSession.press(target, action: action, within: session.policy.messagingTimeout) {
+            case .success: .answered(.change)
+            case let refused: throw .init(refused, subject: action.rawValue, process: target.process, call: .action)
             }
-        guard let span else { throw unmatched }
-        guard let boxed = AXValue.encode(CFRange(location: span.location, length: span.length)) else { throw .init(subject: "selection range", reason: .refused) }
-        let window: AXUIElement? = read.element.values[.window]?.element.map { id in read.handles[id.rawValue] }
-        let main: AXError =
-            try window.map { window throws(DomainError<AutomationReason>) -> AXError in try window.settable(.main) ? window.writeAttribute(.main, value: true as NSNumber) : .success } ?? .success
-        let marked: Bool = parameterized.contains(.textMarkerRangeForUIElement)
-        let ranged: Bool = try element.settable(.selectedTextRange)
-        let whole: CFTypeRef? = try marked && !ranged ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
-        let start: AXTextMarker? = whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker)
-        let index = { (marker: AXTextMarker) throws(DomainError<AutomationReason>) -> Int? in
-            let rawIndex: CFTypeRef? = try element.parameterized(.indexForTextMarker, marker)
-            return (rawIndex as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
         }
-        let base: Int? = try start.flatMap { marker throws(DomainError<AutomationReason>) -> Int? in try index(marker) }
-        let offsets: [Int] = base.map { base in [base + span.location, base + span.location + span.length] } ?? []
-        let markerPayloads: [CFTypeRef?] = try offsets.map { offset throws(DomainError<AutomationReason>) -> CFTypeRef? in try element.parameterized(.textMarkerForIndex, offset as NSNumber) }
-        let markers: [AXTextMarker] = markerPayloads.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
-        let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
-        let remote: Bool = element.isRemoteWebContent
-        let focused: AXError = main != .success || read.element.values[.focused]?.bool == true || remote ? main : element.writeAttribute(.focused, value: true as NSNumber)
-        let selected: AXError =
-            switch (focused, marking) {
-            case (.success, .some(let marking)): element.writeAttribute(.selectedTextMarkerRange, value: marking)
-            case (.success, .none): element.writeAttribute(.selectedTextRange, value: boxed)
-            case (let refused, _): refused
-            }
-        let reread: (answer: AXError, value: CFTypeRef?) = marking == nil ? (.noValue, nil) : element.rawAttribute(.selectedTextMarkerRange)
-        guard [.success, .noValue, .attributeUnsupported].contains(reread.answer) else { throw element.failure(reread.answer, reading: NSAccessibility.Attribute.selectedTextMarkerRange.rawValue) }
-        let selection: AXTextMarkerRange? = reread.value.flatMap(AXTextMarkerRange.decode)
-        let ends: [AXTextMarker] = selection.map { selection in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
-        let indexes: [Int] = try ends.map { marker throws(DomainError<AutomationReason>) -> Int? in try index(marker) }.compactMap(\.self)
-        let shown: (location: Int, length: Int)? =
-            switch (marking, base, indexes.count) {
-            case (.some, .some(let origin), 2): (indexes[0] - origin, indexes[1] - indexes[0])
-            case (.some, _, _): nil
-            case (.none, _, _): try element.value(.selectedTextRange)?.range
-            }
-        let stated: (location: Int, length: Int)? = read.element.values[.selectedTextRange]?.range
-        let held: AttributeValue.Scalar? = read.element.values[.selectedText]?.scalar
-        let chosen: AttributeValue.Scalar = .text((value as NSString).substring(with: span))
-        let settled: Bool = shown.map { shown in shown == (span.location, span.length) } == true
-        let unmoved: Bool = shown.flatMap { shown in stated.map { stated in shown == stated } } == true
-        switch (selected, settled, unmoved) {
-        case (.success, true, _), (.success, false, true): break
-        case (.success, false, false): throw .init(subject: "selection of \(element.diagnosticName)", reason: .readBack(try element.value(.selectedText)?.scalar))
-        case (let refused, _, _): throw .init(refused, subject: "selection of \(element.diagnosticName)", process: element.process, call: .action)
-        }
-        let pending: ReadBack = held == chosen || span.length == 0 ? .change : .value(attribute: .selectedText, before: held, after: chosen)
-        guard let text else { return (read.element.window, settled ? .proven(.value) : .answered(pending), []) }
-        let expected: String = (value as NSString).replacingCharacters(in: span, with: text)
-        let inputs: [Input] = text.isEmpty ? Self.typing([(Key.special(.delete), [])]) : [Input(contact: .text(text), path: [], hold: .zero, modifiers: [], schedule: Self.once, edges: Self.everyEdge)]
-        let keyed: ExecutionPlan = .posting(
-            route: .process(receiver: element.actualProcess), inputs: inputs,
-            readBack: .value(attribute: .value, before: .text(value), after: .text(expected), masked: read.element.subrole == .secureTextField))
-        guard settled, try window?.value(.document)?.text == nil else {
-            let skipped: DomainError<AutomationReason> =
-                settled
-                ? DomainError<AutomationReason>(subject: "document undo", reason: .refused) : DomainError<AutomationReason>(subject: "selection of \(element.diagnosticName)", reason: .readBack(held))
-            return (read.element.window, keyed, [StepOutcome.Attempt(route: .accessibility, failure: skipped)])
-        }
-        let written: AXError = element.writeAttribute(.selectedText, value: text as CFString)
-        let after: String = try element.value(.value)?.text ?? ""
-        guard written != .success || after != expected else { return (read.element.window, .proven(.value), []) }
-        let attempt = StepOutcome.Attempt(
-            route: .accessibility,
-            failure: written == .success
-                ? DomainError<AutomationReason>(subject: "text of \(element.diagnosticName)", reason: .readBack(.text(after)))
-                : DomainError<AutomationReason>(written, subject: "replacing text of \(element.diagnosticName)", process: element.process, call: .action))
-        return (read.element.window, keyed, [attempt])
-    }
 
-    private static func typing(_ keys: [(key: Key, modifiers: Set<Modifier>)]) -> [Input] {
-        keys.map { key, modifiers in Input(contact: .key(key), path: [], hold: .zero, modifiers: modifiers, schedule: Self.once, edges: Self.everyEdge) }
-    }
+        func items(of containers: [AXUIElement]) throws(DomainError<AutomationReason>) -> [(element: AXUIElement, label: String?)] {
+            try containers.map { container throws(DomainError<AutomationReason>) in try container.elements(.children) }.joined().map { entry throws(DomainError<AutomationReason>) in
+                (element: entry, label: try entry.label())
+            }
+        }
 
-    private func assign(
-        _ target: AttributeValue.Scalar, to element: AXUIElement, at ref: Int, read: (element: AccessibilityElement, handles: [AXUIElement]),
-        click: Result<ExecutionPlan, DomainError<AutomationReason>>, presented: Bool, accessible: Bool, catalog: WindowCatalog, connectionID: Int32, windowRecords: [WindowRecord],
-        policy: ActionPolicy, timeout: Duration
-    ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) {
-        let attribute: NSAccessibility.Attribute = read.element.role == .row ? .selected : .value
-        let masked: Bool = read.element.subrole == .secureTextField
-        let current = { () throws(DomainError<AutomationReason>) -> AttributeValue.Scalar? in try element.value(attribute)?.scalar }
-        let shown: AttributeValue.Scalar? = read.element.values[attribute]?.scalar
-        let settable: Bool = try accessible ? element.settable(attribute) : false
-        let menus: [AXUIElement] = try !accessible || settable || target.text == nil ? [] : element.menus(maxDepth: policy.menuDepth)
-        let opening: NSAccessibility.Action? =
-            switch (read.element.actions.contains(.showMenu), read.element.role ?? .unknown) {
-            case (true, _): .showMenu
-            case (false, .popUpButton), (false, .comboBox), (false, .menuButton): .press
-            case (false, _): nil
-            }
-        let stepping: Double? = accessible && read.element.actions.contains(.increment) && read.element.actions.contains(.decrement) ? target.number : nil
-        let typed = { (tried: [StepOutcome.Attempt]) throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) in
-            let text = target.text ?? ""
-            let body: [Input] =
-                text.isEmpty ? Self.typing([(Key.special(.delete), [])]) : [Input(contact: .text(text), path: [], hold: .zero, modifiers: [], schedule: Self.once, edges: Self.everyEdge)]
-            let entry: [Input] = Self.typing([(Key.character("a"), [.command])]) + body + Self.typing([(Key.special(.return), [])])
-            let readBack: ReadBack = .value(attribute: attribute, before: shown, after: target, masked: masked)
-            return try aim(entry, at: element, read: read, click: click, accessible: accessible, readBack: readBack, tried: tried)
-        }
-        let date: Date? = if case .date? = shown, let text = target.text { try DomainError<AutomationReason>.catching(subject: "ISO 8601 date") { try Date(text, strategy: .iso8601) } } else { nil }
-        let value: AttributeValue.Scalar =
-            switch (shown, target.number, target.text.flatMap(Bool.init), date) {
-            case (.bool, _, .some(let flag), _): .bool(flag)
-            case (.number, .some(let number), _, _): .number(number)
-            case (.date, _, _, .some(let date)): .date(date)
-            case (_, _, _, _): target
-            }
-        let step: Double? = read.element.values[.valueIncrement]?.number.flatMap { step in step > 0 ? step : nil }
-        let allowed: [AttributeValue.Scalar] = read.element.values[.allowedValues]?.list?.compactMap(\.scalar) ?? []
-        guard allowed.isEmpty || allowed.contains(where: { option in option.states(value) }) else {
-            throw .init(subject: "value of \(element.diagnosticName)", reason: .unmatched(SearchError(subject: "value", query: value.description, candidates: allowed.map(\.description))))
-        }
-        let toggled = { (tried: [StepOutcome.Attempt]) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) in
-            let pressed: (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) = try await ActionStep(action: .press(ref: ref, action: .press), from: from).plan(
-                on: element, presented: presented, catalog: catalog, connectionID: connectionID, policy: policy, timeout: timeout, windowRecords: windowRecords)
-            let readBack: ReadBack = .value(attribute: attribute, before: shown, after: value)
-            let plan: ExecutionPlan =
-                switch pressed.plan {
-                case .posting(let route, let inputs, _): .posting(route: route, inputs: inputs, readBack: readBack)
-                case .proven, .answered: .answered(readBack)
-                case .opening: throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(shown))
-                }
-            return (pressed.window, plan, tried + pressed.tried)
-        }
-        if case .bool = value, shown?.states(value) == true { return (read.element.window, .proven(.unchanged), []) }
-        func stepValue(from start: Double?, goal: Double) throws(DomainError<AutomationReason>) {
-            var currentValue = start
-            for _ in 0..<max(0, policy.stepLimit) {
-                guard let reached = currentValue, reached != goal, !Task.isCancelled else { return }
-                let answer = element.performAction(reached < goal ? .increment : .decrement)
-                guard answer == .success else { throw .init(answer, subject: "stepping \(element.diagnosticName)", process: element.process, call: .action) }
-                let next = try current()?.number ?? reached
-                currentValue = abs(goal - next) < abs(goal - reached) ? next : nil
-            }
-        }
-        switch (settable, target.text, accessible && (!menus.isEmpty || opening != nil), stepping) {
-        case (true, _, _, _):
-            guard let boxed = value.accessibility else { throw .init(subject: "value \(value)", reason: .refused) }
-            let answer = element.writeAttribute(attribute, value: boxed as CFTypeRef)
-            let after: AttributeValue.Scalar? = try answer == .success ? current() : nil
-            let attempt = StepOutcome.Attempt(
-                route: .accessibility,
-                failure: answer == .success
-                    ? DomainError<AutomationReason>(subject: "value of \(element.diagnosticName)", reason: .readBack(after))
-                    : DomainError<AutomationReason>(answer, subject: "value of \(element.diagnosticName)", process: element.process, call: .action))
-            switch (answer, after?.states(value, within: step, masked: masked) == true, target.text, value) {
-            case (.success, true, _, _): return (read.element.window, .proven(.value), [])
-            case (_, false, .some, _): return try typed([attempt])
-            case (_, false, .none, .bool): return try await toggled([attempt])
-            case (.success, false, .none, _): throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(after))
-            case (_, _, _, _): throw .init(answer, subject: "value of \(element.diagnosticName)", process: element.process, call: .action)
-            }
-        case (false, .some(let item), true, _):
-            return try await choose(item, on: element, listing: menus, opening: opening, read: read, click: click, presented: presented, policy: policy, timeout: timeout)
-        case (false, _, _, .some(let goal)):
-            try stepValue(from: shown?.number, goal: goal)
-            let after: AttributeValue.Scalar? = try current()
-            guard after?.states(.number(goal), within: step) == true else { throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(after)) }
-            return (read.element.window, .proven(.value), [])
-        case (false, .some, _, .none): return try typed([])
-        case (false, .none, _, .none):
-            guard case .bool = value else { throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(shown)) }
-            return try await toggled([])
-        }
-    }
-
-    private func choose(
-        _ item: String, on element: AXUIElement, listing menus: [AXUIElement], opening action: NSAccessibility.Action?, read: (element: AccessibilityElement, handles: [AXUIElement]),
-        click: Result<ExecutionPlan, DomainError<AutomationReason>>, presented: Bool, policy: ActionPolicy, timeout: Duration
-    ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) {
-        let labeled = { (entries: [AXUIElement]) throws(DomainError<AutomationReason>) -> [(element: AXUIElement, label: String?)] in
-            try entries.map { entry throws(DomainError<AutomationReason>) in
-                let handles = Mutex<[AXUIElement]>([])
-                let read = entry.attributes([.title, .description, .titleUIElement, .value]) { handle in
-                    handles.withLock { held in
-                        held.append(handle)
-                        return AccessibilityElement.ID(rawValue: held.count - 1)
+        func aim(_ typed: [Input], readBack: ReadBack, tried: [StepOutcome.Attempt] = []) throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            let keyed: ExecutionPlan = .posting(route: .process(receiver: element.actualProcess), inputs: typed, readBack: readBack)
+            let remote = element.isRemoteWebContent
+            let written: AXError? =
+                switch (read.values[.focused]?.bool, accessible) {
+                case (true?, _): nil
+                case (_, false): .success
+                case (_, true):
+                    switch (try makeMain(), remote, read.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }) {
+                    case (.success, false, _): element.writeAttribute(.focused, value: true as NSNumber)
+                    case (.success, true, let selection?): element.writeAttribute(.selectedTextRange, value: selection)
+                    case (.success, true, .none): .attributeUnsupported
+                    case (let refused, _, _): refused
                     }
                 }
-                guard read.answer == .success else { throw entry.failure(read.answer, reading: "attributes") }
-                let titled: String? = [read.values[.title]?.text, read.values[.description]?.text].compactMap(\.self).first { text in !text.isEmpty }
-                let resolvedHandles = handles.withLock { held in held }
-                let captioned: String? = try titled == nil ? read.values[.titleUIElement]?.element.map { id in resolvedHandles[id.rawValue] }?.value(.value)?.text : nil
-                return (entry, titled ?? captioned ?? read.values[.value]?.text)
+            let asked = written == .success && accessible
+            let serving: pid_t? = asked && !remote ? element.process : nil
+            let holders: [AXUIElement] = try serving.map { process throws(DomainError<AutomationReason>) in try AXUIElementCreateApplication(process).elements(.focusedUIElement) } ?? []
+            let held: Bool =
+                try asked && remote
+                ? element.value(.focused)?.bool == true
+                : holders.map { holder throws(DomainError<AutomationReason>) in try holder == element ? true : holder.elements(.parent).first == element }.contains(true)
+            let unheld = {
+                DomainError<AutomationReason>(subject: "focus of \(element.diagnosticName)", reason: .readBack(holders.first.map { holder in AttributeValue.Scalar.text(holder.diagnosticName) }))
+            }
+            return switch (written, written == nil || held ? nil : Result(catching: click), holders.isEmpty && serving != nil) {
+            case (.none, _, _), (_, .none, _): (keyed, tried)
+            case (_, .success(.posting(let route, let clicked, _)), _): (.posting(route: route, inputs: clicked + typed, readBack: readBack), tried)
+            case (.success, _, true): (keyed, tried + [.accessibility(unheld())])
+            case (.success, _, false): throw unheld()
+            case (let refused?, _, _): throw .init(refused, subject: "focus of \(element.diagnosticName)", process: element.process, call: .action)
             }
         }
-        let items = { (menus: [AXUIElement]) throws(DomainError<AutomationReason>) -> [(element: AXUIElement, label: String?)] in
-            let entries: [AXUIElement] = Array(try menus.map { menu throws(DomainError<AutomationReason>) -> [AXUIElement] in try menu.elements(.children) }.joined())
-            return try labeled(entries)
-        }
-        let unmatched = { (cancelling: [AXUIElement], candidates: [String]) -> DomainError<AutomationReason> in
-            let cancelled: (menu: AXUIElement, answer: AXError)? = cancelling.map { menu in (menu, menu.performAction(.cancel)) }.first { held in held.answer != .success }
-            return cancelled.map { held in
-                DomainError<AutomationReason>(held.answer, subject: "\(NSAccessibility.Action.cancel.rawValue) on \(held.menu.diagnosticName)", process: held.menu.process, call: .action)
+
+        func unlisted(_ item: String, cancelling menus: [AXUIElement], among candidates: [String]) -> DomainError<AutomationReason> {
+            menus.map { menu in (menu: menu, answer: menu.performAction(.cancel)) }.first { cancelled in cancelled.answer != .success }.map { cancelled in
+                DomainError<AutomationReason>(
+                    cancelled.answer, subject: "\(NSAccessibility.Action.cancel.rawValue) on \(cancelled.menu.diagnosticName)", process: cancelled.menu.process, call: .action)
             } ?? DomainError<AutomationReason>(subject: "items of \(element.diagnosticName)", reason: .unmatched(SearchError(subject: "item", query: item, candidates: candidates)))
         }
-        let before: AttributeValue.Scalar? = read.element.values[.value]?.scalar
-        let listed = try items(menus)
-        let opening: NSAccessibility.Action? = listed.isEmpty && !presented ? action : nil
-        if let opening, opening == .showMenu || read.element.opensPopup { return (read.element.window, .opening(action: opening), []) }
-        if let opening {
-            let answer = try await ApplicationSession.press(element, action: opening, within: timeout)
-            guard answer == .success else { throw .init(answer, subject: opening.rawValue, process: element.process, call: .action) }
-        }
-        let opened: [AXUIElement] = try opening == nil ? menus : element.menus(maxDepth: policy.menuDepth)
-        let shown: [(element: AXUIElement, label: String?)] = try opening == nil ? listed : items(opened)
-        let match: AXUIElement? = shown.first { entry in entry.label == item }?.element
-        if match == nil, !shown.isEmpty {
-            let candidates: [String] = shown.compactMap(\.label)
-            throw unmatched(opening == nil ? [] : opened, candidates)
-        }
-        if let match {
-            let answer: AXError = match.performAction(.press)
-            guard answer == .success else { throw .init(answer, subject: "press of \(match.diagnosticName)", process: match.process, call: .action) }
-            let chosen: ExecutionPlan = read.element.role == .menuButton ? .proven(.accepted) : .answered(.value(attribute: .value, before: before, after: .text(item)))
-            return (read.element.window, chosen, [])
-        }
-        let state = try element.element()
-        let childElements: [AXUIElement] = (state.element.values[.children]?.elements ?? []).map { id in state.handles[id.rawValue] }
-        let labeledChildren: [(element: AXUIElement, label: String?)] = try labeled(childElements)
-        let owned: [(element: AXUIElement, label: String?)] = labeledChildren.filter { entry in entry.label != nil }
-        let selected: [AXUIElement] = (state.element.values[.selectedChildren]?.elements ?? []).map { id in state.handles[id.rawValue] }
-        let selectedIndex: Int? = owned.firstIndex { entry in selected.contains { chosen in CFEqual(chosen, entry.element) } }
-        let valueIndex: Int? = owned.firstIndex { entry in entry.label == state.element.text(.value) }
-        let from: Int? = selectedIndex ?? valueIndex
-        let goal: Int? = owned.firstIndex { entry in entry.label == item }
-        guard let goal, let from else {
-            let candidates: [String] = owned.compactMap(\.label)
-            throw unmatched(opening == nil ? [] : [element], candidates)
-        }
-        let direction = Key.special(goal > from ? .down : .up)
-        let arrow: (key: Key, modifiers: Set<Modifier>) = (direction, [])
-        let returnKey: (key: Key, modifiers: Set<Modifier>) = (Key.special(.return), [])
-        let moving: [(key: Key, modifiers: Set<Modifier>)] = Array(repeating: arrow, count: abs(goal - from)) + [returnKey]
-        let readBack: ReadBack = .value(attribute: .value, before: state.element.values[.value]?.scalar, after: .text(item))
-        return try aim(Self.typing(moving), at: element, read: read, click: click, accessible: true, readBack: readBack)
-    }
 
-    private func aim(
-        _ typed: [Input], at element: AXUIElement, read: (element: AccessibilityElement, handles: [AXUIElement]), click: Result<ExecutionPlan, DomainError<AutomationReason>>, accessible: Bool,
-        readBack: ReadBack, tried: [StepOutcome.Attempt] = []
-    ) throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt]) {
-        let keyed: ExecutionPlan = .posting(route: .process(receiver: element.actualProcess), inputs: typed, readBack: readBack)
-        guard read.element.values[.focused]?.bool != true else { return (read.element.window, keyed, tried) }
-        let window: AXUIElement? = read.element.values[.window]?.element.map { id in read.handles[id.rawValue] }
-        let main: AXError =
-            try window.map { window throws(DomainError<AutomationReason>) -> AXError in
-                try (accessible ? window.settable(.main) : false) ? window.writeAttribute(.main, value: true as NSNumber) : .success
-            } ?? .success
-        let remote: Bool = element.isRemoteWebContent
-        let selection: AXValue? = read.element.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
-        let written: AXError =
-            switch (accessible && main == .success, remote, selection) {
-            case (false, _, _): main
-            case (true, false, _): element.writeAttribute(.focused, value: true as NSNumber)
-            case (true, true, .some(let selection)): element.writeAttribute(.selectedTextRange, value: selection)
-            case (true, true, .none): .attributeUnsupported
+        func pick(
+            _ item: String, among shown: [(element: AXUIElement, label: String?)], cancelling revealed: [AXUIElement]?
+        ) throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            switch (shown.first(where: { entry in entry.label == item })?.element, shown.isEmpty) {
+            case (let match?, _):
+                return switch match.performAction(.press) {
+                case .success: (read.role == .menuButton ? .proven(.accepted) : .answered(.value(attribute: .value, before: read.values[.value]?.scalar, after: .text(item))), [])
+                case let refused: throw .init(refused, subject: "press of \(match.diagnosticName)", process: match.process, call: .action)
+                }
+            case (.none, false): throw unlisted(item, cancelling: revealed ?? [], among: shown.compactMap(\.label))
+            case (.none, true):
+                let owned = try items(of: [element]).filter { entry in entry.label != nil }
+                let selected = try element.elements(.selectedChildren)
+                let value: AttributeValue? = try element.value(.value)
+                let current = owned.firstIndex(where: { entry in selected.contains(entry.element) }) ?? owned.firstIndex(where: { entry in entry.label == value?.text })
+                return switch (current, owned.firstIndex(where: { entry in entry.label == item })) {
+                case (let start?, let goal?):
+                    try aim(
+                        Array(repeating: Input(.key(.special(goal > start ? .down : .up))), count: abs(goal - start)) + [Input(.key(.special(.return)))],
+                        readBack: .value(attribute: .value, before: value?.scalar, after: .text(item)))
+                case (_, _): throw unlisted(item, cancelling: revealed.map { _ in [element] } ?? [], among: owned.compactMap(\.label))
+                }
             }
-        let asked: Bool = written == .success && accessible
-        let serving: OrderedSet<pid_t> = asked && !remote ? OrderedSet([element.process, element.actualProcess].compactMap(\.self)) : []
-        let holders: [AXUIElement] = Array(try serving.map { process throws(DomainError<AutomationReason>) in try AXUIElement.application(for: process).elements(.focusedUIElement) }.joined())
-        let holds = { (holder: AXUIElement) throws(DomainError<AutomationReason>) -> Bool in
-            guard !CFEqual(holder, element) else { return true }
-            guard let editor = try holder.parentElement() else { return false }
-            return CFEqual(editor, element)
         }
-        let focused: Bool = try asked && remote ? element.value(.focused)?.bool == true : holders.map(holds).contains(true)
-        guard !focused else { return (read.element.window, keyed, tried) }
-        if case .success(.posting(let route, let clicked, _)) = click { return (read.element.window, .posting(route: route, inputs: clicked + typed, readBack: readBack), tried) }
-        let unheld = DomainError<AutomationReason>(subject: "focus of \(element.diagnosticName)", reason: .readBack(holders.first.map { holder in AttributeValue.Scalar.text(holder.diagnosticName) }))
-        switch (written, holders.isEmpty) {
-        case (.success, true) where !serving.isEmpty: return (read.element.window, keyed, tried + [StepOutcome.Attempt(route: .accessibility, failure: unheld)])
-        case (.success, _): throw unheld
-        case (let refused, _): throw .init(refused, subject: "focus of \(element.diagnosticName)", process: element.process, call: .action)
+
+        func choose(_ item: String, listing menus: [AXUIElement], opening action: NSAccessibility.Action?) async throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            let listed = try items(of: menus)
+            switch (listed.isEmpty && !presented ? action : nil, read.opensPopup) {
+            case (let opening?, let popup) where popup || opening == .showMenu: return (.opening(action: opening), [])
+            case (let opening?, _):
+                try await opened(element, by: opening)
+                let revealed = try element.menus(maxDepth: policy.menuDepth)
+                return try pick(item, among: items(of: revealed), cancelling: revealed)
+            case (.none, _): return try pick(item, among: listed, cancelling: nil)
+            }
         }
+
+        func assign(_ target: AttributeValue.Scalar, at ref: Int) async throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            let attribute: NSAccessibility.Attribute = read.role == .row ? .selected : .value
+            let shown = read.values[attribute]?.scalar
+            let step = read.values[.valueIncrement]?.number.flatMap { step in step > 0 ? step : nil }
+            let allowed = read.values[.allowedValues]?.list?.compactMap(\.scalar) ?? []
+            let value: AttributeValue.Scalar =
+                switch (shown, target.number, target.text.flatMap(Bool.init), target.text) {
+                case (.some(.bool), _, let flag?, _): .bool(flag)
+                case (.some(.number), let number?, _, _): .number(number)
+                case (.some(.date), _, _, let text?): .date(try DomainError<AutomationReason>.catching(subject: "ISO 8601 date") { try Date(text, strategy: .iso8601) })
+                case (_, _, _, _): target
+                }
+            let settable = try accessible ? element.settable(attribute) : false
+            let menus = try accessible && !settable && target.text != nil ? element.menus(maxDepth: policy.menuDepth) : []
+            let opening: NSAccessibility.Action? =
+                switch (read.actions.contains(.showMenu), read.role) {
+                case (true, _): .showMenu
+                case (false, .some(.popUpButton)), (false, .some(.comboBox)), (false, .some(.menuButton)): .press
+                case (false, _): nil
+                }
+            let stepping: Double? = accessible && read.actions.contains(.increment) && read.actions.contains(.decrement) ? target.number : nil
+
+            func typed(_ tried: [StepOutcome.Attempt]) throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+                try aim(
+                    [Input(.key(.character("a")), modifiers: [.command]), Input(entering: target.text ?? ""), Input(.key(.special(.return)))],
+                    readBack: .value(attribute: attribute, before: shown, after: target, masked: masked), tried: tried)
+            }
+
+            func toggled(_ tried: [StepOutcome.Attempt]) async throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+                let pressed = try await ActionStep(action: .press(ref: ref, action: .press), from: from).plan(on: element, in: session, presented: presented, policy: policy)
+                return switch pressed.plan {
+                case .posting(let route, let inputs, _): (.posting(route: route, inputs: inputs, readBack: .value(attribute: attribute, before: shown, after: value)), tried + pressed.tried)
+                case .proven, .answered: (.answered(.value(attribute: attribute, before: shown, after: value)), tried + pressed.tried)
+                case .opening: throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(shown))
+                }
+            }
+
+            func approach(_ goal: Double, from reached: AttributeValue.Scalar?, within budget: Int) throws(DomainError<AutomationReason>) -> AttributeValue.Scalar? {
+                switch reached?.number {
+                case let number? where number != goal && budget > 0 && !Task.isCancelled:
+                    switch element.performAction(number < goal ? .increment : .decrement) {
+                    case .success:
+                        let next = try element.value(attribute)?.scalar
+                        return try abs(goal - (next?.number ?? number)) < abs(goal - number) ? approach(goal, from: next, within: budget - 1) : next
+                    case let refused: throw .init(refused, subject: "stepping \(element.diagnosticName)", process: element.process, call: .action)
+                    }
+                case .some, .none: return reached
+                }
+            }
+
+            switch (allowed.isEmpty || allowed.contains(where: { option in option.states(value) }), value, settable, target.text, accessible && (!menus.isEmpty || opening != nil), stepping) {
+            case (false, _, _, _, _, _):
+                throw .init(subject: "value of \(element.diagnosticName)", reason: .unmatched(SearchError(subject: "value", query: value.description, candidates: allowed.map(\.description))))
+            case (true, .bool, _, _, _, _) where shown?.states(value) == true: return (.proven(.unchanged), [])
+            case (true, _, true, _, _, _):
+                let answer: AXError =
+                    switch value.accessibility {
+                    case let boxed?: element.writeAttribute(attribute, value: boxed as CFTypeRef)
+                    case .none: throw .init(subject: "value \(value)", reason: .refused)
+                    }
+                let after = try answer == .success ? element.value(attribute)?.scalar : nil
+                let failure = {
+                    answer == .success
+                        ? DomainError<AutomationReason>(subject: "value of \(element.diagnosticName)", reason: .readBack(after))
+                        : DomainError<AutomationReason>(answer, subject: "value of \(element.diagnosticName)", process: element.process, call: .action)
+                }
+                return switch (after?.states(value, within: step, masked: masked) == true, target.text, value) {
+                case (true, _, _): (.proven(.value), [])
+                case (false, .some, _): try typed([.accessibility(failure())])
+                case (false, .none, .bool): try await toggled([.accessibility(failure())])
+                case (false, .none, _): throw failure()
+                }
+            case (true, _, false, let item?, true, _): return try await choose(item, listing: menus, opening: opening)
+            case (true, _, false, _, _, let goal?):
+                return switch try approach(goal, from: shown, within: policy.stepLimit) {
+                case let after? where after.states(.number(goal), within: step): (.proven(.value), [])
+                case let after: throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(after))
+                }
+            case (true, _, false, .some, _, .none): return try typed([])
+            case (true, .bool, false, .none, _, .none): return try await toggled([])
+            case (true, _, false, .none, _, .none): throw .init(subject: "value of \(element.diagnosticName)", reason: .readBack(shown))
+            }
+        }
+
+        func selectRow() throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
+            let owner = try Self.nearest(along: element.parentChain.dropFirst()) { ancestor throws(DomainError<AutomationReason>) -> (element: AXUIElement, attribute: NSAccessibility.Attribute?)? in
+                let names = ancestor.attributeNames()
+                let listed =
+                    switch names.answer {
+                    case .success: selecting.filter(names.names.contains)
+                    case let refused: throw ancestor.failure(refused, reading: "attributes")
+                    }
+                return try listed.isEmpty ? nil : (element: ancestor, attribute: zip(listed, listed.map(ancestor.settable)).first { _, settable in settable }?.0)
+            }
+            return switch owner {
+            case .none:
+                (
+                    try click(),
+                    [.accessibility(.init(subject: "selection of \(element.diagnosticName)", reason: .unmatched(SearchError(subject: "list", query: nil, candidates: selecting.map(\.rawValue)))))]
+                )
+            case .some((_, .none)): (try click(), [.accessibility(.init(subject: "selection of \(element.diagnosticName)", reason: .refused))])
+            case .some((let ancestor, let attribute?)):
+                switch ancestor.writeAttribute(attribute, value: [element] as CFArray) {
+                case .success:
+                    try ancestor.elements(attribute).contains(element)
+                        ? (.proven(.value), []) : (click(), [.accessibility(.init(subject: "selection of \(element.diagnosticName)", reason: .readBack(nil)))])
+                case let refused: (try click(), [.accessibility(.init(refused, subject: "selection of \(element.diagnosticName)", process: ancestor.process, call: .action))])
+                }
+            }
+        }
+
+        func perform(_ action: NSAccessibility.Action) throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            let named: NSAccessibility.Action? = read.actions.contains(action) ? action : read.descriptions.first { _, text in text == action.rawValue }?.key
+            let answer: AXError = named.map(element.performAction) ?? .actionUnsupported
+            return switch (answer, answer == .success || action != .press ? nil : Result(catching: click)) {
+            case (.success, _): (.proven(.accepted), [])
+            case (.actionUnsupported, .success(let clicked)), (.failure, .success(let clicked)):
+                (clicked, [.accessibility(.init(answer, subject: action.rawValue, process: element.process, call: .action))])
+            case (.actionUnsupported, _):
+                throw .init(
+                    subject: element.diagnosticName,
+                    reason: .unmatched(SearchError(subject: "action", query: action.rawValue, candidates: read.actions.filter { held in held != named }.map(\.rawValue))))
+            case (let refused, _): throw .init(refused, subject: action.rawValue, process: element.process, call: .action)
+            }
+        }
+
+        func selectText(_ range: TextRange, replacing text: String?) throws(DomainError<AutomationReason>) -> (ExecutionPlan, [StepOutcome.Attempt]) {
+            let parameterized = try element.readParameterizedAttributes()
+            let value = read.text(.value) ?? ""
+            let unmatched = { DomainError<AutomationReason>(subject: "text of \(element.diagnosticName)", reason: .unmatched(SearchError(subject: "text", query: "\(range)", candidates: []))) }
+            let found: NSRange? =
+                switch range {
+                case .characters(let span): span.upperBound <= value.utf16.count ? NSRange(span) : nil
+                case .text(let sought): value.range(of: sought).map { match in NSRange(match, in: value) }
+                }
+
+            func index(_ marker: AXTextMarker) throws(DomainError<AutomationReason>) -> Int? {
+                let raw: CFTypeRef? = try element.parameterized(.indexForTextMarker, marker)
+                return (raw as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
+            }
+
+            switch (range, parameterized.contains(.selectTextWithCriteria), found) {
+            case (.text(let sought), true, _):
+                let replacing: [String: Any] = text.map { text in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
+                let chosen: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, replacing.merging([kAXSelectTextSearchStrings: [sought]]) { first, _ in first } as CFDictionary)
+                return switch chosen as? String {
+                case .none, .some(""): throw unmatched()
+                case let chosen?:
+                    switch try element.value(.selectedText)?.text {
+                    case chosen: (.proven(.value), [])
+                    case let shown: throw .init(subject: "selection of \(element.diagnosticName)", reason: .readBack(shown.map(AttributeValue.Scalar.text)))
+                    }
+                }
+            case (_, _, .none): throw unmatched()
+            case (_, _, let span?):
+                let whole: CFTypeRef? =
+                    try (parameterized.contains(.textMarkerRangeForUIElement) ? !element.settable(.selectedTextRange) : false) ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
+                let base: Int? = try whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker).flatMap(index)
+                let ends: [AXTextMarker] = try (base.map { base in [base + span.location, base + NSMaxRange(span)] } ?? []).map { offset throws(DomainError<AutomationReason>) -> CFTypeRef? in
+                    try element.parameterized(.textMarkerForIndex, offset as NSNumber)
+                }.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
+                let marking: AXTextMarkerRange? = ends.count == 2 ? AXTextMarkerRangeCreate(nil, ends[0], ends[1]) : nil
+                let focused: AXError =
+                    switch (try makeMain(), read.values[.focused]?.bool == true || element.isRemoteWebContent) {
+                    case (.success, false): element.writeAttribute(.focused, value: true as NSNumber)
+                    case (let main, _): main
+                    }
+                let selected: AXError =
+                    switch (focused, marking) {
+                    case (.success, let marking?): element.writeAttribute(.selectedTextMarkerRange, value: marking)
+                    case (.success, .none):
+                        AXValue.encode(CFRange(location: span.location, length: span.length)).map { boxed in element.writeAttribute(.selectedTextRange, value: boxed) } ?? .illegalArgument
+                    case (let refused, _): refused
+                    }
+                let shown: (location: Int, length: Int)? =
+                    switch (marking, base) {
+                    case (.none, _): try element.value(.selectedTextRange)?.range
+                    case (.some, .none): nil
+                    case (.some, let origin?):
+                        switch element.rawAttribute(.selectedTextMarkerRange) {
+                        case (.success, let raw), (.noValue, let raw), (.attributeUnsupported, let raw):
+                            try raw.flatMap(AXTextMarkerRange.decode).flatMap { selection throws(DomainError<AutomationReason>) -> (location: Int, length: Int)? in
+                                switch (try index(AXTextMarkerRangeCopyStartMarker(selection)), try index(AXTextMarkerRangeCopyEndMarker(selection))) {
+                                case (let start?, let end?): (start - origin, end - start)
+                                case (_, _): nil
+                                }
+                            }
+                        case (let refused, _): throw element.failure(refused, reading: NSAccessibility.Attribute.selectedTextMarkerRange.rawValue)
+                        }
+                    }
+                let held = read.values[.selectedText]?.scalar
+                let chosen: AttributeValue.Scalar = .text((value as NSString).substring(with: span))
+                let settled = shown.map { shown in shown == (span.location, span.length) } == true
+                let unmoved = shown.flatMap { shown in read.values[.selectedTextRange]?.range.map { stated in shown == stated } } == true
+                let keyed = { (replacement: (text: String, expected: String)) -> ExecutionPlan in
+                    .posting(
+                        route: .process(receiver: element.actualProcess), inputs: [Input(entering: replacement.text)],
+                        readBack: .value(attribute: .value, before: .text(value), after: .text(replacement.expected), masked: masked))
+                }
+                switch (selected, settled, unmoved, text.map { text in (text: text, expected: (value as NSString).replacingCharacters(in: span, with: text)) }) {
+                case (.success, false, false, _): throw .init(subject: "selection of \(element.diagnosticName)", reason: .readBack(try element.value(.selectedText)?.scalar))
+                case (.success, true, _, .none): return (.proven(.value), [])
+                case (.success, false, true, .none): return (.answered(held == chosen || span.length == 0 ? .change : .value(attribute: .selectedText, before: held, after: chosen)), [])
+                case (.success, false, true, let replacement?): return (keyed(replacement), [.accessibility(.init(subject: "selection of \(element.diagnosticName)", reason: .readBack(held)))])
+                case (.success, true, _, let replacement?):
+                    return switch try window?.value(.document)?.text {
+                    case .some: (keyed(replacement), [.accessibility(.init(subject: "document undo", reason: .refused))])
+                    case .none:
+                        switch element.writeAttribute(.selectedText, value: replacement.text as CFString) {
+                        case .success:
+                            switch try element.value(.value)?.text ?? "" {
+                            case replacement.expected: (.proven(.value), [])
+                            case let after: (keyed(replacement), [.accessibility(.init(subject: "text of \(element.diagnosticName)", reason: .readBack(.text(after))))])
+                            }
+                        case let refused: (keyed(replacement), [.accessibility(.init(refused, subject: "replacing text of \(element.diagnosticName)", process: element.process, call: .action))])
+                        }
+                    }
+                case (let refused, _, _, _): throw .init(refused, subject: "selection of \(element.diagnosticName)", process: element.process, call: .action)
+                }
+            }
+        }
+
+        let (planned, tried): (ExecutionPlan, [StepOutcome.Attempt]) =
+            switch (action, read.values[.enabled]?.bool, secure) {
+            case (.set, _, true), (.select, _, true), (.replace, _, true), (.input, _, true), (.arrange, _, true): throw .init(subject: element.diagnosticName, reason: .secureField)
+            case (.press, false?, _), (.set, false?, _), (.select, false?, _), (.replace, false?, _): throw .init(subject: element.diagnosticName, reason: .disabled)
+            case (.press, _, _) where presented: (.proven(.change), [])
+            case (.press, _, _) where pressable.count == 1:
+                switch try await plan(on: pressable[0], in: session, presented: presented, policy: policy) {
+                case (_, .opening(let opening), _): (try await opened(pressable[0], by: opening), [])
+                case (_, let delegated, let attempts): (delegated, attempts)
+                }
+            case (.press, _, _) where pressable.count > 1:
+                throw .init(subject: element.diagnosticName, reason: .unmatched(SearchError(subject: "item", query: nil, candidates: pressable.map(\.diagnosticName))))
+            case (.press(_, NSAccessibility.Action.press), _, _) where drawn?.hosted == true: (try click(), [])
+            case (.press(_, let action), _, _) where action == .showMenu || accessible && action == .press && read.actions.contains(action) && read.opensPopup: (.opening(action: action), [])
+            case (.press(_, NSAccessibility.Action.press), _, _) where accessible && read.role == .row && !read.actions.contains(.press): try selectRow()
+            case (.press(_, let action), _, _) where accessible || action != .press: try perform(action)
+            case (.press, _, _): (try click(), [])
+            case (.arrange, _, _): throw .init(subject: description, reason: .refused)
+            case (.set(let ref, let value), _, _): try await assign(value, at: ref)
+            case (.select(_, let range), _, _): try selectText(range, replacing: nil)
+            case (.replace(_, let range, let text), _, _): try selectText(range, replacing: text)
+            case (.input(let contact, _, _, let hold, let modifiers, let schedule, let edges, _), _, _):
+                try aim([Input(contact: contact, path: [], hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)], readBack: ReadBack(contact: contact, edges: edges))
+            }
+        return (named ?? drawn?.number, planned, tried)
     }
 }
 
@@ -468,29 +410,57 @@ extension ApplicationSession {
     func plan(
         _ step: ActionStep, on ref: Int, presented: Bool, policy: ActionPolicy
     ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ActionStep.ExecutionPlan, tried: [ActionStep.StepOutcome.Attempt]) {
-        let workAreas: [Display.WorkArea] = if case .set(_, .rect) = step.action { await Display.workAreas() } else { [] }
-        let catalog = WindowCatalog(connection: connection)
-        let windowRecords = catalog.allWindows(options: [.spaces])
         let element = try await resolve(ref)
-        guard !closed else { throw .init(subject: instance.displayName, reason: .system(.noSuchProcess)) }
-        if case .set(_, .rect) = step.action, Task.isCancelled { throw .init(subject: instance.displayName, reason: .cancelled) }
-        return try await step.plan(
-            on: element, presented: presented, catalog: catalog, connectionID: connection.sharedConnectionID, policy: policy, timeout: self.policy.messagingTimeout, workAreas: workAreas,
-            windowRecords: windowRecords,
-            beforeFrameWrite: { number in
-                guard element.process == instance.process.pid else { return nil }
-                if let previous = arrangement.arrangementWindows[number], previous != element { forgetArrangement(of: number) }
-                return arrangement.windowLedger.entries[number]?.lastAppliedFrame
-            },
-            recordFrame: { number, before, after in
-                guard before != after, element.process == instance.process.pid else { return }
-                if let previous = arrangement.arrangementWindows[number], previous != element { forgetArrangement(of: number) }
-                let displays = workAreas.map(\.displayFrame)
-                guard let display = DisplayFrame.greatestOverlap(for: before, in: displays) ?? DisplayFrame.stackTarget(for: after, in: displays) else { return }
-                arrangement.windowLedger = arrangement.windowLedger.recording(after, previousFrame: before, for: number, in: display)
-                arrangement.arrangementWindows[number] = element
-            })
+        return switch (step.action, closed, Task.isCancelled) {
+        case (_, true, _): throw .init(subject: instance.displayName, reason: .system(.noSuchProcess))
+        case (.set(_, .rect), false, true): throw .init(subject: instance.displayName, reason: .cancelled)
+        case (.set(_, .rect(let frame)), false, false): try await place(element, at: frame, within: Display.workAreas(), policy: policy)
+        case (.arrange, false, _), (.press, false, _), (.set, false, _), (.select, false, _), (.replace, false, _), (.input, false, _):
+            try await step.plan(on: element, in: self, presented: presented, policy: policy)
+        }
     }
+
+    private func place(
+        _ element: AXUIElement, at frame: CGRect, within workAreas: [Display.WorkArea], policy: ActionPolicy
+    ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, plan: ActionStep.ExecutionPlan, tried: [ActionStep.StepOutcome.Attempt]) {
+        let read = try element.element().element
+        let named: CGWindowID? = read.window ?? element.drawingWindowID
+        let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: WindowCatalog(connection: connection).allWindows()) : nil
+        let target: CGWindowID =
+            switch (read.values[.enabled]?.bool, window ?? named) {
+            case (false?, _): throw .init(subject: element.diagnosticName, reason: .disabled)
+            case (_, .none): throw .init(subject: "window of \(element.diagnosticName)", reason: .absent)
+            case (_, let number?): number
+            }
+        let owned: CGWindowID? = element.process == instance.process.pid ? window : nil
+        let before = element.frame
+        let initial: CGRect? = owned.flatMap { number in arrangement.arrangementWindows[number] == element ? arrangement.windowLedger.entries[number]?.lastAppliedFrame : nil } ?? before
+        let after = try await ActionStep.applyFrame(
+            frame, to: target, on: element, from: before, role: read.role, workAreas: workAreas, connectionID: connection.sharedConnectionID, policy: policy.frameWrite)
+        let displays = workAreas.map(\.displayFrame)
+        let recorded: (number: CGWindowID, initial: CGRect, display: DisplayFrame)? =
+            switch (owned, initial) {
+            case (let number?, let initial?) where initial != after:
+                (DisplayFrame.greatestOverlap(for: initial, in: displays) ?? DisplayFrame.stackTarget(for: after, in: displays)).map { display in (number: number, initial: initial, display: display) }
+            case (_, _): nil
+            }
+        _ = recorded.map { entry in
+            _ = arrangement.arrangementWindows[entry.number].flatMap { held in held == element ? nil : entry.number }.map { stale in forgetArrangement(of: stale) }
+            arrangement.windowLedger = arrangement.windowLedger.recording(after, previousFrame: entry.initial, for: entry.number, in: entry.display)
+            arrangement.arrangementWindows[entry.number] = element
+        }
+        return (named, .proven(.value), [])
+    }
+}
+
+extension ActionStep.StepOutcome.Attempt { fileprivate static func accessibility(_ failure: DomainError<AutomationReason>) -> Self { Self(route: .accessibility, failure: failure) } }
+
+extension Input {
+    fileprivate init(_ contact: Contact, at path: [Sample] = [], modifiers: Set<Modifier> = []) {
+        self.init(contact: contact, path: path, hold: .zero, modifiers: modifiers, schedule: ActionStep.once, edges: ActionStep.everyEdge)
+    }
+
+    fileprivate init(entering text: String) { self.init(text.isEmpty ? .key(.special(.delete)) : .text(text)) }
 }
 
 extension AttributeValue.Scalar {
@@ -506,26 +476,24 @@ extension AttributeValue.Scalar {
 }
 
 extension AXUIElement {
-    fileprivate func menus(maxDepth: Int) throws(DomainError<AutomationReason>) -> [AXUIElement] {
-        let initial: [(element: AXUIElement, depth: Int)] = try elements(.children).reversed().map { child in (child, 1) }
-        let walked = sequence(state: (pending: initial, seen: Set<AXUIElement>([self]), failed: false)) { state -> Result<AXUIElement?, DomainError<AutomationReason>>? in
-            guard !state.failed else { return nil }
-            while let current = state.pending.popLast() {
-                guard current.depth <= maxDepth, state.seen.insert(current.element).inserted else { continue }
-                switch current.element.role {
-                case .some(.menu), .some(.list): return .success(current.element)
-                case .some(.scrollArea):
-                    switch Result(catching: { () throws(DomainError<AutomationReason>) in try current.element.elements(.children) }) {
-                    case .success(let children): state.pending.append(contentsOf: children.reversed().map { child in (child, current.depth + 1) })
-                    case .failure(let error):
-                        state.failed = true
-                        return .failure(error)
+    fileprivate func menus(maxDepth depth: Int) throws(DomainError<AutomationReason>) -> [AXUIElement] {
+        try depth > 0
+            ? Array(
+                elements(.children).map { child throws(DomainError<AutomationReason>) -> [AXUIElement] in
+                    switch child.role {
+                    case .some(.menu), .some(.list): [child]
+                    case .some(.scrollArea): try child.menus(maxDepth: depth - 1)
+                    case .some, .none: []
                     }
-                case .some, .none: continue
-                }
-            }
-            return nil
+                }.joined().uniqued()) : []
+    }
+
+    fileprivate func label() throws(DomainError<AutomationReason>) -> String? {
+        let read = attributes([.title, .description, .value])
+        return switch (read.answer, [read.values[.title]?.text, read.values[.description]?.text].compactMap(\.self).first(where: { text in !text.isEmpty })) {
+        case (.success, let titled?): titled
+        case (.success, .none): try elements(.titleUIElement).first?.value(.value)?.text ?? read.values[.value]?.text
+        case (let refused, _): throw failure(refused, reading: "attributes")
         }
-        return try Array(walked).map { item throws(DomainError<AutomationReason>) in try item.get() }.compactMap(\.self)
     }
 }

@@ -3,13 +3,13 @@ internal import ColorSync
 internal import Concurrency
 public import CoreGraphics
 public import Errors
-public import Foundation
+internal import Foundation
 public import Tagged
 public import WindowLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct Display: Equatable, Identifiable, Sendable {
+@dynamicMemberLookup public struct Display: Equatable, Identifiable, Sendable {
     // --- [TRAVERSAL]
 
     public enum Traversal: Sendable {
@@ -24,314 +24,195 @@ public struct Display: Equatable, Identifiable, Sendable {
 
     // --- [STAGE_MANAGER]
 
-    public struct StageManager: Equatable, Hashable, Sendable {
-        public let isEnabled: Bool
-        public let autoHide: Bool
-        public let stripEdge: LayoutEdge
-
-        public init(isEnabled: Bool, autoHide: Bool, stripEdge: LayoutEdge = .minX) { (self.isEnabled, self.autoHide, self.stripEdge) = (isEnabled, autoHide, stripEdge) }
-
-        public var isStripVisible: Bool { isEnabled && !autoHide }
+    public enum StageManager: Hashable, Sendable {
+        case off
+        case shown(LayoutEdge)
+        case hidden(LayoutEdge)
 
         public static func current() -> Self {
-            let windowManager = UserDefaults(suiteName: "com.apple.WindowManager")
-            let dock = UserDefaults(suiteName: "com.apple.dock")
-            let stripEdge: LayoutEdge =
-                switch dock?.string(forKey: "orientation") {
-                case "left": .maxX
-                default: .minX
-                }
-            return Self(isEnabled: windowManager?.bool(forKey: "GloballyEnabled") ?? false, autoHide: windowManager?.bool(forKey: "AutoHide") ?? false, stripEdge: stripEdge)
+            let manager = UserDefaults(suiteName: "com.apple.WindowManager")
+            let edge: LayoutEdge = UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation") == "left" ? .maxX : .minX
+            return switch (manager?.bool(forKey: "GloballyEnabled") ?? false, manager?.bool(forKey: "AutoHide") ?? false) {
+            case (false, _): .off
+            case (true, false): .shown(edge)
+            case (true, true): .hidden(edge)
+            }
         }
     }
 
     // --- [WORK_AREA]
 
-    public struct WorkArea: Equatable, Sendable {
-        public let id: CGDirectDisplayID
-        public let uuid: UUID?
-        public let bounds: CGRect
-        public let usableBounds: CGRect
+    @dynamicMemberLookup public struct WorkArea: Equatable, Sendable {
+        public let displayFrame: DisplayFrame
         public let frame: CGRect
-        public let safeAreaInsets: PaddingInsets
-        public let auxiliaryTopLeftArea: CGRect?
-        public let auxiliaryTopRightArea: CGRect?
-        public let notchRect: CGRect?
-        public let diagonalInches: Double
-        public let bezelRadii: BezelRadii
-        public let scale: Double
-        public let refreshInterval: Duration?
-        public let isMain: Bool
-        public let isBuiltIn: Bool
-        public let isAsleep: Bool
-        public let isOnline: Bool
-        public let rotation: Double
-        public let toQuartz: CGAffineTransform
-        public let toAppKit: CGAffineTransform
+        public internal(set) var safeAreaInsets: PaddingInsets = .zero
+        public internal(set) var auxiliaryTopLeftArea: CGRect?
+        public internal(set) var auxiliaryTopRightArea: CGRect?
+        public internal(set) var refreshInterval: Duration?
 
-        public var hasNotch: Bool { notchRect != nil }
+        public var id: CGDirectDisplayID { displayFrame.id.rawValue }
 
-        public var displayFrame: DisplayFrame {
-            DisplayFrame(
-                id: DisplayFrame.ID(rawValue: id), bounds: bounds, uuid: uuid ?? Display.fallbackUUID(for: id), usableBounds: usableBounds, diagonalInches: diagonalInches, bezelRadii: bezelRadii,
-                scale: scale, isMain: isMain, isBuiltIn: isBuiltIn, isAsleep: isAsleep, isOnline: isOnline, rotation: rotation)
+        public var toQuartz: CGAffineTransform { Self.flip(displayFrame.bounds, frame) }
+
+        public var toAppKit: CGAffineTransform { toQuartz.inverted() }
+
+        public var notchRect: CGRect? {
+            switch (auxiliaryTopLeftArea, auxiliaryTopRightArea) {
+            case let (left?, right?) where safeAreaInsets.top > 0 && right.minX > left.maxX:
+                CGRect(x: left.maxX, y: displayFrame.bounds.minY, width: right.minX - left.maxX, height: safeAreaInsets.top)
+            case (_, _): nil
+            }
         }
 
-        public func paddedBounds(using policy: PaddingPolicy, stageManagerStripWidth: Double? = nil, stageManagerEdge: LayoutEdge = .minX) -> CGRect {
-            displayFrame.paddedBounds(using: policy, stageManagerStripWidth: stageManagerStripWidth, stageManagerEdge: stageManagerEdge)
-        }
+        public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
 
-        public init(
-            id: CGDirectDisplayID, bounds: CGRect, usableBounds: CGRect, frame: CGRect, uuid: UUID? = nil, safeAreaInsets: PaddingInsets = .zero, auxiliaryTopLeftArea: CGRect? = nil,
-            auxiliaryTopRightArea: CGRect? = nil, notchRect: CGRect? = nil, diagonalInches: Double = 0, bezelRadii: BezelRadii = .zero, scale: Double = 1, refreshInterval: Duration? = nil,
-            isMain: Bool = false, isBuiltIn: Bool = false, isAsleep: Bool = false, isOnline: Bool = true, rotation: Double = 0, toQuartz: CGAffineTransform = .identity,
-            toAppKit: CGAffineTransform = .identity
-        ) {
-            self.id = id
-            self.uuid = uuid
-            self.bounds = bounds
-            self.usableBounds = usableBounds
-            self.frame = frame
-            self.safeAreaInsets = safeAreaInsets
-            self.auxiliaryTopLeftArea = auxiliaryTopLeftArea
-            self.auxiliaryTopRightArea = auxiliaryTopRightArea
-            self.notchRect = notchRect
-            self.diagonalInches = diagonalInches
-            self.bezelRadii = bezelRadii
-            self.scale = scale
-            self.refreshInterval = refreshInterval
-            self.isMain = isMain
-            self.isBuiltIn = isBuiltIn
-            self.isAsleep = isAsleep
-            self.isOnline = isOnline
-            self.rotation = rotation
-            self.toQuartz = toQuartz
-            self.toAppKit = toAppKit
-        }
-
-        @MainActor public init?(screen: NSScreen) {
-            guard let id = screen.cgDirectDisplayID else { return nil }
-            let bounds = CGDisplayBounds(id)
-            let frame = screen.frame
-            guard frame.isFiniteNonEmpty, bounds.isFiniteNonEmpty, frame.size == bounds.size else { return nil }
-            let safe = screen.safeAreaInsets
-            let unobscured = CGRect(x: frame.minX + safe.left, y: frame.minY + safe.bottom, width: frame.width - safe.left - safe.right, height: frame.height - safe.bottom - safe.top)
-            guard unobscured.isFiniteNonEmpty else { return nil }
-            let visible = screen.visibleFrame.intersection(unobscured)
-            guard visible.isFiniteNonEmpty else { return nil }
-            let toQuartz = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: bounds.minX - frame.minX, ty: bounds.minY + frame.maxY)
-            let usableBounds = visible.applying(toQuartz).intersection(bounds)
-            guard usableBounds.isFiniteNonEmpty else { return nil }
-            let topLeft = screen.auxiliaryTopLeftArea.flatMap { rect in rect.isFiniteNonEmpty ? rect.applying(toQuartz) : nil }
-            let topRight = screen.auxiliaryTopRightArea.flatMap { rect in rect.isFiniteNonEmpty ? rect.applying(toQuartz) : nil }
-            let notch: CGRect? =
-                switch (safe.top > 0, topLeft, topRight) {
-                case (true, let left?, let right?) where right.minX > left.maxX: CGRect(x: left.maxX, y: bounds.minY, width: right.minX - left.maxX, height: safe.top)
-                default: nil
-                }
-            let minInterval = screen.minimumRefreshInterval
-            self.init(
-                id: id, bounds: bounds, usableBounds: usableBounds, frame: frame, uuid: Display.uuid(for: id),
-                safeAreaInsets: PaddingInsets(top: Double(safe.top), bottom: Double(safe.bottom), left: Double(safe.left), right: Double(safe.right)), auxiliaryTopLeftArea: topLeft,
-                auxiliaryTopRightArea: topRight, notchRect: notch, diagonalInches: Display.physicalDiagonalInches(for: id), scale: Double(screen.backingScaleFactor),
-                refreshInterval: minInterval > 0 ? .seconds(minInterval) : nil, isMain: CGDisplayIsMain(id) != 0, isBuiltIn: CGDisplayIsBuiltin(id) != 0, isAsleep: CGDisplayIsAsleep(id) != 0,
-                isOnline: CGDisplayIsOnline(id) != 0, rotation: CGDisplayRotation(id), toQuartz: toQuartz, toAppKit: toQuartz.inverted())
-        }
+        fileprivate static func flip(_ bounds: CGRect, _ frame: CGRect) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: bounds.minX - frame.minX, ty: bounds.minY + frame.maxY) }
     }
 
     // --- [STATE]
 
-    public let id: CGDirectDisplayID
-    public let uuid: UUID?
-    public let bounds: CGRect
+    public let displayFrame: DisplayFrame
     public let pixelSize: CGSize
-    public let scaleFactor: Double
-    public let diagonalInches: Double
-    public let refreshRate: Double?
-    public let isMain: Bool
-    public let isBuiltIn: Bool
-    public let isAsleep: Bool
-    public let isOnline: Bool
-    public let rotation: Double
+    public let refreshInterval: Duration?
 
-    public var refreshInterval: Duration? { refreshRate.flatMap { rate in rate > 0 ? .seconds(1.0 / rate) : nil } }
+    public var id: CGDirectDisplayID { displayFrame.id.rawValue }
 
-    public var displayFrame: DisplayFrame { displayFrame(usableBounds: nil) }
-
-    public func displayFrame(usableBounds: CGRect? = nil, bezelRadii: BezelRadii = .zero) -> DisplayFrame {
-        DisplayFrame(
-            id: DisplayFrame.ID(rawValue: id), bounds: bounds, uuid: uuid ?? Self.fallbackUUID(for: id), usableBounds: usableBounds ?? bounds, diagonalInches: diagonalInches, bezelRadii: bezelRadii,
-            scale: scaleFactor, isMain: isMain, isBuiltIn: isBuiltIn, isAsleep: isAsleep, isOnline: isOnline, rotation: rotation)
-    }
-
-    public init(
-        id: CGDirectDisplayID, bounds: CGRect, pixelSize: CGSize, scaleFactor: Double, refreshRate: Double?, isMain: Bool, isBuiltIn: Bool, isAsleep: Bool, isOnline: Bool, rotation: Double,
-        uuid: UUID? = nil, diagonalInches: Double = 0
-    ) {
-        self.id = id
-        self.uuid = uuid
-        self.bounds = bounds
-        self.pixelSize = pixelSize
-        self.scaleFactor = scaleFactor
-        self.diagonalInches = diagonalInches
-        self.refreshRate = refreshRate
-        self.isMain = isMain
-        self.isBuiltIn = isBuiltIn
-        self.isAsleep = isAsleep
-        self.isOnline = isOnline
-        self.rotation = rotation
-    }
+    public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Display {
-    // --- [IDENTITY]
-
-    public static func uuid(for id: CGDirectDisplayID) -> UUID? {
-        guard let identifier = unsafe CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
-        let bytes = CFUUIDGetUUIDBytes(identifier)
-        return withUnsafeBytes(of: bytes) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) }
-    }
-
-    private static func fallbackUUID(for id: CGDirectDisplayID) -> UUID {
-        UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(truncatingIfNeeded: id >> 24), UInt8(truncatingIfNeeded: id >> 16), UInt8(truncatingIfNeeded: id >> 8), UInt8(truncatingIfNeeded: id)))
-    }
-
-    private static func physicalDiagonalInches(for id: CGDirectDisplayID) -> Double {
-        let size = CGDisplayScreenSize(id)
-        return size.width > 0 && size.height > 0 ? hypot(size.width, size.height) / 25.4 : 0
-    }
-
     // --- [ENUMERATION]
 
     public init(id: CGDirectDisplayID) {
         let bounds = CGDisplayBounds(id)
         let mode = CGDisplayCopyDisplayMode(id)
-        let pixelWidth = mode.map { mode in Double(mode.pixelWidth) } ?? Double(CGDisplayPixelsWide(id))
-        let pixelHeight = mode.map { mode in Double(mode.pixelHeight) } ?? Double(CGDisplayPixelsHigh(id))
-        let pointWidth = mode.map { mode in Double(mode.width) } ?? Double(bounds.width)
-        let rate = mode?.refreshRate ?? 0
+        let pixels = mode.map { mode in CGSize(width: mode.pixelWidth, height: mode.pixelHeight) } ?? CGSize(width: CGDisplayPixelsWide(id), height: CGDisplayPixelsHigh(id))
+        let points = mode.map { mode in CGFloat(mode.width) } ?? bounds.width
         self.init(
-            id: id, bounds: bounds, pixelSize: CGSize(width: pixelWidth, height: pixelHeight), scaleFactor: pointWidth > 0 ? pixelWidth / pointWidth : 1, refreshRate: rate > 0 ? rate : nil,
-            isMain: CGDisplayIsMain(id) != 0, isBuiltIn: CGDisplayIsBuiltin(id) != 0, isAsleep: CGDisplayIsAsleep(id) != 0, isOnline: CGDisplayIsOnline(id) != 0, rotation: CGDisplayRotation(id),
-            uuid: Self.uuid(for: id), diagonalInches: Self.physicalDiagonalInches(for: id))
+            displayFrame: DisplayFrame(display: id, bounds: bounds, scale: points > 0 ? pixels.width / points : 1), pixelSize: pixels,
+            refreshInterval: mode.flatMap { mode in mode.refreshRate > 0 ? .seconds(1 / mode.refreshRate) : nil })
     }
 
-    public static var main: Self { Self(id: CGMainDisplayID()) }
+    public static func active() throws(DomainError<DesktopReason>) -> [Self] { try unsafe listed("CGGetActiveDisplayList", CGGetActiveDisplayList).map(Self.init(id:)) }
 
-    public static func active() throws(DomainError<DesktopReason>) -> [Self] {
-        try unsafe collectDisplays(subject: "CGGetActiveDisplayList") { maxDisplays, buffer, count in unsafe CGGetActiveDisplayList(maxDisplays, buffer, count) }
+    public static func ids(at point: CGPoint) throws(DomainError<DesktopReason>) -> [CGDirectDisplayID] {
+        try unsafe listed("CGGetDisplaysWithPoint") { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
     }
-
-    public static func displays(at point: CGPoint) throws(DomainError<DesktopReason>) -> [Self] {
-        try unsafe collectDisplays(subject: "CGGetDisplaysWithPoint") { maxDisplays, buffer, count in unsafe CGGetDisplaysWithPoint(point, maxDisplays, buffer, count) }
-    }
-
-    public static func display(at point: CGPoint) throws(DomainError<DesktopReason>) -> Self? { try displays(at: point).first }
-
-    public static func display(at point: CGPoint, in displays: some Collection<Self>) -> Self? { displays.first { display in display.bounds.isFiniteNonEmpty && display.bounds.contains(point) } }
 
     @MainActor public static func refreshIntervals() -> [CGDirectDisplayID: Duration] {
         Dictionary(
-            NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, Duration)? in
-                guard let id = screen.cgDirectDisplayID, screen.minimumRefreshInterval > 0 else { return nil }
-                return (id, .seconds(screen.minimumRefreshInterval))
-            }, uniquingKeysWith: { first, _ in first })
+            NSScreen.screens.compactMap { screen in screen.cgDirectDisplayID.flatMap { id in screen.refreshInterval.map { interval in (id, interval) } } }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func collectDisplays(
-        subject: String, query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
-    ) throws(DomainError<DesktopReason>) -> [Self] {
-        func readCount() throws(DomainError<DesktopReason>) -> UInt32 {
-            var count: UInt32 = 0
-            let status = unsafe query(0, nil, &count)
-            guard status == .success else { throw DomainError<DesktopReason>(subject: subject, reason: .graphics(GraphicsStatus(status))) }
-            return count
+    private static func listed(
+        _ subject: String, attempts: Int = 4, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
+    ) throws(DomainError<DesktopReason>) -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        let capacity = try unsafe query(0, nil, &count).checked(subject) { count + 1 }
+        let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DomainError<DesktopReason>) in
+            var listed: UInt32 = 0
+            written = try Int(unsafe query(capacity, buffer.baseAddress, &listed).checked(subject) { listed })
         }
-
-        var expected = try readCount()
-        for attempt in 1...4 {
-            guard expected > 0 else { return [] }
-            let capacity = expected == UInt32.max ? expected : expected + 1
-            var ids = [CGDirectDisplayID](repeating: kCGNullDirectDisplay, count: Int(capacity))
-            var written: UInt32 = 0
-            let status = ids.withUnsafeMutableBufferPointer { buffer in unsafe query(capacity, buffer.baseAddress, &written) }
-            guard status == .success else { throw DomainError<DesktopReason>(subject: subject, reason: .graphics(GraphicsStatus(status))) }
-            if written < capacity || written == UInt32.max { return ids.prefix(Int(written)).map(Self.init(id:)) }
-            let updated = try readCount()
-            if updated <= written { return ids.prefix(Int(written)).map(Self.init(id:)) }
-            guard attempt < 4 else { throw DomainError<DesktopReason>(subject: subject, reason: .size(expected: Int(updated), read: Int(written))) }
-            expected = updated
+        return switch (ids.count, attempts) {
+        case (..<Int(capacity), _): ids
+        case (_, ...1): throw .init(subject: subject, reason: .size(expected: Int(count), read: ids.count))
+        case (_, _): try unsafe listed(subject, attempts: attempts - 1, query)
         }
-        return []
     }
 
     // --- [ARRANGEMENT]
 
-    @MainActor public static func workAreas() -> [WorkArea] { NSScreen.screens.compactMap(WorkArea.init(screen:)) }
+    @MainActor public static func workAreas() -> [WorkArea] { NSScreen.screens.compactMap(\.workArea) }
 
     public func neighbor(toward direction: DisplayDirection, in displays: some Collection<Self>, wraps: Bool = true) -> Self? {
-        let frames = displays.sorted { first, second in first.id < second.id }.map(\.displayFrame)
-        return DisplayFrame.directionalTarget(from: DisplayFrame.ID(rawValue: id), direction: direction, in: frames, wrap: wraps).flatMap { target in
-            displays.first { display in display.id == target.id.rawValue }
-        }
+        Self.matching(
+            DisplayFrame.directionalTarget(from: displayFrame.id, direction: direction, in: displays.sorted { first, second in first.id < second.id }.map(\.displayFrame), wrap: wraps), in: displays)
     }
 
-    public static func containing(_ coreGraphicsFrame: CGRect, in displays: some Collection<Self>) -> Self? {
-        guard coreGraphicsFrame.isFiniteNonEmpty else { return nil }
-        let usable = displays.filter(\.bounds.isFiniteNonEmpty)
-        return usable.first { display in display.bounds.contains(coreGraphicsFrame) }
-            ?? DisplayFrame.greatestOverlap(for: coreGraphicsFrame, in: usable.map(\.displayFrame)).flatMap { matched in usable.first { display in display.id == matched.id.rawValue } }
+    public static func containing(_ frame: CGRect, in displays: some Collection<Self>) -> Self? {
+        let usable = frame.isFiniteNonEmpty ? displays.filter(\.bounds.isFiniteNonEmpty) : []
+        return usable.first { display in display.bounds.contains(frame) } ?? matching(DisplayFrame.greatestOverlap(for: frame, in: usable.map(\.displayFrame)), in: usable)
     }
 
     public static func step(_ traversal: Traversal, from id: CGDirectDisplayID, in displays: some Collection<Self>, order: Order = .rows, wraps: Bool = true) -> Self? {
         let positioned = displays.filter(\.bounds.isFiniteNonEmpty)
         let ordered: [Self] =
-            switch order {
-            case .rows: zOrdered(positioned)
-            case .clockwise where positioned.count <= 2: zOrdered(positioned)
-            case .clockwise: DisplayFrame.clockwise(positioned, id: \.id, bounds: \.bounds)
+            switch (order, positioned.count) {
+            case (.clockwise, 3...): DisplayFrame.clockwise(positioned, id: \.id, bounds: \.bounds)
+            case (.rows, _), (.clockwise, _): DisplayFrame.zOrdered(positioned.map(\.displayFrame)).compactMap { frame in matching(frame, in: positioned) }
             }
-        guard let current = ordered.firstIndex(where: { display in display.id == id }) else { return nil }
-        return switch traversal {
-        case .forward: ordered.dropFirst(current + 1).first ?? (wraps ? ordered.first : nil)
-        case .backward: ordered.prefix(current).last ?? (wraps ? ordered.last : nil)
-        }
+        let ring: [Self] =
+            switch traversal {
+            case .forward: ordered
+            case .backward: ordered.reversed()
+            }
+        return ring.firstIndex { display in display.id == id }.flatMap { current in ring.dropFirst(current + 1).first ?? (wraps ? ring.first : nil) }
     }
 
-    private static func zOrdered(_ displays: [Self]) -> [Self] {
-        let byID = Dictionary(displays.map { display in (display.id, display) }) { first, _ in first }
-        return DisplayFrame.zOrdered(displays.map(\.displayFrame)).compactMap { frame in byID[frame.id.rawValue] }
-    }
+    private static func matching(_ frame: DisplayFrame?, in displays: some Collection<Self>) -> Self? { frame.flatMap { frame in displays.first { display in display.displayFrame == frame } } }
 
     // --- [RECONFIGURATION]
 
-    private static let reconfiguration = Broadcast<Void>()
+    private static let reconfiguration = Broadcast<CGDisplayChangeSummaryFlags>()
 
-    private static let reconfigurationCallback: CGDisplayReconfigurationCallBack = { _, flags, _ in
-        guard !flags.contains(.beginConfigurationFlag) else { return }
-        reconfiguration.yield(())
+    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in reconfiguration.yield(flags) }
+
+    public static func changes() throws(DomainError<DesktopReason>) -> some AsyncSequence<Void, Never> & Sendable {
+        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DomainError<DesktopReason>) in
+            try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked("CGDisplayRegisterReconfigurationCallback") {
+                { @Sendable in _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil) }
+            }
+        }.filter { flags in !flags.contains(.beginConfigurationFlag) }.map { _ in () }
+    }
+}
+
+extension DisplayFrame {
+    fileprivate init(display id: CGDirectDisplayID, bounds: CGRect, scale: Double, usableBounds: CGRect? = nil) {
+        let millimeters = CGDisplayScreenSize(id)
+        let identifier = unsafe CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
+        self.init(
+            id: ID(rawValue: id), bounds: bounds,
+            uuid: UUID(
+                uuid: unsafe identifier.map { identifier in unsafe unsafeBitCast(CFUUIDGetUUIDBytes(identifier), to: uuid_t.self) }
+                    ?? unsafeBitCast((UInt64.zero, UInt64(id).bigEndian), to: uuid_t.self)), usableBounds: usableBounds,
+            diagonalInches: millimeters.isPositiveFinite ? hypot(millimeters.width, millimeters.height) / 25.4 : 0, scale: scale, isMain: CGDisplayIsMain(id) != 0,
+            isBuiltIn: CGDisplayIsBuiltin(id) != 0, isAsleep: CGDisplayIsAsleep(id) != 0, isOnline: CGDisplayIsOnline(id) != 0, rotation: CGDisplayRotation(id))
+    }
+}
+
+extension NSScreen {
+    public var workArea: Display.WorkArea? {
+        let safe = safeAreaInsets
+        let unobscured = CGRect(x: frame.minX + safe.left, y: frame.minY + safe.bottom, width: max(0, frame.width - safe.left - safe.right), height: max(0, frame.height - safe.bottom - safe.top))
+        let measured = cgDirectDisplayID.map { id in
+            let bounds = CGDisplayBounds(id)
+            let toQuartz = Display.WorkArea.flip(bounds, frame)
+            return (id: id, bounds: bounds, toQuartz: toQuartz, usable: visibleFrame.intersection(unobscured).applying(toQuartz).intersection(bounds))
+        }
+        return switch measured {
+        case let display? where display.bounds.isFiniteNonEmpty && display.bounds.size == frame.size && display.usable.isFiniteNonEmpty:
+            Display.WorkArea(
+                displayFrame: DisplayFrame(display: display.id, bounds: display.bounds, scale: backingScaleFactor, usableBounds: display.usable), frame: frame,
+                safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right), auxiliaryTopLeftArea: auxiliaryTopLeftArea?.applying(display.toQuartz),
+                auxiliaryTopRightArea: auxiliaryTopRightArea?.applying(display.toQuartz), refreshInterval: refreshInterval)
+        case _: nil
+        }
     }
 
-    public static func changes() throws(DomainError<DesktopReason>) -> AsyncStream<Void> {
-        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DomainError<DesktopReason>) in
-            let status: CGError = unsafe CGDisplayRegisterReconfigurationCallback(reconfigurationCallback, nil)
-            guard status == .success else { throw DomainError<DesktopReason>(subject: "CGDisplayRegisterReconfigurationCallback", reason: .graphics(GraphicsStatus(status))) }
-            return { _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigurationCallback, nil) }
+    fileprivate var refreshInterval: Duration? { minimumRefreshInterval > 0 ? .seconds(minimumRefreshInterval) : nil }
+}
+
+extension CGError {
+    fileprivate func checked<Value>(_ subject: String, _ value: () -> Value) throws(DomainError<DesktopReason>) -> Value {
+        switch self {
+        case .success: value()
+        case let failure: throw .init(subject: subject, reason: .graphics(GraphicsStatus(failure)))
         }
     }
 }
 
 extension EdgeSnapState.DisplayTarget where DisplayID == DisplayFrame.ID {
-    public init(_ workArea: Display.WorkArea) { self.init(displayID: DisplayFrame.ID(rawValue: workArea.id), bounds: workArea.bounds, usableBounds: workArea.usableBounds) }
-}
-
-extension EdgeSnapState where DisplayID == DisplayFrame.ID {
-    public static func resolve(
-        cursor: CGPoint, on workArea: Display.WorkArea, velocity: CGVector = .zero, otherDisplays: [Display.WorkArea] = [], compoundAreas: [CompoundSnapArea]? = nil, previous: Self? = nil,
-        policy: EdgeSnapPolicy = .standard
-    ) -> Self? {
-        resolve(cursor: cursor, on: DisplayTarget(workArea), velocity: velocity, otherDisplays: otherDisplays.map(DisplayTarget.init), compoundAreas: compoundAreas, previous: previous, policy: policy)
-    }
+    public init(_ workArea: Display.WorkArea) { self.init(displayID: workArea.displayFrame.id, bounds: workArea.bounds, usableBounds: workArea.usableBounds) }
 }

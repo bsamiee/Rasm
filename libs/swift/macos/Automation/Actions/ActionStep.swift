@@ -6,7 +6,6 @@ internal import Encoding
 package import Errors
 internal import Foundation
 package import KeyLayout
-internal import Synchronization
 package import WindowLayout
 package import WindowServer
 
@@ -24,15 +23,15 @@ package enum WindowArrangement: Sendable {
 }
 
 package struct ActionPolicy: Sendable {
-    package var stepLimit: Int = 256
-    package var rowSearchBudget: Int = 256
-    package var menuDepth: Int = 64
-    package var hostDepth: Int = 16
+    package var stepLimit = 256
+    package var rowSearchBudget = 256
+    package var menuDepth = 64
+    package var hostDepth = 16
     package var landingTolerance: CGFloat = 4
     package var frameWrite = FrameWritePolicy(verifyReadBack: true, readBackTolerance: 1)
 
     var animatedFrameWrite: FrameWritePolicy {
-        FrameWritePolicy(mode: frameWrite.mode, suspendEnhancedUserInterface: false, verifyReadBack: false, readBackTolerance: frameWrite.readBackTolerance, focusStepDelay: frameWrite.focusStepDelay)
+        FrameWritePolicy(mode: frameWrite.mode, suspendEnhancedUserInterface: false, readBackTolerance: frameWrite.readBackTolerance, focusStepDelay: frameWrite.focusStepDelay)
     }
 
     package init() {}
@@ -42,20 +41,105 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     // --- [CONSTANTS]
 
     static let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
-    static let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
+    static let everyEdge = Set(Input.Edge.allCases)
 
-    // --- [DECODING]
+    // --- [STEP]
 
-    @TaggedDecodable fileprivate enum Decoded {
-        case key(
-            key: Key?, text: String?, at: Int?, modifiers: Set<Modifier>?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?,
-            edge: Input.Edge?, from: InputRoute.Kind?)
-        case pointer(
-            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget]?, by: SIMD2<Double>?, button: ActionStep.Button?, unit: ActionStep.ScrollUnit?, modifiers: Set<Modifier>?,
-            windows: [CGWindowID]?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?, edge: Input.Edge?, from: InputRoute.Kind?)
-        case press(at: Int, action: String?, to: AttributeValue.Scalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
-        case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
+    enum Action: Sendable {
+        case arrange(ref: Int, arrangement: WindowArrangement, motion: WindowMotion)
+        case press(ref: Int, action: NSAccessibility.Action)
+        case set(ref: Int, value: AttributeValue.Scalar)
+        case select(ref: Int, range: TextRange)
+        case replace(ref: Int, range: TextRange, text: String)
+        case input(
+            contact: Input.Contact, path: [PointerTarget] = [], focus: Int? = nil, hold: Duration = .zero, modifiers: Set<Modifier> = [], schedule: Input.Schedule = ActionStep.once,
+            edges: Set<Input.Edge> = ActionStep.everyEdge, windows: [CGWindowID] = [])
+
+        var ref: Int? {
+            switch self {
+            case .arrange(let ref, _, _), .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
+            case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?[case: \.element]
+            }
+        }
+
+        fileprivate var rules: [(broken: Bool, key: Field, rule: String)] {
+            switch self {
+            case .press(_, let action): [(action == .raise, .action, "\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press")]
+            case .arrange, .set, .select, .replace: []
+            case .input(let contact, let path, _, let hold, let modifiers, let schedule, let edges, _): Self.rules(contact, path, hold, modifiers, schedule, edges)
+            }
+        }
+
+        private static func rules(
+            _ contact: Input.Contact, _ path: [PointerTarget], _ hold: Duration, _ modifiers: Set<Modifier>, _ schedule: Input.Schedule, _ edges: Set<Input.Edge>
+        ) -> [(broken: Bool, key: Field, rule: String)] {
+            let longest = Int(Input.replyLimit / .milliseconds(1))
+            let spacing = hold + schedule.jitter
+            let run = (schedule.every ?? .zero) * min(max(schedule.count, 1) - 1, longest) + hold
+            let multi = (contact[case: \.text]?.count ?? 0) > 1
+            let samples = path.compactMap { target in target[case: \.point] }
+            let penned = samples.count(where: { sample in sample.pressure != nil || sample.tilt != nil })
+            let plane = Double(Int32.max)
+            let reach: Double? =
+                switch contact {
+                case .wheel(let by, _): max(by.x.magnitude, by.y.magnitude).rounded()
+                case .button, .hover, .key, .text, .modifiers: nil
+                }
+            return [
+                (!(1...longest).contains(schedule.count), .count, "count \(schedule.count) must be within 1...\(longest)"),
+                (run > Input.replyLimit, .every, "step duration \(run) exceeds \(Input.replyLimit.components.seconds)s reply deadline"),
+                ((schedule.every ?? spacing) < spacing, .every, "every \(schedule.every ?? spacing) must be at least hold plus jitter \(spacing)"),
+                (schedule.every == nil && schedule.jitter > .zero, .jitter, "jitter \(schedule.jitter) requires every"), (contact == .text(""), .text, "text must not be empty"),
+                (multi && !modifiers.isDisjoint(with: [.command, .control]), .modifiers, "multi-character text cannot use command or control modifiers"),
+                (multi && edges != ActionStep.everyEdge, .edge, "multi-character text cannot specify a single edge"), (multi && hold > .zero, .hold, "multi-character text cannot specify hold"),
+                (contact == .modifiers && modifiers.isEmpty, .modifiers, "hold requires at least one modifier"),
+                (path.count > 1 && (reach != nil || schedule.count > 1), .path, "path of \(path.count) points cannot be combined with wheel scroll or repeat"),
+                (samples.contains { sample in sample.at.x.magnitude > plane || sample.at.y.magnitude > plane }, .pointer, "pointer coordinates exceed \(Int32.max)"),
+                (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, "wheel delta \(reach ?? 0) must be in 1..<\(Int32.max)"),
+                (penned > 0 && contact != .button(.left), .button, "pen data requires left mouse button"),
+                (penned > 0 && penned < path.count, .path, "pen data must be present on every point in path"),
+                (
+                    samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }, .pointer,
+                    "pen pressure must be in 0...1 and tilt in -1...1"
+                )
+            ]
+        }
     }
+
+    let action: Action
+    let from: InputRoute.Kind?
+
+    package var description: String {
+        switch action {
+        case .arrange(let ref, _, _): "arrange window at ref \(ref)"
+        case .press(_, let action): action.rawValue
+        case .set(_, let value): "set \(value)"
+        case .select(_, let range): "select \(range)"
+        case .replace(_, let range, let text): "replace \(range) with \(text.debugDescription)"
+        case .input(let contact, let path, _, _, let modifiers, let schedule, let edges, _): Self.gesture(contact, path, modifiers, schedule, edges)
+        }
+    }
+
+    private static func gesture(_ contact: Input.Contact, _ path: [PointerTarget], _ modifiers: Set<Modifier>, _ schedule: Input.Schedule, _ edges: Set<Input.Edge>) -> String {
+        let pen = path.contains { target in target[case: \.point].map { sample in sample.pressure != nil || sample.tilt != nil } == true }
+        let (gesture, times): (String, Int) =
+            switch (contact, edges.count == 1 ? edges.first : nil) {
+            case (_, let edge?): ("\(contact) \(edge.rawValue)", schedule.count)
+            case (.button, nil) where path.count > 1 && pen: ("pen stroke", 1)
+            case (.button, nil) where path.count > 1: ("\(contact) drag", 1)
+            case (.button, nil) where schedule.count == 2: ("\(contact) double click", 1)
+            case (.button, nil): ("\(contact) click", schedule.count)
+            case (.hover, nil), (.wheel, nil), (.key, nil), (.text, nil), (.modifiers, nil): ("\(contact)", schedule.count)
+            }
+        let parts: [String?] = [
+            gesture, modifiers.isEmpty ? nil : "+\(Modifier.allCases.filter(modifiers.contains).map(\.rawValue).joined(separator: "+"))",
+            path.first?[case: \.point].map { sample in "\(path.count > 1 ? "from" : "at") \(sample)" }, path.dropFirst().last?[case: \.point].map { sample in "to \(sample)" },
+            times > 1 ? "x\(times)" : nil
+        ]
+        return parts.compactMap(\.self).joined(separator: " ")
+    }
+
+    // --- [ARGUMENTS]
 
     @CasePathable enum PointerTarget: Decodable, Hashable, Sendable {
         case element(ref: Int)
@@ -63,20 +147,16 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
         init(from decoder: any Decoder) throws {
             let value = try decoder.singleValueContainer()
-            if let ref = try value.decodeIfMatching(Int.self) {
-                self = .element(ref: ref)
-                return
-            }
-            let numbers: [Double] = try value.decode([Double].self)
-            let sample: Input.Sample? =
-                switch numbers.count {
-                case 2: Input.Sample(at: SIMD2(numbers[0], numbers[1]), pressure: nil, tilt: nil)
-                case 3: Input.Sample(at: SIMD2(numbers[0], numbers[1]), pressure: numbers[2], tilt: nil)
-                case 5: Input.Sample(at: SIMD2(numbers[0], numbers[1]), pressure: numbers[2], tilt: SIMD2(numbers[3], numbers[4]))
-                default: nil
+            self =
+                switch try value.decodeIfMatching(Int.self) {
+                case let ref?: .element(ref: ref)
+                case nil:
+                    switch try value.decode([Double].self) {
+                    case let numbers where [2, 3, 5].contains(numbers.count):
+                        .point(Input.Sample(at: SIMD2(numbers[0], numbers[1]), pressure: numbers.dropFirst(2).first, tilt: numbers.count == 5 ? SIMD2(numbers[3], numbers[4]) : nil))
+                    case let numbers: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(numbers) is not a ref or [x, y, pressure?, tiltX?, tiltY?]")
+                    }
                 }
-            guard let sample else { throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(numbers) is not a ref or [x, y, pressure?, tiltX?, tiltY?]") }
-            self = .point(sample)
         }
     }
 
@@ -86,16 +166,15 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
         init(from decoder: any Decoder) throws {
             let value = try decoder.singleValueContainer()
-            if let text = try value.decodeIfMatching(String.self) {
-                self = .text(text)
-                return
-            }
-            let span: Control.TextRange = try value.decode(Control.TextRange.self)
-            let end: (partialValue: Int, overflow: Bool) = span.location.addingReportingOverflow(span.length)
-            guard !end.overflow, span.location >= 0, span.length >= 0 else {
-                throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
-            }
-            self = .characters(span.location..<end.partialValue)
+            self =
+                switch try value.decodeIfMatching(String.self) {
+                case let text?: .text(text)
+                case nil:
+                    switch try value.decode(Control.TextRange.self) {
+                    case let span where span.location >= 0 && (0...Int.max - span.location).contains(span.length): .characters(span.location..<span.location + span.length)
+                    case let span: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
+                    }
+                }
         }
 
         var description: String {
@@ -106,55 +185,12 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    fileprivate enum Button: String, Decodable {
-        case left
-        case right
-        case center = "middle"
-        case hover = "none"
-
-        var contact: Input.Contact {
-            switch self {
-            case .left: .button(.left)
-            case .right: .button(.right)
-            case .center: .button(.center)
-            case .hover: .hover
-            }
-        }
-    }
-
-    fileprivate enum ScrollUnit: String, Decodable {
-        case pixel, line
-
-        var unit: CGScrollEventUnit {
-            switch self {
-            case .pixel: .pixel
-            case .line: .line
-            }
-        }
-    }
-
     package enum WindowMotion: Sendable { case immediate, animated }
 
-    // --- [PLANNING_TYPES]
+    // --- [PLANNING]
 
-    enum Action: Sendable {
-        case arrange(ref: Int, arrangement: WindowArrangement, motion: WindowMotion)
-        case press(ref: Int, action: NSAccessibility.Action)
-        case set(ref: Int, value: AttributeValue.Scalar)
-        case select(ref: Int, range: TextRange)
-        case replace(ref: Int, range: TextRange, text: String)
-        case input(contact: Input.Contact, path: [PointerTarget], focus: Int?, hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<Input.Edge>, windows: [CGWindowID])
-
-        var ref: Int? {
-            switch self {
-            case .arrange(let ref, _, _), .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
-            case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?[case: \.element]
-            }
-        }
-    }
-
-    struct StepOutcome: Encodable, Equatable, Sendable {
-        enum Proof: String, Encodable, Sendable { case accepted, change, value, scrollLimit, delivered, posted, unanswered, exit, unchanged }
+    package struct StepOutcome: Encodable, Equatable, Sendable {
+        package enum Proof: String, Encodable, Sendable { case accepted, change, value, scrollLimit, delivered, posted, unanswered, exit, unchanged }
 
         struct Attempt: Encodable, Equatable, Sendable {
             let route: InputRoute.Kind
@@ -194,8 +230,8 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
         private enum CodingKeys: CodingKey { case proof, route, tried, activation, popUps, scrolled, resolved, evidence, openedContainer, restored }
 
-        let proof: Proof
-        var frame: CGRect?
+        package let proof: Proof
+        package var frame: CGRect?
         var route: InputRoute?
         var tried: [Attempt] = []
         var activation: ApplicationSession.ActivationState?
@@ -222,9 +258,9 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
         init(contact: Input.Contact, edges: Set<Input.Edge>) {
             self =
-                switch (contact, edges == ActionStep.everyEdge) {
-                case (.button, true), (.key, true), (.text, true), (.wheel, true): .change
-                case (.button, false), (.key, false), (.text, false), (.wheel, false), (.hover, _), (.modifiers, _): .posting
+                switch contact {
+                case .button, .key, .text, .wheel: edges == ActionStep.everyEdge ? .change : .posting
+                case .hover, .modifiers: .posting
                 }
         }
     }
@@ -242,157 +278,98 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let path: [Input.Sample]
     }
 
-    final class HeldContacts: Sendable { let state = Mutex<[Input.Contact: HeldContact]>([:]) }
+    // --- [DECODING]
 
-    private enum CodingKeys: String, CodingKey { case at, action, to, range, key, text, modifiers, pointer, path, button, by, unit, hold, count, every, jitter, edge, from, windows }
-
-    fileprivate struct Milliseconds: RawRepresentable, Decodable {
-        let rawValue: Double
-
-        init?(rawValue: Double) {
-            let longest = Input.replyLimit / .milliseconds(1)
-            guard (0...longest).contains(rawValue) else { return nil }
-            self.rawValue = rawValue
-        }
-
-        var duration: Duration { .milliseconds(rawValue) }
+    @TaggedDecodable fileprivate enum Wire {
+        case key(
+            key: Key?, text: String?, at: Int?, modifiers: Set<Modifier>?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?,
+            edge: Input.Edge?, from: InputRoute.Kind?)
+        case pointer(
+            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget]?, by: SIMD2<Double>?, button: ActionStep.Button?, unit: ActionStep.ScrollUnit?, modifiers: Set<Modifier>?,
+            windows: [CGWindowID]?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?, edge: Input.Edge?, from: InputRoute.Kind?)
+        case press(at: Int, action: String?, to: AttributeValue.Scalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
+        case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
     }
 
-    struct InputEnvironment: Sendable {
-        let policy: ActionPolicy
-        let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?
-        let frame: @Sendable (SIMD2<Double>?) throws(DomainError<AutomationReason>) -> Duration
-        let doubleClick: Duration
-        let keyRepeat: (delay: Duration, interval: Duration)?
-    }
+    fileprivate enum Button: String, Decodable {
+        case left, right, center = "middle", hover = "none"
 
-    // --- [PROPERTIES]
-
-    let action: Action
-    let from: InputRoute.Kind?
-
-    package var description: String {
-        switch action {
-        case .arrange(let ref, _, _): return "arrange window at ref \(ref)"
-        case .press(_, let action): return action.rawValue
-        case .set(_, let value): return "set \(value)"
-        case .select(_, let range): return "select \(range)"
-        case .replace(_, let range, let text): return "replace \(range) with \(text.debugDescription)"
-        case .input(let contact, let path, _, _, let modifiers, let schedule, let edges, _):
-            let edge: Input.Edge? = edges.count == 1 ? edges.first : nil
-            let pen: Bool = path.contains { target in target[case: \.point].map { sample in sample.pressure != nil || sample.tilt != nil } == true }
-            let (gesture, times): (String, Int) =
-                switch (contact, edge, path.count > 1, pen, schedule.count) {
-                case (_, .some(let edge), _, _, _): ("\(contact) \(edge.rawValue)", schedule.count)
-                case (.button, .none, true, true, _): ("pen stroke", 1)
-                case (.button, .none, true, false, _): ("\(contact) drag", 1)
-                case (.button, .none, false, _, 2): ("\(contact) double click", 1)
-                case (.button, .none, false, _, let count): ("\(contact) click", count)
-                case (.hover, .none, _, _, _), (.wheel, .none, _, _, _), (.key, .none, _, _, _), (.text, .none, _, _, _), (.modifiers, .none, _, _, _): ("\(contact)", schedule.count)
-                }
-            let held: String? = modifiers.isEmpty ? nil : "+\(Modifier.allCases.filter(modifiers.contains).map(\.rawValue).joined(separator: "+"))"
-            let start: String? = path.first?[case: \.point].map { sample in "\(path.count > 1 ? "from" : "at") \(sample)" }
-            let end: String? = path.dropFirst().last?[case: \.point].map { sample in "to \(sample)" }
-            return [gesture, held, start, end, times > 1 ? "x\(times)" : nil].compactMap(\.self).joined(separator: " ")
+        var contact: Input.Contact {
+            switch self {
+            case .left: .button(.left)
+            case .right: .button(.right)
+            case .center: .button(.center)
+            case .hover: .hover
+            }
         }
     }
 
-    // --- [INITIALIZATION]
+    fileprivate enum ScrollUnit: String, Decodable {
+        case pixel, line
 
+        var unit: CGScrollEventUnit {
+            switch self {
+            case .pixel: .pixel
+            case .line: .line
+            }
+        }
+    }
+
+    fileprivate struct Milliseconds: Decodable {
+        let duration: Duration
+
+        init(from decoder: any Decoder) throws { duration = .milliseconds(try decoder.decode(within: 0...Input.replyLimit / .milliseconds(1))) }
+    }
+
+    fileprivate enum Field: CodingKey { case action, to, key, text, modifiers, pointer, path, button, by, hold, count, every, jitter, edge }
+}
+
+extension ActionStep {
     package init(arranging arrangement: WindowArrangement, at ref: Int, motion: WindowMotion = .immediate) {
         self.init(action: .arrange(ref: ref, arrangement: arrangement, motion: motion), from: .accessibility)
     }
 
-    init(action: Action, from: InputRoute.Kind?) {
-        self.action = action
-        self.from = from
+    package init(from decoder: any Decoder) throws {
+        let (action, from): (Action, InputRoute.Kind?) =
+            switch try Wire(from: decoder) {
+            case .key(_?, _?, _, _, _, _, _, _, _, _):
+                throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [Field.text], debugDescription: "key and text cannot both be set"))
+            case .key(nil, nil, _, _, _, _, _, _, _, _):
+                throw DecodingError.keyNotFound(Field.key, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "No value associated with key key"))
+            case .key(let key?, nil, let at, let modifiers, let hold, let count, let every, let jitter, let edge, let from):
+                (Self.input(.key(key), modifiers: modifiers, hold: hold, count: count, every: every, jitter: jitter, edge: edge, focus: at), from)
+            case .key(nil, let text?, let at, let modifiers, let hold, let count, let every, let jitter, let edge, let from):
+                (Self.input(.text(text), modifiers: modifiers, hold: hold, count: count, every: every, jitter: jitter, edge: edge, focus: at), from)
+            case .pointer(let head, let tail, let by, let button, let unit, let modifiers, let windows, let hold, let count, let every, let jitter, let edge, let from):
+                (
+                    Self.input(
+                        by.map { by in Input.Contact.wheel(by: by, unit: unit?.unit ?? .pixel) } ?? button?.contact ?? .button(.left), modifiers: modifiers, hold: hold, count: count, every: every,
+                        jitter: jitter, edge: edge, path: [head] + (tail ?? []), windows: windows), from
+                )
+            case .press(let ref, _, .some(.text(let text)), let range?, let from): (.replace(ref: ref, range: range, text: text), from)
+            case .press(_, _, _?, _?, _): throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [Field.to], debugDescription: "range replacement requires text"))
+            case .press(let ref, _, nil, let range?, let from): (.select(ref: ref, range: range), from)
+            case .press(let ref, _, let value?, nil, let from): (.set(ref: ref, value: value), from)
+            case .press(let ref, let name, nil, nil, let from): (.press(ref: ref, action: name.map(NSAccessibility.Action.init(rawValue:)) ?? .press), from)
+            case .hold(let modifiers, let hold): (.input(contact: .modifiers, hold: hold.duration, modifiers: modifiers), nil)
+            }
+        let refused = action.rules.filter(\.broken)
+        self =
+            switch refused.first {
+            case let first?: throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [first.key], debugDescription: refused.map(\.rule).joined(separator: "; ")))
+            case nil: Self(action: action, from: from)
+            }
     }
 
-    package init(from decoder: any Decoder) throws {
-        let longest = Int(Input.replyLimit / .milliseconds(1))
-        func pacing(
-            hold rawHold: Milliseconds?, count rawCount: Int?, every rawEvery: Milliseconds?, jitter rawJitter: Milliseconds?, edge rawEdge: Input.Edge?
-        ) -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [(broken: Bool, key: CodingKeys, message: String)]) {
-            let hold: Duration = rawHold?.duration ?? .zero
-            let schedule = Input.Schedule(count: rawCount ?? 1, every: rawEvery?.duration, jitter: rawJitter?.duration ?? .zero)
-            let edges: Set<Input.Edge> = rawEdge.map { edge in [edge] } ?? Self.everyEdge
-            let spacing: Duration = hold + schedule.jitter
-            let run: Duration = (schedule.every ?? .zero) * min(max(schedule.count, 1) - 1, longest) + hold
-            let rows: [(broken: Bool, key: CodingKeys, message: String)] = [
-                (!(1...longest).contains(schedule.count), .count, "count \(schedule.count) must be within 1...\(longest)"),
-                (run > Input.replyLimit, .every, "step duration \(run) exceeds \(Input.replyLimit.components.seconds)s reply deadline"),
-                ((schedule.every ?? spacing) < spacing, .every, "every \(schedule.every ?? spacing) must be at least hold plus jitter \(spacing)"),
-                (schedule.every == nil && schedule.jitter > .zero, .jitter, "jitter \(schedule.jitter) requires every")
-            ]
-            return (hold, schedule, edges, rows)
-        }
-        let rules: [(broken: Bool, key: CodingKeys, message: String)]
-        switch try Decoded(from: decoder) {
-        case .key(let key, let text, let at, let rawModifiers, let rawHold, let rawCount, let rawEvery, let rawJitter, let rawEdge, let rawFrom):
-            let paced = pacing(hold: rawHold, count: rawCount, every: rawEvery, jitter: rawJitter, edge: rawEdge)
-            let modifiers: Set<Modifier> = rawModifiers ?? []
-            let keyLike: Bool = !modifiers.isDisjoint(with: [.command, .control]) || paced.hold > .zero || paced.edges != Self.everyEdge
-            let contact: Input.Contact =
-                switch (text, key) {
-                case (let text?, _):
-                    (text.count == 1 && keyLike ? text.first : nil).map { single in Input.Contact.key(Key.Special(character: single).map(Key.special) ?? .character(single)) } ?? .text(text)
-                case (nil, let key?): .key(key)
-                case (nil, nil): throw DecodingError.keyNotFound(CodingKeys.key, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "No value associated with key key"))
-                }
-            action = .input(contact: contact, path: [], focus: at, hold: paced.hold, modifiers: modifiers, schedule: paced.schedule, edges: paced.edges, windows: [])
-            from = rawFrom
-            let textRules: [(broken: Bool, key: CodingKeys, message: String)] =
-                text.map { text in
-                    let multi: Bool = text.count > 1
-                    return [
-                        (key != nil, .text, "key and text cannot both be set"), (text.isEmpty, .text, "text must not be empty"),
-                        (multi && !modifiers.isDisjoint(with: [.command, .control]), .modifiers, "multi-character text cannot use command or control modifiers"),
-                        (multi && paced.edges != Self.everyEdge, .edge, "multi-character text cannot specify a single edge"),
-                        (multi && paced.hold > .zero, .hold, "multi-character text cannot specify hold")
-                    ]
-                } ?? []
-            rules = paced.rules + textRules
-        case .pointer(let head, let tail, let by, let button, let unit, let rawModifiers, let windows, let rawHold, let rawCount, let rawEvery, let rawJitter, let rawEdge, let rawFrom):
-            let paced = pacing(hold: rawHold, count: rawCount, every: rawEvery, jitter: rawJitter, edge: rawEdge)
-            let path: [PointerTarget] = [head] + (tail ?? [])
-            let contact: Input.Contact = by.map { by in .wheel(by: by, unit: unit?.unit ?? .pixel) } ?? button?.contact ?? .button(.left)
-            let plane = Double(Int32.max)
-            let samples: [Input.Sample] = path.compactMap { target in target[case: \.point] }
-            let pen: [Bool] = samples.map { sample in sample.pressure != nil || sample.tilt != nil }
-            let reach: Double? = by.map { by in max(by.x.magnitude, by.y.magnitude).rounded() }
-            let offPlane: Bool = samples.contains { sample in sample.at.x.magnitude > plane || sample.at.y.magnitude > plane }
-            let unranged: Bool = samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }
-            action = .input(contact: contact, path: path, focus: nil, hold: paced.hold, modifiers: rawModifiers ?? [], schedule: paced.schedule, edges: paced.edges, windows: windows ?? [])
-            from = rawFrom
-            let placed: [(broken: Bool, key: CodingKeys, message: String)] = [
-                (path.count > 1 && (by != nil || paced.schedule.count > 1), .path, "path of \(path.count) points cannot be combined with wheel scroll or repeat"),
-                (offPlane, .pointer, "pointer coordinates exceed \(Int32.max)"),
-                (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, "wheel delta \(reach ?? 0) must be in 1..<\(Int32.max)"),
-                (pen.contains(true) && contact != .button(.left), .button, "pen data requires left mouse button"),
-                (pen.contains(true) && (pen.contains(false) || samples.count < path.count), .path, "pen data must be present on every point in path"),
-                (unranged, .pointer, "pen pressure must be in 0...1 and tilt in -1...1")
-            ]
-            rules = paced.rules + placed
-        case .press(let ref, let rawAction, let value, let range, let rawFrom):
-            let named: NSAccessibility.Action? = rawAction.map(NSAccessibility.Action.init(rawValue:))
-            action =
-                switch (value, range) {
-                case (.some(.text(let text)), .some(let range)): .replace(ref: ref, range: range, text: text)
-                case (.some, .some): throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [CodingKeys.to], debugDescription: "range replacement requires text"))
-                case (.none, .some(let range)): .select(ref: ref, range: range)
-                case (.some(let value), .none): .set(ref: ref, value: value)
-                case (.none, .none): .press(ref: ref, action: named ?? .press)
-                }
-            from = rawFrom
-            rules = [(named == .raise, .action, "\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press")]
-        case .hold(let modifiers, let hold):
-            action = .input(contact: .modifiers, path: [], focus: nil, hold: hold.duration, modifiers: modifiers, schedule: Self.once, edges: Self.everyEdge, windows: [])
-            from = nil
-            rules = [(modifiers.isEmpty, .modifiers, "hold requires at least one modifier")]
-        }
-        let broken: [(broken: Bool, key: CodingKeys, message: String)] = rules.filter(\.broken)
-        guard let first = broken.first else { return }
-        let description = broken.map(\.message).joined(separator: "; ")
-        throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [first.key], debugDescription: description))
+    private static func input(
+        _ contact: Input.Contact, modifiers: Set<Modifier>?, hold: Milliseconds?, count: Int?, every: Milliseconds?, jitter: Milliseconds?, edge: Input.Edge?, path: [PointerTarget] = [],
+        focus: Int? = nil, windows: [CGWindowID]? = nil
+    ) -> Action {
+        let held = modifiers ?? []
+        let keyed = edge != nil || (hold?.duration ?? .zero) > .zero || !held.isDisjoint(with: [.command, .control])
+        let typed = contact[case: \.text].flatMap { text in keyed && text.count == 1 ? text.first : nil }
+        return .input(
+            contact: typed.map { character in Input.Contact.key(Key(character)) } ?? contact, path: path, focus: focus, hold: hold?.duration ?? .zero, modifiers: held,
+            schedule: Input.Schedule(count: count ?? 1, every: every?.duration, jitter: jitter?.duration ?? .zero), edges: edge.map { edge in [edge] } ?? everyEdge, windows: windows ?? [])
     }
 }

@@ -20,20 +20,16 @@ import Testing
     }
 
     @Test func rejectsTruncatedOrEmptyLayoutData() {
-        let emptyRejected = KeyboardLayout(data: Data(), keyboardType: KeyboardLayoutFixture.ansiKeyboardType) == nil
-        let truncatedRejected = KeyboardLayout(data: Data([0x01, 0x02, 0x03]), keyboardType: KeyboardLayoutFixture.ansiKeyboardType) == nil
-        #expect(emptyRejected)
-        #expect(truncatedRejected)
+        #expect(throws: DecodingError.self) { try KeyboardLayout(data: Data(), keyboardType: KeyboardLayoutFixture.ansiKeyboardType) }
+        #expect(throws: DecodingError.self) { try KeyboardLayout(data: Data([0x01, 0x02, 0x03]), keyboardType: KeyboardLayoutFixture.ansiKeyboardType) }
     }
 
     @Test func rejectsEveryTruncatedPrefixAndCorruptedSubtableInUCKeyboardLayout() {
         let valid = KeyboardLayoutFixture.usANSI()
         let keyboardType = KeyboardLayoutFixture.ansiKeyboardType
 
-        for prefixLength in stride(from: 0, to: valid.count, by: 7) {
-            let truncated = valid.prefix(prefixLength)
-            let rejected = KeyboardLayout(data: truncated, keyboardType: keyboardType) == nil
-            #expect(rejected, "Expected truncated uchr of length \(prefixLength) to be rejected")
+        stride(from: 0, to: valid.count, by: 7).forEach { prefixLength in
+            #expect(throws: DecodingError.self, "Expected truncated uchr of length \(prefixLength) to be rejected") { try KeyboardLayout(data: valid.prefix(prefixLength), keyboardType: keyboardType) }
         }
 
         let modOffset = Int(Self.readUInt32(at: 12 + 28 + 8, in: valid))
@@ -53,14 +49,11 @@ import Testing
             ("badTerminatorsOffset", Self.overwrite(UInt32(valid.count), at: secondHeaderBase + 20, in: valid)),
             ("badSequenceOffset", Self.overwrite(UInt32(valid.count), at: secondHeaderBase + 24, in: valid))
         ]
-        for entry in malformedCases {
-            let rejected = KeyboardLayout(data: entry.data, keyboardType: keyboardType) == nil
-            #expect(rejected, "Expected malformed uchr (\(entry.name)) to be rejected")
-        }
+        malformedCases.forEach { name, data in #expect(throws: DecodingError.self, "Expected malformed uchr (\(name)) to be rejected") { try KeyboardLayout(data: data, keyboardType: keyboardType) } }
     }
 
     @Test func resolvesDirectShiftedAndDeadKeyStrokesFromUSANSIFixture() throws {
-        let layout = try #require(KeyboardLayout(data: KeyboardLayoutFixture.usANSI(), keyboardType: KeyboardLayoutFixture.ansiKeyboardType))
+        let layout = try KeyboardLayout(data: KeyboardLayoutFixture.usANSI(), keyboardType: KeyboardLayoutFixture.ansiKeyboardType)
 
         let lowerA = try #require(layout.strokes(typing: "a", holding: []))
         expectNoDifference(lowerA, [Stroke(code: 0, flags: [], text: .unicode("a"))])

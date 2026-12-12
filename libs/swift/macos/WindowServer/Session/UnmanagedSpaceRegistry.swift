@@ -5,17 +5,10 @@ internal import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
-internal import PrivateSPI.SkyLightSpaces
+internal import PrivateSPI
 internal import Synchronization
 public import System
 internal import WindowLayout
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum ParkDestination: Equatable, Sendable {
-    case unmanagedSpace(spaceID: UInt64)
-    case offscreenCorner(CGPoint)
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -87,7 +80,7 @@ package struct UnmanagedSpaceClient: Sendable {
 }
 
 private enum OwnedUnmanagedSpace: ~Copyable {
-    case live(SLSUnmanagedSpace)
+    case live(rasm_sls_unmanaged_space)
     case injected(UInt64)
 
     var id: UInt64 {
@@ -144,12 +137,10 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     // --- [PARKING]
 
-    public func park(
-        windowID: CGWindowID, originalFrame: CGRect, displayBounds: CGRect, currentSpaceID: UInt64? = nil
-    ) throws(DomainError<WindowServerReason>) -> (destination: ParkDestination, entry: ParkedWindowEntry) {
+    public func park(windowID: CGWindowID, originalFrame: CGRect, displayBounds: CGRect, currentSpaceID: UInt64? = nil) throws(DomainError<WindowServerReason>) -> ParkedWindowEntry {
         let restoreSpaceID = currentSpaceID ?? (client == nil ? catalog.spaces(for: windowID).first : nil)
         return try state.withLock { current throws(DomainError<WindowServerReason>) in
-            if let prior = current.entries[windowID] { return (Self.destination(of: prior), prior) }
+            if let prior = current.entries[windowID] { return prior }
 
             let entry =
                 switch policy.strategy {
@@ -158,7 +149,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
                 case .automatic(let level): try automaticEntry(windowID: windowID, frame: originalFrame, displayBounds: displayBounds, restoreSpaceID: restoreSpaceID, level: level, state: &current)
                 }
             if entry.parkSpaceID == nil { try record(entry, in: &current) }
-            return (Self.destination(of: entry), entry)
+            return entry
         }
     }
 
@@ -292,8 +283,8 @@ public final class UnmanagedSpaceRegistry: Sendable {
             return id
         }
 
-        var rawSpace = SLSUnmanagedSpace()
-        let status = unsafe CGError(rawValue: rasm_sls_unmanaged_space_create(connection.sharedConnectionID, 1, level, &rawSpace)) ?? .failure
+        var rawSpace = rasm_sls_unmanaged_space()
+        let status = unsafe rasm_sls_unmanaged_space_create(connection.sharedConnectionID, 1, level, &rawSpace)
         guard status == .success, rawSpace.space_id != 0 else { throw .init(status, subject: "SLSSpaceCreate") }
         let id = rawSpace.space_id
         current.parkSpace = .live(consume rawSpace)
@@ -301,7 +292,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
     }
 
     private func destroySpace(_ spaceID: UInt64) throws(DomainError<WindowServerReason>) {
-        let destroyed = client?.destroySpace(connection.sharedConnectionID, spaceID) ?? (rasm_sls_space_destroy(connection.sharedConnectionID, spaceID) == CGError.success.rawValue)
+        let destroyed = client?.destroySpace(connection.sharedConnectionID, spaceID) ?? (rasm_sls_space_destroy(connection.sharedConnectionID, spaceID) == .success)
         guard destroyed else { throw .init(CGError.cannotComplete, subject: "SLSSpaceDestroy(\(spaceID))") }
     }
 
@@ -329,10 +320,6 @@ public final class UnmanagedSpaceRegistry: Sendable {
                     offscreenEdge: .maxXEdge, windowSize: frame.size, displayFrame: displayBounds, otherDisplayFrames: otherDisplays, peekSize: policy.offscreenPeekSize)
             } else { cornerFrame }
         return ParkedWindowEntry(windowID: windowID, parkSpaceID: nil, restoreSpaceID: restoreSpaceID, originalFrame: frame, parkedFrame: parkedFrame, parkedAt: now())
-    }
-
-    private static func destination(of entry: ParkedWindowEntry) -> ParkDestination {
-        entry.parkSpaceID.map { .unmanagedSpace(spaceID: $0) } ?? .offscreenCorner((entry.parkedFrame ?? entry.originalFrame).origin)
     }
 
     // --- [JOURNAL]

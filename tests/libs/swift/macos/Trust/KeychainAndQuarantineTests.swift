@@ -15,70 +15,61 @@ import Testing
 @Suite struct KeychainAndQuarantineTests {
     @Test func keychainProtocolAndAccessibilityCasesProduceDistinctSecurityConstants() {
         let protocols = KeychainStore.InternetProtocol.allCases
-        let protocolNames = Set(protocols.map { proto in proto.rawValue as String })
+        let protocolNames = Set(protocols.map { proto in proto.constant as String })
         expectNoDifference(protocols.count, 31)
         expectNoDifference(protocolNames.count, 31)
 
         let accessibilities = KeychainStore.Accessibility.allCases
-        let accessibilityNames = Set(accessibilities.map { item in item.rawValue as String })
+        let accessibilityNames = Set(accessibilities.map { item in item.constant as String })
         expectNoDifference(accessibilities.count, 5)
         expectNoDifference(accessibilityNames.count, 5)
     }
 
-    @Test func keychainItemAttributesAndOptionsBuildDataProtectionAndLegacyQueries() throws {
-        let defaultStore = KeychainStore()
-        expectNoDifference(defaultStore, KeychainStore(protection: .dataProtection, accessGroup: nil, synchronizable: false))
+    @Test func keychainItemAttributesAndOptionsBuildDataProtectionAndFileBasedQueries() throws {
+        expectNoDifference(KeychainStore.dataProtection(), KeychainStore.dataProtection(accessGroup: nil, synchronizable: false))
 
         let generic = KeychainStore.Item.genericPassword(service: "com.example.service", account: "alice")
         expectNoDifference(generic.subject, "com.example.service/alice")
-        let genericAttributes = generic.attributes()
-        expectNoDifference(genericAttributes[kSecAttrService as String] as? String, "com.example.service")
-        expectNoDifference(genericAttributes[kSecAttrAccount as String] as? String, "alice")
+        let genericQuery = KeychainStore.fileBased.query(generic.attributes, context: nil)
+        expectNoDifference(genericQuery[kSecAttrService] as? String, "com.example.service")
+        expectNoDifference(genericQuery[kSecAttrAccount] as? String, "alice")
 
-        let internetMinimal = KeychainStore.Item.internetPassword(server: "example.com", account: "bob")
-        let minimalAttributes = internetMinimal.attributes()
-        let hasProtocol = minimalAttributes.keys.contains(kSecAttrProtocol as String)
-        let hasPort = minimalAttributes.keys.contains(kSecAttrPort as String)
-        #expect(!hasProtocol)
-        #expect(!hasPort)
+        let minimalKeys = Set(KeychainStore.fileBased.query(KeychainStore.Item.internetPassword(server: "example.com", account: "bob").attributes, context: nil).keys)
+        #expect(!minimalKeys.contains(kSecAttrProtocol))
+        #expect(!minimalKeys.contains(kSecAttrPort))
 
         let internet = KeychainStore.Item.internetPassword(server: "example.com", account: "bob", protocol: .https, port: 443)
         expectNoDifference(internet.subject, "example.com/bob")
-        let internetAttributes = internet.attributes()
-        expectNoDifference(internetAttributes[kSecAttrServer as String] as? String, "example.com")
-        expectNoDifference(internetAttributes[kSecAttrProtocol as String] as? String, kSecAttrProtocolHTTPS as String)
-        expectNoDifference(internetAttributes[kSecAttrPort as String] as? Int, 443)
+        let internetQuery = KeychainStore.fileBased.query(internet.attributes, context: nil)
+        expectNoDifference(internetQuery[kSecAttrServer] as? String, "example.com")
+        expectNoDifference(internetQuery[kSecAttrProtocol] as? String, kSecAttrProtocolHTTPS as String)
+        expectNoDifference(internetQuery[kSecAttrPort] as? Int, 443)
 
-        let context = KeychainStore.nonInteractiveContext()
+        let context = LAContext.nonInteractive
         #expect(context.interactionNotAllowed)
-        let protected = KeychainStore().with { store in
-            store.accessGroup = "TEAM.shared"
-            store.synchronizable = true
-        }
-        let protectedQuery = protected.baseQuery(for: generic, context: context, extra: [kSecReturnData as String: true])
-        expectNoDifference(protectedQuery[kSecUseDataProtectionKeychain as String] as? Bool, true)
-        expectNoDifference(protectedQuery[kSecAttrAccessGroup as String] as? String, "TEAM.shared")
-        expectNoDifference(protectedQuery[kSecAttrSynchronizable as String] as? Bool, true)
-        expectNoDifference(protectedQuery[kSecReturnData as String] as? Bool, true)
-        #expect(protectedQuery[kSecUseAuthenticationContext as String] as? LAContext === context)
+        let protected = KeychainStore.dataProtection(accessGroup: "TEAM.shared", synchronizable: true)
+        let protectedQuery = protected.query(generic.attributes, [kSecReturnData: true], context: context)
+        expectNoDifference(protectedQuery[kSecUseDataProtectionKeychain] as? Bool, true)
+        expectNoDifference(protectedQuery[kSecAttrAccessGroup] as? String, "TEAM.shared")
+        expectNoDifference(protectedQuery[kSecAttrSynchronizable] as? Bool, true)
+        expectNoDifference(protectedQuery[kSecReturnData] as? Bool, true)
+        #expect(protectedQuery[kSecUseAuthenticationContext] as? LAContext === context)
 
-        let biometricAttrs = try protected.protectionAttributes(accessibility: .whenUnlockedThisDeviceOnly, accessControlFlags: [.biometryCurrentSet], subject: generic.subject)
-        let hasAccessControl = biometricAttrs[kSecAttrAccessControl as String] != nil
-        let hasAccessible = biometricAttrs[kSecAttrAccessible as String] != nil
+        let biometric = try protected.protection(.whenUnlockedThisDeviceOnly, accessControl: [.biometryCurrentSet], subject: generic.subject)
+        let hasAccessControl = biometric[kSecAttrAccessControl] != nil
+        let hasAccessible = biometric[kSecAttrAccessible] != nil
         #expect(hasAccessControl)
         #expect(!hasAccessible)
 
-        let legacy = KeychainStore(protection: .legacyLogin)
-        let legacyQuery = legacy.baseQuery(for: generic, context: nil)
-        let legacyKeys = Set(legacyQuery.keys)
-        #expect(!legacyKeys.contains(kSecUseDataProtectionKeychain as String))
-        #expect(!legacyKeys.contains(kSecAttrAccessGroup as String))
-        #expect(!legacyKeys.contains(kSecAttrSynchronizable as String))
-        #expect(!legacyKeys.contains(kSecUseAuthenticationContext as String))
+        let fileBasedKeys = Set(KeychainStore.fileBased.query(generic.attributes, context: nil).keys)
+        #expect(!fileBasedKeys.contains(kSecUseDataProtectionKeychain))
+        #expect(!fileBasedKeys.contains(kSecAttrAccessGroup))
+        #expect(!fileBasedKeys.contains(kSecAttrSynchronizable))
+        #expect(!fileBasedKeys.contains(kSecUseAuthenticationContext))
     }
 
-    @Test func quarantineDecodesKnownAndUnknownKindsAndMatchesExtendedAttributeName() throws {
-        for kind in Quarantine.Kind.allCases { expectNoDifference(Quarantine.Kind(rawValue: kind.rawValue), kind) }
+    @Test func quarantineDecodesKnownAndUnknownKinds() throws {
+        expectNoDifference(Quarantine.Kind.allCases.compactMap { kind in Quarantine.Kind(rawValue: kind.rawValue) }, Quarantine.Kind.allCases)
         expectNoDifference(Quarantine.Kind(rawValue: "invalid"), nil)
 
         let empty = Quarantine([:])
@@ -92,10 +83,6 @@ import Testing
 
         let unknown = Quarantine([kLSQuarantineTypeKey as String: "LSQuarantineTypeFuture"])
         expectNoDifference(unknown.type, .unknown("LSQuarantineTypeFuture"))
-
-        expectNoDifference(Quarantine.extendedAttributeName, "com.apple.quarantine")
-        #expect(Quarantine.isExtendedAttribute("com.apple.quarantine"))
-        #expect(!Quarantine.isExtendedAttribute("com.apple.FinderInfo"))
     }
 
     @Test func processResponsibilityResolvesSelfAndThrowsErrnoOnInvalidPID() throws {

@@ -4,7 +4,6 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
-internal import Desktop
 internal import Encoding
 internal import Errors
 internal import Foundation
@@ -20,6 +19,7 @@ internal import WindowServer
 @testable internal import AppleEvents
 @testable internal import Applications
 @testable internal import Automation
+@testable internal import Desktop
 @testable internal import Diagnostics
 @testable internal import RPC
 
@@ -248,7 +248,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
             Issue.record("Unexpected capture mode \(recording)")
             return
         }
-        expectNoDifference(limit.rawValue, 4)
+        expectNoDifference(limit.count, 4)
         expectNoDifference(duration.duration, .milliseconds(1500))
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"action":"AXRaise"}"#) }
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }

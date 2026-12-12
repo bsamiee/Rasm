@@ -122,7 +122,7 @@ public struct DragHoverEvent: Equatable, Hashable, Sendable {
 }
 
 @CasePathable public enum InputEvent: Equatable, Hashable, Sendable {
-    case hotKey(bindingID: String, event: GlobalHotKeyEvent)
+    case hotKey(bindingID: String, shortcut: SystemShortcut, kind: GlobalHotKeyEventKind)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)
     case keyChord(SystemShortcut)

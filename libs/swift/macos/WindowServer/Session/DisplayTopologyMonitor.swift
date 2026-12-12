@@ -1,6 +1,7 @@
 internal import AsyncAlgorithms
 package import Desktop
 package import Foundation
+internal import WindowLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,19 +19,20 @@ package struct TopologySnapshot: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct DisplayTopologyMonitor<SpaceChanges: AsyncSequence & Sendable>: Sendable where SpaceChanges.Element == WindowServerEvent {
+package struct DisplayTopologyMonitor<DisplayChanges: AsyncSequence<Void, Never> & Sendable, SpaceChanges: AsyncSequence & Sendable>: Sendable where SpaceChanges.Element == WindowServerEvent {
     // --- [STREAMS]
 
-    private let makeDisplayStream: @Sendable () throws -> AsyncStream<Void>
+    private let makeDisplayStream: @Sendable () throws -> DisplayChanges
     private let makeSessionStream: @Sendable () -> AsyncStream<Void>
     private let makeSpaceStream: @Sendable () throws -> SpaceChanges
     private let readSnapshot: @Sendable () async throws -> TopologySnapshot
 
     // --- [INITIALIZATION]
 
-    package init(catalog: WindowCatalog, connection: ServerConnection) where SpaceChanges == AsyncThrowingStream<WindowServerEvent, any Error> {
+    package init(catalog: WindowCatalog, connection: ServerConnection, displayChanges: @escaping @Sendable () throws -> DisplayChanges = { try Display.changes() })
+    where SpaceChanges == AsyncThrowingStream<WindowServerEvent, any Error> {
         self.init(
-            displayChanges: { try Display.changes() },
+            displayChanges: displayChanges,
             sessionChanges: {
                 let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let task = Task {
@@ -50,7 +52,7 @@ package struct DisplayTopologyMonitor<SpaceChanges: AsyncSequence & Sendable>: S
     }
 
     package init(
-        displayChanges: @escaping @Sendable () throws -> AsyncStream<Void>, sessionChanges: @escaping @Sendable () -> AsyncStream<Void>, spaceChanges: @escaping @Sendable () throws -> SpaceChanges,
+        displayChanges: @escaping @Sendable () throws -> DisplayChanges, sessionChanges: @escaping @Sendable () -> AsyncStream<Void>, spaceChanges: @escaping @Sendable () throws -> SpaceChanges,
         readSnapshot: @escaping @Sendable () async throws -> TopologySnapshot
     ) {
         makeDisplayStream = displayChanges

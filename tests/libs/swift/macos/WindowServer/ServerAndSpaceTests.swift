@@ -196,8 +196,8 @@ private final class TestSpaceState: Sendable {
                     return c
                 }
                 let area = Display.WorkArea(
-                    id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876), frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-                    uuid: displayUUID)
+                    displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
+                    frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
                 return TopologySnapshot(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
             })
 
@@ -236,7 +236,7 @@ private final class TestSpaceState: Sendable {
         let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
         let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let parked = try registry.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
-        expectNoDifference(parked.destination, .unmanagedSpace(spaceID: 900))
+        expectNoDifference(parked.parkSpaceID, 900)
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
         spaceDouble.state.withLock { current in current.failMoveWindows = true }
@@ -255,7 +255,7 @@ private final class TestSpaceState: Sendable {
 
         spaceDouble.state.withLock { current in current.spacesAvailable = false }
         let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
-        expectNoDifference(fallback.destination, .offscreenCorner(CGPoint(x: 1919, y: 1079)))
+        expectNoDifference(fallback.parkedFrame?.origin, CGPoint(x: 1919, y: 1079))
         try relaunched.shutdown()
         expectNoDifference(spaceDouble.state.withLock(\.restoredFrames)[88], frame)
 

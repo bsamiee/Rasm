@@ -189,23 +189,6 @@ public struct MultitouchPolicy: Equatable, Sendable {
     }
 }
 
-public struct SystemGestureFilter: Equatable, Sendable {
-    public static let gestureEventRawValue: UInt32 = 30
-    public static let dockControlSubtypes: Set<Int64> = [110, 123, 124, 129, 132, 134]
-
-    public let holdDuration: Duration
-    private var lastGestureAt: Duration?
-
-    public init(holdDuration: Duration = SystemGestureFilterPolicy.default.holdDuration) { self.holdDuration = max(.zero, holdDuration) }
-
-    public mutating func recordAppGesture(at timestamp: Duration) { lastGestureAt = timestamp }
-
-    public func shouldSuppressSystemEvent(rawType: UInt32, subtype: Int64, at timestamp: Duration) -> Bool {
-        guard rawType == Self.gestureEventRawValue, Self.dockControlSubtypes.contains(subtype), let lastGestureAt else { return false }
-        return timestamp >= lastGestureAt && timestamp - lastGestureAt <= holdDuration
-    }
-}
-
 public struct MultitouchStateMachine: Equatable, Sendable {
     // --- [STATE]
 
@@ -430,7 +413,9 @@ public final class HyperKeyRemapper: Sendable {
     private let active = Mutex(false)
 
     public convenience init(source: HIDKeyUsage = .capsLock, destination: HIDKeyUsage = .f18) {
-        self.init(setMapping: MultitouchDevice.setUserKeyMapping(source:destination:), removeMapping: MultitouchDevice.removeUserKeyMapping(source:), source: source, destination: destination)
+        self.init(
+            setMapping: MultitouchDevice.setUserKeyMapping(source:destination:), removeMapping: { usage in MultitouchDevice.setUserKeyMapping(source: usage, destination: nil) }, source: source,
+            destination: destination)
     }
 
     package init(setMapping: @escaping @Sendable (UInt64, UInt64) -> Bool, removeMapping: @escaping @Sendable (UInt64) -> Bool, source: HIDKeyUsage = .capsLock, destination: HIDKeyUsage = .f18) {

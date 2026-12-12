@@ -31,7 +31,6 @@ public enum RelayApp {
     // --- [LIFECYCLE]
 
     private(set) var store: Result<AccountStore, DomainError<ProcessReason>>?
-    private let updater: SoftwareUpdate
     private let overlays = OverlayController()
     private let logger: Logger
     private let services: ServiceGroup
@@ -52,11 +51,10 @@ public enum RelayApp {
                     reportUnrecognized: { variable, value, accepted in identity.unrecognized.add(variable: variable, value: value, accepted: accepted) },
                     logUnrecognized: { logger in identity.unrecognized.log(to: logger) }),
                 preferences: Telemetry.PreferenceSync(
-                    initial: identity.preferences, file: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"),
-                    sync: { previous in identity.syncPreferences(previous: previous) }), defaultLogRetention: .seconds(45 * 86_400)))
+                    initial: identity.preferences, file: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"), sync: identity.syncPreferences),
+                defaultLogRetention: .seconds(45 * 86_400)))
         logger = Logger(label: String(reflecting: AppDelegate.self))
-        updater = SoftwareUpdate()
-        services = ServiceGroup(services: [telemetry, MetricKitReports(to: logger)], logger: logger)
+        services = ServiceGroup(services: [telemetry, MetricKitReports(to: logger), SoftwareUpdate()], logger: logger)
         super.init()
     }
 

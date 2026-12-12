@@ -15,34 +15,22 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXUIElement {
-    static func application(for process: pid_t) -> AXUIElement { AXUIElementCreateApplication(process) }
-
     var isRemoteWebContent: Bool { actualProcess != process }
 
-    func parentElement() throws(DomainError<AutomationReason>) -> AXUIElement? {
-        let result = rawAttribute(.parent)
-        return try answered(result.answer, result.value, reading: NSAccessibility.Attribute.parent.rawValue).flatMap(Self.decode)
-    }
-
-    func drawingWindow(using windows: [WindowRecord]) -> CGWindowID? {
-        guard let drawing = drawingWindowID else { return nil }
-        return resolveWindow(drawing: drawing, in: windows)
-    }
-
-    private func resolveWindow(drawing number: CGWindowID, in rows: [WindowRecord]) -> CGWindowID {
-        guard let answering = actualProcess, let process, answering != process else { return number }
-        let served: pid_t =
-            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: answering) }) {
-            case .success(let responsible): responsible
-            case .failure: process
+    func drawingWindow(using rows: [WindowRecord]) -> CGWindowID? {
+        drawingWindowID.map { number in
+            switch (actualProcess, process) {
+            case let (answering?, process?) where answering != process:
+                rows.first { row in row.id == number && row.title != nil }.flatMap { drawing in
+                    let twins: [CGWindowID: WindowRecord] = rows.filter { row in row.bounds == drawing.bounds && row.title == drawing.title }.keyed(by: \.id)
+                    return twins.count == 2 && twins[number]?.ownerPID == answering ? twins.values.first { row in row.id != number } : nil
+                }.flatMap { twin in
+                    twin.ownerPID != answering && twin.ownerPID == (Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: answering) })[case: \.success] ?? process)
+                        ? twin.id : nil
+                } ?? number
+            case (_, _): number
             }
-        guard served != answering, let drawing = rows.first(where: { row in row.id == number }), let title = drawing.title else { return number }
-        let twins = rows.filter { row in (row.ownerPID == answering || row.ownerPID == served) && row.bounds == drawing.bounds && row.title == title }
-        let candidates: [pid_t: Set<CGWindowID>] = Dictionary(grouping: twins, by: \.ownerPID).mapValues { matches in Set(matches.map(\.id)) }
-        guard candidates[answering] == [number], let servedSet = candidates[served], servedSet.count == 1, let match = servedSet.first else { return number }
-        let owners: [CGWindowID: pid_t] = [number: answering, match: served]
-        let consistent: Bool = rows.allSatisfy { row in owners[row.id].map { owner in row.ownerPID == owner } ?? (row.bounds != drawing.bounds || row.title != title) }
-        return consistent ? match : number
+        }
     }
 
     func element() throws(DomainError<AutomationReason>) -> (element: AccessibilityElement, handles: [AXUIElement]) {
@@ -51,104 +39,100 @@ extension AXUIElement {
             handles.append(handle)
             return AccessibilityElement.ID(rawValue: handles.count - 1)
         }
-        let built = try answered(read.answer, read.element, reading: "element") ?? read.element
-        return (built, handles)
+        return (try answered(read.answer, read.element, reading: "element") ?? read.element, handles)
     }
 
     func value(_ attribute: NSAccessibility.Attribute) throws(DomainError<AutomationReason>) -> AttributeValue? {
-        let result = rawAttribute(attribute)
-        let payload = try answered(result.answer, result.value, reading: attribute.rawValue)
-        return payload.flatMap { raw in AttributeValue(raw) { _ in nil } }
+        let read = rawAttribute(attribute)
+        return try answered(read.answer, read.value, reading: attribute.rawValue).flatMap { raw in AttributeValue(raw) { _ in nil } }
     }
 
     func elements(_ attribute: NSAccessibility.Attribute) throws(DomainError<AutomationReason>) -> [AXUIElement] {
-        let result = rawAttribute(attribute)
-        guard let payload = try answered(result.answer, result.value, reading: attribute.rawValue) else { return [] }
-        return (payload as? [AnyObject]).map { items in items.compactMap(Self.decode) } ?? Self.decode(payload).map { element in [element] } ?? []
+        let read = rawAttribute(attribute)
+        return Self.listed(try answered(read.answer, read.value, reading: attribute.rawValue))
     }
 
     func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(DomainError<AutomationReason>) -> [AXUIElement] {
         var total: CFIndex = 0
+        var values: CFArray?
         let counted: AXError = unsafe AXUIElementGetAttributeValueCount(self, attribute.rawValue as CFString, &total)
-        let validated = try answered(counted, total, reading: attribute.rawValue)
-        guard let validated, window.lowerBound < validated else { return [] }
-        var listed: CFArray?
-        let answer: AXError = unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, window.lowerBound, window.count, &listed)
-        let payload = try answered(answer, listed, reading: attribute.rawValue)
-        return ((payload as? [AnyObject]) ?? []).compactMap(Self.decode)
-    }
-
-    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(DomainError<AutomationReason>) -> CFTypeRef? {
-        let result = (self as AXUIElement).parameterized(attribute, parameter) as (answer: AXError, value: CFTypeRef?)
-        return try answered(result.answer, result.value, reading: attribute.rawValue)
-    }
-
-    func readParameterizedAttributes() throws(DomainError<AutomationReason>) -> Set<NSAccessibility.ParameterizedAttribute> {
-        let result = parameterizedAttributes()
-        return try answered(result.answer, result.attributes, reading: "parameterized attributes") ?? []
+        let shown: CFIndex = try answered(counted, total, reading: attribute.rawValue) ?? 0
+        let answer: AXError = unsafe window.lowerBound < shown ? AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, window.lowerBound, window.count, &values) : .noValue
+        return Self.listed(try answered(answer, values, reading: attribute.rawValue))
     }
 
     func elements(matching keys: [NSAccessibilitySearchKey], containing text: String?, visibleOnly: Bool) throws(DomainError<AutomationReason>) -> [AXUIElement] {
-        let stated: [String: Any] = [NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchResultsLimitKey: UInt32.max, kAXVisibleOnlyKey: visibleOnly]
-        let predicate: [String: Any] = stated.merging(text.map { text in [NSAccessibilitySearchTextKey: text] } ?? [:]) { first, _ in first }
-        let found: CFTypeRef? = try parameterized(.uiElementsForSearchPredicateParameterizedAttribute, predicate as CFDictionary)
-        return ((found as? [AnyObject]) ?? []).compactMap(Self.decode)
+        let predicate: [String: Any?] = [
+            NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchResultsLimitKey: UInt32.max, kAXVisibleOnlyKey: visibleOnly, NSAccessibilitySearchTextKey: text
+        ]
+        return Self.listed(try parameterized(.uiElementsForSearchPredicateParameterizedAttribute, predicate.compactMapValues(\.self) as CFDictionary))
+    }
+
+    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(DomainError<AutomationReason>) -> CFTypeRef? {
+        let read = (self as AXUIElement).parameterized(attribute, parameter) as (answer: AXError, value: CFTypeRef?)
+        return try answered(read.answer, read.value, reading: attribute.rawValue)
+    }
+
+    func readParameterizedAttributes() throws(DomainError<AutomationReason>) -> Set<NSAccessibility.ParameterizedAttribute> {
+        let read = parameterizedAttributes()
+        return try answered(read.answer, read.attributes, reading: "parameterized attributes") ?? []
+    }
+
+    func offers(_ action: NSAccessibility.Action) throws(DomainError<AutomationReason>) -> Bool {
+        let read = actions()
+        return try answered(read.answer, read.actions, reading: "actions")?.contains(action) == true
     }
 
     func runs(of read: AccessibilityElement, interning intern: (AXUIElement) -> AccessibilityElement.ID) throws(DomainError<AutomationReason>) -> [Control.Run] {
-        guard read.subrole != .secureTextField else { return [] }
-        let listed = try readParameterizedAttributes()
-        let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { range in range.length > 0 ? CFRange(location: range.location, length: range.length) : nil }
-        let source: (start: Int, styled: CFTypeRef?, indexed: Bool) =
-            switch (listed.contains(.attributedStringForRange) ? visible : nil, listed.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange])) {
-            case (.some(let visible), _):
-                (
-                    visible.location, try AXValue.encode(visible).flatMap { (span: AXValue) throws(DomainError<AutomationReason>) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) },
-                    true
-                )
-            case (.none, true):
-                (
-                    0,
-                    try parameterized(.textMarkerRangeForUIElement, self).flatMap { (whole: CFTypeRef) throws(DomainError<AutomationReason>) -> CFTypeRef? in
-                        try parameterized(.attributedStringForTextMarkerRange, whole)
-                    }, false
-                )
-            case (.none, false): (0, nil, true)
+        let offered: Set<NSAccessibility.ParameterizedAttribute> = try read.subrole == .secureTextField ? [] : readParameterizedAttributes()
+        let ranged: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { range in
+            range.length > 0 && offered.contains(.attributedStringForRange) ? CFRange(location: range.location, length: range.length) : nil
+        }
+        let indexed: Set<NSAccessibility.ParameterizedAttribute> = ranged == nil ? [] : offered
+        let start: Int = ranged?.location ?? 0
+        let source: CFTypeRef? =
+            switch (ranged, offered.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange])) {
+            case (let range?, _): try AXValue.encode(range).flatMap { (span: AXValue) throws(DomainError<AutomationReason>) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) }
+            case (nil, true):
+                try parameterized(.textMarkerRangeForUIElement, self).flatMap { (whole: CFTypeRef) throws(DomainError<AutomationReason>) -> CFTypeRef? in
+                    try parameterized(.attributedStringForTextMarkerRange, whole)
+                }
+            case (nil, false): nil
             }
-        guard let styled = source.styled as? NSAttributedString, styled.length > 0 else { return [] }
-        let start = source.start
-        let ends: [Int] = source.indexed && listed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [start, start + max(styled.length - 1, 0)] : []
-        let lines: [Int] = try ends.map { (index: Int) throws(DomainError<AutomationReason>) -> Int? in
-            let raw: CFTypeRef? = try parameterized(.lineForIndex, index as NSNumber)
-            return (raw as? NSNumber).map(\.intValue).flatMap { line in line == NSNotFound ? nil : line }
-        }.compactMap(\.self)
-        let following: [Int] = lines.count == 2 && lines[0] < lines[1] ? Array(stride(from: lines[0] + 1, through: lines[1], by: 1)) : []
-        let breaks: [Int] = try following.map { (line: Int) throws(DomainError<AutomationReason>) -> Int? in
-            let raw: CFTypeRef? = try parameterized(.rangeForLine, line as NSNumber)
-            return raw.flatMap { value in AttributeValue(value, interning: intern)?.range.map { range in range.location - start } }
-        }.compactMap(\.self)
-        let rawRuns = sequence(state: 0) { index -> (range: NSRange, attributes: [NSAttributedString.Key: Any])? in
-            guard index < styled.length else { return nil }
-            var effective = NSRange()
-            let attributes = unsafe styled.attributes(at: index, effectiveRange: &effective)
-            index = NSMaxRange(effective)
-            return (effective, attributes)
-        }
-        let collected = rawRuns.flatMap { run in
-            let cuts = [run.range.location] + breaks.filter { cut in run.range.location < cut && cut < NSMaxRange(run.range) } + [NSMaxRange(run.range)]
-            return cuts.adjacentPairs().map { startCut, endCut in (range: NSRange(location: startCut, length: endCut - startCut), attributes: run.attributes) }
-        }
-        return try collected.map { run throws(DomainError<AutomationReason>) in
-            let bounds = CFRange(location: start + run.range.location, length: run.range.length)
-            let frame: CFTypeRef? =
-                try source.indexed && listed.contains(.boundsForRange)
-                ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(DomainError<AutomationReason>) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
-            return Control.Run(
-                range: Control.TextRange(location: bounds.location, length: bounds.length), text: styled.attributedSubstring(from: run.range).string,
-                attributes: Dictionary(
-                    uniqueKeysWithValues: run.attributes.compactMap { key, value in AttributeValue(value as CFTypeRef, interning: intern).map { decoded in (key.rawValue, decoded) } }),
-                frame: frame.flatMap { value in AttributeValue(value, interning: intern)?.rect }.flatMap { rect in rect.isEmpty ? nil : rect })
-        }
+        return try (source as? NSAttributedString).flatMap { styled in styled.length > 0 ? styled : nil }.map { (styled: NSAttributedString) throws(DomainError<AutomationReason>) -> [Control.Run] in
+            let line = { [self] (index: Int) throws(DomainError<AutomationReason>) -> Int? in
+                try parameterized(.lineForIndex, index as NSNumber).flatMap { raw in (raw as? NSNumber)?.intValue }.flatMap { line in line == NSNotFound ? nil : line }
+            }
+            let ends: (first: Int?, last: Int?) = try indexed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? (line(start), line(start + styled.length - 1)) : (nil, nil)
+            let following: [Int] =
+                switch ends {
+                case let (first?, last?) where first < last: Array(first + 1...last)
+                case (_, _): []
+                }
+            let breaks: [Int] = try following.map { (line: Int) throws(DomainError<AutomationReason>) -> Int? in
+                try parameterized(.rangeForLine, line as NSNumber).flatMap { value in AttributeValue(value, interning: { _ in nil })?.range.map { range in range.location - start } }
+            }.compactMap(\.self)
+            let run = { (index: Int) -> (range: NSRange, attributes: [NSAttributedString.Key: Any]) in
+                var effective = NSRange()
+                let attributes = unsafe styled.attributes(at: index, effectiveRange: &effective)
+                return (effective, attributes)
+            }
+            let pieces = sequence(first: run(0)) { prior in NSMaxRange(prior.range) < styled.length ? run(NSMaxRange(prior.range)) : nil }.flatMap { segment in
+                let attributes: [String: AttributeValue] = Dictionary(
+                    uniqueKeysWithValues: segment.attributes.compactMap { key, value in AttributeValue(value as CFTypeRef, interning: intern).map { decoded in (key.rawValue, decoded) } })
+                let cuts: [Int] = [segment.range.location] + breaks.filter { cut in segment.range.location < cut && cut < NSMaxRange(segment.range) } + [NSMaxRange(segment.range)]
+                return cuts.adjacentPairs().map { lower, upper in (range: NSRange(location: lower, length: upper - lower), attributes: attributes) }
+            }
+            return try pieces.map { piece throws(DomainError<AutomationReason>) in
+                let bounds = CFRange(location: start + piece.range.location, length: piece.range.length)
+                let frame: CFTypeRef? =
+                    try indexed.contains(.boundsForRange)
+                    ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(DomainError<AutomationReason>) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
+                return Control.Run(
+                    range: Control.TextRange(location: bounds.location, length: bounds.length), text: styled.attributedSubstring(from: piece.range).string, attributes: piece.attributes,
+                    frame: frame.flatMap { value in AttributeValue(value, interning: { _ in nil })?.rect }.flatMap { rect in rect.isEmpty ? nil : rect })
+            }
+        } ?? []
     }
 
     func settable(_ attribute: NSAccessibility.Attribute) throws(DomainError<AutomationReason>) -> Bool {
@@ -160,11 +144,17 @@ extension AXUIElement {
         }
     }
 
-    func failure(_ error: AXError, reading attribute: String) -> DomainError<AutomationReason> {
-        let subject: String = process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute
-        return DomainError<AutomationReason>(error, subject: subject, process: process) {
-            DomainError<AutomationReason>(subject: "\(attribute) of \(self.diagnosticName)", reason: .accessibility(AccessibilityStatus(error)))
+    func scroll(to goal: Double) throws(DomainError<AutomationReason>) -> Double? {
+        switch writeAttribute(.value, value: goal as NSNumber) {
+        case .success: try value(.value)?.number
+        case let answer: throw .init(answer, subject: "scroll bar of \(diagnosticName)", process: process, call: .action)
         }
+    }
+
+    func failure(_ error: AXError, reading attribute: String) -> DomainError<AutomationReason> {
+        DomainError<AutomationReason>(
+            error, subject: process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute, process: process,
+            statusSubject: "\(attribute) of \(diagnosticName)")
     }
 
     func answered<Value>(_ answer: AXError, _ value: Value?, reading attribute: String) throws(DomainError<AutomationReason>) -> Value? {
@@ -173,5 +163,9 @@ extension AXUIElement {
         case .cannotComplete, .apiDisabled: throw failure(answer, reading: attribute)
         default: nil
         }
+    }
+
+    private static func listed(_ payload: CFTypeRef?) -> [AXUIElement] {
+        (payload as? [AnyObject]).map { items in items.compactMap(Self.decode) } ?? payload.flatMap(Self.decode).map { element in [element] } ?? []
     }
 }

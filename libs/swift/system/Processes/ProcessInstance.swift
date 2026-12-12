@@ -56,7 +56,7 @@ extension ProcessInstance {
 
     var absence: DomainError<ProcessReason> { DomainError<ProcessReason>(subject: rawValue, reason: .system(.noSuchProcess)) }
 
-    func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
+    package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
         let outcome = Result { () throws(Failure) in try body() }
         guard !hasExited else { throw exited }
         return try outcome.get()

@@ -20,8 +20,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
     public let asleep: Bool
     public let secureInput: Bool
 
-    public init(onConsole: Bool, locked: Bool, asleep: Bool, secureInput: Bool) { (self.onConsole, self.locked, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput) }
-
     public var availability: Availability {
         switch (onConsole, locked, asleep) {
         case (false, _, _): .notOnConsole
@@ -35,33 +33,25 @@ public struct LoginSession: Codable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LoginSession {
-    // --- [CONSTANTS]
-
-    private static let screenIsLockedKey = "CGSSessionScreenIsLocked"
-    private static let lockNotifications = ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"]
-
-    // --- [QUERIES]
-
     public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return Self(
-            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?[Self.screenIsLockedKey] as? Bool == true, asleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
             secureInput: isSecureInputEnabled())
     }
 
-    public static func changes() -> some AsyncSequence<Self, Never> & Sendable { changes(extraTriggers: [Void]().async) }
-
-    public static func changes<S: AsyncSequence<Void, Never> & Sendable>(extraTriggers: S, read: @escaping @Sendable () -> Self = { Self.current() }) -> some AsyncSequence<Self, Never> & Sendable {
-        let (activations, activation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
-        let tokens: [NotificationCenter.ObservationToken] = [
-            workspace.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in activation.yield() },
-            workspace.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in activation.yield() }
+    public static func changes(
+        extraTriggers: some AsyncSequence<Void, Never> & Sendable = AsyncStream<Void>.makeStream().stream, read: @escaping @Sendable () -> Self = current
+    ) -> some AsyncSequence<Self, Never> & Sendable {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let (activity, active) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let tokens = [
+            workspace.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in active.yield() },
+            workspace.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in active.yield() },
+            workspace.addObserver(for: NSWorkspace.ScreensDidSleepMessage.self) { _ in active.yield() }, workspace.addObserver(for: NSWorkspace.ScreensDidWakeMessage.self) { _ in active.yield() }
         ]
-        activation.onTermination = { _ in for token in tokens { workspace.removeObserver(token) } }
-        let screens = merge(
-            workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { _ in () }, workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { _ in () }, activations)
-        let triggers = merge(screens, DistributedNotification.stream(names: Self.lockNotifications), extraTriggers)
-        return chain([()].async, triggers).map { _ in read() }.removeDuplicates()
+        active.onTermination = { _ in tokens.forEach { token in workspace.removeObserver(token) } }
+        let locks = DistributedNotification.stream(names: ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"])
+        return chain([()].async, merge(activity, locks, extraTriggers)).map { _ in read() }.removeDuplicates()
     }
 }

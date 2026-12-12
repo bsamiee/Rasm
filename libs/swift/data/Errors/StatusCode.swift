@@ -13,6 +13,8 @@ public protocol StatusCode: CustomNSError, Hashable, LocalizedError, Sendable {
 }
 
 extension StatusCode {
+    public static var errorDomain: String { String(reflecting: Code.self) }
+
     public var errorDescription: String? { name }
 
     public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name] }

@@ -1,8 +1,7 @@
 public import Errors
 public import AppKit
 public import CoreGraphics
-internal import PrivateSPI.LayerSurface
-internal import PrivateSPI.SkyLightConnection
+internal import PrivateSPI
 public import QuartzCore
 public import WindowLayout
 
@@ -15,9 +14,16 @@ public struct OverlaySurfaceCapabilities: Equatable, Sendable {
     public let hasCASDFLayer: Bool
 
     public static var live: Self {
-        Self(
-            hasLayerRim: rasm_layer_rim_available_check(), hasCAContext: rasm_ca_context_available_check(), hasGlassVariant: rasm_glass_variant_available_check(),
-            hasCASDFLayer: rasm_ca_sdf_layer_available_check())
+        let cornerRadii = unsafe class_getInstanceMethod(CALayer.self, #selector(getter: CALayer.cornerRadii)).flatMap { unsafe method_getTypeEncoding($0) }.map { unsafe String(cString: $0) }
+        let attaches = if #_hasSymbol(SLSSetWindowLayerContext) { true } else { false }
+        return Self(
+            hasLayerRim: cornerRadii?.hasPrefix("{CACornerRadii={CGSize=dd}{CGSize=dd}{CGSize=dd}{CGSize=dd}}") == true
+                && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
+                    CALayer.instancesRespond(to:)),
+            hasCAContext: attaches && NSClassFromString("CAContext") != nil && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:)),
+            hasGlassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:)),
+            hasCASDFLayer: NSClassFromString("CASDFLayer") != nil)
     }
 
     public init(hasLayerRim: Bool, hasCAContext: Bool, hasGlassVariant: Bool = false, hasCASDFLayer: Bool = false) {
@@ -46,20 +52,45 @@ public struct OverlayRimConfiguration: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+private struct ServerWindow: ~Copyable {
+    let connectionID: Int32
+    let id: CGWindowID
+
+    init(connectionID: Int32, frame: CGRect) throws(DomainError<WindowServerReason>) {
+        if #_hasSymbol(unsafe SLSNewWindow), #_hasSymbol(SLSReleaseWindow) {
+            let region = try SkyLightRegistry.region(frame)
+            var created = kCGNullWindowID
+            let status = unsafe SLSNewWindow(connectionID, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &created)
+            self.id =
+                switch (status, created) {
+                case (.success, kCGNullWindowID): throw DomainError<WindowServerReason>(CGError.failure, subject: "SLSNewWindow")
+                case (.success, _): created
+                default: throw DomainError<WindowServerReason>(status, subject: "SLSNewWindow")
+                }
+            self.connectionID = connectionID
+        } else {
+            throw DomainError<WindowServerReason>(subject: "SLSNewWindow", reason: .absent)
+        }
+    }
+
+    deinit { SLSReleaseWindow(connectionID, id) }
+}
+
 @MainActor public final class OverlaySurface {
     // --- [CONSTANTS]
 
-    public nonisolated static var capabilities: OverlaySurfaceCapabilities { .live }
+    public nonisolated static let capabilities = OverlaySurfaceCapabilities.live
 
     // --- [PROPERTIES]
 
-    private let connectionID: Int32
-    private let window: SLSWindow
-    private let context: CAContextHandle
+    private let window: ServerWindow
+    private let context: CAContext
     public let layer: CALayer
     public private(set) var frame: CGRect
 
-    public var windowID: CGWindowID { window.window_id }
+    private var connectionID: Int32 { window.connectionID }
+
+    public var windowID: CGWindowID { window.id }
 
     // --- [INITIALIZATION]
 
@@ -73,29 +104,26 @@ public struct OverlayRimConfiguration: Equatable, Sendable {
     public init(
         frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(DomainError<WindowServerReason>) {
-        let resolvedConnectionID = connectionID ?? rasm_sls_main_connection_get()
-        guard resolvedConnectionID != 0 else { throw DomainError<WindowServerReason>(CGError.invalidConnection, subject: "OverlaySurface") }
-        var createdWindow = SLSWindow()
-        let createStatus = unsafe CGError(rawValue: rasm_sls_window_create(resolvedConnectionID, frame, Int32(NSWindow.BackingStoreType.buffered.rawValue), &createdWindow)) ?? .failure
-        guard createStatus == .success, createdWindow.window_id != kCGNullWindowID else { throw DomainError<WindowServerReason>(createStatus, subject: "SLSNewWindow") }
-        guard let createdContext = rasm_ca_context_create(resolvedConnectionID, nil) else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "CAContextCreate") }
-        _ = rasm_ca_context_color_space_set(createdContext, colorSpace)
+        let resolvedConnectionID = try SkyLightRegistry.connectionID(connectionID)
+        let createdWindow = try ServerWindow(connectionID: resolvedConnectionID, frame: frame)
+        let createdID = createdWindow.id
         let hostLayer = CALayer()
         hostLayer.frame = CGRect(origin: .zero, size: frame.size)
         hostLayer.contentsScale = backingScale
-        guard rasm_ca_context_layer_set(createdContext, hostLayer) else {
-            rasm_ca_context_invalidate(createdContext)
-            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "CAContextSetLayer")
+        let attachment = (Self.capabilities.hasCAContext ? CAContext(cgsConnection: UInt32(bitPattern: resolvedConnectionID), options: nil) : nil).map { context in
+            context.colorSpace = colorSpace
+            context.layer = hostLayer
+            return (context, SLSSetWindowLayerContext(resolvedConnectionID, createdID, context))
         }
-        let attachStatus = CGError(rawValue: rasm_sls_window_layer_context_set(resolvedConnectionID, createdWindow.window_id, createdContext)) ?? .failure
-        guard attachStatus == .success else {
-            rasm_ca_context_invalidate(createdContext)
-            throw DomainError<WindowServerReason>(attachStatus, subject: "SLSSetWindowLayerContext")
+        switch attachment {
+        case let (context, .success)?: self.context = context
+        case let (context, status)?:
+            context.invalidate()
+            throw DomainError<WindowServerReason>(status, subject: "SLSSetWindowLayerContext")
+        case nil: throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "CAContextCreate")
         }
-        if ignoreForScreenCapture { _ = rasm_sls_window_capture_ignore_set(resolvedConnectionID, createdWindow.window_id, true) }
-        self.connectionID = resolvedConnectionID
+        _ = ServerConnection.ignoreCapture(ignoreForScreenCapture, of: createdID, on: resolvedConnectionID)
         self.window = consume createdWindow
-        self.context = createdContext
         self.layer = hostLayer
         self.frame = frame
     }
@@ -106,56 +134,56 @@ public struct OverlayRimConfiguration: Equatable, Sendable {
 
     public func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
         if frame == nextFrame, backingScale == nil || layer.contentsScale == backingScale { return }
-        guard let transaction = rasm_sls_transaction_create(connectionID) else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSTransactionCreate") }
-        let shapeStatus = CGError(rawValue: transaction.setShape(nextFrame, for: window.window_id)) ?? .failure
-        guard shapeStatus == .success else { throw DomainError<WindowServerReason>(shapeStatus, subject: "SLSTransactionSetWindowShape") }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.frame = CGRect(origin: .zero, size: nextFrame.size)
-        if let backingScale { layer.contentsScale = backingScale }
-        let commitStatus = CGError(rawValue: transaction.commit(synchronous: synchronous)) ?? .failure
+        let applied = Result { () throws(DomainError<WindowServerReason>) in
+            try SkyLightRegistry.applySkyLightTransaction([.shape(windowID, nextFrame)], connectionID: connectionID, synchronous: synchronous)
+            layer.frame = CGRect(origin: .zero, size: nextFrame.size)
+            if let backingScale { layer.contentsScale = backingScale }
+        }
         CATransaction.commit()
-        guard commitStatus == .success else { throw DomainError<WindowServerReason>(commitStatus, subject: "SLSTransactionCommit") }
+        try applied.get()
         frame = nextFrame
     }
 
     public func setIgnoreForScreenCapture(_ ignored: Bool) throws(DomainError<WindowServerReason>) {
-        let status = CGError(rawValue: rasm_sls_window_capture_ignore_set(connectionID, window.window_id, ignored)) ?? .failure
-        guard status == .success else { throw DomainError<WindowServerReason>(status, subject: "SLSSetWindowCaptureIgnore(\(window.window_id))") }
+        try DomainError<WindowServerReason>.check(ServerConnection.ignoreCapture(ignored, of: windowID, on: connectionID), subject: "SLSSetWindowCaptureIgnore(\(windowID))")
     }
 
     public func order(_ placement: WindowOrderPlacement, relativeTo otherWindowID: CGWindowID = kCGNullWindowID, synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
-        try commitTransaction(synchronous: synchronous, subject: "SLSTransactionOrderWindow") { transaction in transaction.order(window.window_id, mode: placement.rawValue, relativeTo: otherWindowID)
-        }
+        try SkyLightRegistry.applySkyLightTransaction([.order(windowID, relativeTo: otherWindowID, placement: placement)], connectionID: connectionID, synchronous: synchronous)
     }
 
     public func setLevel(_ level: Int32, synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
-        try commitTransaction(synchronous: synchronous, subject: "SLSTransactionSetWindowLevel") { transaction in transaction.setLevel(level, for: window.window_id) }
+        try SkyLightRegistry.applySkyLightTransaction([.level(windowID, level)], connectionID: connectionID, synchronous: synchronous)
     }
 
     @discardableResult public func configureRim(_ configuration: OverlayRimConfiguration) -> Bool { Self.configureRim(configuration, on: layer) }
 
     public func invalidate() {
-        _ = rasm_ca_context_layer_set(context, nil)
-        rasm_ca_context_invalidate(context)
-    }
-
-    private func commitTransaction(synchronous: Bool, subject: String, _ apply: (SLSTransaction) -> Int32) throws(DomainError<WindowServerReason>) {
-        guard let transaction = rasm_sls_transaction_create(connectionID) else { throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSTransactionCreate") }
-        let stepStatus = CGError(rawValue: apply(transaction)) ?? .failure
-        guard stepStatus == .success else { throw DomainError<WindowServerReason>(stepStatus, subject: subject) }
-        let commitStatus = CGError(rawValue: transaction.commit(synchronous: synchronous)) ?? .failure
-        guard commitStatus == .success else { throw DomainError<WindowServerReason>(commitStatus, subject: "SLSTransactionCommit") }
+        context.layer = nil
+        context.invalidate()
     }
 
     // --- [STATIC_OPERATIONS]
 
     @discardableResult public static func configureRim(_ configuration: OverlayRimConfiguration, on layer: CALayer) -> Bool {
-        let radii = CornerRadii(
-            top_leading: configuration.cornerRadii.topLeading, top_trailing: configuration.cornerRadii.topTrailing, bottom_trailing: configuration.cornerRadii.bottomTrailing,
-            bottom_leading: configuration.cornerRadii.bottomLeading)
-        return rasm_layer_rim_set(layer, radii, configuration.color, configuration.width, configuration.opacity, configuration.softRim)
+        let rimmed = capabilities.hasLayerRim ? layer : nil
+        let corner = { (radius: Double) in CGSize(width: radius, height: radius) }
+        rimmed?.cornerRadii = CACornerRadii(
+            top_left: corner(configuration.cornerRadii.topLeading), top_right: corner(configuration.cornerRadii.topTrailing), bottom_right: corner(configuration.cornerRadii.bottomTrailing),
+            bottom_left: corner(configuration.cornerRadii.bottomLeading))
+        rimmed?.rimColor = configuration.color
+        rimmed?.rimWidth = configuration.width
+        rimmed?.rimOpacity = configuration.opacity
+        (rimmed?.responds(to: #selector(setter: CALayer.softRim)) == true ? rimmed : nil)?.softRim = configuration.softRim
+        return rimmed != nil
     }
 
-    @discardableResult public static func applyGlassVariant(_ variant: Int, to view: NSGlassEffectView) -> Bool { rasm_glass_variant_set(view, Int64(variant)) }
+    @discardableResult public static func applyGlassVariant(_ variant: Int, to view: NSGlassEffectView) -> Bool {
+        let clamped = min(max(variant, 0), 21)
+        let varied = capabilities.hasGlassVariant ? view : nil
+        varied?._variant = clamped
+        return varied?._variant == clamped
+    }
 }

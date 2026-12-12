@@ -105,8 +105,8 @@ private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictio
     }
 
     @Test func resolvesCommandsByName() throws {
-        expectNoDifference(try dictionary.command(.name("launch file"), taking: []).name, "open")
-        expectNoDifference(try dictionary.command(nil, taking: ["runtime"]).name, "do script")
+        expectNoDifference(try dictionary.command(.name("launch file"), taking: []).get().name, "open")
+        expectNoDifference(try dictionary.command(.script, taking: ["runtime"]).get().name, "do script")
     }
 
     @Test func resolvesClassesByPluralAndSynonym() throws {

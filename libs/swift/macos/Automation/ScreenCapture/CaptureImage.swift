@@ -2,7 +2,6 @@
 internal import CoreText
 internal import Errors
 internal import Foundation
-internal import Imaging
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,61 +11,59 @@ private let annotationText = CGColor(gray: 1, alpha: 1)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
-        guard width > 0, height > 0, area.width > 0, area.height > 0 else { return self }
-        let meeting: [Capture.Annotation] = annotations.filter { annotation in annotation.frame.intersects(area) }
-        guard !meeting.isEmpty else { return self }
-        let subject = "annotations \(width)x\(height)"
-        let rgbSpace: CGColorSpace? = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
-        guard let space = rgbSpace,
-            let context = unsafe CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue))
-        else { throw DomainError<AutomationReason>(subject: subject, reason: .absent) }
-        let scale: (x: CGFloat, y: CGFloat) = (CGFloat(width) / area.width, CGFloat(height) / area.height)
-        let pixel: CGFloat = min(scale.x, scale.y)
-        let font = CTFontCreateUIFontForLanguage(.smallSystem, 11 * max(1, pixel) / pixel, nil) ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * max(1, pixel) / pixel, nil)
-        let frames: [CGRect] = meeting.map(\.frame)
-        let fontAttributeKey = NSAttributedString.Key(kCTFontAttributeName as String)
-        let textAttributeKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
-        let labels = Array(
-            sequence(state: (index: meeting.startIndex, placed: [CGRect]())) { state -> (label: CGRect, line: CTLine, baselineOffset: CGFloat)? in
-                guard state.index < meeting.endIndex else { return nil }
-                let annotation = meeting[state.index]
-                state.index += 1
-                let attributed = NSAttributedString(string: annotation.label, attributes: [fontAttributeKey: font, textAttributeKey: true])
-                let line = CTLineCreateWithAttributedString(attributed)
-                let bounds: CGRect = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
-                let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
-                let beside: [CGRect] = [
-                    CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.minY - size.height), size: size),
-                    CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.maxY), size: size), CGRect(origin: CGPoint(x: annotation.frame.maxX, y: annotation.frame.minY), size: size),
-                    CGRect(origin: CGPoint(x: annotation.frame.minX - size.width, y: annotation.frame.minY), size: size)
-                ]
-                let corner = CGPoint(x: min(max(annotation.frame.minX, area.minX), area.maxX - size.width), y: min(max(annotation.frame.minY, area.minY), area.maxY - size.height))
-                let label: CGRect =
-                    beside.first { spot in
-                        area.contains(spot) && state.placed.allSatisfy { held in !spot.intersects(held) } && frames.allSatisfy { other in other.contains(annotation.frame) || !spot.intersects(other) }
-                    } ?? CGRect(origin: corner, size: size)
-                state.placed.append(label)
-                return (label: label, line: line, baselineOffset: bounds.maxY)
-            })
+    func annotated(with annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
+        let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.frame.intersects(area) } : []
+        return try meeting.isEmpty ? self : marked(with: meeting, in: area)
+    }
+
+    private func marked(with annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
+        let absent = DomainError<AutomationReason>(subject: "annotations \(width)x\(height)", reason: .absent)
+        let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
+        let point = max(1, min(scale.x, scale.y)) / min(scale.x, scale.y)
+        let font = CTFontCreateUIFontForLanguage(.smallSystem, 11 * point, nil) ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * point, nil)
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
+        ]
+        let frames = annotations.map(\.frame)
+        let labels = annotations.reduce(into: [(box: CGRect, line: CTLine, baseline: CGFloat)]()) { placed, annotation in
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: annotation.label, attributes: attributes))
+            let bounds = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
+            let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
+            let frame = annotation.frame
+            let corner = CGPoint(x: min(max(frame.minX, area.minX), area.maxX - size.width), y: min(max(frame.minY, area.minY), area.maxY - size.height))
+            let box =
+                [CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)]
+                .map { origin in CGRect(origin: origin, size: size) }.first { spot in
+                    area.contains(spot) && placed.allSatisfy { held in !spot.intersects(held.box) } && frames.allSatisfy { other in other.contains(frame) || !spot.intersects(other) }
+                } ?? CGRect(origin: corner, size: size)
+            placed.append((box: box, line: line, baseline: bounds.maxY))
+        }
+        let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
+        let context: CGContext =
+            switch space.flatMap({ space in
+                unsafe CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue))
+            }) {
+            case let context?: context
+            case nil: throw absent
+            }
         context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: scale.x, y: -scale.y)
-        context.translateBy(x: -area.minX, y: -area.minY)
+        context.concatenate(CGAffineTransform(translationX: 0, y: CGFloat(height)).scaledBy(x: scale.x, y: -scale.y).translatedBy(x: -area.minX, y: -area.minY))
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.setLineWidth(max(1, pixel) / pixel)
+        context.setLineWidth(point)
         context.setStrokeColor(annotationFill)
         context.addRects(frames)
         context.strokePath()
-        for entry in labels {
-            context.setFillColor(annotationFill)
-            context.fill(entry.label)
-            context.setFillColor(annotationText)
-            context.textPosition = CGPoint(x: entry.label.minX + entry.baselineOffset / 4, y: entry.label.minY + entry.baselineOffset)
-            CTLineDraw(entry.line, context)
+        context.setFillColor(annotationFill)
+        context.fill(labels.map(\.box))
+        context.setFillColor(annotationText)
+        labels.forEach { label in
+            context.textPosition = CGPoint(x: label.box.minX + label.baseline / 4, y: label.box.minY + label.baseline)
+            CTLineDraw(label.line, context)
         }
-        guard let marked = context.makeImage() else { throw DomainError<AutomationReason>(subject: subject, reason: .absent) }
-        return marked
+        return switch context.makeImage() {
+        case let marked?: marked
+        case nil: throw absent
+        }
     }
 }

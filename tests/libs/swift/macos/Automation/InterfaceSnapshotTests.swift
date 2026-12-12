@@ -16,8 +16,8 @@ internal import WindowServer
         let window = AccessibilityElement(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
         let snapshot = AccessibilitySnapshot(elements: [application, window], roots: [application.id, window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], extras: nil)
 
-        expectNoDifference(Container.Kind(application, root: true, in: snapshot), nil)
-        expectNoDifference(Container.Kind(window, root: true, in: snapshot), .window)
+        expectNoDifference(application.containerKind(root: true, in: snapshot), nil)
+        expectNoDifference(window.containerKind(root: true, in: snapshot), .window)
     }
 
     @Test func labelsEachItemOfADrawnMenuFromRecognizedSideTableSkippingTrailingCells() {

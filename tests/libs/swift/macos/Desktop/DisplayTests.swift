@@ -10,7 +10,7 @@ import WindowLayout
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = false) -> Display {
-    Display(id: id, bounds: bounds, pixelSize: bounds.size, scaleFactor: 1, refreshRate: nil, isMain: isMain, isBuiltIn: false, isAsleep: false, isOnline: true, rotation: 0)
+    Display(displayFrame: DisplayFrame(id: DisplayFrame.ID(rawValue: id), bounds: bounds, isMain: isMain), pixelSize: bounds.size, refreshInterval: nil)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -54,40 +54,42 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
     }
 
     @Test func edgeSnapWorkAreaOverloadResolvesThirdsAndSuppressesSeamCrossings() throws {
-        let square = Display.WorkArea(
-            id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000), usableBounds: CGRect(x: 0, y: 0, width: 1000, height: 1000), frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: square))
+        let square = Display.WorkArea(displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000)), frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: .init(square)))
         expectNoDifference(snapped.action, .snapRegion(rect: WindowPlacement.leftThird))
 
-        let neighbor = Display.WorkArea(
-            id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000), usableBounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000), frame: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
-        let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: square, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [neighbor])
+        let neighbor = Display.WorkArea(displayFrame: DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000)), frame: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
+        let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: .init(square), velocity: CGVector(dx: 700, dy: 0), otherDisplays: [.init(neighbor)])
         expectNoDifference(suppressed, nil)
 
-        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 1), on: square))
+        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 1), on: .init(square)))
         expectNoDifference(topRight.action, .snapRegion(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)))
         expectNoDifference(topRight.activeEdge, .minYEdge)
 
         let withMenuBar = Display.WorkArea(
-            id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870), frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar))
+            displayFrame: DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870)),
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: .init(withMenuBar)))
         expectNoDifference(maximized.action, .snapRegion(rect: WindowPlacement.maximize))
         expectNoDifference(maximized.previewFrame, withMenuBar.usableBounds)
 
-        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar, policy: EdgeSnapPolicy(suppressTopEdgeForMissionControl: true))
+        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: .init(withMenuBar), policy: EdgeSnapPolicy(suppressTopEdgeForMissionControl: true))
         expectNoDifference(suppressedTop, nil)
 
-        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: withMenuBar, compoundAreas: CompoundSnapArea.halvesAndThirds))
+        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: .init(withMenuBar), compoundAreas: CompoundSnapArea.halvesAndThirds))
         expectNoDifference(compoundBottomLeft.action, .snapRegion(rect: WindowPlacement.leftHalf))
         expectNoDifference(compoundBottomLeft.activeEdge, .maxYEdge)
     }
 
     @Test func displayFrameProjectionAndFallbackUUIDAreDeterministic() {
         let firstArea = Display.WorkArea(
-            id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 0, y: 25, width: 1920, height: 1055), frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
-            notchRect: CGRect(x: 860, y: 0, width: 200, height: 32), diagonalInches: 27, scale: 2, refreshInterval: .milliseconds(8), isMain: true, isBuiltIn: true, rotation: 90)
+            displayFrame: DisplayFrame(
+                id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 0, y: 25, width: 1920, height: 1055), diagonalInches: 27, scale: 2, isMain: true, isBuiltIn: true,
+                rotation: 90), frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeAreaInsets: PaddingInsets(top: 32, bottom: 0, left: 0, right: 0),
+            auxiliaryTopLeftArea: CGRect(x: 0, y: 0, width: 860, height: 32), auxiliaryTopRightArea: CGRect(x: 1060, y: 0, width: 860, height: 32), refreshInterval: .milliseconds(8))
         let secondArea = Display.WorkArea(
-            id: 8, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 1920, y: 25, width: 1920, height: 1055), frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+            displayFrame: DisplayFrame(id: 8, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 1920, y: 25, width: 1920, height: 1055)),
+            frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
         expectNoDifference(firstArea.displayFrame, firstArea.displayFrame)
         expectNoDifference(firstArea.displayFrame.diagonalInches, 27)
         expectNoDifference(firstArea.displayFrame.scale, 2)
@@ -95,19 +97,17 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
         #expect(firstArea.displayFrame.isMain)
         #expect(firstArea.displayFrame.isBuiltIn)
         expectNoDifference(firstArea.displayFrame.rotation, 90)
-        #expect(firstArea.hasNotch)
+        expectNoDifference(firstArea.notchRect, CGRect(x: 860, y: 0, width: 200, height: 32))
         expectNoDifference(firstArea.refreshInterval, .milliseconds(8))
-        expectNoDifference(firstArea.paddedBounds(using: PaddingPolicy(), stageManagerStripWidth: 120, stageManagerEdge: .minX), CGRect(x: 120, y: 25, width: 1800, height: 1055))
+        expectNoDifference(firstArea.displayFrame.paddedBounds(using: PaddingPolicy(), stageManagerStripWidth: 120, stageManagerEdge: .minX), CGRect(x: 120, y: 25, width: 1800, height: 1055))
         #expect(firstArea.displayFrame.uuid != secondArea.displayFrame.uuid)
 
         let display = Display(
-            id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), pixelSize: CGSize(width: 3840, height: 2160), scaleFactor: 2, refreshRate: 120, isMain: true, isBuiltIn: true,
-            isAsleep: false, isOnline: true, rotation: 0)
+            displayFrame: DisplayFrame(id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), scale: 2, isMain: true, isBuiltIn: true), pixelSize: CGSize(width: 3840, height: 2160),
+            refreshInterval: .seconds(1.0 / 120.0))
         expectNoDifference(display.displayFrame, display.displayFrame)
         #expect(display.displayFrame.isMain)
         expectNoDifference(display.refreshInterval, .seconds(1.0 / 120.0))
-        expectNoDifference(Display.display(at: CGPoint(x: 500, y: 500), in: [display])?.id, 7)
-        expectNoDifference(Display.display(at: CGPoint(x: 3000, y: 500), in: [display]), nil)
     }
 
     @Test func stepSupportsBackwardDirectionNoWrapAndSmallLayouts() {

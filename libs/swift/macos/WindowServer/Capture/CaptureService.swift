@@ -9,7 +9,7 @@ internal import Foundation
 public import Imaging
 @unsafe @preconcurrency public import IOSurface
 @unsafe @preconcurrency public import Metal
-internal import PrivateSPI.WindowCapture
+internal import PrivateSPI
 @unsafe @preconcurrency public import ScreenCaptureKit
 internal import Synchronization
 
@@ -28,13 +28,13 @@ public struct WindowCaptureOptions: OptionSet, Hashable, Sendable {
 
     public static let bestResolution = Self(rawValue: 1 << 8)
     public static let ignoreGlobalClipShape = Self(rawValue: 1 << 11)
-
-    fileprivate var spi: SLSWindowCaptureOptions { SLSWindowCaptureOptions(rawValue: rawValue) }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let cgImageCachingTransient: UInt32 = 2
+
+private let setCachingFlags: (@Sendable (CGImage, UInt32) -> Void)? = if #_hasSymbol(CGImageSetCachingFlags) { CGImageSetCachingFlags } else { nil }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -185,7 +185,7 @@ public struct StreamedWindowFrame: Sendable {
     public func makeCGImage(using queue: ImagingQueue) throws(DomainError<ImagingReason>) -> CGImage {
         defer { withExtendedLifetime(retainedUse) {} }
         let cgImage = try queue.createCGImage(from: CIImage(ioSurface: surface))
-        rasm_window_image_caching_flags_set(cgImage, cgImageCachingTransient)
+        WindowCaptureSource.liveMarkTransient(cgImage)
         return cgImage
     }
 }
@@ -215,13 +215,11 @@ package struct WindowCaptureSource: Sendable {
     // --- [LIVE_CAPTURE]
 
     fileprivate static func liveCaptureBackingStore(_ windowIDs: [CGWindowID], options: WindowCaptureOptions, connectionID: Int32) -> [CGImage] {
-        guard !windowIDs.isEmpty else { return [] }
-        let rawImages = rasm_window_capture_backing_store_copy(connectionID, windowIDs.span, options.spi)
-        guard let list = rawImages as? [AnyObject] else { return [] }
-        return list.compactMap { item in unsafe CFGetTypeID(item) == CGImage.typeID ? unsafeDowncast(item, to: CGImage.self) : nil }
+        let images = if #_hasSymbol(unsafe SLSHWCaptureWindowList) { windowIDs.isEmpty ? nil : SLSHWCaptureWindowList(connectionID, windowIDs.span, options.rawValue) } else { CFArray?.none }
+        return ((images as? [AnyObject]) ?? []).compactMap { item in unsafe CFGetTypeID(item) == CGImage.typeID ? unsafeDowncast(item, to: CGImage.self) : nil }
     }
 
-    fileprivate static func liveMarkTransient(_ image: CGImage) { rasm_window_image_caching_flags_set(image, cgImageCachingTransient) }
+    fileprivate static func liveMarkTransient(_ image: CGImage) { setCachingFlags?(image, cgImageCachingTransient) }
 
     fileprivate static func liveCaptureScreenshot(
         contentFilter filter: SCContentFilter, configuration: SCScreenshotConfiguration, subject: String
@@ -639,7 +637,7 @@ private final class StreamSampleOutput: NSObject, SCStreamOutput, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: Int?) -> (width: Int, height: Int) {
+package func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: Int?) -> (width: Int, height: Int) {
     let longest = max(frame.width, frame.height) * scale
     let limitFactor = longestSide.flatMap { limit in (limit > 0 && longest > 0) ? CGFloat(limit) / longest : nil } ?? 1
     let factor = scale * min(1, limitFactor)

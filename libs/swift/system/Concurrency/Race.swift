@@ -60,3 +60,12 @@ extension Task where Success == Never, Failure == Never {
         }.get()
     }
 }
+
+extension Collection where Element: Sendable {
+    package func concurrentMap<Output: Sendable>(_ transform: @escaping @Sendable (Element) async -> Output) async -> [Output] {
+        await withTaskGroup(of: (Int, Output).self) { group in
+            enumerated().forEach { offset, element in group.addTask { (offset, await transform(element)) } }
+            return await group.reduce(into: [Output?](repeating: nil, count: count)) { ordered, finished in ordered[finished.0] = finished.1 }.compactMap(\.self)
+        }
+    }
+}

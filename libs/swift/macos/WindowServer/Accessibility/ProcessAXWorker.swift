@@ -9,7 +9,6 @@ public import CoreGraphics
 internal import Darwin
 internal import DequeModule
 internal import Foundation
-internal import PrivateSPI.SkyLightProcesses
 package import Processes
 internal import Synchronization
 
@@ -148,15 +147,7 @@ package final class ProcessAXWorker<ClockType: Clock & Sendable>: Sendable where
     // --- [LIVE_WITNESSES]
 
     package static var skyLightResponsivenessProbe: @Sendable (pid_t, Int32) -> Double? {
-        { pid, connectionID in
-            var psn: UInt64 = 0
-            guard unsafe rasm_sls_pid_psn_get(pid, &psn) else { return nil }
-            var seconds: Double = 0
-            var flags: UInt32 = 0
-            let status = unsafe rasm_sls_app_unresponsive_status_get(connectionID, psn, &seconds, &flags)
-            guard status == 0, seconds.isFinite, SLSApplicationResponsiveness(rawValue: flags).contains(.unresponsive) else { return nil }
-            return max(0, seconds)
-        }
+        { pid, connectionID in ProcessSerial(process: pid).flatMap { serial in try? serial.pendingEventAge(connectionID: connectionID) }.map { age in max(0, age / .seconds(1)) } }
     }
 
     package static func liveObserver(

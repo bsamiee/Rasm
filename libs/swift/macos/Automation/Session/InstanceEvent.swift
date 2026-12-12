@@ -12,21 +12,10 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum WindowNotification: String, CaseIterable, Encodable, Sendable {
-    case created
-    case destroyed
-    case moved
-    case resized
-    case reordered
-    case levelChanged
-    case shown
-    case hidden
-    case addedToSpace
-    case removedFromSpace
-    case activeSpaceChanged
-    case appUnresponsive
-    case appResponsive
-    case secureInputEnabled
-    case secureInputDisabled
+    case created, destroyed, moved, resized, reordered, levelChanged, shown, hidden
+    case addedToSpace, removedFromSpace, activeSpaceChanged
+    case appUnresponsive, appResponsive
+    case secureInputEnabled, secureInputDisabled
 
     static let windowed: Set<Self> = [.created, .destroyed, .moved, .resized, .reordered, .shown, .hidden, .addedToSpace, .removedFromSpace]
 
@@ -48,11 +37,6 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
         case .secureInputDisabled: .secureInputDisabled
         case .levelChanged: nil
         }
-    }
-
-    init?(_ event: WindowServerEvent) {
-        guard let parsed = Self.parse(event) else { return nil }
-        self = parsed.notification
     }
 
     static func parse(_ event: WindowServerEvent) -> (notification: Self, window: CGWindowID?, owner: pid_t?)? {
@@ -87,16 +71,16 @@ package struct InstanceEvent: Encodable, Sendable {
 
     @CasePathable @TaggedEncodable enum Change: Sendable {
         enum Priority: String, Encodable, Sendable {
-            case low
-            case medium
-            case high
+            case low, medium, high
 
-            init?(_ priority: AXPriority) {
-                switch priority {
-                case .low: self = .low
-                case .medium: self = .medium
-                case .high: self = .high
-                @unknown default: return nil
+            static func level(_ raw: Int) -> Self? {
+                AXPriority(rawValue: raw).flatMap { (priority: AXPriority) -> Self? in
+                    switch priority {
+                    case .low: .low
+                    case .medium: .medium
+                    case .high: .high
+                    @unknown default: nil
+                    }
                 }
             }
         }
@@ -144,18 +128,14 @@ package struct InstanceEvent: Encodable, Sendable {
 extension InstanceEvent.Change {
     init(opened container: Container, secure: InstanceEvent.Answer?, activation: ApplicationSession.ActivationState?) {
         let labels: [Int: String] = Dictionary(container.controls.compactMap { control in control.label.map { label in (control.ref, label.text) } }) { first, _ in first }
-        let chrome: Set<Int> = Set(container.windowButtons ?? [])
+        let chrome = Set(container.windowButtons ?? [])
         let pressed: [Int] = container.controls.filter { control in control.role == .button && !chrome.contains(control.ref) }.map(\.ref)
-        let buttons: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in InstanceEvent.Answer(ref: ref, label: labels[ref]) }
-        let labelTexts: [String] = container.controls.compactMap { (control: Control) -> String? in
-            guard control.kind == .label else { return nil }
-            return control.label?.text ?? control.value?.text
-        }
-        let text: [String] = container.text + labelTexts
+        let answers: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in InstanceEvent.Answer(ref: ref, label: labels[ref]) }
+        let text: [String] = container.text + container.controls.compactMap { control in control.kind == .label ? control.label?.text ?? control.value?.text : nil }
         self =
             container.prompting
             ? .prompting(
-                container: container.ref, kind: container.kind, title: container.title, text: text, answers: buttons, default: container.default, cancel: container.cancel, close: container.close,
-                secure: secure, activation: activation) : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: buttons)
+                container: container.ref, kind: container.kind, title: container.title, text: text, answers: answers, default: container.default, cancel: container.cancel, close: container.close,
+                secure: secure, activation: activation) : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
     }
 }

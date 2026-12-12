@@ -1,9 +1,9 @@
 package import AppKit
+internal import AsyncAlgorithms
 package import Errors
 package import Foundation
 package import Processes
 internal import System
-package import Trust
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,59 +12,41 @@ package import Trust
     package let process: ProcessInstance
 
     package var bundleURL: URL? { application.bundleURL.map(Installation.resolvedDirectory) }
-    package var displayName: String { application.localizedName ?? application.bundleIdentifier ?? "process \(process.pid)" }
-
-    package init(_ application: NSRunningApplication) throws(DomainError<ApplicationReason>) {
-        let name = application.localizedName ?? application.bundleIdentifier ?? "process \(application.processIdentifier)"
-        guard !application.isTerminated, application.processIdentifier > 0 else { throw .init(subject: name, reason: .notRunning) }
-        process = try DomainError<ApplicationReason>.catching(subject: name) { try ProcessInstance(of: application.processIdentifier) }
-        self.application = application
-    }
-
-    package init(application: NSRunningApplication, process: ProcessInstance) { (self.application, self.process) = (application, process) }
 
     package subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
 }
 
+extension NSRunningApplication { package var displayName: String { localizedName ?? bundleIdentifier ?? "process \(processIdentifier)" } }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RunningApplication {
-    package static func current() throws(DomainError<ApplicationReason>) -> Self { try Self(.current) }
+    package init(_ application: NSRunningApplication) throws(DomainError<ApplicationReason>) {
+        let process: ProcessInstance =
+            switch (application.isTerminated, application.processIdentifier) {
+            case (false, 1...): try DomainError<ApplicationReason>.catching(subject: application.displayName) { try ProcessInstance(of: application.processIdentifier) }
+            case (false, _), (true, _): throw .init(subject: application.displayName, reason: .notRunning)
+            }
+        self.init(application: application, process: process)
+    }
 
     package static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(DomainError<ApplicationReason>) -> [Self] {
         try NSWorkspace.shared.runningApplications.filter(filter).map { application throws(DomainError<ApplicationReason>) -> Self? in
-            do throws(DomainError<ApplicationReason>) { return try Self(application) } catch  where error.reason == .notRunning || error.reason == .system(.noSuchProcess) { return nil }
+            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Self(application) }) {
+            case .success(let running): running
+            case .failure(let failure) where [.notRunning, .system(.noSuchProcess)].contains(failure.reason): nil
+            case .failure(let failure): throw failure
+            }
         }.compactMap(\.self)
     }
 
-    package static func matching(bundleIdentifier: String) throws(DomainError<ApplicationReason>) -> [Self] { try all { application in application.bundleIdentifier == bundleIdentifier } }
-
-    package func runsInstalledCode() throws(DomainError<TrustReason>) -> Bool { try CodeSignature.runsInstalledCode(process) }
-
     package func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
-        guard application[keyPath: property] != target else { return true }
-        let (matched, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let observations: [NSKeyValueObservation] = [
-            application.observe(property, options: [.initial, .new]) { _, change in
-                if change.newValue == target {
-                    continuation.yield(true)
-                    continuation.finish()
-                }
-            },
-            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in
-                if change.newValue == true {
-                    continuation.yield(false)
-                    continuation.finish()
-                }
-            }
+        let (outcomes, outcome) = AsyncStream<Bool?>.makeStream()
+        let observations = [
+            application.observe(property, options: [.initial, .new]) { _, change in outcome.yield(change.newValue == target ? true : nil) },
+            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in outcome.yield(change.newValue == true ? false : nil) }
         ]
-        defer { for observation in observations { observation.invalidate() } }
-        return await matched.first { _ in true } ?? false
+        defer { observations.forEach { observation in observation.invalidate() } }
+        return await outcomes.compacted().first { _ in true } ?? false
     }
-
-    @discardableResult package func activate() -> Bool { application.activate() }
-    @discardableResult package func hide() -> Bool { application.hide() }
-    @discardableResult package func unhide() -> Bool { application.unhide() }
-    @discardableResult package func terminate() -> Bool { application.terminate() }
-    @discardableResult package func forceTerminate() -> Bool { application.forceTerminate() }
 }

@@ -1,30 +1,31 @@
-public import Darwin
+package import Darwin
 internal import DarwinC.Quarantine
 internal import Processes
-public import System
+package import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum ProcessResponsibility: Sendable {
-    public static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
+package enum ProcessResponsibility {
+    package static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
         let responsible = responsiblePID(for: pid)
-        guard responsible > 0 else { throw Errno(rawValue: errno) }
-        return responsible
+        return switch responsible {
+        case 1...: responsible
+        default: throw Errno(rawValue: errno)
+        }
     }
 
-    public static func disclaim() throws(Errno) {
-        let process: pid_t = getpid()
-        guard try responsible(for: process) != process else { return }
-        let executable = try ProcessInstance(of: process).executable()
-        var attributes: posix_spawnattr_t?
-        let initialized = unsafe posix_spawnattr_init(&attributes)
-        guard initialized == 0 else { throw Errno(rawValue: initialized) }
-        defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
-        let disclaimed = unsafe setSpawnAttributesDisclaim(&attributes, disclaim: true)
-        guard disclaimed == 0 else { throw Errno(rawValue: disclaimed) }
-        let flagged = unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC))
-        guard flagged == 0 else { throw Errno(rawValue: flagged) }
-        let spawned = unsafe executable.withPlatformString { path in unsafe posix_spawn(nil, path, nil, &attributes, CommandLine.unsafeArgv, environ) }
-        throw Errno(rawValue: spawned)
+    package static func disclaim() throws(Errno) {
+        let process = getpid()
+        let executable = try responsible(for: process) == process ? nil : ProcessInstance(of: process).executable()
+        try executable.map { path throws(Errno) in
+            var attributes: posix_spawnattr_t?
+            defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
+            let steps: [() -> Int32] = [
+                { unsafe posix_spawnattr_init(&attributes) }, { unsafe setSpawnAttributesDisclaim(&attributes, disclaim: true) },
+                { unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC)) },
+                { unsafe path.withPlatformString { name in unsafe posix_spawn(nil, name, nil, &attributes, CommandLine.unsafeArgv, environ) } }
+            ]
+            throw Errno(rawValue: steps.lazy.map { step in step() }.first { code in code != 0 } ?? 0)
+        }
     }
 }

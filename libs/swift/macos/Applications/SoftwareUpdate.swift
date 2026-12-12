@@ -1,90 +1,81 @@
 internal import AppKit
-package import Errors
+internal import Errors
 package import Foundation
 package import Logging
 internal import Processes
+package import ServiceLifecycle
 internal import Sparkle
 internal import Trust
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor package struct SoftwareUpdate {
-    private final class Delegate: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+package struct SoftwareUpdate: Service {
+    @MainActor private final class Delegate: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
         // --- [UPDATE_CYCLE]
 
         let logger: Logger
 
-        init(logger: Logger) {
-            self.logger = logger
-            super.init()
-        }
+        init(logger: Logger) { self.logger = logger }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error _: (any Error)?) {
-            do { guard try !CodeSignature.runsInstalledCode(ProcessInstance.current()) else { return } } catch {
-                logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
-                return
-            }
-            let background = NSWorkspace.OpenConfiguration()
-            background.activates = false
-            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: background) { [logger] _, error in
-                if let error { logger.error("Installed bundle could not be opened over the running process", error: error) }
+            switch Result(catching: { try CodeSignature.runsInstalledCode(ProcessInstance.current()) ? nil : Bundle.main.bundleURL }) {
+            case .success(let replaced):
+                _ = replaced.map { bundle in
+                    let background = NSWorkspace.OpenConfiguration()
+                    background.activates = false
+                    NSWorkspace.shared.openApplication(at: bundle, configuration: background) { [logger] _, error in
+                        _ = error.map { error in logger.error("Installed bundle could not be opened over the running process", error: error) }
+                    }
+                }
+            case .failure(let error): logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
             }
         }
 
         // --- [USER_DRIVER]
 
-        private var previousActivationPolicy: NSApplication.ActivationPolicy?
-        private var reminderBadge: (update: SUAppcastItem, label: String)?
+        let supportsGentleScheduledUpdateReminders = true
+        private var restore: NSApplication.ActivationPolicy?
+        private var badge: String?
 
-        var supportsGentleScheduledUpdateReminders: Bool { true }
-
-        func standardUserDriverWillHandleShowingUpdate(_: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
+        func standardUserDriverWillHandleShowingUpdate(_: Bool, forUpdate _: SUAppcastItem, state: SPUUserUpdateState) {
             let application = NSApplication.shared
-            let policy = application.activationPolicy()
-            if previousActivationPolicy == nil, policy != .regular {
-                guard application.setActivationPolicy(.regular) else {
-                    logger.warning("Could not promote the application activation policy for a software update")
-                    return
-                }
-                previousActivationPolicy = policy
+            restore = restore ?? application.activationPolicy()
+            switch activate(.regular) {
+            case let refusal?: logger.warning("Could not promote the application activation policy for a software update", error: refusal)
+            case nil: _ = (state.userInitiated || application.dockTile.badgeLabel != nil ? nil : 1.formatted()).map { label in (badge, application.dockTile.badgeLabel) = (label, label) }
             }
-            let tile = application.dockTile
-            guard !state.userInitiated, reminderBadge == nil, tile.badgeLabel == nil else { return }
-            let label = 1.formatted()
-            reminderBadge = (update, label)
-            tile.badgeLabel = label
         }
 
-        func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { if reminderBadge?.update === update { dismissReminderBadge() } }
+        func standardUserDriverDidReceiveUserAttention(forUpdate _: SUAppcastItem) { dismiss() }
 
         func standardUserDriverWillFinishUpdateSession() {
             let application = NSApplication.shared
-            dismissReminderBadge()
-            if let policy = exchange(&previousActivationPolicy, with: nil), application.activationPolicy() == .regular, !application.setActivationPolicy(policy) {
-                logger.warning("Could not restore the application activation policy after showing a software update")
+            dismiss()
+            _ = exchange(&restore, with: nil).flatMap { policy in application.activationPolicy() == .regular ? policy : nil }.flatMap(activate).map { refusal in
+                logger.warning("Could not restore the application activation policy after showing a software update", error: refusal)
             }
         }
 
-        private func dismissReminderBadge() {
-            guard let badge = exchange(&reminderBadge, with: nil) else { return }
+        private func dismiss() {
             let tile = NSApplication.shared.dockTile
-            if tile.badgeLabel == badge.label { tile.badgeLabel = nil }
+            exchange(&badge, with: nil).flatMap { label in tile.badgeLabel == label ? tile : nil }?.badgeLabel = nil
+        }
+
+        private func activate(_ policy: NSApplication.ActivationPolicy) -> DomainError<ApplicationReason>? {
+            NSApplication.shared.setActivationPolicy(policy) ? nil : DomainError(subject: Bundle.main.bundlePath, reason: .refused)
         }
     }
 
-    private let updater: SPUUpdater
-    private let delegate: Delegate
-    package let startupError: DomainError<ApplicationReason>?
+    private let logger: Logger
+    private let bundle: Bundle
 
-    package init(logger: Logger = Logger(label: String(reflecting: Self.self)), bundle: Bundle = .main) {
-        delegate = Delegate(logger: logger)
-        updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: SPUStandardUserDriver(hostBundle: bundle, delegate: delegate), delegate: delegate)
-        do {
-            try updater.start()
-            startupError = nil
-        } catch {
-            delegate.logger.error("Software update service could not start", error: error)
-            startupError = DomainError<ApplicationReason>(subject: bundle.bundlePath, error)
-        }
+    package init(logger: Logger = Logger(label: String(reflecting: Self.self)), bundle: Bundle = .main) { (self.logger, self.bundle) = (logger, bundle) }
+
+    @MainActor package func run() async throws {
+        let delegate = Delegate(logger: logger)
+        let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: SPUStandardUserDriver(hostBundle: bundle, delegate: delegate), delegate: delegate)
+        do { try updater.start() } catch { logger.error("Software update service could not start", error: DomainError<ApplicationReason>(subject: bundle.bundlePath, error)) }
+        try await gracefulShutdown()
+        extendLifetime((updater, delegate))
     }
 }

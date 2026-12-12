@@ -7,10 +7,18 @@ internal import WindowServer
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct AccessibilitySnapshot: Sendable {
+    // --- [TYPES]
+
     struct Page: Sendable {
         let collection: AccessibilityElement.ID
         let rows: [AccessibilityElement.ID]
     }
+
+    // --- [CONSTANTS]
+
+    private static let levels = (modal: CGWindowLevelForKey(.modalPanelWindow), menuBar: CGWindowLevelForKey(.mainMenuWindow), popUp: CGWindowLevelForKey(.popUpMenuWindow))
+
+    // --- [PROPERTIES]
 
     var elements: [AccessibilityElement]
     var roots: [AccessibilityElement.ID]
@@ -25,37 +33,23 @@ struct AccessibilitySnapshot: Sendable {
     var runs: [AccessibilityElement.ID: [Control.Run]] = [:]
     var page: Page?
 
-    var described: Set<CGWindowID> {
+    var coverage: (described: Set<CGWindowID>, hosts: [CGWindowID: AccessibilityElement.ID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
         let read = Set(elements.map(\.id))
         let cut = Set(truncated)
-        return Set(
-            elements.compactMap { element in
-                guard let number = element.window, !cut.contains(element.id) else { return nil }
-                let hasDescendant = !element.children.isEmpty && element.children.allSatisfy { child in read.contains(child) }
-                return hasDescendant ? number : nil
-            })
-    }
-
-    func opaqueContainers(excluding described: Set<CGWindowID>) -> [CGWindowID: AccessibilityElement.ID] {
-        let pairs = elements.compactMap { element -> (CGWindowID, AccessibilityElement.ID)? in
-            guard let number = element.window, !described.contains(number), element.role == .window || element.role == .menu else { return nil }
-            return (number, element.id)
-        }
-        return Dictionary(pairs) { first, _ in first }
-    }
-
-    func undescribed(excluding described: Set<CGWindowID>, opaque: [CGWindowID: AccessibilityElement.ID]) -> [InstanceState.Window] {
-        let mainMenuLevel: CGWindowLevel = CGWindowLevelForKey(.mainMenuWindow)
-        let popUpMenuLevel: CGWindowLevel = CGWindowLevelForKey(.popUpMenuWindow)
-        return windows.filter { row in
-            row.onScreen && !described.contains(row.number) && (row.container == nil || opaque[row.number] != nil) && (row.layer < mainMenuLevel || row.layer == popUpMenuLevel)
-        }
-    }
-
-    static func isPopUpLevel(_ layer: CGWindowLevel) -> Bool { layer == CGWindowLevelForKey(.modalPanelWindow) || layer == CGWindowLevelForKey(.popUpMenuWindow) }
-
-    var popUpWindows: [InstanceState.Window] {
-        let described: Set<CGWindowID> = self.described
-        return undescribed(excluding: described, opaque: opaqueContainers(excluding: described)).filter { row in Self.isPopUpLevel(row.layer) }
+        let described = Set(elements.filter { element in !cut.contains(element.id) && !element.children.isEmpty && element.children.allSatisfy(read.contains) }.compactMap(\.window))
+        let hosts: [CGWindowID: AccessibilityElement.ID] = Dictionary(
+            elements.filter { element in element.role == .window || element.role == .menu }.compactMap { element in
+                element.window.flatMap { number in described.contains(number) ? nil : (number, element.id) }
+            }
+        ) { first, _ in first }
+        let drawn: [(window: InstanceState.Window, popUp: Bool)] = windows.filter { row in row.onScreen && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
+            .compactMap { row -> (window: InstanceState.Window, popUp: Bool)? in
+                switch row.layer {
+                case Self.levels.modal, Self.levels.popUp: (row, true)
+                case ..<Self.levels.menuBar: (row, false)
+                default: nil
+                }
+            }
+        return (described, hosts, drawn)
     }
 }

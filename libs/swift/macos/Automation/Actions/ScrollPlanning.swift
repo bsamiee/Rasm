@@ -1,223 +1,240 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Errors
 internal import Foundation
+internal import Processes
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
+    // --- [ANCESTRY]
+
+    static func nearest<Found>(
+        along chain: some Sequence<Result<AXUIElement, DomainError<WindowServerReason>>>, _ select: @escaping (AXUIElement) throws(DomainError<AutomationReason>) -> Found?
+    ) throws(DomainError<AutomationReason>) -> Found? {
+        try chain.lazy.map { link in Result { () throws(DomainError<AutomationReason>) in try select(DomainError<AutomationReason>.catching { try link.get() }) } }.first { found in
+            switch found {
+            case .success(.none): false
+            case .success(.some), .failure: true
+            }
+        }.flatMap { found throws(DomainError<AutomationReason>) in try found.get() }
+    }
+
     // --- [HIT_TESTING]
 
     static func window(
         holding sample: Input.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], catalog: WindowCatalog, policy: ActionPolicy
     ) throws(DomainError<AutomationReason>) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
-        let hit = { (root: AXUIElement) throws(DomainError<AutomationReason>) -> AXUIElement? in
+        let hit = { (serving: pid_t) throws(DomainError<AutomationReason>) -> AXUIElement? in
+            let root = AXUIElementCreateApplication(serving)
             var found: AXUIElement?
-            let answer: AXError = unsafe AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found)
-            return switch answer {
+            return switch unsafe AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found) {
             case .success: found
             case .noValue, .notImplemented: nil
             case let error: throw root.failure(error, reading: "element at \(sample)")
             }
         }
-        let within = { (element: AXUIElement) throws(DomainError<AutomationReason>) -> AXUIElement? in
-            try element.actualProcess.flatMap { (serving: pid_t) throws(DomainError<AutomationReason>) -> AXUIElement? in try hit(AXUIElement.application(for: serving)) }
+        let within = { (element: AXUIElement) throws(DomainError<AutomationReason>) -> AXUIElement? in try element.actualProcess.flatMap(hit) }
+        func descend(from host: AXUIElement, depth: Int, seen: Set<AXUIElement>) throws(DomainError<AutomationReason>) -> AXUIElement? {
+            try (depth > 0 ? host.elements(.children) : []).first { child in child.actualProcess != host.actualProcess && child.frame?.contains(point) == true }.flatMap(within).map {
+                deeper throws(DomainError<AutomationReason>) in
+                try (deeper.actualProcess == host.actualProcess || seen.contains(deeper) ? nil : descend(from: deeper, depth: depth - 1, seen: seen.union([deeper]))) ?? deeper
+            }
         }
-        let first: AXUIElement? = try hit(AXUIElement.application(for: process))
-        let entered: AXUIElement? = try first.flatMap { first throws(DomainError<AutomationReason>) -> AXUIElement? in try first.actualProcess == process ? nil : within(first) }
-        let start: AXUIElement? = entered ?? first
-        var currentHost = start
-        var under = start
-        var seen: Set<AXUIElement> = start.map { [$0] } ?? []
-        for _ in 0..<max(0, policy.hostDepth) {
-            guard let host = currentHost else { break }
-            let served: [AXUIElement] = try host.elements(.children).filter { child in child.actualProcess != host.actualProcess }
-            let deeper: AXUIElement? = try served.lazy.first(where: { child in child.frame?.contains(point) == true }).flatMap { child throws(DomainError<AutomationReason>) in try within(child) }
-            under = deeper ?? under
-            currentHost = deeper.flatMap { candidate in candidate.actualProcess != host.actualProcess && seen.insert(candidate).inserted ? candidate : nil }
-        }
-        let drawing: CGWindowID? = under?.drawingWindow(using: windowRecords)
-        let presenting: CGWindowID? = first?.drawingWindowID
-        let described: InstanceState.Window? = try drawing.flatMap { drawing throws(DomainError<AutomationReason>) -> InstanceState.Window? in
-            try InstanceState.Window.all(.optionIncludingWindow, catalog: catalog, relativeTo: drawing).first
-        }
+        let first = try hit(process)
+        let start = try first.map { first throws(DomainError<AutomationReason>) in try first.actualProcess == process ? first : within(first) ?? first }
+        let under = try start.map { start throws(DomainError<AutomationReason>) in try descend(from: start, depth: policy.hostDepth, seen: [start]) ?? start }
+        let drawing = under?.drawingWindow(using: windowRecords)
+        let presenting = first?.drawingWindowID
+        let frame = under?.frame
         let candidates: [CGWindowID?] = [drawing, under?.drawingWindowID, presenting]
-        let named: Bool = numbers.isEmpty || candidates.contains { window in window.map(numbers.contains) == true }
-        let frame: CGRect? = under?.frame
-        if let drawing, let described, named { return (drawing, described.owner, under, presenting, frame) }
-        let own: CGWindowID? = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: process).first { row in
-            (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
-        }?.number
-        if let own { return (own, process, under, own, frame) }
-        let bars = try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll, catalog: catalog)).filter { bar in bar.owner != process && bar.frame.contains(point) }
-        for bar in bars where try hit(AXUIElement.application(for: bar.owner))?.actualProcess == process { return (bar.number, bar.owner, nil, nil, nil) }
-        return nil
+        let named: Bool = numbers.isEmpty || candidates.contains { (window: CGWindowID?) -> Bool in window.map { (number: CGWindowID) -> Bool in numbers.contains(number) } ?? false }
+        let shown = (named ? drawing : nil).flatMap { drawing in
+            InstanceState.Window.described(drawing, in: catalog).map { row in (number: drawing, owner: row.owner, element: under, host: presenting, frame: frame) }
+        }
+        return switch shown {
+        case let shown?: shown
+        case nil:
+            switch InstanceState.Window.listed(in: catalog, of: process, where: { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }).first {
+            case let row?: (row.number, process, under, row.number, frame)
+            case nil:
+                try InstanceState.Window.listed(in: catalog) { bar in bar.statusBar && bar.owner != process && bar.frame.contains(point) }.filter { bar throws(DomainError<AutomationReason>) in
+                    try hit(bar.owner)?.actualProcess == process
+                }.map { bar in (bar.number, bar.owner, nil, nil, nil) }.first
+            }
+        }
     }
 
     // --- [SCROLLING]
 
-    private static let scrollBarAttributes: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
+    private static let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
 
-    private static func scrollArea(
-        from element: AXUIElement, skipSelf: Bool = false, matching: (CGRect?, CGSize?, SIMD2<Double>?) -> Bool
-    ) throws(DomainError<AutomationReason>) -> (element: AXUIElement, frame: CGRect?, content: CGSize?, span: SIMD2<Double>?)? {
-        for link in element.parentChain.dropFirst(skipSelf ? 1 : 0) {
-            let ancestor: AXUIElement = try DomainError<AutomationReason>.catching { try link.get() }
-            guard ancestor.role == .scrollArea else { continue }
-            let read = ancestor.attributes([.position, .size, .contentSize])
-            guard read.answer == .success else { throw ancestor.failure(read.answer, reading: "attributes") }
-            let frame: CGRect? = read.values.frame
-            let content: CGSize? = read.values[.contentSize]?.size
-            let span: SIMD2<Double>? = content.flatMap { content in frame.map { frame in SIMD2(content.width - frame.width, content.height - frame.height) } }
-            if matching(frame, content, span) { return (ancestor, frame, content, span) }
-        }
-        return nil
-    }
-
-    static func scroll(
-        _ aimed: AXUIElement?, at sample: Input.Sample?, of process: pid_t, by distance: SIMD2<Double>, scrolling: Scrolling, windowRecords: [WindowRecord], catalog: WindowCatalog,
-        policy: ActionPolicy
-    ) throws(DomainError<AutomationReason>) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
-        let reached: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? = try sample.flatMap { sample throws(DomainError<AutomationReason>) in
-            try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, catalog: catalog, policy: policy)
-        }
-        let deep: AXUIElement? = reached.flatMap { reached in reached.owner != process ? reached.element : nil }
-        let under: AXUIElement? = deep ?? aimed ?? reached?.element
-        let window: CGWindowID? = under?.drawingWindow(using: windowRecords)
-        let asked: [Int] = scrollBarAttributes.indices.filter { axis in distance[axis] != 0 }
-        let area = try under.flatMap { under throws(DomainError<AutomationReason>) in
-            try scrollArea(from: under) { _, _, span in span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true }
-        }
-        guard let area else { return (window, reached?.host, [], nil, [], nil) }
-        let host: CGWindowID? =
-            if let hosting = reached?.host { hosting } else {
-                try area.frame.flatMap { (frame: CGRect) throws(DomainError<AutomationReason>) -> CGWindowID? in
-                    let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: process)
-                    return rows.first { row in row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }?.number
+    func scrolled(
+        _ mode: Scrolling, on session: ApplicationSession, windowRecords: [WindowRecord], catalog: WindowCatalog, policy: ActionPolicy
+    ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?)? {
+        let process = session.instance.process.pid
+        return switch action {
+        case .input(.wheel(let distance, let unit), let path, .none, _, _, _, _, _):
+            try await session.perform(on: path.first?[case: \.element]) {
+                aimed throws(DomainError<AutomationReason>) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?) in
+                let scrolling = unit == .line && mode == .writing ? .reading : mode
+                let reached = try path.first?[case: \.point].flatMap { sample throws(DomainError<AutomationReason>) in
+                    try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, catalog: catalog, policy: policy)
                 }
+                let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
+                let window = under?.drawingWindow(using: windowRecords)
+                let asked = Self.bars.indices.filter { axis in distance[axis] != 0 }
+                let area = try under.flatMap { under throws(DomainError<AutomationReason>) in
+                    try Self.nearest(along: under.parentChain) { ancestor throws(DomainError<AutomationReason>) in
+                        try Self.geometry(of: ancestor).flatMap { shape in
+                            shape.span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true ? (element: ancestor, frame: shape.frame, span: shape.span) : nil
+                        }
+                    }
+                }
+                return try area.map { area throws(DomainError<AutomationReason>) in
+                    let centered = (reached?.host == nil ? area.frame : nil).flatMap { frame in
+                        InstanceState.Window.listed(in: catalog, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.first?.number
+                    }
+                    let moving = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
+                    let scrollers = try moving.map { axis throws(DomainError<AutomationReason>) in
+                        try area.element.elements(Self.bars[axis]).first.flatMap { bar throws(DomainError<AutomationReason>) in
+                            try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
+                        }
+                    }.compactMap(\.self)
+                    let pending = (scrollers.count == moving.count ? area.span : nil).map { span in
+                        scrollers.map { scroller in (bar: scroller.bar, before: scroller.before, goal: (scroller.before - distance[scroller.axis] / span[scroller.axis]).clamped(to: 0...1)) }.filter {
+                            scroller in scroller.goal != scroller.before
+                        }
+                    }
+                    let writes = try (scrolling == .writing ? pending : nil).flatMap { pending throws(DomainError<AutomationReason>) in
+                        try pending.map { scroller throws(DomainError<AutomationReason>) in try scroller.bar.settable(.value) }.allSatisfy(\.self) ? pending : nil
+                    }
+                    let moved = try writes.map { writes throws(DomainError<AutomationReason>) in
+                        try writes.map { scroller throws(DomainError<AutomationReason>) in try scroller.bar.scroll(to: scroller.goal).map { after in after != scroller.before } ?? false }
+                    }
+                    let proof: StepOutcome.Proof? =
+                        switch (pending?.isEmpty, moved?.contains(true)) {
+                        case (true?, _): .scrollLimit
+                        case (_, true?): .value
+                        case (_, false?): throw .init(subject: "scroll bars of \(aimed?.diagnosticName ?? "process \(process)")", reason: .readBack(nil))
+                        case (false?, nil), (nil, _): nil
+                        }
+                    let report = { () throws(DomainError<AutomationReason>) -> StepOutcome.Scrolled in
+                        let values = try Self.bars.map { attribute throws(DomainError<AutomationReason>) in try area.element.elements(attribute).first?.value(.value)?.number }
+                        let list = try area.element.elements(.contents).map { document throws(DomainError<AutomationReason>) in (document: document, rows: try document.elements(.visibleRows)) }.first
+                        { listed in !listed.rows.isEmpty }
+                        let total: CFIndex? = list.flatMap { list in
+                            var count: CFIndex = 0
+                            return unsafe AXUIElementGetAttributeValueCount(list.document, NSAccessibility.Attribute.rows.rawValue as CFString, &count) == .success ? count : nil
+                        }
+                        let rows = try (list?.rows ?? []).map { row throws(DomainError<AutomationReason>) -> StepOutcome.Scrolled.Row? in
+                            let placed = try row.element().element
+                            return switch (placed.values[.index]?.number, placed.frame.map { frame in area.frame?.intersects(frame) ?? true } ?? true) {
+                            case (let index?, true): StepOutcome.Scrolled.Row(index: Int(index), label: try Self.label(of: row, read: placed, within: policy.rowSearchBudget)?.text)
+                            case (nil, _), (_, false): nil
+                            }
+                        }.compactMap(\.self)
+                        return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: total, showing: rows)
+                    }
+                    let scrolled: StepOutcome.Scrolled? =
+                        switch (scrolling, proof) {
+                        case (.reading, _), (.writing, nil): nil
+                        case (.reporting, _), (.writing, _?): try report()
+                        }
+                    return (window, reached?.host ?? centered, scrollers.map(\.before), proof, scrolled)
+                } ?? (window, reached?.host, [], nil, nil)
             }
-        func rowLabel(startingFrom row: AXUIElement) throws(DomainError<AutomationReason>) -> Control.Label? {
-            var pending = Array(try row.elements(.children).reversed())
-            var seen: Set<AXUIElement> = [row]
-            while seen.count < policy.rowSearchBudget, let next = pending.popLast() {
-                guard seen.insert(next).inserted else { continue }
-                if let label = try next.element().element.rowLabel(over: [], in: [:]) { return label }
-                pending.append(contentsOf: try next.elements(.children).reversed())
-            }
-            return nil
+        case .arrange, .press, .set, .select, .replace, .input: nil
         }
-        let showing = { () throws(DomainError<AutomationReason>) -> StepOutcome.Scrolled? in
-            guard scrolling != .reading else { return nil }
-            let values: [Double?] = try scrollBarAttributes.map { attribute throws(DomainError<AutomationReason>) in try area.element.elements(attribute).first?.value(.value)?.number }
-            let documents: [(document: AXUIElement, rows: [AXUIElement])] = try area.element.elements(.contents).map {
-                (document: AXUIElement) throws(DomainError<AutomationReason>) -> (document: AXUIElement, rows: [AXUIElement]) in (document, try document.elements(.visibleRows))
-            }
-            let list: (rows: [AXUIElement], total: Int?)? = documents.first { entry in !entry.rows.isEmpty }.map { entry in
-                var total: CFIndex = 0
-                let answer: AXError = unsafe AXUIElementGetAttributeValueCount(entry.document, NSAccessibility.Attribute.rows.rawValue as CFString, &total)
-                return (rows: entry.rows, total: answer == .success ? total : nil)
-            }
-            let rows: [StepOutcome.Scrolled.Row] = try (list?.rows ?? []).map { row throws(DomainError<AutomationReason>) -> StepOutcome.Scrolled.Row? in
-                let placed: AccessibilityElement = try row.element().element
-                let index: Int? = placed.values[.index]?.number.map(Int.init)
-                guard let index, placed.frame.map({ frame in area.frame?.intersects(frame) ?? true }) ?? true else { return nil }
-                let direct = placed.rowLabel(over: [], in: [:])
-                let label: Control.Label? = if let direct { direct } else { try rowLabel(startingFrom: row) }
-                return StepOutcome.Scrolled.Row(index: index, label: label?.text)
-            }.compactMap(\.self)
-            return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: list?.total, showing: rows)
-        }
-        let moving: [Int] = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
-        let scrollers: [(axis: Int, bar: AXUIElement, before: Double)] = try moving.map { axis throws(DomainError<AutomationReason>) -> (axis: Int, bar: AXUIElement, before: Double)? in
-            guard let bar = try area.element.elements(scrollBarAttributes[axis]).first, let before = try bar.value(.value)?.number else { return nil }
-            return (axis, bar, before)
-        }.compactMap(\.self)
-        let position: [Double] = scrollers.map(\.before)
-        guard let span = area.span, scrollers.count == moving.count else { return (window, host, position, nil, [], try scrolling == .reporting ? showing() : nil) }
-        let pending: [(bar: AXUIElement, before: Double, goal: Double)] = scrollers.compactMap { axis, bar, before in
-            let goal = min(max(before - distance[axis] / span[axis], 0), 1)
-            return goal == before ? nil : (bar, before, goal)
-        }
-        guard !pending.isEmpty else { return (window, host, position, .scrollLimit, [], try showing()) }
-        let settable: [Bool] = try (scrolling == .writing ? pending : []).map { axis throws(DomainError<AutomationReason>) in try axis.bar.settable(.value) }
-        guard scrolling == .writing, settable.allSatisfy(\.self) else { return (window, host, position, nil, [], try scrolling == .reporting ? showing() : nil) }
-        let moved: [Bool] = try pending.map { axis throws(DomainError<AutomationReason>) in
-            let answer: AXError = axis.bar.writeAttribute(.value, value: axis.goal as NSNumber)
-            guard answer == .success else { throw .init(answer, subject: "scroll bar of \(axis.bar.diagnosticName)", process: axis.bar.process, call: .action) }
-            let after: Double? = try axis.bar.value(.value)?.number
-            return after.map { after in after != axis.before } ?? false
-        }
-        guard moved.contains(true) else { throw .init(subject: "scroll bars of \(aimed?.diagnosticName ?? "process \(process)")", reason: .readBack(nil)) }
-        return (window, host, position, .value, [], try showing())
     }
 
     static func reach(
         _ element: AXUIElement?, at ref: Int, revealing: Bool
     ) throws(DomainError<AutomationReason>) -> (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
-        guard let element else { throw .init(subject: "ref \(ref)", reason: .notOpen(nearest: [])) }
-        let aimed: CGRect? = element.frame
-        let foundArea = try aimed.flatMap { aimed throws(DomainError<AutomationReason>) -> (element: AXUIElement, frame: CGRect, content: CGSize)? in
-            guard
-                let area = try scrollArea(
-                    from: element, skipSelf: true,
-                    matching: { frame, content, _ in
-                        guard let frame, content != nil else { return false }
-                        return !frame.contains(CGPoint(x: aimed.midX, y: aimed.midY))
-                    }), let frame = area.frame, let content = area.content
-            else { return nil }
-            return (area.element, frame, content)
+        let element =
+            switch element {
+            case let element?: element
+            case nil: throw DomainError<AutomationReason>(subject: "ref \(ref)", reason: .notOpen(nearest: []))
+            }
+        let refusal = { (answer: AXError, subject: String, refusing: AXUIElement) in
+            StepOutcome.Attempt(route: .accessibility, failure: DomainError<AutomationReason>(answer, subject: subject, process: refusing.process, call: .action))
         }
-        let (descended, scrolled): ([StepOutcome.Attempt], StepOutcome.Scrolled?) =
-            if let aimed, let area = foundArea { try scrollDescendantIntoView(element: element, aimed: aimed, in: area) } else { ([], nil) }
-        let read = element.attributes([.activationPoint, .position, .size])
-        guard read.answer == .success else { throw element.failure(read.answer, reading: "position") }
-        let frame: CGRect? = read.values.frame
-        let offered: (answer: AXError, actions: [NSAccessibility.Action]) = revealing ? element.actions() : (.success, [])
-        let alternate: Bool = try element.answered(offered.answer, offered.actions, reading: "actions")?.contains(.showAlternateUI) == true
-        let revealed: AXError = alternate ? element.performAction(.showAlternateUI) : .success
-        guard let point = read.values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
-            throw .init(subject: "position of \(element.diagnosticName)", reason: .absent)
+        let revealed = try element.frame.flatMap { aimed throws(DomainError<AutomationReason>) in
+            try nearest(along: element.parentChain.dropFirst()) { ancestor throws(DomainError<AutomationReason>) in
+                try geometry(of: ancestor).flatMap { shape in
+                    shape.frame.flatMap { frame in shape.span.flatMap { span in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) ? nil : (element: ancestor, frame: frame, span: span) } }
+                }
+            }.map { area throws(DomainError<AutomationReason>) in
+                let shown = area.element.parameterized(.scrollToShowDescendant, element).answer
+                let origin = SIMD2<Double>(area.frame.minX, area.frame.minY)
+                let size = SIMD2<Double>(area.frame.width, area.frame.height)
+                let center = SIMD2<Double>(aimed.midX, aimed.midY)
+                let tried: [StepOutcome.Attempt] =
+                    switch shown {
+                    case .success, .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported: []
+                    case let answer: [refusal(answer, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element)]
+                    }
+                let moved = try bars.indices.map { axis throws(DomainError<AutomationReason>) in
+                    try area.element.elements(bars[axis]).first.flatMap { bar throws(DomainError<AutomationReason>) -> Double? in
+                        switch (shown, area.span[axis] > 0) {
+                        case (.success, _): try bar.value(.value)?.number
+                        case (_, true):
+                            try bar.value(.value)?.number.flatMap { value throws(DomainError<AutomationReason>) in
+                                try bar.scroll(to: ((center[axis] - origin[axis] + value * area.span[axis] - size[axis] / 2) / area.span[axis]).clamped(to: 0...1))
+                            }
+                        case (_, false): nil
+                        }
+                    }
+                }
+                return (tried: tried, scrolled: moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil)
+            }
         }
-        let tried: [StepOutcome.Attempt] =
-            revealed == .success
-            ? []
-            : [
-                StepOutcome.Attempt(
-                    route: .accessibility,
-                    failure: DomainError<AutomationReason>(
-                        revealed, subject: "\(NSAccessibility.Action.showAlternateUI.rawValue) on \(element.diagnosticName)", process: element.process, call: .action))
-            ]
-        return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), element.drawingWindowID, descended + tried, scrolled)
+        let values =
+            switch element.attributes([.activationPoint, .position, .size]) {
+            case (.success, let values): values
+            case (let answer, _): throw element.failure(answer, reading: "position")
+            }
+        let point =
+            switch values[.activationPoint]?.point ?? values.frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) {
+            case let point?: point
+            case nil: throw DomainError<AutomationReason>(subject: "position of \(element.diagnosticName)", reason: .absent)
+            }
+        let alternate: NSAccessibility.Action? = try (revealing ? element.offers(.showAlternateUI) : false) ? .showAlternateUI : nil
+        let refused = alternate.map { action in (action, element.performAction(action)) }.flatMap { action, answer in
+            answer == .success ? nil : refusal(answer, "\(action.rawValue) on \(element.diagnosticName)", element)
+        }
+        return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), element.drawingWindowID, (revealed?.tried ?? []) + [refused].compactMap(\.self), revealed?.scrolled)
     }
 
-    private static func scrollDescendantIntoView(
-        element: AXUIElement, aimed: CGRect, in area: (element: AXUIElement, frame: CGRect, content: CGSize)
-    ) throws(DomainError<AutomationReason>) -> ([StepOutcome.Attempt], StepOutcome.Scrolled?) {
-        let showResult: (answer: AXError, value: CFTypeRef?) = area.element.parameterized(.scrollToShowDescendant, element)
-        let refusal: DomainError<AutomationReason>? =
-            switch showResult.answer {
-            case .success, .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported: nil
-            case let answer:
-                DomainError<AutomationReason>(
-                    answer, subject: "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", process: area.element.process, call: .action)
-            }
-        let attempt = refusal.map { failure in [StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? []
-        let moved: [Double?] = try scrollBarAttributes.indices.map { axis throws(DomainError<AutomationReason>) -> Double? in
-            guard let bar = try area.element.elements(scrollBarAttributes[axis]).first else { return nil }
-            guard showResult.answer != .success else { return try bar.value(.value)?.number }
-            let (start, size, extent, center): (Double, Double, Double, Double) =
-                axis == 0 ? (area.frame.minX, area.frame.width, area.content.width, aimed.midX) : (area.frame.minY, area.frame.height, area.content.height, aimed.midY)
-            guard extent > size, let value = try bar.value(.value)?.number else { return nil }
-            let goal: Double = min(max((center - start + value * (extent - size) - size / 2) / (extent - size), 0), 1)
-            let answer: AXError = bar.writeAttribute(.value, value: goal as NSNumber)
-            guard answer == .success else { throw .init(answer, subject: "scroll bar of \(bar.diagnosticName)", process: bar.process, call: .action) }
-            return try bar.value(.value)?.number
+    private static func geometry(of element: AXUIElement) throws(DomainError<AutomationReason>) -> (frame: CGRect?, span: SIMD2<Double>?)? {
+        switch element.role == .scrollArea ? element.attributes([.position, .size, .contentSize]) : nil {
+        case .none: nil
+        case .some((.success, let values)):
+            (values.frame, values[.contentSize]?.size.flatMap { content in values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } })
+        case .some((let answer, _)): throw element.failure(answer, reading: "attributes")
         }
-        let scrolled = moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil
-        return (attempt, scrolled)
+    }
+
+    private static func label(of row: AXUIElement, read placed: AccessibilityElement, within budget: Int) throws(DomainError<AutomationReason>) -> Control.Label? {
+        switch placed.label(recognized: nil) {
+        case let label?: label
+        case nil:
+            try sequence(state: (pending: Array(row.elements(.children).reversed()), seen: Set([row]))) { state -> Result<Control.Label?, DomainError<AutomationReason>>? in
+                state.pending.popLast().map { next in
+                    Result { () throws(DomainError<AutomationReason>) in
+                        state.seen.insert(next)
+                        let label = try next.element().element.label(recognized: nil)
+                        let children = try (label == nil ? next.elements(.children) : []).filter { child in !state.seen.contains(child) }
+                        state.pending.append(contentsOf: children.reversed())
+                        return label
+                    }
+                }
+            }.prefix(max(budget - 1, 0)).first { found in found != .success(nil) }.flatMap { found throws(DomainError<AutomationReason>) in try found.get() }
+        }
     }
 }

@@ -5,17 +5,20 @@ internal import CasePathsCore
 package import Errors
 internal import Files
 package import Foundation
+internal import System
 internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct ModificationStamp: Equatable, Sendable {
-    let directory: Date
-    let plist: Date
+extension Installation {
+    package struct Listing: Encodable, Equatable, Sendable {
+        package let installations: [Installation]
+        package let unreadable: [DomainError<ApplicationReason>]
+    }
 }
 
-private struct HeldInstallation: Sendable {
-    let modified: ModificationStamp?
+private struct Held: Sendable {
+    let stamp: [Date?]?
     let read: Result<Installation, DomainError<ApplicationReason>>
 }
 
@@ -31,134 +34,130 @@ extension Installation {
     @MainActor package static func search(_ predicate: NSPredicate, in directories: [URL]) -> some AsyncSequence<Listing, Never> & Sendable {
         let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let following = Task { @MainActor in
-            defer { continuation.finish() }
-            let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
             let query = NSMetadataQuery()
-            query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, metadataQueryPredicate(for: predicate, within: applications)])
+            let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
+            let updates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: 1)
+            let (launches, launched) = AsyncStream<[DomainError<ApplicationReason>]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
+                _ = [change.oldValue, change.newValue].compacted().joined().first { application in application.activationPolicy == .regular }.map { _ in launched.yield([]) }
+            }
+            var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: 1).makeAsyncIterator()
+            query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, spotlight(predicate, within: applications)])
             query.searchScopes = directories
             query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
             query.operationQueue = .main
-            var gathered = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: 1).makeAsyncIterator()
-            guard query.start() else { return }
-            defer { query.stop() }
-            guard await gathered.next(isolation: #isolation) != nil else { return }
-            let (workspaceChanges, workspaceChanged) = AsyncStream<DomainError<ApplicationReason>?>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
-                if [change.oldValue, change.newValue].compactMap(\.self).joined().contains(where: { application in application.activationPolicy == .regular }) { workspaceChanged.yield(nil) }
-            }
-            defer {
-                observation.invalidate()
-                workspaceChanged.finish()
-            }
-            let fileEvents = FileEvent.events(of: directories).compactMap { delivery -> DomainError<ApplicationReason>?? in
-                switch delivery {
-                case .success(.events(let batch, _)):
-                    let relevant = batch.contains { event in
-                        let moved: Bool = event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
-                        let plist: Bool = event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"])
-                        return event.mustScanSubDirs || plist || moved && directories.contains(event.url.deletingLastPathComponent())
-                    }
-                    return relevant ? .some(nil) : nil
-                case .success(.fresh), .success(.resumed): return nil
-                case .failure(let failure): return .some(DomainError<ApplicationReason>(subject: failure.subject, reason: .file(failure)))
-                }
-            }
-            let queryUpdates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: 1).map { _ in DomainError<ApplicationReason>?.none }
-            let updates = merge(queryUpdates, fileEvents, workspaceChanges)
-            var held: [URL: HeldInstallation] = [:]
-            for await update in chain([DomainError<ApplicationReason>?.none].async, updates) {
-                let watchFailures: [DomainError<ApplicationReason>] = update.map { failure in [failure] } ?? []
+            let gathered = await query.start() ? gathering.next(isolation: #isolation) : nil
+            let refresh: @MainActor @Sendable ([URL: Held], [DomainError<ApplicationReason>]) async -> [URL: Held] = { held, failures in
                 query.disableUpdates()
                 let indexed = (0..<query.resultCount).map { index -> Result<URL, DomainError<ApplicationReason>> in
-                    let item = query.result(at: index) as? NSMetadataItem
-                    let path: String? = item?.value(forAttribute: NSMetadataItemPathKey) as? String
-                    let name: String? = item?.value(forAttribute: NSMetadataItemDisplayNameKey) as? String
-                    let subject: String = name.map { name in "Spotlight path of \(name)" } ?? "Spotlight item path"
-                    return path.map { path in .success(URL(filePath: path, directoryHint: .isDirectory)) } ?? .failure(DomainError<ApplicationReason>(subject: subject, reason: .absent))
+                    switch query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String {
+                    case let path?: .success(URL(filePath: path, directoryHint: .isDirectory))
+                    case nil:
+                        .failure(
+                            DomainError<ApplicationReason>(
+                                subject: (query.value(ofAttribute: NSMetadataItemDisplayNameKey, forResultAt: index) as? String).map { name in "Spotlight path of \(name)" } ?? "Spotlight item path",
+                                reason: .absent))
+                    }
                 }
                 query.enableUpdates()
-                let bundles: [URL] = indexed.compactMap { result in result[case: \.success] }
                 let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
-                    application.activationPolicy == .regular
-                        && matches(predicate, bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
+                    application.activationPolicy == .regular && matches(predicate, application.bundleIdentifier, application.localizedName, application.bundleURL)
                 }.compactMap(\.bundleURL)
-                let (listing, reads) = await read(bundles + running, reusing: held)
-                held = reads
-                let matched: [Self] = listing.installations.filter { installation in
-                    matches(predicate, bundleIdentifier: installation.identifier, displayName: installation.name, bundle: installation.url)
-                }
-                continuation.yield(Listing(installations: matched, unreadable: watchFailures + indexed.compactMap { result in result[case: \.failure] } + listing.unreadable))
+                let (listing, reads) = await read(indexed.compactMap { $0[case: \.success] } + running, reusing: held)
+                continuation.yield(
+                    Listing(
+                        installations: listing.installations.filter { installation in installation.matches(predicate) },
+                        unreadable: failures + indexed.compactMap { $0[case: \.failure] } + listing.unreadable))
+                return reads
             }
+            _ = await [gathered].async.compacted().flatMap { _ in
+                chain(
+                    [[DomainError<ApplicationReason>]()].async,
+                    merge(
+                        updates.map { _ -> [DomainError<ApplicationReason>] in [] }, launches,
+                        FileEvent.events(of: directories).compactMap { delivery -> [DomainError<ApplicationReason>]? in
+                            switch delivery {
+                            case .success(.events(let batch, _))
+                            where batch.contains(where: { event in
+                                event.mustScanSubDirs || event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"])
+                                    || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
+                                        && directories.contains(event.url.deletingLastPathComponent())
+                            }): []
+                            case .success(.events), .success(.fresh), .success(.resumed): nil
+                            case .failure(let failure): [DomainError<ApplicationReason>(subject: failure.subject, reason: .file(failure))]
+                            }
+                        }))
+            }.reduce(into: [URL: Held]()) { @Sendable held, failures in held = await refresh(held, failures) }
+            observation.invalidate()
+            launched.finish()
+            query.stop()
+            continuation.finish()
         }
         continuation.onTermination = { _ in following.cancel() }
         return listings.removeDuplicates()
     }
 
     package static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(DomainError<ApplicationReason>) -> Listing {
-        let subject = document.isFileURL ? document.path(percentEncoded: false) : document.absoluteString
-        if document.isFileURL { _ = try DomainError<ApplicationReason>.catching(subject: subject) { try document.checkResourceIsReachable() } }
-        let candidates = [NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)
-        let (listing, _) = await read(candidates)
-        let matched = listing.installations.filter { installation in matches(predicate, bundleIdentifier: installation.identifier, displayName: installation.name, bundle: installation.url) }
-        guard !matched.isEmpty else {
-            throw .init(subject: subject, reason: .unmatched(SearchError(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))))
+        let file = FilePath(document)
+        let subject = file?.string ?? document.absoluteString
+        _ = try DomainError<ApplicationReason>.catching(subject: subject) { try file.map { _ in try document.checkResourceIsReachable() } }
+        let (listing, _) = await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
+        let matched = listing.installations.filter { installation in installation.matches(predicate) }
+        return switch matched.first {
+        case .some: Listing(installations: matched, unreadable: listing.unreadable)
+        case nil: throw .init(subject: subject, reason: .unmatched(SearchError(subject: "application opening \(subject)", candidates: listing.installations.map(\.name))))
         }
-        return Listing(installations: matched, unreadable: listing.unreadable)
     }
 
-    @concurrent private static func read(_ candidates: [URL], reusing held: [URL: HeldInstallation] = [:]) async -> (listing: Listing, held: [URL: HeldInstallation]) {
+    @concurrent private static func read(_ candidates: [URL], reusing kept: [URL: Held] = [:]) async -> (listing: Listing, held: [URL: Held]) {
         let resolved = candidates.uniqued().map { candidate in Result { () throws(DomainError<ApplicationReason>) in try resolvedBundle(candidate) } }
         let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
-        let reads = await withTaskGroup(of: (URL, HeldInstallation?).self) { group in
-            for url in bundles {
-                let kept = held[url]
+        let refreshed = await withTaskGroup(of: (bundle: URL, held: Held?).self) { group in
+            bundles.forEach { bundle in
                 group.addTask {
-                    let plist = url.appending(components: "Contents", "Info.plist")
-                    let stamp: Result<ModificationStamp??, any Error> = Result {
-                        try url.ifPresent {
-                            let attributes = try url.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate
-                            let contents = try plist.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                            return attributes.flatMap { directory in contents.map { plist in ModificationStamp(directory: directory, plist: plist) } }
+                    let stamp = Result { () throws(DomainError<ApplicationReason>) in
+                        try DomainError<ApplicationReason>.catching(subject: bundle.path(percentEncoded: false)) {
+                            try bundle.ifPresent {
+                                try [
+                                    bundle.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate,
+                                    infoPlist(in: bundle).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                                ]
+                            }
                         }
                     }
-                    let entry: HeldInstallation? =
-                        switch (stamp, kept) {
+                    let held: Held? =
+                        switch (stamp, kept[bundle]) {
                         case (.success(nil), _): nil
-                        case (.success(.some(let stamp?)), let kept?) where kept.modified == stamp: kept
-                        case (.success(.some(let stamp)), _): HeldInstallation(modified: stamp, read: Result { () throws(DomainError<ApplicationReason>) in try Self(resolvedDirectory: url) })
-                        case (.failure(let error), _):
-                            HeldInstallation(modified: nil, read: .failure(DomainError<ApplicationReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))))
+                        case (.success(let stamp?), let reused?) where reused.stamp == stamp: reused
+                        case (.success(let stamp?), _): Held(stamp: stamp, read: Result { () throws(DomainError<ApplicationReason>) in try Self(resolvedDirectory: bundle) })
+                        case (.failure(let failure), _): Held(stamp: nil, read: .failure(failure))
                         }
-                    return (url, entry)
+                    return (bundle, held)
                 }
             }
-            return Dictionary(uniqueKeysWithValues: await Array(group).compactMap { url, entry in entry.map { entry in (url, entry) } })
+            return await group.reduce(into: [URL: Held]()) { reads, read in reads[read.bundle] = read.held }
         }
-        let ordered: [Result<Self, DomainError<ApplicationReason>>] = bundles.compactMap { url in reads[url]?.read }
-        let unreadable: [DomainError<ApplicationReason>] = resolved.compactMap { $0[case: \.failure] } + ordered.compactMap { $0[case: \.failure] }
-        return (Listing(installations: ordered.compactMap { $0[case: \.success] }, unreadable: unreadable), reads)
+        let ordered = bundles.compactMap { bundle in refreshed[bundle]?.read }
+        return (Listing(installations: ordered.compactMap { $0[case: \.success] }, unreadable: resolved.compactMap { $0[case: \.failure] } + ordered.compactMap { $0[case: \.failure] }), refreshed)
     }
 
-    private static func metadataQueryPredicate(for predicate: NSPredicate, within candidates: NSPredicate, negated: Bool = false) -> NSPredicate {
+    private static func spotlight(_ predicate: NSPredicate, within candidates: NSPredicate, negated: Bool = false) -> NSPredicate {
         let compound = predicate as? NSCompoundPredicate
-        let inner: Bool = negated != (compound?.compoundPredicateType == .not)
-        let subpredicates = (compound?.subpredicates ?? []).compactMap { subpredicate in (subpredicate as? NSPredicate).map { metadataQueryPredicate(for: $0, within: candidates, negated: inner) } }
-        let queried: Bool =
-            (predicate as? NSComparisonPredicate).map { comparison in
-                let right: NSExpression = comparison.rightExpression
-                let constant: Any? = right.expressionType == .constantValue ? right.constantValue : nil
-                let operands: Bool = [.keyPath, .anyKey].contains(comparison.leftExpression.expressionType) && (constant is String || constant is NSNumber || constant is Date)
-                return operands && ![.matches, .customSelector, .between, .in].contains(comparison.predicateOperatorType)
-            } ?? false
-        return switch (compound?.compoundPredicateType, subpredicates.first, subpredicates.count) {
-        case (.not, let subpredicate?, _): NSCompoundPredicate(notPredicateWithSubpredicate: subpredicate)
-        case (.and, _, 0): candidates
-        case (.or, _, 0): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-        case (_?, let subpredicate?, 1): subpredicate
+        let subpredicates = (compound?.subpredicates as? [NSPredicate] ?? []).map { subpredicate in
+            spotlight(subpredicate, within: candidates, negated: negated != (compound?.compoundPredicateType == .not))
+        }
+        return switch (compound?.compoundPredicateType, subpredicates.count, predicate) {
+        case (.and, 0, _): candidates
+        case (.or, 0, _): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
+        case (.and, 1, _), (.or, 1, _): subpredicates[0]
         case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: subpredicates)
-        case (nil, _, _) where predicate == NSPredicate(value: true): candidates
-        case (nil, _, _) where predicate == NSPredicate(value: false): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-        case (nil, _, _) where queried: predicate
+        case (nil, _, let comparison as NSComparisonPredicate)
+        where [.keyPath, .anyKey].contains(comparison.leftExpression.expressionType) && comparison.rightExpression.expressionType == .constantValue
+            && comparison.rightExpression.constantValue.map({ value in value is String || value is NSNumber || value is Date }) == true
+            && ![.matches, .customSelector, .between, .in].contains(comparison.predicateOperatorType):
+            comparison
+        case (nil, _, NSPredicate(value: true)): candidates
+        case (nil, _, NSPredicate(value: false)): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
         case (nil, _, _): negated ? NSCompoundPredicate(notPredicateWithSubpredicate: candidates) : candidates
         }
     }
