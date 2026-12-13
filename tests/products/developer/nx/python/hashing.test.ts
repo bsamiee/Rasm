@@ -190,6 +190,7 @@ describe('python task hashing', () => {
         const graph = await workspace.graph(python);
         const hashes = (held: typeof graph) => Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph: held, project, target: 'check' })));
         const before = await hashes(graph);
+
         expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/editable paths/**/*');
 
         unlinkSync(link);

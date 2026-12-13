@@ -31,10 +31,10 @@ describe('checker targets', () => {
         const firstCheck = await check({ graph, project: 'library', target: 'check' });
         const firstTest = await workspace.run({ graph, project: 'library', target: 'test' });
         const second = repeats ? [await check({ graph, project: 'library', target: 'check' }), await workspace.run({ graph, project: 'library', target: 'test' }).then(({ success }) => success)] : [];
-        const kept = [...workspace.files('.venv')].map((file) => file.replace(/^tmp\/environments\/library\/[^/]+\/(dev|test)\//u, 'tmp/environments/library/$1/'));
+        const kept = [...workspace.files('.venv')].map((file) => file.replace(/^tmp\/environments\/library\/[^/]+\/(?<group>dev|test)\//u, 'tmp/environments/library/$<group>/'));
 
         expect([firstCheck, firstTest.success, ...second]).toStrictEqual(repeats ? [true, true, true, true] : [true, true]);
-        expect(kept).toEqual(expect.arrayContaining(['dev/pyvenv.cfg', 'test/pyvenv.cfg', '.mypy_cache/CACHEDIR.TAG', '.pytest_cache/CACHEDIR.TAG'].map((file) => `tmp/environments/library/${file}`)));
+        expect(kept).toStrictEqual(expect.arrayContaining(['dev/pyvenv.cfg', 'test/pyvenv.cfg', '.mypy_cache/CACHEDIR.TAG', '.pytest_cache/CACHEDIR.TAG'].map((file) => `tmp/environments/library/${file}`)));
     });
 
     test.for([

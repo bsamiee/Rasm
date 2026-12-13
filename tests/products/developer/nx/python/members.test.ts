@@ -115,6 +115,7 @@ describe('uv workspace members', () => {
         const graph = await workspace.graph(python);
 
         const application = graph.nodes['application']?.data;
+
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
         expect(application?.targets?.['install']).toMatchObject({ executor: '@rasm/nx-python:install', options: { distribution: 'application', local: ['library'] } });
     });
