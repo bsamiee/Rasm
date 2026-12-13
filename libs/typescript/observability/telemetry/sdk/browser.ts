@@ -128,7 +128,7 @@ class BrowserTelemetry extends Context.Service<
                 readonly shutdownTimeout?: Duration.Input | undefined;
             },
     ) {
-        const exporters = yield* Effect.gen(function* () {
+        const exporters = Layer.unwrap(Effect.gen(function* () {
             const page = yield* Effect.fromNullishOr(globalThis.document);
             const configs = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
             const base = yield* Option.fromUndefinedOr(options.baseUrl).pipe(
@@ -392,7 +392,7 @@ class BrowserTelemetry extends Context.Service<
                     Option.toArray,
                 ),
             );
-        }).pipe(Effect.catchNoSuchElement, Effect.map(Option.getOrElse(() => Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone }))));
+        }).pipe(Effect.catchNoSuchElement, Effect.map(Option.getOrElse(() => Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone })))));
         return yield* Layer.build(LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));
     });
 }

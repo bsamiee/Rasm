@@ -10,7 +10,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <TargetFramework>$(RepoTargetFramework)-macos$(MacOSDeploymentTarget)</TargetFramework>
+        <TargetFramework>$(RepoTargetFramework)-macos</TargetFramework>
         <ApplicationId>com.rasm.metal.benchmarks</ApplicationId>
         <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
         <SelfContained>true</SelfContained>

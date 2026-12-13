@@ -3,6 +3,7 @@
 #include <benchmark/state.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -13,7 +14,7 @@ namespace rasm::bench {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
 struct Cpi {
     std::uint64_t instructions;
     std::uint64_t cycles;
@@ -26,11 +27,13 @@ struct Cpi_levels {
 };
 
 struct Pmu_window {
+    std::size_t levels;
     std::optional<Cpi_levels> start;
     Cpi_levels total;
-    std::uint64_t footprint_max;
+    std::optional<std::uint64_t> footprint_max{0U};
+    bool sample_failed{};
 };
-#elif defined(__linux__)
+#elifdef __linux__
 struct Pmu_window {
     std::array<int, 2> descriptors;
 };
@@ -51,34 +54,29 @@ public:
 
     auto pause() noexcept -> void;
     auto resume() noexcept -> void;
+    auto finish() -> void;
 
 private:
     benchmark::State& state_;
     Thermal_state thermal_;
     Pmu_window window_;
+    std::optional<Allocation_tracker&> allocations_;
 };
 
 class Scoped_measurement_pause final {
 public:
     Scoped_measurement_pause(benchmark::State& state [[clang::lifetimebound]], Pmu_scope& pmu [[clang::lifetimebound]]) noexcept
-        : timing_{state}, state_{state}, pmu_{pmu} {
+        : timing_{state}, pmu_{pmu} {
         pmu_.pause();
-        pause_allocation_window();
     }
 
     Scoped_measurement_pause(Scoped_measurement_pause&&) = delete;
     auto operator=(Scoped_measurement_pause&&) -> Scoped_measurement_pause& = delete;
 
-    ~Scoped_measurement_pause() noexcept {
-        if (!state_.skipped()) {
-            resume_allocation_window();
-            pmu_.resume();
-        }
-    }
+    ~Scoped_measurement_pause() noexcept { pmu_.resume(); }
 
 private:
     benchmark::ScopedPauseTiming timing_;
-    benchmark::State& state_;
     Pmu_scope& pmu_;
 };
 

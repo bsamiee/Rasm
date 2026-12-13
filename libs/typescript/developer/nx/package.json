@@ -23,6 +23,7 @@
         "./benchmark/ratchet": "./benchmark/ratchet.ts",
         "./benchmark/sample": "./benchmark/sample.ts",
         "./benchmark/suite": "./benchmark/suite.ts",
+        "./cmake-lists": "./cmake-lists.ts",
         "./delivery/install": "./delivery/install.ts",
         "./delivery/zip-archive": "./delivery/zip-archive.ts",
         "./errors": "./errors.ts",

@@ -144,7 +144,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
         case 0: delivery.finish()
         default:
             let registrations = try uniqueNames.map { name throws(HostError) in
-                try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in try Subscription(name: name, queue: options.queue, delivery: delivery) }
+                try HostError.catching(as: Self.mapNotify(name)) { () throws(NotifyStatus) in try Subscription(name: name, queue: options.queue, delivery: delivery) }
             }
             delivery.onTermination = { _ in withExtendedLifetime(registrations) {} }
         }

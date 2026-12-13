@@ -156,7 +156,7 @@ const rewriteTiming = (value: string, { idMap }: RewriteContext): string =>
         item.replace(/^(?<space>\s*)(?<id>(?!(?:\\[+-])?\\?\d)(?:\\.|[^\\\s.;()+-])+)(?=\.)/su, (prefix, space: string, id: string) =>
             UndefinedOr.match(idMap.get(id.replaceAll(/\\(?<character>.)/gsu, '$<character>')), {
                 onUndefined: () => prefix,
-                onDefined: (mapped) => space + mapped.replaceAll(/[\\.;()+-]/gu, (character) => '\\' + character),
+                onDefined: (mapped) => space + mapped.replaceAll(/[\\.;()+-]/gu, '\\$&'),
             }),
         ),
     );
@@ -263,30 +263,26 @@ const rewriteAttributeValue =
         Option.match(Record.get(ATTRIBUTE_REWRITES, key), {
             onSome: (rewrite) => rewrite(value, ctx),
             onNone: () =>
-                Option.match(
-                    Option.filter(Xml.resolveQName(element, key), ({ namespace, localName }) => namespace === 'http://www.w3.org/1999/xlink' && localName === 'href'),
-                    {
+                Xml.resolveQName(element, key).pipe(
+                    Option.filter(({ namespace, localName }) => namespace === 'http://www.w3.org/1999/xlink' && localName === 'href'),
+                    Option.match({
                         onSome: () => rewriteHref(value, ctx),
                         onNone: () =>
                             /url\(/iu.test(value)
-                                ? Result.try(() => parse(value, { context: 'value', positions: true })).pipe(
-                                      Result.match({
-                                          onFailure: () => value,
-                                          onSuccess: (css) => {
-                                              const [end, pieces] = Array.mapAccum(
-                                                  findAll(css, (node) => node.type === 'Url').filter((node) => node.type === 'Url'),
-                                                  0,
-                                                  (offset, node) => {
-                                                      const rewritten = rewriteHref(node.value, ctx);
-                                                      return rewritten !== node.value && node.loc !== undefined ? [node.loc.end.offset, value.slice(offset, node.loc.start.offset) + generate({ ...node, value: rewritten })] : [offset, ''];
-                                                  },
-                                              );
-                                              return pieces.join('') + value.slice(end);
+                                ? Result.try(() => {
+                                      const css = parse(value, { context: 'value', positions: true });
+                                      const [end, pieces] = Array.mapAccum(
+                                          findAll(css, (node) => node.type === 'Url').filter((node) => node.type === 'Url'),
+                                          0,
+                                          (offset, node) => {
+                                              const rewritten = rewriteHref(node.value, ctx);
+                                              return rewritten !== node.value && node.loc !== undefined ? [node.loc.end.offset, value.slice(offset, node.loc.start.offset) + generate({ ...node, value: rewritten })] : [offset, ''];
                                           },
-                                      }),
-                                  )
+                                      );
+                                      return pieces.join('') + value.slice(end);
+                                  }).pipe(Result.getOrElse(() => value))
                                 : value,
-                    },
+                    }),
                 ),
         });
 const rewriteChildren = (children: Xml.Element['children'], ctx: RewriteContext, styles: ReadonlyMap<Xml.Element, ReturnType<typeof rewriteCssAst>>): Xml.Element['children'] =>

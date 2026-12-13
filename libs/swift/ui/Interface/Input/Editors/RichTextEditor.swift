@@ -81,13 +81,9 @@ public struct EditorMetrics: Equatable, Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var editorMetrics: EditorMetrics = .standard
-}
+extension EnvironmentValues { @Entry public var editorMetrics: EditorMetrics = .standard }
 
-extension View {
-    public func editorMetrics(_ metrics: EditorMetrics) -> some View { environment(\.editorMetrics, metrics) }
-}
+extension View { public func editorMetrics(_ metrics: EditorMetrics) -> some View { environment(\.editorMetrics, metrics) } }
 
 extension AttributedTextSelection {
     public func activeCommands(in text: AttributedString) -> Set<RichTextCommand> {
@@ -232,9 +228,7 @@ public struct RichTextEditor: View {
         requestedMinimumHeight = minimumHeight
     }
 
-    private var minimumHeight: CGFloat {
-        requestedMinimumHeight.flatMap { value in value.isFinite ? max(metrics.richTextFloorHeight, value) : nil } ?? metrics.richTextMinimumHeight
-    }
+    private var minimumHeight: CGFloat { requestedMinimumHeight.flatMap { value in value.isFinite ? max(metrics.richTextFloorHeight, value) : nil } ?? metrics.richTextMinimumHeight }
 
     private var attributedTextBinding: Binding<AttributedString> {
         switch storage {
@@ -313,12 +307,10 @@ public struct RichTextEditor: View {
             case .hidden: EmptyView()
             }
 
-            TextEditor(text: textBinding, selection: selectionBinding).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight)
-                .overlay(alignment: .topLeading) {
-                    (isEmpty ? prompt : nil).map { prompt in
-                        prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }.modifier(FieldChromeModifier(isFocused: isEditorFocused)).accessibilityLabel(Text(title))
+            TextEditor(text: textBinding, selection: selectionBinding).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight).overlay(
+                alignment: .topLeading
+            ) { (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) } }
+            .modifier(FieldChromeModifier(isFocused: isEditorFocused)).accessibilityLabel(Text(title))
         }.windowFocusScope()
     }
 

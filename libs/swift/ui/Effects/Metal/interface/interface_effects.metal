@@ -8,6 +8,19 @@
 #include "graphics/shading/optics.h"
 #include "surface.h"
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Interface_palette {
+    shader_interface_effect_uniforms uniforms;
+    bool encoded;
+};
+
+struct Merge_sample {
+    float4 material;
+    float2 gradient;
+    float weight;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto interface_region(const float2 point, const float4 rectangle, const float4 radii) -> float {
@@ -23,21 +36,13 @@ static inline auto interface_region(const float2 point, const device float* cons
     return interface_region(point, interface_words(fields, 2U * index), interface_words(fields, 2U * index + 1U));
 }
 
-template <typename T, typename Step>
-static inline auto interface_regions(const uint count, const T initial, const Step step) -> T {
-    const auto fold = [&](const auto& self, const uint index, const T held) -> T {
-        if (index < count) {
-            [[clang::musttail]] return self(self, index + 1U, step(index, held));
-        }
-        return held;
+template <typename T, typename Step, typename Done>
+static inline auto interface_regions(const uint count, const T initial, const Step step, const Done done) -> decltype(done(initial)) {
+    const auto fold = [&](const auto& self, const uint index, const T held) -> decltype(done(initial)) {
+        return index < count ? self(self, index + 1U, step(index, held)) : done(held);
     };
     return fold(fold, 0U, initial);
 }
-
-struct Interface_palette {
-    shader_interface_effect_uniforms uniforms;
-    bool encoded;
-};
 
 static inline auto interface_palette(const shader_interface_effect_uniforms uniform, const device half4* const colors, const int count) -> Interface_palette {
     const bool encoded = count < 4 || pair_encoded_working_space(colors[0]);
@@ -50,43 +55,45 @@ static inline auto interface_screen(const half4 current, const float4 overlay, c
     return half4(pair_encode_srgb(pair_over(overlay, pair_linearize(float4(current), encoded)), encoded));
 }
 
-struct Merge_sample {
-    float4 material;
-    float2 gradient;
-    float weight;
-};
-
 template <typename Material>
 static inline auto interface_control_body(const float2 point, const shader_interface_effect_uniforms u, const device float* const fields, const uint regions, const Material material) -> float4 {
     const float reach = u.parameters.x;
     const float pixel = u.parameters.w;
-    const float nearest = interface_regions(regions, 1e10F, [&](const uint index, const float held) {
-        const float4 rectangle = interface_words(fields, 2U * index);
-        const float2 outside = metal::max(metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw), 0.0F);
-        return metal::max(outside.x, outside.y) <= metal::max(0.0F, held) + 8.0F * reach ? metal::min(held, interface_region(point, fields, index)) : held;
-    });
+    const float nearest = interface_regions(
+        regions,
+        1e10F,
+        [&](const uint index, const float held) {
+            const float4 rectangle = interface_words(fields, 2U * index);
+            const float2 outside = metal::max(metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw), 0.0F);
+            return metal::max(outside.x, outside.y) <= metal::max(0.0F, held) + 8.0F * reach ? metal::min(held, interface_region(point, fields, index)) : held;
+        },
+        [](const float held) { return held; });
     const auto merge = [&] {
         const float radius = metal::max(reach, 1e-4F);
         const float epsilon = metal::max(0.25F, pixel * 0.5F);
-        const Merge_sample blended = interface_regions(regions, Merge_sample{float4(0.0F), float2(0.0F), 0.0F}, [&](const uint index, const Merge_sample held) {
-            const float d = interface_region(point, fields, index);
-            const float weight = reach > 0.0F ? metal::exp((nearest - d) / radius) : float(d <= nearest + 1e-4F);
-            const auto contribution = [&] {
-                const float2 grad = float2(interface_region(point + float2(epsilon, 0.0F), fields, index) - interface_region(point - float2(epsilon, 0.0F), fields, index),
-                                        interface_region(point + float2(0.0F, epsilon), fields, index) - interface_region(point - float2(0.0F, epsilon), fields, index))
-                                    / (2.0F * epsilon);
-                return Merge_sample{held.material + weight * material(index, d, grad), held.gradient + weight * grad, held.weight + weight};
-            };
-            return weight > 0.00025F ? contribution() : held;
-        });
-        const float weight = metal::max(blended.weight, 1.0F);
-        const float4 color = blended.material / weight;
-        const float distance = nearest - reach * metal::log(weight);
-        const float coverage = sdf_aa_fill(distance, pixel);
-        const float2 gradient = blended.gradient / weight;
-        const float3 shaded = color.rgb * (1.0F + 0.12F * metal::dot(gradient, float2(0.6F, 0.8F)));
-        const float rim = sdf_aa_stroke(distance, u.parameters.y, pixel);
-        return pair_over(premultiply(u.secondary, rim), float4(shaded, color.a) * coverage);
+        const auto finish = [&](const Merge_sample blended) {
+            const float weight = metal::max(blended.weight, 1.0F);
+            const float4 color = blended.material / weight;
+            const float distance = nearest - reach * metal::log(weight);
+            const float coverage = sdf_aa_fill(distance, pixel);
+            const float2 gradient = blended.gradient / weight;
+            const float3 shaded = color.rgb * (1.0F + 0.12F * metal::dot(gradient, float2(0.6F, 0.8F)));
+            const float rim = sdf_aa_stroke(distance, u.parameters.y, pixel);
+            return pair_over(premultiply(u.secondary, rim), float4(shaded, color.a) * coverage);
+        };
+        return interface_regions(
+            regions,
+            Merge_sample{float4(0.0F), float2(0.0F), 0.0F},
+            [&](const uint index, const Merge_sample held) {
+                const float d = interface_region(point, fields, index);
+                const float weight = reach > 0.0F ? metal::exp((nearest - d) / radius) : float(d <= nearest + 1e-4F);
+                const auto contribution = [&] {
+                    const float2 grad = central_difference([&](const float2 p) { return interface_region(p, fields, index); }, point, epsilon) / (2.0F * epsilon);
+                    return Merge_sample{held.material + weight * material(index, d, grad), held.gradient + weight * grad, held.weight + weight};
+                };
+                return weight > 0.00025F ? contribution() : held;
+            },
+            finish);
     };
     return nearest > metal::max(u.parameters.y, pixel) + 3.0F * reach ? float4(0.0F) : merge();
 }
@@ -195,7 +202,8 @@ static inline auto interface_contrast_veil(const half4 current, const float lumi
 
 static inline auto interface_spotlight_overlay(const float2 point, const float4 current, const shader_interface_effect_uniforms u, const device float* const fields, const int count) -> float4 {
     const uint regions = uint(metal::max(count / 8, 0));
-    const float distance = interface_regions(regions, 1e10F, [&](const uint index, const float held) { return metal::min(held, interface_region(point, fields, index)); });
+    const float distance = interface_regions(
+        regions, 1e10F, [&](const uint index, const float held) { return metal::min(held, interface_region(point, fields, index)); }, [](const float held) { return held; });
     const float outside = metal::smoothstep(0.0F, metal::max(u.parameters.x, u.parameters.w), distance);
     const float luminance = rec709_luma(current.rgb);
     const float3 resting = metal::mix(current.rgb, float3(luminance), u.parameters.z * outside);

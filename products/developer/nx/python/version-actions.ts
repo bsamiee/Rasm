@@ -40,13 +40,14 @@ const toPep440 = (version: string) =>
     );
 
 const parseRequirement = (row: string) => {
-    const [head = '', name = ''] = /^\s*([a-z0-9]+(?:[._-]+[a-z0-9]+)*)\s*(?:\[[^\]]*\])?/iu.exec(row) ?? [];
+    const parsed = /^\s*(?<name>[a-z0-9]+(?:[._-]+[a-z0-9]+)*)\s*(?:\[[^\]]*\])?/iu.exec(row);
+    const head = parsed?.[0] ?? '';
     const separator = String.indexOf(row, ';', head.length);
     const specifier = head === '' ? '' : row.slice(head.length, Option.getOrUndefined(separator));
     const marker = head === '' ? '' : Option.match(separator, { onNone: () => '', onSome: (at) => row.slice(at) });
     const clauses = specifier.trim().startsWith('@') ? [] : specifier.split(',').map(String.trim).filter(String.isNonEmpty);
     const pinned = clauses.length === 1 && Option.exists(Option.fromNullishOr(CLAUSE.exec(clauses.join(''))?.groups), ({ operator = '', prefix, version = '' }) => EXACT_OPERATORS.has(operator) && prefix === undefined && !version.includes('*'));
-    return { head, name: normalize(name), specifier, marker, bounded: clauses.length > 0, pinned };
+    return { head, name: normalize(parsed?.groups?.['name'] ?? ''), specifier, marker, bounded: clauses.length > 0, pinned };
 };
 
 const decodeManifest = (text: string, { file = MANIFEST, preserved = new Set(), floors = new Map() }: { readonly file?: string; readonly preserved?: ReadonlySet<versionActions['DependencyCollection']>; readonly floors?: ReadonlyMap<string, string> } = {}) => {

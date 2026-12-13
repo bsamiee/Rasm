@@ -3,39 +3,52 @@ internal import ApplicationServices.HIServices
 public import CasePaths
 internal import CoreGraphics
 public import Desktop
-public import Keyboard
 public import Encoding
 public import Files
 public import Foundation
-public import Rendering
-public import WindowServer
+public import Keyboard
+public import Privacy
 public import Processes
-public import System
+public import Rendering
 public import Search
+public import System
+public import UniformTypeIdentifiers
+public import WindowServer
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Sendable {
+    public let kind: Container.Kind
+    public let title: String?
+
+    public init(kind: Container.Kind, title: String? = nil) { (self.kind, self.title) = (kind, title) }
+
+    public var description: String { title ?? kind.rawValue }
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct AutomationError: DomainError, Equatable {
     @CasePathable @ErrorReason public enum Reason {
-        case privacy(Permission.Denial)
+        case privacy(PrivacyError)
         case alreadyRunning
         case outsideClaim
         case unanswered
         case unansweredMayHaveRun
-        case notOpen(nearest: [String])
+        case notOpen(nearest: NearestContainer?)
         case disabled
         case secureField
         case readBack(AttributeValue.Scalar?)
         case noChangeSeen
         case refused
         case undelivered(routes: [ActionStep.StepOutcome.Attempt])
-        case systemShortcut(String)
+        case systemShortcut(KeyChord)
         case frontElsewhere(String?)
         case keyFocusElsewhere(String?)
         case covered(by: String?)
         case closedToCapture
         case invalidValue(AttributeValue.Scalar)
-        case invalidStep(field: ActionStep.Field, rules: [String])
+        case invalidStep(field: ActionStep.Field, rules: [ActionStep.Rule])
         case pastReplyDeadline(Duration)
         case frontListHeld(entries: Int)
         case outsideWindow
@@ -43,7 +56,7 @@ public import Search
         case noBackingStore
         case spansDisplays
         case outsideDisplays
-        case noEncoder(URL, extensions: [String])
+        case noEncoder(URL, supportedTypes: [UTType])
         case notOnConsole
         case screenLocked
         case displayAsleep
@@ -62,9 +75,11 @@ public import Search
         case cancelled
         case unmatched(SearchError)
 
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.wireCase == rhs.wireCase }
+
         public var recoverySuggestion: String? {
             switch self {
-            case .privacy(let denial): denial.recoverySuggestion
+            case .privacy(let error): error.recoverySuggestion
             case .event(let error): error.recoverySuggestion
             case .rendering(let error): error.recoverySuggestion
             case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
@@ -88,7 +103,9 @@ public import Search
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationError.Reason {
-    package init(_ error: ApplicationError) {
+    public init(_ error: PrivacyError) { self = .privacy(error) }
+
+    init(_ error: ApplicationError) {
         self =
             switch error.reason {
             case .absent, .noExecutable: .absent
@@ -120,13 +137,12 @@ extension AutomationError.Reason {
             case .invalidValue(let value): .invalidValue(value)
             case .unanswered, .unresponsive: .unanswered
             case .unansweredMayHaveRun: .unansweredMayHaveRun
-            case .notOpen: .notOpen(nearest: [])
+            case .notOpen: .notOpen(nearest: nil)
             case .refused: .refused
             case .readBack(let value): .readBack(value)
             case .attempts(let errors): .attempts(errors.map(AutomationError.init))
             case .noSuchProcess: .system(.noSuchProcess)
             case .noBackingStore: .noBackingStore
-            case .notificationUnavailable, .notify: .foundation(error as NSError)
             case .cancelled: .cancelled
             }
     }
@@ -152,7 +168,9 @@ extension AutomationError.Reason {
 }
 
 extension AutomationError {
-    package init(_ error: ApplicationError) { self.init(Reason(error)) }
+    public init(_ error: PrivacyError) { self.init(Reason(error)) }
+
+    init(_ error: ApplicationError) { self.init(Reason(error)) }
 
     public init(_ error: WindowServerError) { self.init(Reason(error)) }
 
@@ -189,13 +207,4 @@ extension AutomationError {
     }
 
     static func checkCancellation() throws(Self) { try catching(as: { (_: any Error) in .cancelled }, Task.checkCancellation) }
-}
-
-extension Result {
-    var error: Failure? {
-        switch self {
-        case .success: nil
-        case .failure(let error): error
-        }
-    }
 }

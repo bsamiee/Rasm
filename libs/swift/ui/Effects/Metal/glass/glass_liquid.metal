@@ -111,10 +111,9 @@
 [[stitchable]] half4 glass_relief_surface(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
-    const float2 reach = float2(uniforms.params0.y, 0.0F);
     const auto alpha = [&](const float2 offset) { return float(swiftui_sample_clamped(layer, position + offset, bounds).a); };
-    const float2 shift = uniforms.params0.x * float2(alpha(reach.xy) - alpha(-reach.xy), alpha(reach.yx) - alpha(-reach.yx));
-    const float3 light = float3(metal::cos(uniforms.params0.z), metal::sin(uniforms.params0.z), 0.7F);
+    const float2 shift = uniforms.params0.x * central_difference(alpha, float2(0.0F), uniforms.params0.y);
+    const float3 light = float3(bearing(uniforms.params0.z), 0.7F);
     const float spec = metal::saturate(metal::dot(safe_normalize(float3(-shift, 1.0F)), safe_normalize(light)));
     const half glint = half(metal::powr(spec, 6.0F) * alpha(float2(0.0F)) * primary.a);
     const half4 refracted = swiftui_sample_clamped(layer, position - shift, bounds);
@@ -163,8 +162,7 @@
     const float smooth_k = metal::max(uniforms.params0.w, 6.0F);
     const float lead = uniforms.time * 0.9F;
     const float spacing = uniforms.time * 0.15F + math_tau / count;
-    const float2 spin = float2(metal::cos(spacing), metal::sin(spacing));
-    const metal::float2x2 turn = metal::float2x2(spin, float2(-spin.y, spin.x));
+    const metal::float2x2 turn = rotation(spacing);
 
     const auto merged = [&](const auto& self, const float3 held, const float3 orbit) -> float3 {
         const float2 delta = position - (center + orbit.xy * orbit_radius);
@@ -172,7 +170,7 @@
         const float3 state = float3(metal::mix(held.xy, safe_normalize(delta), share), nearest);
         return orbit.z > 1.0F ? self(self, state, float3(turn * orbit.xy, orbit.z - 1.0F)) : state;
     };
-    const float3 drops = merged(merged, float3(0.0F, 0.0F, FLT_MAX), float3(metal::cos(lead), metal::sin(lead), count));
+    const float3 drops = merged(merged, float3(0.0F, 0.0F, FLT_MAX), float3(bearing(lead), count));
 
     const float px_w = swiftui_pixel_width(position);
     const float fill = sdf_aa_fill(drops.z, px_w);

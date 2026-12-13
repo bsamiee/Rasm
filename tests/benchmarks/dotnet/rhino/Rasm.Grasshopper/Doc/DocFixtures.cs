@@ -91,7 +91,7 @@ internal static class DocFixtures {
                 0 => values.Map(value => (value * AffineStage.Gain) + Bias(level)),
                 _ => values.Zip(previous[chain - 1], static (value, left) => (value * AffineStage.Gain) + left),
             }).Strict()).Strict());
-        return head.Sum() + last.Bind(static chain => chain).Sum();
+        return Enumerable.Sum(head) + Enumerable.Sum(last.Bind(static chain => chain));
     }
 
     private static IO<T> Placed<T>(Document document, T stage, DeterministicLcg rng, int column, int row) where T : IDocumentObject

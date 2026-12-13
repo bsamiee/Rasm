@@ -95,11 +95,10 @@ public sealed class PassEncoder : IDisposable {
     public static IO<PassEncoder> For(IMTLDevice device)
         => IO.lift(() => {
             lock (s_gate) {
-                Fin<PassEncoder> encoder = s_encoders.TryGetValue(device.RegistryId, out PassEncoder? held) && !held._disposed
+                ulong id = device.RegistryId;
+                return s_encoders.TryGetValue(id, out PassEncoder? held)
                     ? held
-                    : Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => new PassEncoder(device, queue));
-                encoder.IfSucc(opened => s_encoders[device.RegistryId] = opened);
-                return encoder;
+                    : Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => s_encoders[id] = new PassEncoder(device, queue));
             }
         });
 
@@ -110,8 +109,12 @@ public sealed class PassEncoder : IDisposable {
 
     private IO<CommandStream> Opened()
         => IO.lift(Fin<CommandStream> () => {
-            if (!TryRetainStream())
-                return Error.New(new ObjectDisposedException(nameof(PassEncoder)));
+            lock (s_gate) {
+                if (_disposed)
+                    return Error.New(new ObjectDisposedException(nameof(PassEncoder)));
+                Interlocked.Increment(ref _active);
+            }
+
             CommandStream? stream = null;
             try {
                 using NSAutoreleasePool pool = new();
@@ -299,15 +302,6 @@ public sealed class PassEncoder : IDisposable {
         lock (s_gate)
             s_encoders.TryGetValue(device.RegistryId, out encoder);
         encoder?.Dispose();
-    }
-
-    private bool TryRetainStream() {
-        lock (s_gate) {
-            if (_disposed)
-                return false;
-            Interlocked.Increment(ref _active);
-            return true;
-        }
     }
 
     private void ReleaseStream() {
@@ -881,7 +875,9 @@ internal sealed class CommandScope {
         }
     }
 
-    /// <summary>Uses the individual Metal bindings.</summary>
+    /// <summary>
+    /// Uses the individual Metal bindings.
+    /// </summary>
     /// <param name="name">Pass name that labels the encoder.</param>
     /// <param name="pipeline">Compute pipeline every piece dispatches.</param>
     /// <param name="pieces">Bound arguments, grid, threadgroup size, and work units of each dispatch.</param>

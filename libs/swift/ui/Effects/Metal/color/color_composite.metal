@@ -4,9 +4,11 @@
 
 #include "graphics/effects/effects.h"
 #include "graphics/imaging/color/gamuts.h"
+#include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/optics.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
@@ -44,8 +46,14 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 [[stitchable]] half4 primary_cdl_grade(const float2, const half4 color, const float4, const device void* const ptr, const int size) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     return map_straight(color, [&](const half3 rgb) {
-        const float3 graded = metal::powr(metal::max(float3(rgb) * uniforms.primary.rgb + uniforms.secondary.rgb, 0.0F), uniforms.params0.rgb);
-        return metal::mix(float3(rec709_luma(graded)), graded, uniforms.params0.w);
+        return cdl_applied(float3(rgb),
+            {.forward = 1U,
+                .clamps = 0U,
+                .slope = packed_float3(uniforms.primary.rgb),
+                .offset = packed_float3(uniforms.secondary.rgb),
+                .power = packed_float3(uniforms.params0.rgb),
+                .saturation = uniforms.params0.w,
+                .luma = packed_float3(0.2126F, 0.7152F, 0.0722F)});
     });
 }
 
@@ -57,7 +65,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
         const bool encoded = uniforms.flags == 0U;
         const float3 linear = encoded ? display_curve(float3(source), true) : float3(source);
         const float3 lab = rgb_to_oklab(linear);
-        const float3 cylindrical = polar_lab(lab, target_hue * (2.0F * M_PI_F));
+        const float3 cylindrical = polar_lab(lab, target_hue * math_tau);
         const float weight = (1.0F - metal::smoothstep(0.0F, M_PI_2_F, metal::abs(cylindrical.z))) * metal::smoothstep(0.005F, 0.2F, cylindrical.y);
         const float3 adjusted = lab * float3(1.0F + luminance * weight, float2(1.0F + saturation * weight));
         const float3 selected = encoded ? display_curve(primary.rgb, true) : primary.rgb;
@@ -139,8 +147,8 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
 [[stitchable]] half4 lens_vignette(const float2 position, const half4 color, const float4 bounds, const device void* const ptr, const int size) {
     const auto uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const auto [strength, roundness] = uniforms.params0.xy;
-    const float spread = 1.0F + 2.2F * metal::length_squared((swiftui_normalized_uv(position, bounds) - 0.5F) * float2(1.0F, roundness));
-    return half4(color.rgb * half(metal::mix(1.0F, 1.0F / (spread * spread), strength)), color.a);
+    const float falloff = relative_illumination(1.0F, 2.2F * metal::length_squared((swiftui_normalized_uv(position, bounds) - 0.5F) * float2(1.0F, roundness)));
+    return half4(color.rgb * half(metal::mix(1.0F, falloff, strength)), color.a);
 }
 
 [[stitchable]] half4 threshold_edge_matte(const float2, const half4 color, const float4, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {

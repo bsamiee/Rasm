@@ -280,32 +280,17 @@ static inline auto material_field(const Surface_words words) -> Material_field {
 }
 
 static inline auto sample_material(const Material_field field, const Surface_location at) -> Surface_material {
-    switch (static_cast<Finish_kind>(uint(field.control.x))) {
-    case Finish_kind::paper:
-        return paper_stock(field, at);
-    case Finish_kind::timber:
-        return timber_grain(field, at);
-    case Finish_kind::stone:
-        return veined_stone(field, at);
-    case Finish_kind::concrete:
-        return cast_concrete(field, at);
-    case Finish_kind::masonry:
-        return masonry_bond(field, at);
-    case Finish_kind::weave:
-        return fabric_weave(field, at);
-    case Finish_kind::liquid:
-        return liquid_metal(field, at);
-    case Finish_kind::flake:
-        return metal_flake(field, at);
-    case Finish_kind::glaze:
-        return ceramic_glaze(field, at);
-    case Finish_kind::terrazzo:
-        return terrazzo_chips(field, at);
-    case Finish_kind::machined:
-        return machined_metal(field, at);
-    case Finish_kind::lit:
-    case Finish_kind::film:
-        return field.built(field.base, 0.0F, float2(1.0F, 0.0F), field.finish.x);
-    }
-    return field.built(field.base, 0.0F, float2(1.0F, 0.0F), field.finish.x);
+    const auto kind = static_cast<Finish_kind>(uint(field.control.x));
+    return kind == Finish_kind::paper      ? paper_stock(field, at)
+           : kind == Finish_kind::timber   ? timber_grain(field, at)
+           : kind == Finish_kind::stone    ? veined_stone(field, at)
+           : kind == Finish_kind::concrete ? cast_concrete(field, at)
+           : kind == Finish_kind::masonry  ? masonry_bond(field, at)
+           : kind == Finish_kind::weave    ? fabric_weave(field, at)
+           : kind == Finish_kind::liquid   ? liquid_metal(field, at)
+           : kind == Finish_kind::flake    ? metal_flake(field, at)
+           : kind == Finish_kind::glaze    ? ceramic_glaze(field, at)
+           : kind == Finish_kind::terrazzo ? terrazzo_chips(field, at)
+           : kind == Finish_kind::machined ? machined_metal(field, at)
+                                           : field.built(field.base, 0.0F, float2(1.0F, 0.0F), field.finish.x);
 }

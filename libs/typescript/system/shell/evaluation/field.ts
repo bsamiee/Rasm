@@ -153,27 +153,24 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
                 Match.orElse(({ text }) => Piece.Text({ text })),
             ),
         );
-        const unsupported = options.nocaseglob || (zsh && (options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active));
+        const unsupported = !globbed || options.nocaseglob || (zsh && (options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active));
         const pattern = unsupported
             ? Option.none()
-            : pipe(pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })), Option.all, Option.map(Array.join('')));
+            : pipe(
+                  pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })),
+                  Option.all,
+                  Option.map((parts) => {
+                      const text = parts.join('');
+                      const normalized = paths && (zsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsu, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text;
+                      return Glob.make(paths ? normalized : normalized.replaceAll('/', separator), { dot: !paths || options.dotglob });
+                  }),
+              );
         const policies = [[options.nomatch, 'Refused'] as const, [options.nullglob, 'Dropped'] as const];
         const unmatched = Option.match(
             Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
             { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
         );
-        const matching = globbed
-            ? Option.some(
-                  paths
-                      ? Matching.Paths({
-                            glob: Option.map(pattern, (text) =>
-                                Glob.make(zsh || !options.globstar ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsu, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text, { dot: options.dotglob }),
-                            ),
-                            unmatched,
-                        })
-                      : Matching.Strings({ glob: Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) }),
-              )
-            : Option.none();
+        const matching = globbed ? Option.some(paths ? Matching.Paths({ glob: pattern, unmatched }) : Matching.Strings({ glob: pattern })) : Option.none();
         return new Field({ pieces, matching });
     }
 }

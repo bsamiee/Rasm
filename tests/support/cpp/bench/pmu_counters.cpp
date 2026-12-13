@@ -8,21 +8,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
 #include <libproc.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
-#include <sys/types.h>
 #include <unistd.h>
 
 #include <bit>
-#elif defined(__linux__)
+#elifdef __linux__
 #include <linux/perf_event.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -35,7 +33,7 @@
 #include "bench/host.hpp"
 #include "bench/oracle.hpp"
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
 extern "C" {
 auto thread_selfcounts(int type, void* buffer, std::size_t size) -> int;
 auto proc_reset_footprint_interval(pid_t pid) -> int;
@@ -57,7 +55,7 @@ auto verify_thermal(benchmark::State& state, Thermal_state before) -> void {
     });
 }
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -91,33 +89,32 @@ constexpr auto minus(Cpi after, Cpi before) noexcept -> Cpi {
 }
 
 auto perf_levels() noexcept -> std::size_t {
-    static const std::size_t levels = [] noexcept {
-        std::int32_t count = 0;
-        std::size_t size = sizeof(count);
-        return sysctlbyname("hw.nperflevels", &count, &size, nullptr, 0U) == 0 ? std::clamp<std::size_t>(static_cast<std::size_t>(count), 1U, max_perf_levels) : std::size_t{1U};
-    }();
-    return levels;
+    std::int32_t count = 0;
+    std::size_t size = sizeof(count);
+    return sysctlbyname("hw.nperflevels", &count, &size, nullptr, 0U) == 0 && count > 0 ? std::min(static_cast<std::size_t>(count), max_perf_levels) : 1U;
 }
 
-auto sample_thread() noexcept -> std::optional<Cpi_levels> {
+auto sample_thread(std::size_t count) noexcept -> std::optional<Cpi_levels> {
     std::array<Thread_counts, max_perf_levels> levels{};
-    const std::size_t count = perf_levels();
     return thread_selfcounts(thsc_time_energy_cpi_per_perf_level, levels.data(), count * sizeof(Thread_counts)) == 0
                ? std::optional{Cpi_levels{.performance = cpi_of(levels.front()), .total = std::ranges::fold_left(std::span{levels}.first(count) | std::views::transform(cpi_of), Cpi{}, plus)}}
                : std::nullopt;
 }
 
-auto interval_footprint() noexcept -> std::uint64_t {
+auto interval_footprint() noexcept -> std::optional<std::uint64_t> {
     std::array<rusage_info_t, sizeof(rusage_info_v6) / sizeof(rusage_info_t)> buffer{};
-    return proc_pid_rusage(getpid(), RUSAGE_INFO_V6, buffer.data()) == 0 ? std::bit_cast<rusage_info_v6>(buffer).ri_interval_max_phys_footprint : 0U;
+    return proc_pid_rusage(getpid(), RUSAGE_INFO_V6, buffer.data()) == 0 ? std::optional<std::uint64_t>{std::bit_cast<rusage_info_v6>(buffer).ri_interval_max_phys_footprint} : std::nullopt;
 }
 
-constexpr auto open_window() noexcept -> Pmu_window { return {}; }
+auto open_window() noexcept -> Pmu_window { return {.levels = perf_levels(), .start = {}, .total = {}}; }
 
 auto publish(benchmark::State& state, const Pmu_window& window) -> void {
     const auto& [performance, total] = window.total;
     const double pcore = ratio(performance.cycles, total.cycles);
-    state.counters["footprint_bytes"] = benchmark::Counter{static_cast<double>(window.footprint_max), benchmark::Counter::kAvgThreads, benchmark::Counter::kIs1024};
+    std::ranges::for_each(window.footprint_max, [&state](std::uint64_t bytes) {
+        state.counters["footprint_bytes"] = benchmark::Counter{static_cast<double>(bytes), benchmark::Counter::kAvgThreads, benchmark::Counter::kIs1024};
+    });
+    verify_oracle(state, !window.sample_failed, "thread_selfcounts refused the calling thread");
     if (total.cycles != 0U) {
         state.counters["instructions"] = benchmark::Counter{static_cast<double>(total.instructions), benchmark::Counter::kAvgIterations};
         state.counters["cycles"] = benchmark::Counter{static_cast<double>(total.cycles), benchmark::Counter::kAvgIterations};
@@ -129,7 +126,7 @@ auto publish(benchmark::State& state, const Pmu_window& window) -> void {
     verify_oracle(state, total.cycles <= spill_check_cycles || pcore >= minimum_pcore_ratio, "Apple silicon E-core spillover (p_core_ratio below 0.98)");
 }
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -220,53 +217,65 @@ auto publish(benchmark::State&, const Pmu_window&) -> void {}
 // --- [SERVICES] ------------------------------------------------------------------------
 
 Pmu_scope::Pmu_scope(benchmark::State& state)
-    : state_{state}, thermal_{thermal_state()}, window_{open_window()} {
-    begin_allocation_window();
+    : state_{state}, thermal_{thermal_state()}, window_{open_window()}, allocations_{Allocation_tracker::current()} {
+    std::ranges::for_each(allocations_, &Allocation_tracker::begin_timed_window);
     resume();
 }
 
 auto Pmu_scope::pause() noexcept -> void {
-#if defined(__APPLE__)
+#ifdef __APPLE__
     const auto before = std::exchange(window_.start, std::nullopt);
-    const auto after = before && !state_.skipped() ? sample_thread() : std::nullopt;
-    std::ranges::for_each(after, [this, &before](const Cpi_levels& current) noexcept {
-        window_.total = Cpi_levels{
-            .performance = plus(window_.total.performance, minus(current.performance, before->performance)),
-            .total = plus(window_.total.total, minus(current.total, before->total)),
-        };
-        window_.footprint_max = std::ranges::max(window_.footprint_max, interval_footprint());
-    });
-#elif defined(__linux__)
+    if (before && !state_.skipped()) {
+        const auto after = sample_thread(window_.levels);
+        window_.sample_failed |= !after.has_value();
+        std::ranges::for_each(after, [this, &before](const Cpi_levels& current) noexcept {
+            window_.total = Cpi_levels{
+                .performance = plus(window_.total.performance, minus(current.performance, before->performance)),
+                .total = plus(window_.total.total, minus(current.total, before->total)),
+            };
+            window_.footprint_max = window_.footprint_max.and_then(
+                [](std::uint64_t peak) noexcept { return interval_footprint().transform([peak](std::uint64_t bytes) noexcept { return std::ranges::max(peak, bytes); }); });
+        });
+    }
+#elifdef __linux__
     switch_group(window_, PERF_EVENT_IOC_DISABLE);
 #endif
+    std::ranges::for_each(allocations_, &Allocation_tracker::pause_timed_window);
 }
 
 auto Pmu_scope::resume() noexcept -> void {
     if (state_.skipped()) {
         return;
     }
-#if defined(__APPLE__)
+    std::ranges::for_each(allocations_, &Allocation_tracker::resume_timed_window);
+#ifdef __APPLE__
     if (!window_.start) {
-        static_cast<void>(proc_reset_footprint_interval(getpid()));
-        window_.start = sample_thread();
-        verify_oracle(state_, window_.start.has_value(), "thread_selfcounts refused the calling thread");
+        const int reset = proc_reset_footprint_interval(getpid());
+        window_.footprint_max = reset == 0 ? window_.footprint_max : std::nullopt;
+        window_.start = sample_thread(window_.levels);
+        window_.sample_failed |= !window_.start.has_value();
     }
-#elif defined(__linux__)
+#elifdef __linux__
     switch_group(window_, PERF_EVENT_IOC_ENABLE);
 #endif
 }
 
-Pmu_scope::~Pmu_scope() noexcept {
+auto Pmu_scope::finish() -> void {
     const bool ran = !state_.skipped() && state_.iterations() > 0;
     if (ran) {
         pause();
     }
-    end_allocation_window();
+    std::ranges::for_each(allocations_, &Allocation_tracker::end_timed_window);
+    allocations_.reset();
     if (ran) {
         publish(state_, window_);
         verify_thermal(state_, thermal_);
     }
-#if defined(__linux__)
+}
+
+Pmu_scope::~Pmu_scope() noexcept {
+    std::ranges::for_each(allocations_, &Allocation_tracker::end_timed_window);
+#ifdef __linux__
     std::ranges::for_each(window_.descriptors | std::views::filter(opened), [](int descriptor) noexcept { static_cast<void>(close(descriptor)); });
 #endif
 }

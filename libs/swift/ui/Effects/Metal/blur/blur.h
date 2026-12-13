@@ -65,14 +65,11 @@ template <typename Tap>
     const float count = metal::min(metal::ceil(footprint.radius / sampling.z), footprint.taps);
     const float spacing = footprint.radius / metal::max(count, 1.0F);
     const auto gathered = [&](const auto& self, const float index, const metal::float2x4 sum) -> float4 {
-        if (index <= count) {
-            const float distance = index * spacing;
-            const float2 offset = sampling.xy * distance;
-            const float width = distance / footprint.sigma;
-            const float weight = gaussian_weight(width * width, 1.0F);
-            [[clang::musttail]] return self(self, index + 1.0F, sum + tap(footprint.position + offset, weight) + tap(footprint.position - offset, weight));
-        }
-        return blur_average(sum);
+        const float distance = index * spacing;
+        const float2 offset = sampling.xy * distance;
+        const float width = distance / footprint.sigma;
+        const float weight = gaussian_weight(width * width, 1.0F);
+        return index <= count ? self(self, index + 1.0F, sum + tap(footprint.position + offset, weight) + tap(footprint.position - offset, weight)) : blur_average(sum);
     };
     return gathered(gathered, 1.0F, tap(footprint.position, footprint.center_weight));
 }

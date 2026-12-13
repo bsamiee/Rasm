@@ -23,6 +23,4 @@ inline constexpr std::array<std::string_view, 4> thermal_names{"nominal", "fair"
 
 auto thermal_state() noexcept -> Thermal_state;
 
-auto record_host_context() -> void;
-
 }

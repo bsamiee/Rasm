@@ -64,16 +64,6 @@ vi.mock('../../../../../../libs/typescript/adobe/applications/indesign/scripting
         readModel: () => effect.Schema.encodeSync(effect.Schema.fromJsonString(effect.Schema.Unknown))({ classes: effect.Record.map(fields, (each) => ({ fields: effect.Record.map(each, (field) => ({ settable: true, classes: [], ...field })), methods: {} })), enumerations }),
     };
 });
-vi.mock('adobe:uxp', () => ({ default: {} }));
-vi.mock('adobe:fs', () => ({
-    default: {
-        readFileSync: (file: string): unknown => {
-            const module: unknown = globalThis.require('fs');
-            const read = Option.liftPredicate(Predicate.hasProperty(module, 'readFileSync') ? module.readFileSync : undefined, Predicate.isFunction).pipe(Option.getOrThrowWith(() => new TypeError('missing scoped host file operation')));
-            return Reflect.apply(read, module, [file]);
-        },
-    },
-}));
 
 const Host = {
     collection: <T>(items: readonly T[]) => ({

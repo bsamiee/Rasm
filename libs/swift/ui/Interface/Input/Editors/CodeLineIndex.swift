@@ -130,9 +130,7 @@ private struct LineBlock: RopeElement, Equatable, Sendable {
 
     func prefixUTF16(upTo localLine: Int) -> Int { lengths.prefix(localLine).reduce(0, +) }
 
-    func lineOffset(containingUTF16 offset: Int) -> Int {
-        lengths.lazy.reductions(0, +).dropFirst().prefix { end in end <= offset }.count
-    }
+    func lineOffset(containingUTF16 offset: Int) -> Int { lengths.lazy.reductions(0, +).dropFirst().prefix { end in end <= offset }.count }
 }
 
 private struct LineCountMetric: RopeMetric {
@@ -144,9 +142,7 @@ private struct LineCountMetric: RopeMetric {
 private struct UTF16Metric: RopeMetric {
     func size(of summary: LineSummary) -> Int { summary.utf16Length }
 
-    func index(at offset: Int, in element: LineBlock) -> Int {
-        offset >= element.summary.utf16Length ? element.lengths.count : element.lineOffset(containingUTF16: offset)
-    }
+    func index(at offset: Int, in element: LineBlock) -> Int { offset >= element.summary.utf16Length ? element.lengths.count : element.lineOffset(containingUTF16: offset) }
 }
 
 struct CodeLineIndex: Equatable, Sendable {

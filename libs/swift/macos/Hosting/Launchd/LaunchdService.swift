@@ -1,4 +1,5 @@
 public import AppKit
+internal import Applications
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CryptoKit
@@ -8,7 +9,6 @@ public import Foundation
 internal import Logging
 public import ServiceManagement
 internal import System
-internal import Applications
 internal import UniformTypeIdentifiers
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -96,6 +96,7 @@ public struct LaunchdService: Sendable {
 
     private static let logger = Logger(label: String(reflecting: Self.self))
     private static let turns = TurnQueue<Kind>()
+    private static let fingerprintKeyPrefix = "launchd.registered."
 
     @discardableResult public func register() async throws(HostingError) -> Registration {
         try await Self.turns.perform(for: kind, cancelled: HostingError(.cancelled), cancellation: .shield) { () async throws(HostingError) in try await register(kind.service) }
@@ -107,7 +108,7 @@ public struct LaunchdService: Sendable {
 
     private func register(_ service: SMAppService) async throws(HostingError) -> Registration {
         let initial = service.status
-        let key = "launchd.registered.\(label)"
+        let key = "\(Self.fingerprintKeyPrefix)\(label)"
         let defaults = UserDefaults.standard
         let fingerprint: Data? =
             switch initial {
@@ -130,20 +131,19 @@ public struct LaunchdService: Sendable {
             case .enabled, .notRegistered, .notFound: try await reconcileRegistration(of: service, replacing: initial == .enabled)
             @unknown default: throw HostingError(refusal(initial))
             }
-        _ = [.registered, .requestedApproval].contains(result) ? fingerprint.map { defaults.set($0, forKey: key) } : nil
+        let persist: (() -> Void)? = ([.registered, .requestedApproval].contains(result) ? fingerprint : nil).map { fingerprint in { defaults.set(fingerprint, forKey: key) } }
+        persist?()
         return result
     }
 
     private func unregister(_ service: SMAppService) async throws(HostingError) {
         Self.logger.info("Unregistering launchd service", metadata: ["label": .string(label)])
-        try await HostingError.catching(as: { failure in refusal(service.status, failure) }) { try await service.unregister() }
+        try await HostingError.catching(as: { failure in refusal(service.status, failure) }, { try await service.unregister() })
     }
 
     private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(HostingError) -> Registration {
-        switch replacing ? service : nil {
-        case let previous?: try await unregister(previous)
-        case nil: break
-        }
+        let removePrevious: (() async throws(HostingError) -> Void)? = replacing ? { () async throws(HostingError) in try await unregister(service) } : nil
+        try await removePrevious?()
         let attempted = Result(catching: service.register)
         return switch (attempted, service.status) {
         case (.success, .enabled): .registered

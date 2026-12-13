@@ -2,8 +2,8 @@ internal import Algorithms
 internal import AppKit
 internal import Color
 public import Foundation
-internal import os
 public import SwiftUI
+internal import os
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

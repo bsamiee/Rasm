@@ -56,12 +56,13 @@ impl RotatingFile {
         let named = fs_err::read_dir(directory)?
             .map(|entry| {
                 let entry = entry?;
-                let index = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|file| file.strip_prefix(&prefix))
-                    .filter(|suffix| matches!(suffix.as_bytes(), [b'1'..=b'9', ..]))
-                    .and_then(|suffix| suffix.parse::<usize>().ok());
+                let index = entry.file_name().to_str().and_then(|file| file.strip_prefix(&prefix)).and_then(|suffix| match suffix.as_bytes() {
+                    [head @ b'1'..=b'9', tail @ ..] => tail.iter().try_fold(usize::from(head - b'0'), |total, byte| match byte {
+                        b'0'..=b'9' => total.checked_mul(10)?.checked_add(usize::from(byte - b'0')),
+                        _ => None,
+                    }),
+                    _ => None,
+                });
                 Ok::<_, io::Error>(index.map(|index| (index, entry)))
             })
             .filter_map(Result::transpose);

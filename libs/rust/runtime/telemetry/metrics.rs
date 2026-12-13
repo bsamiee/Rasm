@@ -45,7 +45,7 @@ pub fn process<I>(provider: &dyn MeterProvider, pids: impl Fn() -> I + Send + Sy
 where I: IntoIterator<Item = u32> {
     fn measured<I, T>((listed, held): &(impl Fn() -> I, Mutex<(System, Vec<(Pid, Usage)>, Option<Instant>)>), measure: impl Fn(&Process, Usage) -> T) -> Vec<(KeyValue, T)>
     where I: IntoIterator<Item = u32> {
-        let usage = |observed: &Process| {
+        let read_usage = |observed: &Process| {
             let total = Duration::from_millis(observed.accumulated_cpu_time());
             #[cfg(unix)]
             let own = (observed.pid().as_u32() == process::id())
@@ -61,7 +61,7 @@ where I: IntoIterator<Item = u32> {
                 let user = u128::from(task.pti_total_user);
                 let ticks = user + u128::from(task.pti_total_system);
                 let user = Duration::from_nanos_u128(total.as_nanos().checked_mul(user)?.checked_div(ticks)?);
-                Some([user, total - user])
+                Some([user, total.checked_sub(user)?])
             };
             #[cfg(unix)]
             let modes = own.and_then(|usage| [usage.user_time(), usage.system_time()].try_map(|spent| u64::try_from(spent.num_microseconds()).ok().map(Duration::from_micros)));
@@ -86,7 +86,7 @@ where I: IntoIterator<Item = u32> {
                 named.sort_unstable();
                 named.dedup();
                 system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
-                *pids = named.into_iter().filter_map(|pid| Some((pid, usage(system.process(pid)?)))).collect();
+                *pids = named.into_iter().filter_map(|pid| Some((pid, read_usage(system.process(pid)?)))).collect();
                 Some(Instant::now())
             });
             pids.iter().filter_map(|&(pid, usage)| Some((KeyValue::new(PROCESS_PID, i64::from(pid.as_u32())), measure(system.process(pid)?, usage)))).collect()

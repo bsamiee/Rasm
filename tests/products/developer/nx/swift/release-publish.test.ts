@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, String } from 'effect';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
 
@@ -86,7 +86,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
         const { success } = await workspace.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8').trim();
 
-        const calls = Iterator.from(String.linesIterator(read('rclone.log'))).toArray();
+        const calls = read('rclone.log').split('\n');
 
         expect({
             success,

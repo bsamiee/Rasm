@@ -76,11 +76,8 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
     };
     const auto ring = [&](const float2 corner, const float) { return shared(corner, 2.0F) + shared(corner + float2(-corner.y, corner.x), 1.0F); };
     const auto pyramid = [&](const auto& self, const float stage, const metal::float2x4 sum) -> float4 {
-        if (stage <= uniforms.params0.y) {
-            const float footprint = radius * metal::exp2(1.0F - stage);
-            [[clang::musttail]] return self(self, stage + 1.0F, radial_sum(sum, float2(0.45F * footprint), M_PI_2_F, 4.0F, ring));
-        }
-        return blur_average(sum);
+        const float footprint = radius * metal::exp2(1.0F - stage);
+        return stage <= uniforms.params0.y ? self(self, stage + 1.0F, radial_sum(sum, float2(0.45F * footprint), M_PI_2_F, 4.0F, ring)) : blur_average(sum);
     };
     return radius >= 0.25F ? blur_layer_display(pyramid(pyramid, 1.0F, shared(float2(0.0F), 4.0F)), encoding) : swiftui_sample_inside(layer, position, bounds);
 }

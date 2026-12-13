@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <thread>
 
@@ -46,86 +47,100 @@ struct alignas(slot_alignment) Thread_slot {
 static_assert(sizeof(Thread_slot) == slot_alignment);
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
 
-struct Ledger {
-    std::array<Thread_slot, claimable_slots + 1U> slots{};
-    std::atomic<std::uint64_t> epoch{};
-    std::atomic<std::int64_t> live_bytes{};
-    std::atomic<std::int64_t> peak_live_bytes{};
-    std::uint64_t next_epoch{};
-    rasm_bench_allocation_counts baseline{};
+class Ledger {
+public:
+    static Ledger process;
+
+    auto epoch() const noexcept -> std::uint64_t { return epoch_.load(std::memory_order_relaxed); }
+    auto record(std::uint64_t epoch, std::uint64_t allocs, std::uint64_t allocated, std::uint64_t freed) noexcept -> void;
+    auto begin() noexcept -> void;
+    auto end() noexcept -> rasm_bench_allocation_counts;
+
+private:
+    auto claim(this Ledger& self [[clang::lifetimebound]]) noexcept -> std::optional<Thread_slot&>;
+    auto thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept -> Thread_slot&;
+    auto stop() noexcept -> void;
+    auto totals() const noexcept -> rasm_bench_allocation_counts;
+
+    std::array<Thread_slot, claimable_slots + 1U> slots_{};
+    std::atomic<std::uint64_t> epoch_{};
+    std::atomic<std::int64_t> live_bytes_{};
+    std::atomic<std::int64_t> peak_live_bytes_{};
+    std::uint64_t next_epoch_{};
+    rasm_bench_allocation_counts baseline_{};
 #ifdef __APPLE__
-    pthread_once_t key_once = PTHREAD_ONCE_INIT;
-    pthread_key_t slot_key{};
-    std::atomic<bool> key_ready{};
+    pthread_once_t key_once_ = PTHREAD_ONCE_INIT;
+    pthread_key_t slot_key_{};
+    std::atomic<bool> key_ready_{};
 #endif
 };
 
-constinit Ledger ledger{};
+constinit Ledger Ledger::process{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto release = [](Thread_slot* const slot) static noexcept { slot->claimed.store(false, std::memory_order_release); };
+auto release(Thread_slot& slot) noexcept -> void { slot.claimed.store(false, std::memory_order_release); }
 
-auto claim() noexcept -> Thread_slot* {
-    const auto claimable = std::span{ledger.slots}.first(claimable_slots);
+auto Ledger::claim(this Ledger& self [[clang::lifetimebound]]) noexcept -> std::optional<Thread_slot&> {
+    const auto claimable = std::span{self.slots_}.first(claimable_slots);
     const auto found = std::ranges::find_if(claimable, [](Thread_slot& slot) static noexcept {
         bool expected = false;
         return slot.claimed.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed);
     });
-    return found != claimable.end() ? std::to_address(found) : nullptr;
+    return found != claimable.end() ? std::optional<Thread_slot&>{*found} : std::nullopt;
 }
 
+auto Ledger::thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept -> Thread_slot& {
+    Thread_slot& fallback = self.slots_.back();
 #ifdef __APPLE__
-auto bound(Thread_slot* const claimed) noexcept -> Thread_slot* {
-    if (claimed != nullptr && pthread_setspecific(ledger.slot_key, claimed) != 0) {
-        release(claimed);
-        return nullptr;
+    if (!self.key_ready_.load(std::memory_order_acquire)) {
+        return fallback;
     }
-    return claimed;
-}
-
-auto thread_slot() noexcept -> Thread_slot* {
-    auto* const held = ledger.key_ready.load(std::memory_order_acquire) ? static_cast<Thread_slot*>(pthread_getspecific(ledger.slot_key)) : &ledger.slots.back();
-    return held != nullptr ? held : bound(claim());
-}
+    auto* const held = static_cast<Thread_slot*>(pthread_getspecific(self.slot_key_));
+    return held != nullptr ? *held : self.claim().and_then([&self](Thread_slot& claimed [[clang::lifetimebound]]) noexcept -> std::optional<Thread_slot&> {
+        if (pthread_setspecific(self.slot_key_, &claimed) == 0) {
+            return claimed;
+        }
+        release(claimed);
+        return std::nullopt;
+    }).value_or(fallback);
 #else
-auto thread_slot() noexcept -> Thread_slot* {
-    thread_local const std::unique_ptr<Thread_slot, decltype(release)> held{claim()};
-    return held.get();
-}
+    thread_local const std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release(*slot); })> held{
+        self.claim().transform(std::addressof<Thread_slot>).value_or(nullptr)};
+    return held ? *held : fallback;
 #endif
+}
 
-auto record(std::uint64_t epoch, std::uint64_t allocs, std::uint64_t allocated, std::uint64_t freed) noexcept -> void {
+auto Ledger::record(std::uint64_t epoch, std::uint64_t allocs, std::uint64_t allocated, std::uint64_t freed) noexcept -> void {
     if (epoch == 0U) {
         return;
     }
-    auto* const held = thread_slot();
-    Thread_slot& slot = held != nullptr ? *held : ledger.slots.back();
+    Thread_slot& slot = thread_slot();
     slot.writers.fetch_add(1U, std::memory_order_seq_cst);
-    if (epoch == ledger.epoch.load(std::memory_order_seq_cst)) {
+    if (epoch == epoch_.load(std::memory_order_seq_cst)) {
         slot.alloc_count.fetch_add(allocs, std::memory_order_relaxed);
         slot.alloc_bytes.fetch_add(allocated, std::memory_order_relaxed);
         slot.free_bytes.fetch_add(freed, std::memory_order_relaxed);
         const std::int64_t delta = static_cast<std::int64_t>(allocated) - static_cast<std::int64_t>(freed);
-        const std::int64_t live = ledger.live_bytes.fetch_add(delta, std::memory_order_relaxed) + delta;
-        std::int64_t peak = ledger.peak_live_bytes.load(std::memory_order_relaxed);
-        while (live > peak && !ledger.peak_live_bytes.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {
+        const std::int64_t live = live_bytes_.fetch_add(delta, std::memory_order_relaxed) + delta;
+        std::int64_t peak = peak_live_bytes_.load(std::memory_order_relaxed);
+        while (live > peak && !peak_live_bytes_.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {
         }
     }
     slot.writers.fetch_sub(1U, std::memory_order_seq_cst);
 }
 
-auto stop_recording() noexcept -> void {
-    ledger.epoch.store(0U, std::memory_order_seq_cst);
-    std::ranges::for_each(ledger.slots, [](const Thread_slot& slot) static noexcept {
+auto Ledger::stop() noexcept -> void {
+    epoch_.store(0U, std::memory_order_seq_cst);
+    std::ranges::for_each(slots_, [](const Thread_slot& slot) static noexcept {
         while (slot.writers.load(std::memory_order_seq_cst) != 0U) {
             std::this_thread::yield();
         }
     });
 }
 
-auto totals() noexcept -> rasm_bench_allocation_counts {
-    return std::ranges::fold_left(ledger.slots, rasm_bench_allocation_counts{}, [](const rasm_bench_allocation_counts& held, const Thread_slot& slot) static noexcept {
+auto Ledger::totals() const noexcept -> rasm_bench_allocation_counts {
+    return std::ranges::fold_left(slots_, rasm_bench_allocation_counts{}, [](const rasm_bench_allocation_counts& held, const Thread_slot& slot) static noexcept {
         return rasm_bench_allocation_counts{
             .alloc_count = held.alloc_count + slot.alloc_count.load(std::memory_order_relaxed),
             .alloc_bytes = held.alloc_bytes + slot.alloc_bytes.load(std::memory_order_relaxed),
@@ -133,6 +148,30 @@ auto totals() noexcept -> rasm_bench_allocation_counts {
             .peak_live_bytes = 0U,
         };
     });
+}
+
+auto Ledger::begin() noexcept -> void {
+    stop();
+#ifdef __APPLE__
+    pthread_once(&key_once_, [] static noexcept {
+        process.key_ready_.store(pthread_key_create(&process.slot_key_, [](void* const slot) static noexcept { release(*static_cast<Thread_slot*>(slot)); }) == 0, std::memory_order_release);
+    });
+#endif
+    live_bytes_.store(0, std::memory_order_relaxed);
+    peak_live_bytes_.store(0, std::memory_order_relaxed);
+    baseline_ = totals();
+    epoch_.store(++next_epoch_, std::memory_order_seq_cst);
+}
+
+auto Ledger::end() noexcept -> rasm_bench_allocation_counts {
+    stop();
+    const rasm_bench_allocation_counts now = totals();
+    return {
+        .alloc_count = now.alloc_count - baseline_.alloc_count,
+        .alloc_bytes = now.alloc_bytes - baseline_.alloc_bytes,
+        .free_bytes = now.free_bytes - baseline_.free_bytes,
+        .peak_live_bytes = static_cast<std::uint64_t>(peak_live_bytes_.load(std::memory_order_relaxed)),
+    };
 }
 
 }
@@ -226,32 +265,12 @@ auto operator delete[](void* pointer, std::size_t, std::align_val_t alignment) n
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" std::uint64_t rasm_bench_tracking_epoch() noexcept { return ledger.epoch.load(std::memory_order_relaxed); }
+extern "C" std::uint64_t rasm_bench_tracking_epoch() noexcept { return Ledger::process.epoch(); }
 
-extern "C" void rasm_bench_record_alloc(std::size_t bytes, std::uint64_t epoch) noexcept { record(epoch, 1U, bytes, 0U); }
+extern "C" void rasm_bench_record_alloc(std::size_t bytes, std::uint64_t epoch) noexcept { Ledger::process.record(epoch, 1U, bytes, 0U); }
 
-extern "C" void rasm_bench_record_free(std::size_t bytes, std::uint64_t epoch) noexcept { record(epoch, 0U, 0U, bytes); }
+extern "C" void rasm_bench_record_free(std::size_t bytes, std::uint64_t epoch) noexcept { Ledger::process.record(epoch, 0U, 0U, bytes); }
 
-extern "C" void rasm_bench_alloc_begin() noexcept {
-    stop_recording();
-#ifdef __APPLE__
-    pthread_once(&ledger.key_once, [] static noexcept {
-        ledger.key_ready.store(pthread_key_create(&ledger.slot_key, [](void* const slot) static noexcept { release(static_cast<Thread_slot*>(slot)); }) == 0, std::memory_order_release);
-    });
-#endif
-    ledger.live_bytes.store(0, std::memory_order_relaxed);
-    ledger.peak_live_bytes.store(0, std::memory_order_relaxed);
-    ledger.baseline = totals();
-    ledger.epoch.store(++ledger.next_epoch, std::memory_order_seq_cst);
-}
+extern "C" void rasm_bench_alloc_begin() noexcept { Ledger::process.begin(); }
 
-extern "C" rasm_bench_allocation_counts rasm_bench_alloc_end() noexcept {
-    stop_recording();
-    const rasm_bench_allocation_counts now = totals();
-    return {
-        .alloc_count = now.alloc_count - ledger.baseline.alloc_count,
-        .alloc_bytes = now.alloc_bytes - ledger.baseline.alloc_bytes,
-        .free_bytes = now.free_bytes - ledger.baseline.free_bytes,
-        .peak_live_bytes = static_cast<std::uint64_t>(ledger.peak_live_bytes.load(std::memory_order_relaxed)),
-    };
-}
+extern "C" rasm_bench_allocation_counts rasm_bench_alloc_end() noexcept { return Ledger::process.end(); }

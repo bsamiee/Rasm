@@ -12,45 +12,15 @@ public enum PainterRegime {
     Region = 1,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed class PaintTarget : IDisposable {
-    private readonly Mount _mount;
-    private readonly SKMatrix _transform;
-    private readonly SKSurface _surface;
-    private readonly PaintCache _cache;
-    private readonly SKRegion _damage;
-
-    internal PaintTarget(Mount mount, float scale, PainterRegime damage) {
-        _mount = mount;
-        _transform = SKMatrix.CreateScale(scale, scale);
-        SKImageInfo info = Capture.Info(mount.Scene.Layout.Frame.Size, scale, mount.Scene.Extended, MountFixtures.Format);
-        _surface = SKSurface.Create(info) ?? throw new InvalidOperationException("Skia refused the paint surface.");
-        try {
-            _cache = new PaintCache(info, _surface.SurfaceProperties, MountFixtures.Shaping, None);
-            _damage = new SKRegion(damage switch {
-                PainterRegime.Frame => info.Rect,
-                PainterRegime.Region => SKRectI.Ceiling(_transform.MapRect(MountFixtures.Row(mount, 7u)), outwards: true),
-            });
-        } catch {
-            _cache?.Dispose();
-            _surface.Dispose();
-            throw;
-        }
-    }
-
-    internal SKPixmap Pixels => _surface.PeekPixels();
-
-    internal Fin<Unit> Paint() => Painter.Paint(_surface.Canvas, _transform, _cache, _mount, _damage, Duration.Zero, None);
-
-    public void Dispose() => Seq<IDisposable>(_damage, _cache, _surface).Iter(static held => held.Dispose());
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Rendering")]
-public class PainterBenchmarks {
-    private PaintTarget? _target;
+public class PainterBenchmarks : IDisposable {
+    private Mount? _mount;
+    private SKSurface? _surface;
+    private PaintCache? _cache;
+    private SKRegion? _damage;
+    private SKMatrix _transform;
     private ulong _expected;
 
     [ParamsAllValues]
@@ -61,22 +31,54 @@ public class PainterBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _target = new PaintTarget(MountFixtures.Mounted(40, TextCorpus.MixedBidi), Scale, Damage);
-        _expected = Digest();
+        Mount mount = MountFixtures.Mounted(40, TextCorpus.MixedBidi);
+        _mount = mount;
+        _transform = SKMatrix.CreateScale(Scale, Scale);
+        SKImageInfo info = Capture.Info(mount.Scene.Layout.Frame.Size, Scale, mount.Scene.Extended, MountFixtures.Format);
+        _surface = SKSurface.Create(info);
+        try {
+            _cache = new PaintCache(info, _surface.SurfaceProperties, MountFixtures.Shaping, None);
+            _damage = new SKRegion(Damage switch {
+                PainterRegime.Frame => info.Rect,
+                PainterRegime.Region => SKRectI.Ceiling(_transform.MapRect(MountFixtures.Row(mount, 7u)), outwards: true),
+            });
+            _expected = Digest();
+        } catch {
+            Dispose();
+            throw;
+        }
     }
 
     [Benchmark]
-    public Fin<Unit> Paint() => ProceduralFixtures.Required(_target).Paint();
+    public Fin<Unit> Paint() => Painter.Paint(ProceduralFixtures.Required(_surface).Canvas, _transform, ProceduralFixtures.Required(_cache),
+        ProceduralFixtures.Required(_mount), ProceduralFixtures.Required(_damage), Duration.Zero, None);
 
     [GlobalCleanup]
     public void Verify() {
-        using PaintTarget released = ProceduralFixtures.Required(_target);
-        DigestValidator.RequireEqual(nameof(Paint), _expected, Digest());
+        try {
+            DigestValidator.RequireEqual(nameof(Paint), _expected, Digest());
+        } finally {
+            Dispose();
+        }
+    }
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        if (!disposing)
+            return;
+        _damage?.Dispose();
+        _cache?.Dispose();
+        _surface?.Dispose();
+        (_damage, _cache, _surface) = (null, null, null);
     }
 
     private ulong Digest() {
         Paint().ThrowIfFail();
-        using SKPixmap pixels = ProceduralFixtures.Required(_target).Pixels;
+        using SKPixmap pixels = ProceduralFixtures.Required(_surface).PeekPixels();
         return MountFixtures.Digest(nameof(Paint), pixels);
     }
 }

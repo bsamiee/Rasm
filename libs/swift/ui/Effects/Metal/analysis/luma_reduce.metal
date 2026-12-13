@@ -2,7 +2,7 @@
 
 #include "graphics/effects/luma.h"
 #include "graphics/shading/color.h"
-#include "materials/surface_words.h"
+#include "graphics/shading/primitives.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

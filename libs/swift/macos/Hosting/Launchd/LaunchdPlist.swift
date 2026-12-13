@@ -1,7 +1,7 @@
 internal import Darwin
-package import Encoding
-package import Foundation
-package import System
+internal import Encoding
+internal import Foundation
+internal import System
 internal import launch
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,9 +21,7 @@ extension LaunchdDictionary {
     }
 
     func encode(fields encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            _ = try Self.keys.reduce(into: encoder.container(keyedBy: StringCodingKey.self)) { fields, key in try key.encode(self, &fields) }
-        }
+        try EncodingError.converting(self, at: encoder.codingPath) { _ = try Self.keys.reduce(into: encoder.container(keyedBy: StringCodingKey.self)) { fields, key in try key.encode(self, &fields) } }
     }
 }
 
@@ -50,23 +48,40 @@ private struct LaunchdKey<Root> {
     init<Value: Codable & SendableMetatype>(_ name: String, _ path: any WritableKeyPath<Root, Value?> & Sendable) { self.init(name, path, decoding: \Value.self, encoding: \Value.self) }
 }
 
-package struct LaunchdPlist: Equatable, Sendable {
+struct LaunchdPlist: Equatable, Sendable {
     // --- [TYPES]
 
-    package enum SocketType: String, Codable, Sendable { case stream, dgram, seqpacket }
+    enum SocketType: String, Codable, Sendable {
+        case stream
+        case dgram
+        case seqpacket
+    }
 
-    package enum SocketFamily: String, Codable, Sendable { case ipv4 = "IPv4", ipv6 = "IPv6", ipv4v6 = "IPv4v6", unix = "Unix" }
+    enum SocketFamily: String, Codable, Sendable {
+        case ipv4 = "IPv4"
+        case ipv6 = "IPv6"
+        case ipv4v6 = "IPv4v6"
+        case unix = "Unix"
+    }
 
-    package enum SocketProtocol: String, Codable, Sendable { case tcp = "TCP", udp = "UDP" }
+    enum SocketProtocol: String, Codable, Sendable {
+        case tcp = "TCP"
+        case udp = "UDP"
+    }
 
-    package enum ProcessType: String, Codable, Sendable { case background = "Background", standard = "Standard", adaptive = "Adaptive", interactive = "Interactive" }
+    enum ProcessType: String, Codable, Sendable {
+        case background = "Background"
+        case standard = "Standard"
+        case adaptive = "Adaptive"
+        case interactive = "Interactive"
+    }
 
-    package enum ExitTimeOut: RawRepresentable, Codable, Equatable, Sendable {
+    enum ExitTimeOut: RawRepresentable, Codable, Equatable, Sendable {
         case systemDefined
         case infinite
         case bounded(Duration)
 
-        package init(rawValue seconds: Int64) {
+        init(rawValue seconds: Int64) {
             self =
                 switch seconds {
                 case ..<0: .systemDefined
@@ -75,7 +90,7 @@ package struct LaunchdPlist: Equatable, Sendable {
                 }
         }
 
-        package var rawValue: Int64 {
+        var rawValue: Int64 {
             switch self {
             case .systemDefined: -1
             case .infinite: 0
@@ -84,29 +99,29 @@ package struct LaunchdPlist: Equatable, Sendable {
         }
     }
 
-    package enum KeepAlive: Codable, Equatable, Sendable {
+    enum KeepAlive: Codable, Equatable, Sendable {
         case always(Bool)
         case conditions(Conditions)
 
-        package struct Conditions: Equatable, Sendable {
-            package var successfulExit: Bool?
-            package var crashed: Bool?
-            package var networkState: Bool?
-            package var afterInitialDemand: Bool?
-            package var pathState: [String: Bool]?
-            package var otherJobEnabled: [String: Bool]?
+        struct Conditions: Equatable, Sendable {
+            var successfulExit: Bool?
+            var crashed: Bool?
+            var networkState: Bool?
+            var afterInitialDemand: Bool?
+            var pathState: [String: Bool]?
+            var otherJobEnabled: [String: Bool]?
 
-            package init() {}
+            init() {}
         }
 
-        package init(from decoder: any Decoder) throws(DecodingError) {
+        init(from decoder: any Decoder) throws(DecodingError) {
             self = try DecodingError.converting(at: decoder.codingPath) {
                 let value = try decoder.singleValueContainer()
                 return try value.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(value.decode(Conditions.self))
             }
         }
 
-        package func encode(to encoder: any Encoder) throws(EncodingError) {
+        func encode(to encoder: any Encoder) throws(EncodingError) {
             try EncodingError.converting(self, at: encoder.codingPath) {
                 switch self {
                 case .always(let flag): try flag.encode(to: encoder)
@@ -116,29 +131,29 @@ package struct LaunchdPlist: Equatable, Sendable {
         }
     }
 
-    package struct CalendarInterval: Equatable, Sendable {
-        package var minute: Int?
-        package var hour: Int?
-        package var day: Int?
-        package var weekday: Int?
-        package var month: Int?
+    struct CalendarInterval: Equatable, Sendable {
+        var minute: Int?
+        var hour: Int?
+        var day: Int?
+        var weekday: Int?
+        var month: Int?
 
-        package init() {}
+        init() {}
     }
 
-    package struct Socket: Equatable, Sendable {
-        package enum Service: Codable, Equatable, Sendable {
+    struct Socket: Equatable, Sendable {
+        enum Service: Codable, Equatable, Sendable {
             case name(String)
             case port(Int)
 
-            package init(from decoder: any Decoder) throws(DecodingError) {
+            init(from decoder: any Decoder) throws(DecodingError) {
                 self = try DecodingError.converting(at: decoder.codingPath) {
                     let value = try decoder.singleValueContainer()
                     return try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
                 }
             }
 
-            package func encode(to encoder: any Encoder) throws(EncodingError) {
+            func encode(to encoder: any Encoder) throws(EncodingError) {
                 try EncodingError.converting(self, at: encoder.codingPath) {
                     switch self {
                     case .name(let name): try name.encode(to: encoder)
@@ -148,50 +163,50 @@ package struct LaunchdPlist: Equatable, Sendable {
             }
         }
 
-        package var type: SocketType?
-        package var passive: Bool?
-        package var pathName: String?
-        package var pathMode: Int?
-        package var nodeName: String?
-        package var serviceName: Service?
-        package var family: SocketFamily?
-        package var `protocol`: SocketProtocol?
-        package var secureWithKey: String?
+        var type: SocketType?
+        var passive: Bool?
+        var pathName: String?
+        var pathMode: Int?
+        var nodeName: String?
+        var serviceName: Service?
+        var family: SocketFamily?
+        var `protocol`: SocketProtocol?
+        var secureWithKey: String?
 
-        package init() {}
+        init() {}
     }
 
     // --- [STATE]
 
-    package var label: String
-    package var disabled: Bool?
-    package var bundleProgram: String?
-    package var program: String?
-    package var programArguments: [String]?
-    package var workingDirectory: String?
-    package var environmentVariables: [String: String]?
-    package var runAtLoad: Bool?
-    package var keepAlive: KeepAlive?
-    package var exitTimeOut: ExitTimeOut?
-    package var throttleInterval: Int?
-    package var startInterval: Int?
-    package var startCalendarInterval: [CalendarInterval]?
-    package var watchPaths: [String]?
-    package var queueDirectories: [String]?
-    package var sockets: [String: [Socket]]?
-    package var machServices: [String: JSONValue]?
-    package var launchEvents: [String: [String: JSONValue]]?
-    package var standardInPath: String?
-    package var standardOutPath: String?
-    package var standardErrorPath: String?
-    package var processType: ProcessType?
-    package var enableTransactions: Bool?
-    package var enablePressuredExit: Bool?
-    package var associatedBundleIdentifiers: [String]?
+    var label: String
+    var disabled: Bool?
+    var bundleProgram: String?
+    var program: String?
+    var programArguments: [String]?
+    var workingDirectory: String?
+    var environmentVariables: [String: String]?
+    var runAtLoad: Bool?
+    var keepAlive: KeepAlive?
+    var exitTimeOut: ExitTimeOut?
+    var throttleInterval: Int?
+    var startInterval: Int?
+    var startCalendarInterval: [CalendarInterval]?
+    var watchPaths: [String]?
+    var queueDirectories: [String]?
+    var sockets: [String: [Socket]]?
+    var machServices: [String: JSONValue]?
+    var launchEvents: [String: [String: JSONValue]]?
+    var standardInPath: String?
+    var standardOutPath: String?
+    var standardErrorPath: String?
+    var processType: ProcessType?
+    var enableTransactions: Bool?
+    var enablePressuredExit: Bool?
+    var associatedBundleIdentifiers: [String]?
 
-    package var enabledMachServices: Set<String> { Set((machServices ?? [:]).lazy.filter { _, value in value != .bool(false) }.map(\.key)) }
+    var enabledMachServices: Set<String> { Set((machServices ?? [:]).lazy.filter { _, value in value != .bool(false) }.map(\.key)) }
 
-    package init(label: String) { self.label = label }
+    init(label: String) { self.label = label }
 }
 
 extension LaunchdPlist: LaunchdDictionary {
@@ -211,8 +226,8 @@ extension LaunchdPlist: LaunchdDictionary {
 
     fileprivate init() { self.init(label: "") }
 
-    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
+    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
@@ -222,8 +237,8 @@ extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_KEEPALIVE_OTHERJOBENABLED, \.otherJobEnabled)
     ]
 
-    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
+    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
@@ -232,8 +247,8 @@ extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_CAL_MONTH, \.month)
     ]
 
-    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
+    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.Socket: LaunchdDictionary {
@@ -243,28 +258,24 @@ extension LaunchdPlist.Socket: LaunchdDictionary {
         .init(LAUNCH_JOBSOCKETKEY_PROTOCOL, \.protocol), .init(LAUNCH_JOBSOCKETKEY_SECUREWITHKEY, \.secureWithKey)
     ]
 
-    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
+    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdPlist {
-    package init(data: Data) throws(HostingError) {
-        self = try HostingError.catching { try PropertyListDecoder().decode(Self.self, from: data) }
-    }
+    init(data: Data) throws(HostingError) { self = try HostingError.catching { try PropertyListDecoder().decode(Self.self, from: data) } }
 
-    package init(contentsOf url: URL) throws(HostingError) {
-        self = try HostingError.catching(at: url) { try Self(data: Data(contentsOf: url)) }
-    }
+    init(contentsOf url: URL) throws(HostingError) { self = try HostingError.catching(at: url) { try Self(data: Data(contentsOf: url)) } }
 
-    package func encodePropertyList() throws(HostingError) -> Data {
+    func encodePropertyList() throws(HostingError) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
         return try HostingError.catching { try encoder.encode(self) }
     }
 
-    package func resolveExecutable(
+    func resolveExecutable(
         in bundle: URL? = nil, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }
     ) -> FilePath? {
         let stated = (bundleProgram ?? program ?? programArguments?.first).map { FilePath($0) }.flatMap { path in path.isEmpty ? nil : path }

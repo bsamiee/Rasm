@@ -108,21 +108,20 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
 
     static descendsFrom(rule: Rule, ancestor: Rule): boolean {
         return Option.exists(Option.all([Selector.resolve(rule), Selector.resolve(ancestor)]), ([inner, outer]) => {
-            const enclosing = [
-                ...outer.nodes.map((selector) => ({ text: Selector.#normalize(selector.toString()), size: selector.nodes.length })),
-                ...(outer.nodes.length > 1 ? [{ text: Selector.#normalize(`:is(${outer.toString()})`), size: 1 }] : []),
-            ];
+            const enclosing = [...outer.nodes.map((selector) => ({ text: Selector.#normalize(selector.toString()), size: selector.nodes.length })), ...(outer.nodes.length > 1 ? [{ text: Selector.#normalize(`:is(${outer.nodes.map((selector) => selector.toString().trim()).join(',')})`), size: 1 }] : [])];
             return inner.nodes.every((selector) =>
                 selector.nodes.some(
-                    (part, index, parts) => selectorParser.isCombinator(part) && (part.value === ' ' || part.value === '>')
-                        && !parts.slice(index + 1).some((segment) => selectorParser.isCombinator(segment) && segment.value === '||')
-                        && parts.slice(0, index).findLastIndex(selectorParser.isCombinator) < index
-                        && enclosing.some(({ text, size }) => {
-                            const compound = parts.slice(0, index).findLastIndex(selectorParser.isCombinator);
-                            return parts.slice(Math.max(0, compound + 1 - size), index - size + 1).some((_, offset) => {
-                                const start = Math.max(0, compound + 1 - size) + offset;
-                                return Selector.#normalize(parts.slice(start, start + size).join('')) === text;
-                            });
+                    (part, index, parts) =>
+                        selectorParser.isCombinator(part) &&
+                        (part.value === ' ' || part.value === '>') &&
+                        !parts.slice(index + 1).some((segment) => selectorParser.isCombinator(segment) && segment.value === '||') &&
+                        enclosing.some(({ text, size }) => {
+                            const first = Math.max(0, parts.slice(0, index).findLastIndex(selectorParser.isCombinator) + 2 - size);
+                            return parts
+                                .keys()
+                                .drop(first)
+                                .take(Math.max(0, index - size + 1 - first))
+                                .some((start) => Selector.#normalize(parts.slice(start, start + size).join('')) === text);
                         }),
                 ),
             );

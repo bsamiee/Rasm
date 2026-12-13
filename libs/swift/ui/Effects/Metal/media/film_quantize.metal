@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/effects.h"
+#include "graphics/imaging/finish/dither.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
@@ -108,7 +109,7 @@ static inline auto cell_center(const float2 cell, const float size) -> float2 { 
         const uint2 cell = as_type<uint2>(int2(metal::floor(position)));
         const float threshold = uniforms.mode == 0U ? bayer_threshold(cell) : uniforms.mode == 1U ? ign_dither(position) : cell_draws(position, uniforms.seed).x;
         const float steps = metal::max(1.0F, levels - 1.0F);
-        return metal::round(metal::saturate(float3(rgb) + (threshold - 0.5F) * spread / (steps + 1.0F)) * steps) / steps;
+        return uniform_coded(float4(float3(rgb), 1.0F), steps, float3((threshold - 0.5F) * spread * steps / (steps + 1.0F))).rgb;
     });
 }
 

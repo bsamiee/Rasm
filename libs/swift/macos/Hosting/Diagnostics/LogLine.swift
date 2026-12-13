@@ -1,7 +1,7 @@
 internal import Algorithms
-internal import Concurrency
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import Darwin
 internal import Dispatch
 internal import Encoding
@@ -13,6 +13,14 @@ internal import System
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct LogLine: Encodable, Sendable {
+    package struct ReadConfiguration: Equatable, Sendable {
+        package static let defaultMinimumBufferSize = 4096
+
+        package var minimumBufferSize: Int
+
+        package init(minimumBufferSize: Int = Self.defaultMinimumBufferSize) { self.minimumBufferSize = max(1, minimumBufferSize) }
+    }
+
     package struct Folder: Codable, Hashable, Sendable {
         package let url: URL
         package let glob: String?
@@ -75,20 +83,24 @@ package struct LogLine: Encodable, Sendable {
 extension LogLine {
     // --- [HISTORY]
 
-    package static func newest(in folders: [Folder], since earliest: Date?, limit: Int, where matching: (Self) -> Bool) -> (lines: [Self], failures: [HostingError]) {
+    package static func newest(
+        in folders: [Folder], since earliest: Date?, limit: Int, configuration: ReadConfiguration = .init(), where matching: (Self) -> Bool
+    ) -> (lines: [Self], failures: [HostingError]) {
         let floor = earliest ?? .distantPast
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
         let listed: [Result<[URL], HostingError>] = folders.map { folder in Result { () throws(HostingError) in try folder.files() } }
         let files: [URL] = listed.flatMap { listing in listing[case: \.success] ?? [] }
         let read: [Result<[(line: Self, at: Date)], HostingError>] = files.map { file in
-            Result { () throws(HostingError) in try readNewest(in: file, keys: keys, floor: floor, limit: limit, where: matching) }
+            Result { () throws(HostingError) in try readNewest(in: file, keys: keys, floor: floor, limit: limit, minimumBufferSize: configuration.minimumBufferSize, where: matching) }
         }
         let ranked = read.flatMap { result in result[case: \.success] ?? [] }
         let failures = listed.compactMap { listing in listing[case: \.failure] } + read.compactMap { result in result[case: \.failure] }
         return (ranked.min(count: max(limit, 0)) { first, second in first.at > second.at }.map(\.line), failures)
     }
 
-    private static func readNewest(in file: URL, keys: Set<URLResourceKey>, floor: Date, limit: Int, where matching: (Self) -> Bool) throws(HostingError) -> [(line: Self, at: Date)] {
+    private static func readNewest(
+        in file: URL, keys: Set<URLResourceKey>, floor: Date, limit: Int, minimumBufferSize: Int, where matching: (Self) -> Bool
+    ) throws(HostingError) -> [(line: Self, at: Date)] {
         let values = try HostingError.catching(at: file) { try limit > 0 ? file.ifPresent { try file.resourceValues(forKeys: keys) } : nil }
         let modified = values.flatMap { values in values.isRegularFile == true && (values.contentModificationDate ?? .distantPast) >= floor ? values.contentModificationDate : nil }
         return try HostingError.catching(at: file) {
@@ -96,7 +108,7 @@ extension LogLine {
                 try file.ifPresent { try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec) }.map { descriptor in
                     try descriptor.closing {
                         let stat = try descriptor.stat()
-                        let bufferSize = max(Int(stat.preferredIOBlockSize), 4096)
+                        let bufferSize = max(Int(stat.preferredIOBlockSize), minimumBufferSize)
                         let newline = UInt8(ascii: "\n")
                         let chunks = sequence(state: (end: stat.size, carried: [Data]())) { state -> Result<Data, Errno>? in
                             switch state.end {
@@ -144,8 +156,18 @@ extension LogLine {
                             }
                         }
                         return try withoutActuallyEscaping(matching) { matches in
-                            let recent = records.prefix { read in (try? read.get().at).map { $0 >= floor } ?? true }
-                            return try recent.lazy.filter { read in (try? read.get().line).map(matches) ?? true }.prefix(limit).map { read in try read.get() }
+                            let recent = records.prefix { read in
+                                switch read {
+                                case .success(let entry): entry.at >= floor
+                                case .failure: true
+                                }
+                            }
+                            return try recent.lazy.filter { read in
+                                switch read {
+                                case .success(let entry): matches(entry.line)
+                                case .failure: true
+                                }
+                            }.prefix(limit).map { read in try read.get() }
                         }
                     }
                 } ?? []
@@ -158,9 +180,7 @@ extension LogLine {
     package static func follow(in folder: Folder) -> some AsyncSequence<(lines: [Self], failures: [HostingError]), Never> & Sendable {
         let keys: Set<URLResourceKey> = [.fileIdentifierKey, .fileSizeKey]
         let baseline = Result { () throws(HostingError) in
-            try folder.files().map { file throws(HostingError) in
-                try HostingError.catching(at: file) { try file.ifPresent { try file.resourceValues(forKeys: keys) } }
-            }
+            try folder.files().map { file throws(HostingError) in try HostingError.catching(at: file) { try file.ifPresent { try file.resourceValues(forKeys: keys) } } }
         }
         let sizes = Dictionary(
             (baseline[case: \.success] ?? []).compactMap { values -> (Inode, Int64)? in
@@ -214,7 +234,8 @@ extension LogLine {
                     case .success: nil
                     }
                 }
-                _ = failures.isEmpty ? nil : delivery.yield(([], failures))
+                let report: (() -> Void)? = failures.isEmpty ? nil : { delivery.yield(([], failures)) }
+                report?()
             }
         }
         delivery.yield(([], [baseline[case: \.failure]].compactMap(\.self)))

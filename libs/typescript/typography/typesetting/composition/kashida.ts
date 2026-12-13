@@ -61,9 +61,9 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
     return words.words
         .values()
         .filter(({ span }) => span.overlaps(item))
-        .flatMap(({ span: word }) => {
-            const letters = Joining.groups(word.slice(run.text)).map(({ offset, group }) => ({ at: word.start + offset, group }));
-            const places = Joining.joins(run.text, word).flatMap((join) => {
+        .flatMap(({ span }) => {
+            const letters = Joining.groups(span.slice(run.text)).map(({ offset, group }) => ({ at: span.start + offset, group }));
+            const candidates = Joining.joins(run.text, span).flatMap((join) => {
                 const joined = letters.filter(({ at }) => join.contains(at));
                 return Array.window(joined, 2).flatMap(([before, after], at) => {
                     const next = Option.map(Array.get(joined, at + 2), Struct.get('group'));
@@ -82,13 +82,13 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
             });
             return Option.toArray(
                 Array.findFirst(
-                    places.toSorted(BY_PLACE),
+                    candidates.toSorted(BY_PLACE),
                     ({ cluster }) =>
                         clusters.has(cluster) &&
                         (alternated.has(cluster) ||
                             safe.getOrInsertComputed(cluster, () => {
-                                const base = ShapedText.of(font, { ...run, item: Option.some(word) }, style);
-                                const inserted = ShapedText.of(font, { ...lengthen(state, [cluster], character).run, item: Option.some(Span.make({ start: word.start, end: word.end + character.length })) }, style);
+                                const base = ShapedText.of(font, { ...run, item: Option.some(span) }, style);
+                                const inserted = ShapedText.of(font, { ...lengthen(state, [cluster], character).run, item: Option.some(Span.make({ start: span.start, end: span.end + character.length })) }, style);
                                 return (
                                     inserted.advance() > base.advance() &&
                                     Equal.equals(

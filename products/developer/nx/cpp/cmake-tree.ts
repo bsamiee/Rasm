@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
 import { FileLock, globWithWorkspaceContext, hashObject } from '@nx/devkit/internal';
+import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Effect, Exit, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
-import { CMakeLists } from '#/cmake-lists';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -465,7 +465,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                 directories.map(Struct.get('directory')),
                                 (directory) => {
                                     const file = join(workspaceRoot, directory, 'CTestTestfile.cmake');
-                                    return NxWorkspace.read(file).pipe(Effect.map(Option.filter((text) => new CMakeLists({ text, file }).registersTests)), Effect.map(Option.map((text) => [directory, APP_RUNTIME.test(text)] as const)));
+                                    return NxWorkspace.read(file).pipe(Effect.map(Option.filter((text) => new CMakeLists({ text, file }).calls('add_test', 'include'))), Effect.map(Option.map((text) => [directory, APP_RUNTIME.test(text)] as const)));
                                 },
                                 { concurrency: 'unbounded' },
                             ).pipe(Effect.map((found) => new Map(Array.getSomes(found)))),

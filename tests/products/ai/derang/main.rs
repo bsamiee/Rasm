@@ -71,7 +71,7 @@ impl Fixture {
         let compiled = folder.join("program");
         let (program, launcher) = match language {
             Language::Javascript => (file.clone(), vec!["node".to_owned()]),
-            Language::Python => (file.clone(), vec![ran(Command::new("uv").args(["python", "find"])).await?]),
+            Language::Python => (file.clone(), vec![ran(Command::new("uv").args(["python", "find"])).await?, "-X".to_owned(), "frozen_modules=off".to_owned()]),
             Language::Dotnet => {
                 let project = file.with_file_name("Derang.Fixture.csproj");
                 (PathBuf::from(ran(Command::new("dotnet").arg("msbuild").arg(project).arg("-getProperty:TargetPath")).await?), vec!["dotnet".to_owned()])

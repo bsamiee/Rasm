@@ -298,8 +298,7 @@ class Editor {
     #place(stmt: Stmt, at: readonly number[], changes: Array.NonEmptyReadonlyArray<Change>): Edit {
         const { tree } = this.script;
         const joined = Option.isSome(tree.siblings(stmt)) || Option.exists(tree.parent(stmt), ({ type }) => type === 'BinaryCmd');
-        const displacesBody = changes.some(({ fragment }) => fragment.source.includes('\n')) && at.some((point) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point));
-        return refuse(tree.start(stmt))(joined && !displacesBody ? Result.succeed(changes) : Result.fail(positionError()));
+        return refuse(tree.start(stmt))(joined && (!changes.some(({ fragment }) => fragment.source.includes('\n')) || !at.some((point) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point))) ? Result.succeed(changes) : Result.fail(positionError()));
     }
 
     #excise(target: Word | readonly [Word, Word] | Redirect | Assign): Edit {

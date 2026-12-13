@@ -57,17 +57,12 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         Seq<TensorImage> inputs = pass.Feeds.Strict();
         Seq<MPSGraphTensor> feeds = inputs.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
-        MPSGraphShapedType[] types = new MPSGraphShapedType[inputs.Count];
-        MPSGraphExecutable compiled;
-        try {
-            foreach ((int index, TensorImage feed) in inputs.Index())
-                types[index] = new MPSGraphShapedType(feed.Shape, MPSDataType.Float32);
-            using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys(types, [.. feeds]);
-            using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
-            compiled = graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
-        } finally {
-            System.Array.ForEach(types, static type => type?.Dispose());
-        }
+        MPSGraphExecutable compiled = inputs.TraverseM(static feed => use(() => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))).As()
+            .Map(types => {
+                using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys([.. types], [.. feeds]);
+                using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
+                return graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
+            }).Bracket().Run();
 
         return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((feedOrder, targetOrder) => new Executable(compiled, feedOrder, targetOrder)).As()

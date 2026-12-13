@@ -13,7 +13,7 @@ let swiftSettings: [SwiftSetting] = [
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
-    "DataBenchmarks": ["Rasm": ["Encoding", "Search"]], "AppearanceBenchmarks": ["Rasm": ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": ["Rasm": ["Concurrency", "Encoding", "RPC"]],
+    "DataBenchmarks": ["Rasm": ["Encoding", "Search"]], "AppearanceBenchmarks": ["Rasm": ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": ["Rasm": ["Concurrency", "Encoding", "JSONRPC"]],
     "InterfaceBenchmarks": ["Rasm": ["Interface"]], "WindowLayoutBenchmarks": ["Rasm": ["Desktop", "Interface"], "swift-tagged": ["Tagged"]]
 ]
 

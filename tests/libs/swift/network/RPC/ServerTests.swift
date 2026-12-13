@@ -58,10 +58,10 @@ private struct Session: Sendable {
                     case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                     case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
                     case .waitInStream(let id):
-                        let held = AsyncThrowingStream<Int, any Error>(unfolding: {
+                        let held = AsyncStream<Int>(unfolding: {
                             event.yield(.started(id))
-                            defer { event.yield(.cancelled(id)) }
-                            try await NeverCompleting.wait()
+                            _ = await Result(catching: NeverCompleting.wait)
+                            event.yield(.cancelled(id))
                             return nil
                         })
                         return .stream(chain([id].async, held))

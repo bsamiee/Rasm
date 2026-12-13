@@ -96,7 +96,7 @@ const bench = Object.assign(
                             return Effect.map(fs.readFileString(file), (text) => ({ file, text }));
                         };
                         return yield* Effect.forEach(
-                            Array.sortWith([...grouped], ([prefix]) => prefix, Order.String),
+                            [...grouped].toSorted(([left], [right]) => Order.String(left, right)),
                             Effect.fnUntraced(function* ([prefix, files]) {
                                 const report = `${prefix}${FULL_REPORT}`;
                                 yield* files.includes(report) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name));

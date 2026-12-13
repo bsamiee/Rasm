@@ -2,11 +2,11 @@ import { basename, dirname, join, posix } from 'node:path';
 import { env, platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
+import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { CMakeLists } from '#/cmake-lists';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -6,6 +6,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/filter.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
@@ -173,20 +174,19 @@ static inline auto masked_finish(
     const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float intensity = uniforms.params0.y;
-    const metal::float2x2 golden = rotation(math_golden_angle);
-    const uint taps = uint(metal::max(1.0F, uniforms.params1.x));
+    const float taps = metal::max(1.0F, uniforms.params1.x);
     const float threshold = uniforms.params0.x;
     const float knee = uniforms.params0.w;
     const float radius = metal::max(uniforms.params0.z, 1.0F);
-    const auto gathered = [&](const auto& self, const float4 held, const float2 heading, const uint index) -> float4 {
-        const float reach = radius * metal::sqrt((float(index) + 0.5F) / float(taps));
-        const float3 tap = float3(swiftui_sample_inside(layer, position + heading * reach, bounds).rgb);
-        const float luma = rec709_luma(tap);
-        const float excess = soft_knee(luma, threshold, knee);
-        const float4 light = held + float4(tap * (excess / metal::max(luma, 1e-4F)), 1.0F) / (1.0F + 0.15F * reach);
-        return index + 1U < taps ? self(self, light, golden * heading, index + 1U) : light;
-    };
-    const float4 bloom = intensity > 0.0F ? gathered(gathered, float4(0.0F), dithered_bearing(position), 0U) : float4(float3(0.0F), 1.0F);
+    const float4 bloom = intensity > 0.0F
+                             ? radial_sum(float4(0.0F), dithered_bearing(position), math_golden_angle, taps, [&](const float2 heading, const float index) {
+                                   const float reach = radius * metal::sqrt((index + 0.5F) / taps);
+                                   const float3 tap = float3(swiftui_sample_inside(layer, position + heading * reach, bounds).rgb);
+                                   const float luma = rec709_luma(tap);
+                                   const float excess = soft_knee(luma, threshold, knee);
+                                   return float4(tap * (excess / metal::max(luma, 1e-4F)), 1.0F) / (1.0F + 0.15F * reach);
+                               })
+                             : float4(float3(0.0F), 1.0F);
     const half3 glow = half3(primary.rgb * (bloom.rgb / bloom.a * intensity));
     return screen_emission(swiftui_sample_inside(layer, position, bounds), glow);
 }
@@ -228,9 +228,8 @@ static inline auto masked_finish(
     const half4 center = swiftui_sample_inside(layer, position, bounds);
     const auto rimmed = [&]() -> half4 {
         const auto [width, intensity] = uniforms.params0.xw;
-        const float2 reach = float2(metal::max(width, 1.0F), 0.0F);
         const auto alpha = [&](const float2 offset) { return float(swiftui_sample_inside(layer, position + offset, bounds).a); };
-        const float2 grad = float2(alpha(-reach.xy) - alpha(reach.xy), alpha(-reach.yx) - alpha(reach.yx));
+        const float2 grad = -central_difference(alpha, float2(0.0F), metal::max(width, 1.0F));
         const float edge = metal::saturate(metal::length(grad));
         const float facing = metal::saturate(metal::dot(safe_normalize(grad), uniforms.params0.yz));
         const float rim = metal::saturate(0.5F + 0.5F * erfinv(metal::clamp(metal::fma(edge, 1.9F, -0.95F), -0.98F, 0.98F))) * facing;
@@ -335,12 +334,8 @@ static inline auto masked_finish(
         const float3 light = metal::select(float3(0.0F), float3(tap.rgb) * (excess / (1.0F + 0.08F * dist)), bool3(lit));
         return lit || step == steps ? light : self(self, ray, step + 1U);
     };
-    const auto gathered = [&](const auto& self, const float3 sum, const float2 ray, const uint index) -> float3 {
-        constexpr uint rays = 8U;
-        const float3 next = sum + marched(marched, ray, 1U);
-        return index + 1U < rays ? self(self, next, eighth_turn * ray, index + 1U) : next / float(rays);
-    };
-    const half3 gi = half3(gathered(gathered, float3(0.0F), dithered_bearing(position), 0U) * uniforms.params0.y);
+    const float3 gathered = radial_sum(float3(0.0F), dithered_bearing(position), M_PI_4_F, 8.0F, [&](const float2 ray, const float) { return marched(marched, ray, 1U); }) / 8.0F;
+    const half3 gi = half3(gathered * uniforms.params0.y);
     return screen_emission(swiftui_sample_inside(layer, position, bounds), gi);
 }
 

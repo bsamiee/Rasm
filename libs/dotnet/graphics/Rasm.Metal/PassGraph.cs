@@ -202,13 +202,14 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
             kernel: static (graph, kernel) => graph.Lower(kernel, ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }));
 
     private Fin<UInt128> Positioned(PixelPass.Positional pass) {
-        Fin<UInt128> Dispatch() => ShaderCalls.Positional(pass.Operation).Bind(step => Lower(pass, new Work.FusedChain(pass.Input, [step])));
-        return pass.Operation switch {
-            PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(pass.Input),
-            PositionalOperation.Unpremultiply => Digest(pass.Input).Bind(input =>
-                _lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply ? Digest(chain.Source) : Dispatch()),
-            _ => Dispatch(),
-        };
+        static Fin<UInt128> Dispatch((PassGraph Graph, PixelPass.Positional Pass) state)
+            => ShaderCalls.Positional(state.Pass.Operation).Bind(step => state.Graph.Lower(state.Pass, new Work.FusedChain(state.Pass.Input, [step])));
+
+        return pass.Operation.SwitchPartially((Graph: this, Pass: pass),
+            @default: static (state, _) => Dispatch(state),
+            unpremultiply: static (state, _) => state.Graph.Digest(state.Pass.Input).Bind(input =>
+                state.Graph._lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply ? state.Graph.Digest(chain.Source) : Dispatch(state)),
+            edgeSource: static (state, edge) => edge.Source is EdgeSource.Color ? state.Graph.Digest(state.Pass.Input) : Dispatch(state));
     }
 }
 

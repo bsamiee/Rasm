@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Warping;
 
 namespace Rasm.Metal.Tests;
 
@@ -63,11 +64,16 @@ public sealed class PassGraphAndFusionTests {
     }
 
     [TestMethod]
-    public void NestedProceduralFailureReachesGraphCallersAsTheOriginalFault() {
+    [DataRow(false)]
+    [DataRow(true)]
+    public void NestedProceduralFailureReachesGraphCallersAsTheOriginalFault(bool warped) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        ProceduralField.Noise noise = new(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default);
-        PixelPass invalid = new PixelPass.Generated(extent, noise);
-        PixelPass composited = BlendingMode.Add.Composite(new PixelPass.Frame(), invalid, 1f, []);
+        PixelPass frame = new PixelPass.Frame();
+        PixelPass invalid = warped
+            ? new PixelPass.Warped(frame, [new WarpSample(new CoordinateMap.Displacement(
+                new Displacement.Turbulence(NoiseSource.Default, Vector2.One, double.NaN, default), Vector2.Zero, Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)])
+            : new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
+        PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
         PixelPass denoised = new PixelPass.Denoised(composited, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
 
         MetalTests.AssertFailedReason(new PassGraph(static _ => 1).Identified(denoised), ImagingReason.Range);

@@ -159,7 +159,7 @@ internal static class RuiFiles {
                 static held => Tabs(held.Group, held.Scope).Choose(static tab => tab.Sidebar)))
             .Where(static held => !Tabs(held.Group, held.Scope).IsEmpty)
             .GroupBy(static held => held.Group, ReferenceEqualityComparer.Instance)
-            .Select(static rows => (rows.First().Group, rows.Select(static row => row.Scope).Distinct().Take(2).ToArray() is [var only] ? only : RuiPlatforms.Both)));
+            .Select(static rows => rows.Aggregate(static (first, next) => first.Scope == next.Scope ? first : (first.Group, RuiPlatforms.Both))));
 
     private static Seq<(ToolbarRow Toolbar, RuiPlatforms Scope, int Index, Option<(ToolbarGroupRow Group, RuiPlatforms Scope)> Sidebar)> Tabs(ToolbarGroupRow owner, RuiPlatforms allowed)
         => from held in toSeq(owner.Tabs).Map(static (tab, index) => (Tab: tab, Index: index))

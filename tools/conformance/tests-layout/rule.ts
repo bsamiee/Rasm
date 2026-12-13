@@ -1,5 +1,6 @@
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { joinPathFragments } from '@nx/devkit';
+import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { Array, Effect, Filter, Predicate, Result, Schema, Stream, Struct } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
@@ -11,9 +12,6 @@ const BENCHMARK_TOML = new Map([
     ['Cargo.toml', 'lib'],
     ['pyproject.toml', 'build-system'],
 ]);
-const CMAKE = /(?:^CMakeLists\.txt$|\.cmake$)/u;
-const CMAKE_NON_COMMAND = /#?\[(?<equals>=*)\[[\s\S]*?\]\k<equals>\]|"(?:\\[\s\S]|[^"\\])*"|#[^\r\n]*/gu;
-const CMAKE_LIBRARY = /^\s*add_library\s*\(/imu;
 const BENCHMARK_FILE = /(?:\.bench\..+$|^bench_.*\.py$)/u;
 const BENCHMARK_PACKAGE = /(?:^|;)\s*BenchmarkDotNet(?:\.[^;\s]+)?\s*(?:;|$)/iu;
 const TRIVIAL_CONDITIONS = new Set(['', 'true']);
@@ -92,7 +90,7 @@ const rule = createConformanceRule<{
                         .map(({ file }) => ({ file, message: `${folder} must contain only ${roots.join(', ')}` })),
                 ),
                 ...benchmarkDirectories.filter(({ name }) => /^(?:support|harness)$/iu.test(name)).map(({ file }) => ({ file, message: `benchmark support and harness folders belong under ${support.folder}` })),
-                ...benchmarkFiles.filter(({ file, name }) => CMAKE.test(name) && CMAKE_LIBRARY.test((tree.read(file, 'utf-8') ?? '').replaceAll(CMAKE_NON_COMMAND, ' '))).map(({ file }) => ({ file, message: 'benchmark manifests must not call add_library' })),
+                ...benchmarkFiles.filter(({ file, name }) => (name === CMakeLists.filename || name.endsWith('.cmake')) && new CMakeLists({ file, text: tree.read(file, 'utf-8') ?? '' }).calls('add_library')).map(({ file }) => ({ file, message: 'benchmark manifests must not call add_library' })),
                 ...benchmarkFiles.flatMap(({ file, name }) => Array.fromNullishOr(BENCHMARK_TOML.get(name)).flatMap((section) => tomlViolations(file, tree.read(file, 'utf-8') ?? '', [{ valid: (manifest) => !(section in manifest), message: `benchmark manifests must not declare [${section}]` }]))),
                 ...Array.flatten(xml),
                 ...tests.filter(({ name }) => BENCHMARK_FILE.test(name)).map(({ file }) => ({ file, message: `benchmark files belong under ${benchmarks.folder}` })),

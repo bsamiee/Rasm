@@ -1,4 +1,5 @@
 internal import Algorithms
+package import Applications
 internal import AsyncAlgorithms
 internal import Dispatch
 internal import Encoding
@@ -8,12 +9,34 @@ internal import OSLog
 package import Processes
 internal import Subprocess
 package import System
-package import Applications
 internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct LogEntry: Encodable, Sendable {
+    package struct QueryConfiguration: Equatable, Sendable {
+        package static let defaultWindowSpan: Duration = .seconds(600)
+        package static let defaultLevels: [Level] = [.error, .fault]
+        package static let defaultLogExecutablePath = FilePath("/usr/bin/log")
+
+        package var windowSpan: Duration
+        package var defaultLevels: [Level]
+        package var logExecutablePath: FilePath
+        package var errorByteLimit: Int
+
+        package init(
+            windowSpan: Duration = Self.defaultWindowSpan,
+            defaultLevels: [Level] = Self.defaultLevels,
+            logExecutablePath: FilePath = Self.defaultLogExecutablePath,
+            errorByteLimit: Int = Configuration.outputByteLimit
+        ) {
+            self.windowSpan = max(.seconds(1), windowSpan)
+            self.defaultLevels = defaultLevels
+            self.logExecutablePath = logExecutablePath
+            self.errorByteLimit = max(0, errorByteLimit)
+        }
+    }
+
     package enum Source: Sendable {
         case process(ProcessInstance)
         case executable(URL)
@@ -90,10 +113,10 @@ extension LogEntry: Decodable {
         self = try DecodingError.converting(at: decoder.codingPath) {
             let event = try decoder.container(keyedBy: Event.self)
             return try Self(
-            date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: event.decodeIfPresent(String.self, forKey: .messageType).flatMap(Level.init(messageType:)),
-            processIdentifier: event.decode(pid_t.self, forKey: .processID), process: FilePath(event.decode(String.self, forKey: .processImagePath)).lastComponent?.string ?? "",
-            sender: FilePath(event.decode(String.self, forKey: .senderImagePath)).lastComponent?.string ?? "", subsystem: event.decode(String.self, forKey: .subsystem),
-            category: event.decode(String.self, forKey: .category), composedMessage: event.decode(String.self, forKey: .eventMessage))
+                date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: event.decodeIfPresent(String.self, forKey: .messageType).flatMap(Level.init(messageType:)),
+                processIdentifier: event.decode(pid_t.self, forKey: .processID), process: FilePath(event.decode(String.self, forKey: .processImagePath)).lastComponent?.string ?? "",
+                sender: FilePath(event.decode(String.self, forKey: .senderImagePath)).lastComponent?.string ?? "", subsystem: event.decode(String.self, forKey: .subsystem),
+                category: event.decode(String.self, forKey: .category), composedMessage: event.decode(String.self, forKey: .eventMessage))
         }
     }
 }
@@ -102,7 +125,7 @@ extension LogEntry: Decodable {
 
 extension LogEntry.Source {
     fileprivate func predicate(
-        levels: [LogEntry.Level]?, containing text: String?, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)?
+        levels: [LogEntry.Level]?, containing text: String?, defaultLevels: [LogEntry.Level], codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)?
     ) throws(HostingError) -> NSPredicate {
         let resolved = Result { () throws(Errno) -> FilePath in
             switch self {
@@ -123,26 +146,28 @@ extension LogEntry.Source {
             }
         let scope: [NSPredicate] = [NSPredicate(format: "type == logEvent"), own]
         let levelPredicate = NSCompoundPredicate(
-            orPredicateWithSubpredicates: (levels ?? [.error, .fault]).map { level in NSPredicate(format: "logType == %@", NSNumber(value: level.codes.logType.rawValue)) })
-        let matching: [NSPredicate]
-        switch (levels, text) {
-        case (nil, nil):
-            let signature = try image.map { path throws(HostingError) in
-                switch codeSignature {
-                case let lookup?: try lookup(path)
-                case nil: try HostingError.catching { try CodeSignature.of(path) }
-                }
-            }.flatMap(\.self)
-            let sender = signature.map { signed in
-                let root = signed.location.path(percentEncoded: false)
-                return NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root + "/")
+            orPredicateWithSubpredicates: (levels ?? defaultLevels).map { level in NSPredicate(format: "logType == %@", NSNumber(value: level.codes.logType.rawValue)) })
+        let matching: [NSPredicate] =
+            switch (levels, text) {
+            case (nil, nil):
+                try { () throws(HostingError) -> [NSPredicate] in
+                    let signature = try image.map { path throws(HostingError) in
+                        switch codeSignature {
+                        case let lookup?: try lookup(path)
+                        case nil: try HostingError.catching { try CodeSignature.of(path) }
+                        }
+                    }.flatMap(\.self)
+                    let sender = signature.map { signed in
+                        let root = signed.location.path(percentEncoded: false)
+                        return NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root + "/")
+                    }
+                    let subsystem = signature?.bundleIdentifier.map { identifier in
+                        NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
+                    }
+                    return [NSCompoundPredicate(orPredicateWithSubpredicates: [levelPredicate] + [sender, subsystem].compactMap(\.self))]
+                }()
+            case (_, _): [levels.map { _ in levelPredicate }, text.map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) }].compactMap(\.self)
             }
-            let subsystem = signature?.bundleIdentifier.map { identifier in
-                NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
-            }
-            matching = [NSCompoundPredicate(orPredicateWithSubpredicates: [levelPredicate] + [sender, subsystem].compactMap(\.self))]
-        case (_, _): matching = [levels.map { _ in levelPredicate }, text.map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) }].compactMap(\.self)
-        }
         return NSCompoundPredicate(andPredicateWithSubpredicates: scope + matching)
     }
 }
@@ -151,13 +176,13 @@ extension LogEntry {
     // --- [HISTORY]
 
     private static let queue = DispatchQueue(label: String(reflecting: Self.self), attributes: .concurrent)
-    private static let span: TimeInterval = 600
 
     @concurrent package static func history(
-        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil
+        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, configuration: QueryConfiguration = .init(),
+        codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil
     ) async throws(HostingError) -> [Self] {
         try await withTaskExecutorPreference(queue) { () throws(HostingError) -> [Self] in
-            let matching = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature)
+            let matching = try source.predicate(levels: levels, containing: text, defaultLevels: configuration.defaultLevels, codeSignature: codeSignature)
             return try HostingError.catching {
                 let current = try ProcessInstance.current()
                 let (store, floor): (OSLogStore, Date) =
@@ -169,14 +194,15 @@ extension LogEntry {
                 let first = try store.getEntries(at: store.position(date: floor)).first(where: { _ in true })?.date
                 return switch first {
                 case nil: []
-                case let first?: try Self.history(in: store, matching: matching, earliest: max(floor, first), limit: limit, endingAt: .now)
+                case let first?: try Self.history(in: store, matching: matching, earliest: max(floor, first), limit: limit, endingAt: .now, windowSpan: configuration.windowSpan)
                 }
             }
         }
     }
 
-    private static func history(in store: OSLogStore, matching: NSPredicate, earliest: Date, limit: Int, endingAt now: Date) throws(HostingError) -> [Self] {
-        let newest = max(earliest, now.addingTimeInterval(-Self.span))
+    private static func history(in store: OSLogStore, matching: NSPredicate, earliest: Date, limit: Int, endingAt now: Date, windowSpan: Duration) throws(HostingError) -> [Self] {
+        let span = windowSpan / .seconds(1)
+        let newest = max(earliest, now.addingTimeInterval(-span))
         let windows = sequence(state: (start: newest, end: Date?.none, remaining: limit)) { window -> Result<[Self], any Error>? in
             switch window.remaining {
             case ...0: return nil
@@ -191,7 +217,12 @@ extension LogEntry {
                     let batch: [Self] = entries.lazy.prefix { entry in end.map { end in entry.date < end } ?? true }.compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
                     return Array(batch.suffix(room).reversed())
                 }
-                window = (max(earliest, start.addingTimeInterval(-Self.span)), start, start > earliest ? room - ((try? read.get())?.count ?? 0) : 0)
+                let received: Int =
+                    switch read {
+                    case .success(let entries): entries.count
+                    case .failure: 0
+                    }
+                window = (max(earliest, start.addingTimeInterval(-span)), start, start > earliest ? room - received : 0)
                 return read
             }
         }
@@ -201,25 +232,26 @@ extension LogEntry {
     // --- [STREAM]
 
     package static func stream(
-        of source: Source, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil,
-        _ read: (any AsyncSequence<Self, HostingError>) async throws(HostingError) -> Void
+        of source: Source, levels: [Level]? = nil, containing text: String? = nil, configuration: QueryConfiguration = .init(),
+        codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil, _ read: (any AsyncSequence<Self, HostingError>) async throws(HostingError) -> Void
     ) async throws(HostingError) {
         let level: [String] = Level.allCases.first { level in levels?.contains(level) ?? true }.map { level in ["--level", level.codes.streamed] } ?? []
-        let format: String = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature).predicateFormat
+        let format: String = try source.predicate(levels: levels, containing: text, defaultLevels: configuration.defaultLevels, codeSignature: codeSignature).predicateFormat
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
-        let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(arguments))
+        let log = Configuration(executable: .path(configuration.logExecutablePath), arguments: Arguments(arguments))
         let decoder = JSONDecoder()
         let streamed = try await HostingError.catching(as: HostingError.Reason.process) { () async throws(ProcessError) in
-            try await log.run(input: .none, output: .sequence, error: .string(limit: Configuration.outputByteLimit), accepting: { status in status.isSuccess || status == .signaled(SIGTERM) }) {
-                execution async throws(ProcessError) in
-                defer { try? execution.send(signal: .terminate) }
-                return await Result { () async throws(HostingError) in
-                    try await read(
-                        execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
-                            try decoder.decode(Self.self, from: Data(line.utf8))
-                        }.mapError { error in HostingError(HostingError.reason(classifying: error)) })
-                }
-            }
+            try await log.run(
+                input: .none, output: .sequence, error: .string(limit: configuration.errorByteLimit), accepting: { status in status.isSuccess || status == .signaled(SIGTERM) },
+                body: { execution async in
+                    defer { _ = Result { try execution.send(signal: .terminate) } }
+                    return await Result { () async throws(HostingError) in
+                        try await read(
+                            execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
+                                try decoder.decode(Self.self, from: Data(line.utf8))
+                            }.mapError { error in HostingError(HostingError.reason(classifying: error)) })
+                    }
+                })
         }
         try streamed.closureResult.get()
     }

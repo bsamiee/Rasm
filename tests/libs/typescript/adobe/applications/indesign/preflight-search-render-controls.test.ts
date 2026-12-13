@@ -1,15 +1,26 @@
 import { assert, it } from '@effect/vitest';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
 import { UxpHost } from '@rasm/uxp/host';
-import { Effect, Option, Result, Schema } from 'effect';
+import fs from 'adobe:fs';
+import uxp from 'adobe:uxp';
+import { Effect, Option, Predicate, Result, Schema } from 'effect';
 import { vi } from 'vitest';
 import { Host } from '#/host';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+vi.mock('adobe:uxp', () => ({ default: {} }));
+vi.mock('adobe:fs', () => ({
+    default: {
+        readFileSync: (file: string): unknown => {
+            const module: unknown = globalThis.require('fs');
+            const read = Option.liftPredicate(Predicate.hasProperty(module, 'readFileSync') ? module.readFileSync : undefined, Predicate.isFunction).pipe(Option.getOrThrowWith(() => new TypeError('missing scoped host file operation')));
+            return Reflect.apply(read, module, [file]);
+        },
+    },
+}));
+
 const { collection, dom, hosted, object, requested } = Host;
-const { default: fs } = await import('adobe:fs');
-const { default: uxp } = await import('adobe:uxp');
 const { preflight } = await import('@rasm/indesign/preflight');
 const { render } = await import('@rasm/indesign/render');
 const { Handlers } = await import('@rasm/indesign/requests/handlers');

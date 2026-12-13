@@ -105,10 +105,10 @@ describe('one MSBuild run per batch', () => {
     test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), ...declared({ lib: [] }) }).graph({});
 
-        await expect(Array.fromAsync(build({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toMatchObject({
-            message: expect.stringContaining('error MSB1001: Unknown switch.'),
-            stdout: expect.stringContaining('Switch: --unknown'),
-        });
+        const message: unknown = expect.stringContaining('error MSB1001: Unknown switch.');
+        const stdout: unknown = expect.stringContaining('Switch: --unknown');
+
+        await expect(Array.fromAsync(build({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toMatchObject({ message, stdout });
     });
 
     test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {

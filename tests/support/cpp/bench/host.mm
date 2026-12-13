@@ -8,11 +8,15 @@
 #include <pthread/qos.h>
 
 #include <algorithm>
-#include <array>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+
+#include "bench/allocation_tracker.hpp"
+#include "bench/runner.hpp"
 
 namespace rasm::bench {
 
@@ -20,38 +24,48 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Power_row {
-    CFStringRef type;
-    std::string_view name;
+struct Process {
+    inline static NSProcessInfo* info{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto power_source() -> std::string_view {
-    const std::array rows{
-        Power_row{.type = CFSTR(kIOPSACPowerValue), .name = "ac"},
-        Power_row{.type = CFSTR(kIOPSBatteryPowerValue), .name = "battery"},
-    };
     const std::unique_ptr<const void, decltype([](CFTypeRef held) static noexcept { CFRelease(held); })> snapshot{IOPSCopyPowerSourcesInfo()};
     const CFStringRef providing = snapshot ? IOPSGetProvidingPowerSourceType(snapshot.get()) : nullptr;
-    const auto found = std::ranges::find_if(rows, [providing](const Power_row& row) { return providing != nullptr && CFEqual(providing, row.type); });
-    return found != rows.end() ? found->name : "unknown";
+    return providing == nullptr                            ? "unknown"
+           : CFEqual(providing, CFSTR(kIOPSACPowerValue))      ? "ac"
+           : CFEqual(providing, CFSTR(kIOPSBatteryPowerValue)) ? "battery"
+                                                              : "unknown";
 }
 
 }
 
 auto thermal_state() noexcept -> Thermal_state {
-    return static_cast<Thermal_state>(std::clamp<NSInteger>(NSProcessInfo.processInfo.thermalState, NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateCritical));
+    return static_cast<Thermal_state>(std::clamp<NSInteger>(Process::info.thermalState, NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateCritical));
 }
 
-auto record_host_context() -> void {
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
+        benchmark::MaybeReenterWithoutASLR(argc, argv);
+        rasm::bench::Process::info = NSProcessInfo.processInfo;
         benchmark::AddCustomContext("user_interactive_qos", pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? "true" : "false");
-        benchmark::AddCustomContext("thermal_state", std::string{thermal_names[std::to_underlying(thermal_state())]});
-        benchmark::AddCustomContext("power_source", std::string{power_source()});
-        benchmark::AddCustomContext("low_power_mode", NSProcessInfo.processInfo.lowPowerModeEnabled ? "true" : "false");
+        benchmark::AddCustomContext("thermal_state", std::string{rasm::bench::thermal_names[std::to_underlying(rasm::bench::thermal_state())]});
+        benchmark::AddCustomContext("power_source", std::string{rasm::bench::power_source()});
+        benchmark::AddCustomContext("low_power_mode", rasm::bench::Process::info.lowPowerModeEnabled ? "true" : "false");
         benchmark::AddCustomContext("compiler", __VERSION__);
+        const rasm::bench::Allocation_tracker allocations{};
+        rasm::bench::register_benchmarks();
+        benchmark::Initialize(&argc, argv);
+        const bool valid = !benchmark::ReportUnrecognizedArguments(argc, argv);
+        if (valid) {
+            std::ignore = benchmark::RunSpecifiedBenchmarks();
+        }
+        benchmark::Shutdown();
+        return valid ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-}
-
 }

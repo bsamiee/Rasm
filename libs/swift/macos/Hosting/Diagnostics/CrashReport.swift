@@ -12,6 +12,19 @@ internal import UniformTypeIdentifiers
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct CrashReport: Encodable, Hashable, Sendable {
+    package struct Configuration: Equatable, Sendable {
+        package static let defaultHeaderScanLimit = 1 << 14
+        package static let defaultWaitTimeout: Duration = .seconds(60)
+
+        package var headerScanLimit: Int
+        package var waitTimeout: Duration
+
+        package init(headerScanLimit: Int = Self.defaultHeaderScanLimit, waitTimeout: Duration = Self.defaultWaitTimeout) {
+            self.headerScanLimit = max(1, headerScanLimit)
+            self.waitTimeout = max(.zero, waitTimeout)
+        }
+    }
+
     package enum Kind: String, Encodable, Sendable {
         case crash
         case hang
@@ -144,14 +157,16 @@ package struct CrashReport: Encodable, Hashable, Sendable {
 extension CrashReport {
     // --- [DECODING]
 
-    package init?(_ file: URL) throws(HostingError) {
-        switch try HostingError.catching(at: file, { try file.ifPresent({ try Data(contentsOf: file, options: .mappedIfSafe) }).flatMap({ data in try Self.decode(data, from: file) }) }) {
+    package init?(_ file: URL, headerScanLimit: Int = Configuration.defaultHeaderScanLimit) throws(HostingError) {
+        switch try HostingError.catching(
+            at: file, { try file.ifPresent({ try Data(contentsOf: file, options: .mappedIfSafe) }).flatMap({ data in try Self.decode(data, from: file, headerScanLimit: headerScanLimit) }) })
+        {
         case let report?: self = report
         case nil: return nil
         }
     }
 
-    private static func decode(_ data: Data, from file: URL) throws(DecodingError) -> Self? {
+    private static func decode(_ data: Data, from file: URL, headerScanLimit: Int) throws(DecodingError) -> Self? {
         let extensionName = file.pathExtension
         switch (UTType(filenameExtension: extensionName), Kind(rawValue: extensionName)) {
         case (let type?, _) where type == Self.analyticsReport:
@@ -172,7 +187,7 @@ extension CrashReport {
                         }) : nil
             }
         case (_, let kind?) where kind != .crash:
-            let lines = String(decoding: data.prefix(1 << 14), as: UTF8.self).matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
+            let lines = String(decoding: data.prefix(max(1, headerScanLimit)), as: UTF8.self).matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
             let fields = Dictionary(lines.compactMap { line in Field(rawValue: String(line.output.1)).map { field in (field, String(line.output.2)) } }, uniquingKeysWith: { first, _ in first })
             switch (fields[.pid], fields[.dateTime]) {
             case (nil, _): throw DecodingError.keyNotFound(Field.pid, .init(codingPath: [], debugDescription: "Missing process identifier"))
@@ -192,8 +207,8 @@ extension CrashReport {
         }
     }
 
-    private static func read(_ file: URL, since earliest: Date) -> Result<Self, HostingError>? {
-        switch Result(catching: { () throws(HostingError) in try Self(file) }) {
+    private static func read(_ file: URL, since earliest: Date, headerScanLimit: Int) -> Result<Self, HostingError>? {
+        switch Result(catching: { () throws(HostingError) in try Self(file, headerScanLimit: headerScanLimit) }) {
         case .success(let report?) where report.date >= earliest: .success(report)
         case .success: nil
         case .failure(let failure): .failure(failure)
@@ -218,8 +233,8 @@ extension CrashReport {
         switch (executable.map(FilePath.init(_:)), bundle.executablePath.map(FilePath.init(_:))) {
         case (let reported?, let path?):
             switch reported.components.firstIndex(of: "*") {
-            case .some(let marker): bundleIdentifier == bundle.bundleIdentifier && path.ends(with: FilePath(root: nil, reported.components[marker...].dropFirst()))
-            case .none: reported == path
+            case let marker?: bundleIdentifier == bundle.bundleIdentifier && path.ends(with: FilePath(root: nil, reported.components[marker...].dropFirst()))
+            case nil: reported == path
             }
         case (_, _): false
         }
@@ -228,10 +243,10 @@ extension CrashReport {
     // --- [HISTORY]
 
     package static func reports(
-        since earliest: Date = .distantPast, limit: Int = .max, in directories: [URL] = directories, where matching: (Self) -> Bool
+        since earliest: Date = .distantPast, limit: Int = .max, in directories: [URL] = directories, configuration: Configuration = .init(), where matching: (Self) -> Bool
     ) -> (reports: [Self], failures: [HostingError]) {
         let listed = directories.map { directory in list(directory, since: earliest) }
-        let reads = listed.flatMap(\.files).compactMap { file in read(file, since: earliest) }
+        let reads = listed.flatMap(\.files).compactMap { file in read(file, since: earliest, headerScanLimit: configuration.headerScanLimit) }
         let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).min(count: max(limit, 0)) { first, second in first.date > second.date }
         let failures = listed.flatMap(\.failures) + reads.compactMap { result in result[case: \.failure] }
         return (reports, failures)
@@ -260,11 +275,12 @@ extension CrashReport {
 
     // --- [STREAM]
 
-    package static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, HostingError>, Never> & Sendable {
+    package static func written(since earliest: Date, in directory: URL = directories[0], configuration: Configuration = .init()) -> some AsyncSequence<Result<Self, HostingError>, Never> & Sendable {
         let initial: (read: Set<URL>, found: [Result<Self, HostingError>]) = ([], [])
         let folder = directory.filePath
         let written: FileEvent.Flags = [.itemCreated, .itemRenamed, .itemModified]
         let direct: @Sendable (FileEvent) -> Bool = { event in event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: written) && event.url.filePath.removingLastComponent() == folder }
+        let headerScanLimit = configuration.headerScanLimit
         return FileEvent.events(of: [directory]).reductions(into: initial) { held, change in
             let listed: (files: [URL], failures: [HostingError]) =
                 switch change {
@@ -274,18 +290,21 @@ extension CrashReport {
                 case .success(.events(let batch, _)): modified(Set(batch.filter(direct).map(\.url)), since: earliest)
                 case .failure(let failure): ([], [HostingError(.file(failure))])
                 }
-            let reads: [(url: URL, report: Result<Self, HostingError>?)] = listed.files.filter { file in !held.read.contains(file) }.map { file in (file, read(file, since: earliest)) }
+            let reads: [(url: URL, report: Result<Self, HostingError>?)] = listed.files.filter { file in !held.read.contains(file) }.map { file in
+                (file, read(file, since: earliest, headerScanLimit: headerScanLimit))
+            }
             held.read.formUnion(reads.filter { entry in entry.report?[case: \.failure] == nil }.map(\.url))
             held.found = listed.failures.map(Result<Self, HostingError>.failure) + reads.compactMap(\.report)
         }.flatMap(\.found.async)
     }
 
     package static func first(
-        writtenBy process: ProcessInstance, since launch: Date, within limit: Duration = .seconds(60), in directory: URL = directories[0], clock: some Clock<Duration> = ContinuousClock()
+        writtenBy process: ProcessInstance, since launch: Date, within limit: Duration = Configuration.defaultWaitTimeout, in directory: URL = directories[0], configuration: Configuration = .init(),
+        clock: some Clock<Duration> = ContinuousClock()
     ) async throws(HostingError) -> Self {
         try await Task.withTimeout(limit, expired: HostingError(.timedOut(limit)), clock: clock) { () async throws(HostingError) in
             let exhaustion: [Result<Self, HostingError>?] = [nil]
-            let reports = chain(written(since: launch, in: directory).map(Optional.some), exhaustion.async)
+            let reports = chain(written(since: launch, in: directory, configuration: configuration).map(Optional.some), exhaustion.async)
             let stopped = HostingError(.cancelled)
             let initial: (failure: HostingError?, result: Result<Self, HostingError>?) = (nil, nil)
             let last = await reports.reductions(initial) { previous, found in

@@ -35,7 +35,8 @@ public struct MarkdownEditingConfiguration: Sendable {
 
     public init(baseURL: URL? = nil, highlight: CodeHighlighter? = nil, open: (@MainActor @Sendable (Link) -> Bool)? = nil) {
         parse = { source in
-            switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true), baseURL: baseURL) }) {
+            switch Result(catching: { try AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: true), baseURL: baseURL) }
+            ) {
             case .success(let parsed): parsed
             case .failure: AttributedString(source)
             }

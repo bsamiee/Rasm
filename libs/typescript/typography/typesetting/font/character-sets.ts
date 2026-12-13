@@ -7,7 +7,7 @@ import type { Face } from '#/font/face';
 
 const Character = Schema.String.check(Schema.isPattern(/^(?:(?:U\+|0x)?[\dA-F]{1,6}(?: |$))+$/iu)).pipe(
     Schema.decodeTo(Schema.NonEmptyString.check(Schema.makeFilter((text: string) => text.isWellFormed(), { expected: 'well-formed Unicode string' })), {
-        decode: SchemaGetter.transformEffect((cell: string, options) => Effect.try({ try: () => cell.replaceAll(/(?:U\+|0x)?([\dA-F]{1,6}) ?/giu, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))), catch: () => new SchemaIssue.InvalidValue({ expected: 'Unicode code points' }, cell, options) })),
+        decode: SchemaGetter.transformEffect((cell: string, options) => Effect.try({ try: () => cell.replaceAll(/(?:U\+|0x)?(?<hex>[\dA-F]{1,6}) ?/giu, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))), catch: () => new SchemaIssue.InvalidValue({ expected: 'Unicode code points' }, cell, options) })),
         encode: SchemaGetter.transform((text: string) =>
             Array.fromIterable(text)
                 .map((character) => (character.codePointAt(0) ?? 0).toString(16))

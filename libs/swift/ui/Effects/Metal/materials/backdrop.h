@@ -293,25 +293,15 @@ static inline auto backdrop_at(const Surface_words words, const float2 pixel, co
 }
 
 static inline auto backdrop_color(const Backdrop backdrop) -> float4 {
-    switch (static_cast<Backdrop_kind>(uint(backdrop.control.x))) {
-    case Backdrop_kind::field:
-        return color_field(backdrop);
-    case Backdrop_kind::girih:
-        return girih_pattern(backdrop);
-    case Backdrop_kind::studio:
-        return studio_backdrop(backdrop);
-    case Backdrop_kind::aurora:
-        return aurora_curtains(backdrop);
-    case Backdrop_kind::silk:
-        return silk_folds(backdrop);
-    case Backdrop_kind::threads:
-        return light_threads(backdrop);
-    case Backdrop_kind::hex:
-        return hex_pulse(backdrop);
-    case Backdrop_kind::truchet:
-        return truchet_paths(backdrop);
-    case Backdrop_kind::ridges:
-        return layered_ridges(backdrop);
-    }
-    return backdrop.low;
+    const auto kind = static_cast<Backdrop_kind>(uint(backdrop.control.x));
+    return kind == Backdrop_kind::field     ? color_field(backdrop)
+           : kind == Backdrop_kind::girih   ? girih_pattern(backdrop)
+           : kind == Backdrop_kind::studio  ? studio_backdrop(backdrop)
+           : kind == Backdrop_kind::aurora  ? aurora_curtains(backdrop)
+           : kind == Backdrop_kind::silk    ? silk_folds(backdrop)
+           : kind == Backdrop_kind::threads ? light_threads(backdrop)
+           : kind == Backdrop_kind::hex     ? hex_pulse(backdrop)
+           : kind == Backdrop_kind::truchet ? truchet_paths(backdrop)
+           : kind == Backdrop_kind::ridges  ? layered_ridges(backdrop)
+                                            : backdrop.low;
 }
