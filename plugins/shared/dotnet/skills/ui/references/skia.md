@@ -139,7 +139,7 @@ Runtime effects compile once into a static builder, each use binds its own unifo
 - Destination space is the working space, child inputs convert into it, and plain uniforms stay as written
 - `layout(color)` uniforms are read as unpremultiplied extended sRGB and convert into the working space
 - `toLinearSrgb` and `fromLinearSrgb` move between the working space and linear sRGB, and on an untagged destination both return their input
-- `float` and `int` are high precision, and `half` and `short` medium
+- `float` and `int` are high precision, `half` and `short` medium, and SkSL `for` bounds are constants the compiler unrolls
 - Image shaders return premultiplied color, and `SKImage.ToRawShader` skips conversion and premultiplication for data images
 
 ```csharp
