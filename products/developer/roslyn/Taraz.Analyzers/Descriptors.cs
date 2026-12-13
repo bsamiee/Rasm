@@ -96,7 +96,7 @@ internal static class Descriptors {
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`Option` converts to a nullable through `ValueUnsafe` for a reference element and `ToNullable` for a value element. `Match`, `Case` casts, and `IsSome` or `IsNone` conditionals restate the conversion, and `ValueUnsafe` on a value element returns `default` for `None`.",
+        "An identity `Match`, `Case` cast, or presence test can restate `ValueUnsafe` for a reference element or `ToNullable` for a value element.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_liftedContinuation = new(
@@ -252,21 +252,21 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_enumScan = new(
         "TRZ1108",
         "Smart enum items scanned for a key, call the generated lookup",
-        "`{0}` scans every `{1}` item for a key, call generated `{1}.Get(<key>)`, or `{1}.TryGet(<key>, out var <item>)` where the key can miss",
+        "`{0}` searches `{1}.Items` by its key, call `{1}.TryGet(<key>, out var <item>)` or `{1}.Get(<key>)` for a required key",
         Categories.Thinktecture,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Keyed smart enums generate `Get` and `TryGet` over a frozen lookup, so a LINQ or LanguageExt search of `Items` comparing each item's key restates the lookup as a scan.",
+        "A search of `Items` repeats generated lookup when it checks an unchanged key with the smart enum's equality comparer.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_memberPathMapping = new(
         "TRZ1301",
         "Mapping method returns a source member path, map the property",
-        "Mapping method returns source member path `{0}`, replace the method and its `Use` reference with `[MapProperty(nameof(@<source>.<path>), nameof(<target>.<member>))]`",
+        "Mapping method returns source member path `{0}`, use `MapProperty` to state the full source path on the generated mapping",
         Categories.Mapperly,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "User mappings in a `[Mapper]` class returning a member path of their one parameter restate what `MapProperty` states on the generated mapping.",
+        "An explicit member mapping that only reads a source member path can declare that path directly through `MapProperty`.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_wrappedMappingResult = new(

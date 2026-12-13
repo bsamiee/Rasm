@@ -15,12 +15,12 @@ Mapping method returns a source member path, map the property.
 
 ## [02]-[REFUSES]
 
-User mappings in a `[Mapper]` class returning a member path of their one parameter restate what `MapProperty` states on the generated mapping.
+An explicit member mapping that only reads a source member path can declare that path directly through `MapProperty`. Keep a mapper used by type pair for other callers.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-Mapping method returns source member path `{0}`, replace the method and its `Use` reference with `[MapProperty(nameof(@<source>.<path>), nameof(<target>.<member>))]`
+Mapping method returns source member path `{0}`, use `MapProperty` to state the full source path on the generated mapping
 ```
