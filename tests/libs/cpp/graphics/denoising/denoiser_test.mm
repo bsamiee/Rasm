@@ -37,7 +37,7 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "graphics/denoising/error.hpp"
+#include "graphics/denoising/errors.hpp"
 #include "metal/compute_harness.hpp"
 
 namespace {
@@ -214,7 +214,7 @@ struct Execution_statuses {
 };
 
 template <std::size_t Count>
-auto execute_concurrently(const Fixture& fixture, const std::array<rasm_metal_denoise_request, Count>& requests) -> std::expected<std::array<Execution_statuses, Count>, rasm::denoising::Failure> {
+auto execute_concurrently(const Fixture& fixture, const std::array<rasm_metal_denoise_request, Count>& requests) -> std::expected<std::array<Execution_statuses, Count>, graphics::denoising::Failure> {
     std::array<Execution_statuses, Count> statuses{};
     std::latch start{static_cast<std::ptrdiff_t>(Count) + 1};
     const auto execute = [&](std::size_t index) {
@@ -227,7 +227,7 @@ auto execute_concurrently(const Fixture& fixture, const std::array<rasm_metal_de
         }
     };
     std::array<std::jthread, Count> workers{};
-    const auto launched = rasm::denoising::contain([&] -> std::expected<void, rasm::denoising::Failure> {
+    const auto launched = graphics::denoising::contain([&] -> std::expected<void, graphics::denoising::Failure> {
         std::ranges::for_each(std::views::indices(Count), [&](std::size_t index) { workers[index] = std::jthread{execute, index}; });
         return {};
     });
@@ -302,19 +302,19 @@ TEST_CASE("Null error and denoiser handles can be released and null error has no
 }
 
 TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-8 messages", "[abi]") {
-    const auto [operation, expected, message] = GENERATE(table<std::expected<void, rasm::denoising::Failure> (*)(), rasm_metal_status, std::string_view>({
-        {+[] [[noreturn]] () -> std::expected<void, rasm::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }, rasm_metal_status_out_of_memory, "out of memory"},
-        {+[] [[noreturn]] () -> std::expected<void, rasm::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"filter ∆ failed"})); },
+    const auto [operation, expected, message] = GENERATE(table<std::expected<void, graphics::denoising::Failure> (*)(), rasm_metal_status, std::string_view>({
+        {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }, rasm_metal_status_out_of_memory, "out of memory"},
+        {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"filter ∆ failed"})); },
             rasm_metal_status_failed,
             "filter ∆ failed"},
-        {+[] [[noreturn]] () -> std::expected<void, rasm::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(42)); }, rasm_metal_status_failed, ""},
-        {+[]() -> std::expected<void, rasm::denoising::Failure> {
+        {+[] [[noreturn]] () -> std::expected<void, graphics::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(42)); }, rasm_metal_status_failed, ""},
+        {+[]() -> std::expected<void, graphics::denoising::Failure> {
              [[NSException exceptionWithName:@"DenoiserFailure" reason:@"allocation refused" userInfo:nil] raise];
              std::unreachable();
          },
             rasm_metal_status_failed,
             "allocation refused"},
-        {+[]() -> std::expected<void, rasm::denoising::Failure> {
+        {+[]() -> std::expected<void, graphics::denoising::Failure> {
              [[NSException exceptionWithName:@"DenoiserFailure" reason:nil userInfo:nil] raise];
              std::unreachable();
          },
@@ -324,7 +324,7 @@ TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-
     CAPTURE(expected, message);
     rasm_metal_error stale{.message = "stale"};
     rasm_metal_error* error = &stale;
-    const auto result = rasm::denoising::boundary(rasm::denoising::borrowed(&error), operation);
+    const auto result = graphics::denoising::boundary(graphics::denoising::borrowed(&error), operation);
     REQUIRE(error != &stale);
     const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
     CHECK(result == expected);
@@ -646,7 +646,7 @@ TEST_CASE("Concurrent submissions and synchronization retain independent results
         const auto second = fixture.buffer(second_input);
         const auto requests = std::array{Fixture::request(first), Fixture::request(second)};
         const auto statuses = execute_concurrently(fixture, requests);
-        INFO(statuses.error_or(rasm::denoising::Failure{}).message);
+        INFO(statuses.error_or(graphics::denoising::Failure{}).message);
         REQUIRE(statuses.has_value());
         CHECK(std::ranges::all_of(*statuses, std::bind_front(std::equal_to{}, Execution_statuses{.executed = done, .synced = done})));
         const auto first_result = read_pixels(first, pixels);

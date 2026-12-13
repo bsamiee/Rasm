@@ -47,6 +47,7 @@ public:
 
     public:
         Retire_node() noexcept = default;
+        ~Retire_node() = default;
         Retire_node(Retire_node&&) = delete("Retire_node sits in the intrusive retirement queue by address");
         auto operator=(Retire_node&&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
 

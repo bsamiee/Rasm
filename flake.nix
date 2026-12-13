@@ -236,8 +236,10 @@
                 # Installed Rhino brings the rhinocode CLI
                 path = lib.optional isDarwin "/Applications/Rhino ${lib.versions.major pkgs.local.rhino-sdk-cpp.version}.app/Contents/Resources/bin";
                 variables.NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
-                # Metal tests need the macos workload, which the SDK installs under DOTNET_CLI_HOME
-                setup = lib.optionalAttrs isDarwin { workloads = "dotnet workload restore"; };
+                # Hosted Metal apps use the stable .NET 10 macOS reference and runtime packs.
+                setup = lib.optionalAttrs isDarwin {
+                  workloads = "dotnet workload install macos --version 10.0.405.1 --source https://api.nuget.org/v3/index.json";
+                };
               };
               swift = {
                 requires = [ "base" ];

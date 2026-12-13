@@ -5,7 +5,7 @@ public import CoreGraphics
 public import Color
 internal import Effects
 internal import Foundation
-internal import ShaderLayout
+internal import OverlayLayout
 internal import SwiftUI
 internal import Tagged
 internal import Desktop

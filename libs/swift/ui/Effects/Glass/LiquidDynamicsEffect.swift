@@ -1,6 +1,6 @@
 internal import Interface
 public import CoreGraphics
-internal import ShaderLayout
+internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

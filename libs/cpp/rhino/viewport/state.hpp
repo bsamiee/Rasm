@@ -70,7 +70,7 @@ struct State {
     explicit State(std::uint32_t serial) noexcept
         : images{serial} {}
 
-    data::Pool<Image, rasm_rhino_handle, Refusal> images;
+    data::handles::Pool<Image, rasm_rhino_handle, Refusal> images;
 };
 
 // --- [OPERATIONS] -----------------------------------------------------------------------

@@ -48,8 +48,7 @@ private struct WindowScopeCapture: ViewModifier {
     let scope: WindowScope
 
     func body(content: Content) -> some View {
-        let values = WindowScope.Values(
-            theme: theme, accent: accent, motion: motion, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection)
+        let values = WindowScope.Values(theme: theme, accent: accent, motion: motion, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection)
         return content.environment(scope).onChange(of: values, initial: true) { _, next in scope.values = next }
     }
 }

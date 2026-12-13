@@ -4,7 +4,7 @@ public import Color
 public import CoreGraphics
 internal import Effects
 internal import QuartzCore
-internal import ShaderLayout
+internal import OverlayLayout
 internal import SwiftUI
 internal import Tagged
 public import Desktop

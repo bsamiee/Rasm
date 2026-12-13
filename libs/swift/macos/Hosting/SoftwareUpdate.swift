@@ -82,7 +82,7 @@ public struct SoftwareUpdate: Service {
                             try activate(.regular)
                             restore = .accessory
                             let label: String? = state.userInitiated || badge != nil || application.dockTile.badgeLabel != nil ? nil : 1.formatted()
-                            let applyBadge: (@MainActor () -> Void)? = label.map { label in { (self.badge, application.dockTile.badgeLabel) = ((update, label), label) } }
+                            let applyBadge: (@MainActor () -> Void)? = label.map { label in { [self] in (badge, application.dockTile.badgeLabel) = ((update, label), label) } }
                             applyBadge?()
                         } catch { logger.warning("Could not promote the application activation policy for a software update", error: error) }
                     }
@@ -116,7 +116,7 @@ public struct SoftwareUpdate: Service {
 
         private func activate(_ policy: NSApplication.ActivationPolicy) throws(HostingError) {
             let refusal: HostingError? = NSApplication.shared.setActivationPolicy(policy) ? nil : HostingError(.activationRefused(policy))
-            return switch refusal {
+            switch refusal {
             case nil: ()
             case let error?: throw error
             }

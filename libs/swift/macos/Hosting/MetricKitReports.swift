@@ -29,24 +29,23 @@ struct MetricKitReports: Service {
             let results = report.intervalEntries.first.map { _ in report.intervalEntries.fullDayEntry.values } ?? []
             let empty: (hitch: (seconds: Double, animation: Double, ratio: Double)?, count: Int, names: [String]) = (nil, 0, [])
             let totals = results.reduce(into: empty) { totals, result in
-                let sample: (seconds: Double, animation: Double, ratio: Double)? =
-                    switch result {
-                    case .hitchTime(let metric):
-                        (metric.totalHitchTime.converted(to: .seconds).value, metric.totalAnimationTime.converted(to: .seconds).value, metric.ratio.converted(to: .baseUnit()).value)
-                    case .signpostInterval(let metric):
-                        {
-                            totals.count += metric.totalCount
-                            totals.names.append("\(metric.signpostCategory).\(metric.signpostName)")
-                            return switch (metric.totalHitchTime, metric.totalAnimationTime, metric.hitchTimeRatio) {
-                            case (nil, nil, nil): nil
-                            case (let seconds, let animation, let ratio):
-                                (seconds?.converted(to: .seconds).value ?? 0, animation?.converted(to: .seconds).value ?? 0, ratio?.converted(to: .baseUnit()).value ?? 0)
-                            }
-                        }()
-                    default: nil
-                    }
-                totals.hitch =
-                    sample.map { value in totals.hitch.map { prior in (prior.seconds + value.seconds, prior.animation + value.animation, max(prior.ratio, value.ratio)) } ?? value } ?? totals.hitch
+                switch result {
+                case .hitchTime(let metric):
+                    let value = (metric.totalHitchTime.converted(to: .seconds).value, metric.totalAnimationTime.converted(to: .seconds).value, metric.ratio.converted(to: .baseUnit()).value)
+                    totals.hitch = totals.hitch.map { prior in (prior.seconds + value.0, prior.animation + value.1, max(prior.ratio, value.2)) } ?? value
+                case .signpostInterval(let metric):
+                    totals.count += metric.totalCount
+                    totals.names.append("\(metric.signpostCategory).\(metric.signpostName)")
+                    let sample: (seconds: Double, animation: Double, ratio: Double)? =
+                        switch (metric.totalHitchTime, metric.totalAnimationTime, metric.hitchTimeRatio) {
+                        case (nil, nil, nil): nil
+                        case (let seconds, let animation, let ratio):
+                            (seconds?.converted(to: .seconds).value ?? 0, animation?.converted(to: .seconds).value ?? 0, ratio?.converted(to: .baseUnit()).value ?? 0)
+                        }
+                    totals.hitch =
+                        sample.map { value in totals.hitch.map { prior in (prior.seconds + value.seconds, prior.animation + value.animation, max(prior.ratio, value.ratio)) } ?? value } ?? totals.hitch
+                default: ()
+                }
             }
             let hitchMetadata: Logging.Logger.Metadata =
                 totals.hitch.map { hitch in

@@ -25,7 +25,7 @@ public:
     auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal>;
 
 private:
-    data::Pool<std::unique_ptr<CRhRdkDisplayUpdate>, rasm_rhino_handle, Refusal> pauses_;
+    data::handles::Pool<std::unique_ptr<CRhRdkDisplayUpdate>, rasm_rhino_handle, Refusal> pauses_;
 };
 
 }

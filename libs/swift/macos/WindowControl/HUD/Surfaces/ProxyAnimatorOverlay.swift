@@ -6,7 +6,7 @@ internal import CoreGraphics
 internal import Effects
 @unsafe @preconcurrency internal import Metal
 internal import Interface
-internal import ShaderLayout
+internal import OverlayLayout
 internal import SwiftUI
 internal import Desktop
 internal import WindowServer

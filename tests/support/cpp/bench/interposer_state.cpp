@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <thread>
@@ -14,6 +13,8 @@
 #include <pthread.h>
 #include <sys/_pthread/_pthread_key_t.h>
 #include <sys/_pthread/_pthread_once_t.h>
+#else
+#include <memory>
 #endif
 #if !defined(__APPLE__) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
 #include <malloc.h>

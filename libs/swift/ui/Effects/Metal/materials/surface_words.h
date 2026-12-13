@@ -5,7 +5,11 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr constant float material_sqrt_three = 1.7320508075688772F;
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface_words {
     const device float* values;
@@ -29,10 +33,6 @@ struct Surface_frame {
     float3 tangent;
     float3 bitangent;
 };
-
-// --- [CONSTANTS] -------------------------------------------------------------------------
-
-constexpr constant float material_sqrt_three = 1.7320508075688772F;
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 

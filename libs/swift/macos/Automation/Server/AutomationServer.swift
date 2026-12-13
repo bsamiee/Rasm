@@ -12,7 +12,7 @@ internal import Host
 internal import Logging
 internal import OrderedCollections
 internal import Processes
-internal import RPC
+internal import JSONRPC
 internal import ServiceLifecycle
 internal import System
 
@@ -145,7 +145,7 @@ extension AutomationRequest {
 
     fileprivate func perform(
         claim: ServerClaim?, sessions: SessionRegistry, watchTurns: TurnQueue<ProcessInstance>, listeningPortLifetime: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock()
-    ) async throws(AutomationError) -> RPCServer.Response {
+    ) async throws(AutomationError) -> JSONRPC::Server.Response {
         try AutomationError.checkCancellation()
         _ = try requiresConsole ? LoginSession.require() : nil
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
@@ -179,7 +179,7 @@ extension AutomationRequest {
                     return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
                 })
         case .release(let process):
-            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) -> RPCServer.Response in
+            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) -> JSONRPC::Server.Response in
                 await sessions.release(process)
                 return .value(nil)
             }
@@ -197,7 +197,7 @@ extension AutomationRequest {
                     arguments: arguments, environment: environment, newInstance: new
                 ).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
-            try await { () async throws(AutomationError) -> RPCServer.Response in
+            try await { () async throws(AutomationError) -> JSONRPC::Server.Response in
                 var policy = ActionPolicy()
                 policy.observations = observe ?? policy.observations
                 policy.through = through
@@ -230,7 +230,7 @@ extension AutomationRequest {
 
     private static func subscribe<Timing: Clock<Duration> & Sendable>(
         claim: ServerClaim?, matching: @Sendable () -> NSPredicate, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
-    ) async -> RPCServer.Response {
+    ) async -> JSONRPC::Server.Response {
         let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
         let listings = await Installation.search(matching(), in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
             [Pushed.installations(ClaimedListing(listing))]
@@ -287,9 +287,9 @@ public enum AutomationServer: Sendable {
             let claim = try ServerClaim.declared(by: Installation(at: Bundle.main.bundleURL))
             let watchTurns = TurnQueue<ProcessInstance>()
             let logger = Logger(label: String(reflecting: AutomationRequest.self))
-            do throws(RPCError) {
-                try await SessionRegistry.withSessions(policy: policy) { sessions throws(RPCError) in
-                    try await RPCServer(on: .standardStreams, onDrop: { failure in logger.debug("dropped", error: failure) }) { (request: AutomationRequest) in
+            do throws(JSONRPCError) {
+                try await SessionRegistry.withSessions(policy: policy) { sessions throws(JSONRPCError) in
+                    try await JSONRPC::Server(on: .standardStreams, onDrop: { failure in logger.debug("dropped", error: failure) }) { (request: AutomationRequest) in
                         try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, listeningPortLifetime: listeningPortLifetime)
                     }.run()
                 }

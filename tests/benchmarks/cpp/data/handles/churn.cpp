@@ -25,7 +25,7 @@ template <Order Removal>
     const auto churned = std::span{order}.first(count / 2U);
     const std::uint64_t last = measure(state, [&pool, &handles, churned] {
         const std::uint64_t taken = std::ranges::fold_left(churned, std::uint64_t{0U}, [&pool, &handles](std::uint64_t sum, std::size_t index) noexcept { return sum + pool->take(handles[index]).value_or(0U); });
-        std::ranges::for_each(churned, [&pool, &handles](std::size_t index) { handles[index] = add_payload(*pool, index).value_or(rasm::data::Handle{}); });
+        std::ranges::for_each(churned, [&pool, &handles](std::size_t index) { handles[index] = add_payload(*pool, index).value_or(data::handles::Handle{}); });
         return taken;
     });
     verify_oracle(state, last == payload_sum(churned) && sum_found(*pool, handles) == payload_total(count), "pool churn took or kept other payloads than it issued");

@@ -11,7 +11,12 @@ internal import simd
 
 struct Input: Hashable, Sendable {
     @CasePathable @dynamicMemberLookup enum Contact: Hashable, Sendable, CustomStringConvertible {
-        case button(CGMouseButton), hover, wheel(by: SIMD2<Double>, unit: CGScrollEventUnit), key(Key), text(String), modifiers
+        case button(CGMouseButton)
+        case hover
+        case wheel(by: SIMD2<Double>, unit: CGScrollEventUnit)
+        case key(Key)
+        case text(String)
+        case modifiers
 
         var description: String {
             switch self {
@@ -114,9 +119,7 @@ extension CGEvent {
 }
 
 extension Input {
-    static let replyLimit: Duration = .seconds(120)
-    private static let modifierFlags: [CGKeyCode: CGEventFlags] = Dictionary(
-        uniqueKeysWithValues: Modifier.allCases.flatMap { modifier in [(modifier.key.code, modifier.key.flag)] + (modifier.rightKey.map { right in [(right.code, right.flag)] } ?? []) })
+    static let replyLimit = ActionPolicy.InputTiming.standard.replyLimit
     private static let tablet: Int64 = 1
     private static let tabletPoint: [(CGEventField, Int64)] = [(.mouseEventSubtype, Int64(CGEventMouseSubtype.tabletPoint.rawValue))]
     private static let penProximity: [(CGEventField, Int64)] = [
@@ -129,17 +132,24 @@ extension Input {
 
     func timeline(
         doubleClick interval: Duration, keyRepeat: (delay: Duration, interval: Duration)?, frame: (SIMD2<Double>?) throws(AutomationError) -> Duration, layout: (Character, Set<Modifier>) -> [Stroke]?,
-        clickState first: Int64, using generator: inout some RandomNumberGenerator, source: CGEventSource? = nil
+        clickState first: Int64, using generator: inout some RandomNumberGenerator, source: CGEventSource? = nil, timing: ActionPolicy.InputTiming = .standard
     ) throws(AutomationError) -> [TimedEvent] {
         let walked: [Double] = path.adjacentPairs().map { from, to in simd_distance(from.at, to.at) }.reductions(+)
-        let (travelled, traced, pacing) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, .milliseconds(80)))
+        let (travelled, traced, pacing) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, timing.maximumCadence))
         let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>?], Int, Duration, [Stroke], Duration) =
             switch contact {
-            case .button: (travelled, traced, max(walked.count, hold == .zero && travelled > 0 ? min(max(Int((travelled / 24).rounded(.up)), 3), 12) : 0), pacing, [], .zero)
+            case .button:
+                (
+                    travelled, traced,
+                    max(
+                        walked.count,
+                        hold == .zero && travelled > 0 ? min(max(Int((travelled / timing.dragStepPixels).rounded(.up)), timing.dragStepRange.lowerBound), timing.dragStepRange.upperBound) : 0),
+                    pacing, [], .zero
+                )
             case .hover: (travelled, traced, walked.count, pacing, [], .zero)
             case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.isEmpty ? [nil] : path.map(\.at), 1, pacing, [], .zero)
             case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try AutomationError.catching(as: AutomationError.Reason.init) { () throws(KeyboardError) in try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
-            case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), .milliseconds(1))
+            case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), timing.textStrokeSpacing)
             case .modifiers: (0, [], 0, pacing, [], .zero)
             }
         let refresh = try framed.map(frame).max() ?? .zero
@@ -155,17 +165,17 @@ extension Input {
         let clickStates: [Int64] = deltas.reductions(first) { (state: Int64, delta: Duration) -> Int64 in delta < interval ? state + 1 : 1 }
         let presses: [(start: Duration, clickState: Int64, edges: Set<ActionStep.Edge>)] =
             switch (starts.last ?? .zero) + max(length, spacing * (strokes.count - 1)) {
-            case ...Self.replyLimit:
+            case ...timing.replyLimit:
                 starts.indices.map { (index: Int) -> (start: Duration, clickState: Int64, edges: Set<ActionStep.Edge>) in
                     let entered: Set<ActionStep.Edge> = index > 0 ? [.down] : []
                     let leaving: Set<ActionStep.Edge> = index < starts.count - 1 ? [.up] : []
                     return (starts[index], clickStates[index], edges.union(entered).union(leaving))
                 }
-            case _: throw .init(.pastReplyDeadline(Self.replyLimit))
+            case _: throw .init(.pastReplyDeadline(timing.replyLimit))
             }
         let flags = CGEventFlags(modifiers.map(\.key.flag))
         let stylus: ActionStep.Sample? = path.prefix(1).first { sample in sample.pressure != nil || sample.tilt != nil }
-        let repeatable = strokes.last.map { stroke in Self.modifierFlags[stroke.code] == nil && stroke.code != Key.Special.capsLock.codes.key } == true
+        let repeatable = strokes.last.map { stroke in Modifier.byCode[stroke.code] == nil && stroke.code != Key.Special.capsLock.codes.key } == true
         let repeating: [Duration] =
             (contact.key != nil && repeatable ? keyRepeat : nil).map { held in sequence(first: held.delay) { offset in offset + held.interval }.prefix { offset in offset <= hold } } ?? []
         let (down, moved, up): (CGEventType, CGEventType, CGEventType?) =
@@ -285,7 +295,7 @@ extension Input {
             }
         case .flagsChanged:
             let code = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-            return Self.modifierFlags[code].map { flag in
+            return Modifier.byCode[code].map { flag in
                 let control = Control.modifier(code, flag.rawValue)
                 return event.flags.contains(flag) ? .press(control) : .release(control)
             }
@@ -330,7 +340,7 @@ extension Input {
 
     private func keyboard(_ code: CGKeyCode, _ edge: ActionStep.Edge, flags: CGEventFlags, source: CGEventSource?, text: Stroke.Text? = nil, repeating: Bool = false) -> CGEvent? {
         CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: edge == .down).map { made in
-            let active = Self.modifierFlags[code].map { flag in edge == .down ? flags.union(flag) : flags.subtracting(flag) } ?? flags
+            let active = Modifier.byCode[code].map { flag in edge == .down ? flags.union(flag) : flags.subtracting(flag) } ?? flags
             let event = made.stamped(
                 flags: ([CGEventType.keyDown, .keyUp].contains(made.type) ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []).union(active), at: path.first?.at,
                 integers: repeating ? [(.keyboardEventAutorepeat, 1)] : [])
@@ -338,7 +348,7 @@ extension Input {
             case (Key.unmappedCode, .unicode(let unicode)):
                 let units = Array(unicode.utf16)
                 unsafe event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            default: break
+            default: ()
             }
             return event
         }

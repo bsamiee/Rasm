@@ -92,12 +92,7 @@ struct MainThreadWatchdog: Sendable {
                 let (answered, thread) = heartbeat.withLock { $0 }
                 let latency = previous.sent.duration(to: answered ?? now)
                 let unreported = !previous.reported && latency >= threshold
-                let frames: [StackFrame]? =
-                    switch (unreported, answered) {
-                    case (true, nil): sampler(thread)
-                    case (true, _?): []
-                    case (false, _): nil
-                    }
+                let frames: [StackFrame]? = unreported ? (answered == nil ? sampler(thread) : []) : nil
                 let emit: (() -> Void)? = frames.map { frames in { continuation.yield(MainThreadStallSample(observedLatency: latency, threshold: threshold, frames: frames)) } }
                 emit?()
                 return answered.map { _ in (sent: send(at: now), reported: false) } ?? (previous.sent, previous.reported || unreported)

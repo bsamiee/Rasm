@@ -1,11 +1,12 @@
 internal import Algorithms
 internal import AppKit
 internal import Applications
+internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 internal import Darwin
-internal import Encoding
 internal import Desktop
+internal import Encoding
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -31,7 +32,7 @@ internal import WindowServer
             let last = ceiling ?? (first == .focused || first == .system ? first : .window)
             let routes = allCases
             return switch (routes.firstIndex(of: first), routes.firstIndex(of: last)) {
-            case let (lower?, upper?) where lower <= upper: routes[lower...upper]
+            case (let lower?, let upper?) where lower <= upper: routes[lower...upper]
             default: []
             }
         }
@@ -82,6 +83,14 @@ extension InputRoute {
         let activation: (serial: ProcessSerial, window: CGWindowID)?
     }
 
+    private struct DeliveryState<Instant: InstantProtocol> {
+        var start: Instant
+        var sent = 0
+        var led = false
+        var pending: OrderedDictionary<Input.Control, CGEvent> = [:]
+        var stopped: AutomationError?
+    }
+
     final class Release: Sendable {
         fileprivate struct Terminal {
             let control: Input.Control
@@ -116,15 +125,26 @@ extension InputRoute {
         func post() -> (last: Int64?, errors: [AutomationError]) {
             let events = terminals.withLock { pending in exchange(&pending, with: []) }
             let point = events.contains { terminal in !InputRoute.keyed.contains(terminal.event.type) } ? cursor?.cursorLocation() : nil
-            let sent = events.map { terminal in (id: terminal.id, failure: deliver(terminal.event, terminal.id).error) }
+            let sent: [(id: Int64, failure: AutomationError?)] = events.map { terminal in
+                switch deliver(terminal.event, terminal.id) {
+                case .success: (terminal.id, nil)
+                case .failure(let error): (terminal.id, error)
+                }
+            }
             let last = sent.last { terminal in terminal.failure == nil }?.id
-            let restored = last.flatMap { _ in point.flatMap { point in Result { () throws(WindowServerError) in try cursor?.warp(to: point) }.error.map(AutomationError.init) } }
+            let restored: AutomationError? = last.flatMap { _ in
+                point.flatMap { point in
+                    switch Result(catching: { () throws(WindowServerError) in try cursor?.warp(to: point) }) {
+                    case .success: nil
+                    case .failure(let error): AutomationError(error)
+                    }
+                }
+            }
             return (last, sent.compactMap(\.failure) + [restored].compactMap(\.self))
         }
     }
 
     private struct Barrier: Sendable {
-        static let thread = "\(CGEvent.self) session tap"
         private static let disabling: Set<CGEventType> = [.tapDisabledByTimeout, .tapDisabledByUserInput]
 
         let receipts: AsyncStream<Result<Int64, AutomationError>>
@@ -135,15 +155,12 @@ extension InputRoute {
                 let (receipts, continuation) = AsyncStream.makeStream(of: Result<Int64, AutomationError>.self, bufferingPolicy: .bufferingNewest(ids.count))
                 let refusal = AutomationError(.refused)
                 let tap = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
-                    try EventTap(
-                        location: .cgSessionEventTap, eventsOfInterest: types.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }, options: .listenOnly,
-                        thread: DedicatedRunLoopThread(name: thread, qualityOfService: .userInteractive)
-                    ) { type, event in
+                    try EventTap(location: .cgSessionEventTap, eventsOfInterest: types.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }, options: .listenOnly) { type, event in
                         let id = event.getIntegerValueField(.eventSourceUserData)
                         switch (Self.disabling.contains(type), event.getIntegerValueField(.eventSourceStateID) == stateID && ids.contains(id)) {
                         case (true, _): _ = continuation.yield(.failure(refusal))
                         case (false, true): _ = continuation.yield(.success(id))
-                        case (false, false): break
+                        case (false, false): ()
                         }
                         return event
                     }
@@ -204,14 +221,19 @@ extension InputRoute {
         }
         let cancelled = failure(.cancelled)
         try AutomationError.checkCancellation()
-        try opened.map { activation throws(AutomationError) in
+        switch opened {
+        case let activation?:
             switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: true) }) {
-            case .success: break
+            case .success: ()
             case .failure(let error):
-                let restored = Result { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error.map(
-                    AutomationError.init)
+                let restored: AutomationError? =
+                    switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }) {
+                    case .success: nil
+                    case .failure(let restoreError): AutomationError(restoreError)
+                    }
                 throw .init(.attempts([failure(.unansweredMayHaveRun), AutomationError(error)] + [restored].compactMap(\.self)))
             }
+        case nil: ()
         }
 
         let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, AutomationError> in
@@ -219,7 +241,7 @@ extension InputRoute {
             switch target {
             case let target? where !receiving.hasExited:
                 switch event.type {
-                case .keyDown, .keyUp, .flagsChanged: break
+                case .keyDown, .keyUp, .flagsChanged: ()
                 default:
                     let point = event.location
                     let origin = target.window?.origin ?? .zero
@@ -237,52 +259,62 @@ extension InputRoute {
         let lead = target?.window.flatMap { _ in pointed }.flatMap { index in
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: timeline[index].event.location, mouseButton: .left)
         }
-        var start = clock.now
-        var sent = 0
-        var led = false
-        let stopped: AutomationError?
-        var pending: OrderedDictionary<Input.Control, CGEvent> = [:]
-        do throws(AutomationError) {
-            for (index, sample) in timeline.indexed() {
-                try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(until: start.advanced(by: sample.offset), tolerance: .zero) }
-                try AutomationError.checkCancellation()
-                switch target {
-                case nil where receiving.hasExited: throw failure(.system(.noSuchProcess))
-                case .some, nil: break
-                }
-                switch keyboard {
-                case .some(index):
-                    try await beforeKeyboard()
+        let prepareKeyboard = { (offset: Duration) async throws(AutomationError) in
+            try await beforeKeyboard()
+            try AutomationError.checkCancellation()
+            switch self {
+            case .system: try Self.requireKeyFocus(of: receiving, connection: connection)
+            case .process, .window, .focused: ()
+            }
+            return clock.now.advanced(by: .zero - offset)
+        }
+        let delivery = await timeline.indexed().async.reduce(DeliveryState(start: clock.now)) { state, entry in
+            switch state.stopped {
+            case .some: state
+            case nil:
+                let (index, sample) = entry
+                let step = await Result { () async throws(AutomationError) in
+                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(until: state.start.advanced(by: sample.offset), tolerance: .zero) }
                     try AutomationError.checkCancellation()
-                    switch self {
-                    case .system: try Self.requireKeyFocus(of: receiving, connection: connection)
-                    case .process, .window, .focused: break
+                    switch target {
+                    case nil where receiving.hasExited: throw failure(.system(.noSuchProcess))
+                    case .some, nil: ()
                     }
-                    start = clock.now.advanced(by: .zero - sample.offset)
-                case .some, nil: break
+                    let start =
+                        switch keyboard {
+                        case .some(index): try await prepareKeyboard(sample.offset)
+                        case .some, nil: state.start
+                        }
+                    let leadEvent = index == pointed ? lead : nil
+                    switch leadEvent {
+                    case let lead?: try deliver(lead, id(capacity - 1)).get()
+                    case nil: ()
+                    }
+                    try deliver(sample.event, id(index)).get()
+                    var pending = state.pending
+                    switch sample.transition {
+                    case .press(let control): pending[control] = sample.event
+                    case .update(let control) where pending[control] != nil: pending[control] = sample.event
+                    case .release(let control):
+                        pending[control] = nil
+                        onReleased(control)
+                    case .update, nil: ()
+                    }
+                    return DeliveryState(start: start, sent: state.sent + 1, led: state.led || leadEvent != nil, pending: pending, stopped: nil)
                 }
-                switch index == pointed ? lead : nil {
-                case let lead?:
-                    try deliver(lead, id(capacity - 1)).get()
-                    led = true
-                case nil: break
-                }
-                try deliver(sample.event, id(index)).get()
-                sent += 1
-                switch sample.transition {
-                case .press(let control): pending[control] = sample.event
-                case .update(let control) where pending[control] != nil: pending[control] = sample.event
-                case .release(let control):
-                    pending[control] = nil
-                    onReleased(control)
-                case .update, nil: break
+                return switch step {
+                case .success(let next): next
+                case .failure(let error): DeliveryState(start: state.start, sent: state.sent, led: state.led, pending: state.pending, stopped: error)
                 }
             }
-            stopped = nil
-        } catch { stopped = error }
+        }
+        let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
         let closing = { @Sendable () -> AutomationError? in
             opened.flatMap { activation in
-                Result { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error.map(AutomationError.init)
+                switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }) {
+                case .success: nil
+                case .failure(let error): AutomationError(error)
+                }
             }
         }
         let last = sent > 0 ? id(sent - 1) : nil
@@ -297,7 +329,7 @@ extension InputRoute {
         let restoredInput = stopped.flatMap { _ in release?.post() }
         switch stopped {
         case nil: onPosted(release)
-        case .some: break
+        case .some: ()
         }
         let settlementID = restoredInput?.last ?? last
         let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = receiver == process ? last.map { ($0...$0, stateID) } : nil
@@ -311,7 +343,7 @@ extension InputRoute {
         let unanswered = AutomationError(.unanswered)
         let settlement = await withTaskCancellationShield { () async -> Result<Void, AutomationError>? in
             switch (barrier?.receipts, settlementID) {
-            case let (receipts?, awaited?):
+            case (let receipts?, let awaited?):
                 await Result { () async throws(AutomationError) in
                     try await Task.withTimeout(timeout, expired: unanswered, clock: clock) { () async throws(AutomationError) in
                         try
@@ -327,12 +359,24 @@ extension InputRoute {
             }
         }
         let posted = sent + (led ? 1 : 0)
-        let warped = posted > 0 ? pointer.flatMap { point in Result { () throws(WindowServerError) in try controller.warp(to: point) }.error.map(AutomationError.init) } : nil
+        let warped: AutomationError? =
+            posted > 0
+            ? pointer.flatMap { point in
+                switch Result(catching: { () throws(WindowServerError) in try controller.warp(to: point) }) {
+                case .success: nil
+                case .failure(let error): AutomationError(error)
+                }
+            } : nil
+        let settlementFailure: AutomationError? =
+            switch settlement {
+            case .failure(let error)?: error
+            case .success?, nil: nil
+            }
         let released = incomplete + (restoredInput?.errors ?? [])
-        let restored = AutomationError.joined([closed, settlement?.error, warped] + released.map(Optional.some))
+        let restored = AutomationError.joined([closed, settlementFailure, warped] + released.map(Optional.some))
         switch (posted, opened, proof) {
         case (0, nil, .failure(let failure)): throw AutomationError.joined([failure, restored]) ?? failure
-        default: return (proof, posted, settlement?.error == nil && settlement != nil, restored)
+        default: return (proof, posted, settlementFailure == nil && settlement != nil, restored)
         }
     }
 
@@ -341,7 +385,7 @@ extension InputRoute {
     private static func requireKeyFocus(of process: ProcessInstance, connection: ServerConnection) throws(AutomationError) {
         let front = try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.keyFocusProcess)
         switch front {
-        case .some(process.pid) where !process.hasExited: break
+        case .some(process.pid) where !process.hasExited: ()
         case let front?: throw .init(.keyFocusElsewhere(connection.processDisplayName(of: front)))
         case nil: throw .init(.unanswered)
         }
@@ -401,7 +445,7 @@ extension InputRoute {
         let keys = zip(timeline, held).lazy.filter { sample, _ in sample.event.type == .keyDown }
         let chords = keys.compactMap { sample, functionHeld in SystemShortcut(event: sample.event, functionHeld: functionHeld) }
         let chord = chords.first { candidate in reserved.contains { shortcut in shortcut.matchesEvent(candidate) } }
-        let claimed: String? = chord.map(\.chord.description)
+        let claimed: KeyChord? = chord.map(\.chord)
         let front: pid_t? = try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap { front in front == process ? nil : front }
         let focus: pid_t? =
             switch pointed {

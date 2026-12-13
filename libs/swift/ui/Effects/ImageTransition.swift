@@ -4,7 +4,7 @@ public import CoreGraphics
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShaderLayout
+internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

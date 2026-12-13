@@ -27,12 +27,16 @@ extension Installation {
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false
         let reusesInstance = !configuration.createsNewApplicationInstance && NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: runs)
+        let launchConflict: ApplicationError? = reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? ApplicationError(.alreadyRunning) : nil
+        switch launchConflict {
+        case let error?: throw error
+        case nil: ()
+        }
         let restoration: OSType? =
-            switch (reusesInstance, documents.isEmpty, stateRestoration, configuration.appleEvent) {
-            case (true, _, _, _) where !configuration.arguments.isEmpty || !configuration.environment.isEmpty: throw .init(.alreadyRunning)
-            case (false, true, .discard, nil): OSType(kAENo)
-            case (false, true, .restore, nil): OSType(kAEYes)
-            default: nil
+            switch !reusesInstance && documents.isEmpty && configuration.appleEvent == nil ? stateRestoration : .system {
+            case .system: nil
+            case .discard: OSType(kAENo)
+            case .restore: OSType(kAEYes)
             }
         configuration.appleEvent =
             configuration.appleEvent

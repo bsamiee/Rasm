@@ -37,8 +37,8 @@ inline constexpr std::size_t fixed_count = std::size_t{1U} << 15U;
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Pooled {
-    std::unique_ptr<rasm::data::Pool<std::uint64_t>> pool;
-    std::vector<rasm::data::Handle> handles;
+    std::unique_ptr<data::handles::Pool<std::uint64_t>> pool;
+    std::vector<data::handles::Handle> handles;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,13 +53,13 @@ constexpr auto payload_sum(std::span<const std::size_t> indices) noexcept -> std
 
 inline auto lcg_of(std::size_t count) noexcept -> Deterministic_lcg { return Deterministic_lcg{handles_seed ^ static_cast<std::uint32_t>(count)}; }
 
-inline auto add_payload(rasm::data::Pool<std::uint64_t>& pool, std::size_t index) -> std::expected<rasm::data::Handle, rasm::data::Lookup_error> {
-    return pool.add([index](rasm::data::Handle) noexcept { return payload_of(index); });
+inline auto add_payload(data::handles::Pool<std::uint64_t>& pool, std::size_t index) -> std::expected<data::handles::Handle, data::handles::Lookup_error> {
+    return pool.add([index](data::handles::Handle) noexcept { return payload_of(index); });
 }
 
 inline auto pool_of(std::size_t count) -> Pooled {
-    auto pool = std::make_unique<rasm::data::Pool<std::uint64_t>>(pool_serial);
-    auto handles = std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(rasm::data::Handle{}); }) | std::ranges::to<std::vector>();
+    auto pool = std::make_unique<data::handles::Pool<std::uint64_t>>(pool_serial);
+    auto handles = std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle{}); }) | std::ranges::to<std::vector>();
     return Pooled{.pool = std::move(pool), .handles = std::move(handles)};
 }
 
@@ -81,12 +81,12 @@ inline constexpr std::array<std::vector<std::size_t> (*)(std::size_t, Determinis
     zipf_indices,
 };
 
-inline auto handles_at(std::span<const rasm::data::Handle> issued, std::span<const std::size_t> order) -> std::vector<rasm::data::Handle> {
+inline auto handles_at(std::span<const data::handles::Handle> issued, std::span<const std::size_t> order) -> std::vector<data::handles::Handle> {
     return order | std::views::transform([issued](std::size_t index) { return issued[index]; }) | std::ranges::to<std::vector>();
 }
 
-inline auto sum_found(const rasm::data::Pool<std::uint64_t>& pool, std::span<const rasm::data::Handle> handles) noexcept -> std::uint64_t {
-    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, rasm::data::Handle handle) noexcept {
+inline auto sum_found(const data::handles::Pool<std::uint64_t>& pool, std::span<const data::handles::Handle> handles) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle handle) noexcept {
         return sum + pool.find(handle).transform([](std::reference_wrapper<const std::uint64_t> held) noexcept { return held.get(); }).value_or(0U);
     });
 }

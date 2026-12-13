@@ -1,5 +1,5 @@
 import { aria } from 'aria-query';
-import { Array, Effect, Filter, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Filter, Match, Option, Order, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections } from 'svgo/browser';
 import { IconographyError } from '#/errors';
@@ -67,12 +67,12 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                         const taken = [...symbolIds, ...rootId, ...descendantIds];
                         const internalPrefix = uniqueString(
                             (salt) => `_s${index}${salt}_`,
-                            (candidate) => taken.some(String.startsWith(candidate)),
+                            (candidate) => taken.some((id) => id.startsWith(candidate)),
                         );
                         const idMap = new Map([...descendantIds.map((id) => [id, `${internalPrefix}${id}`] as const), ...rootId.map((id) => [id, symbolId] as const)]);
                         const sheets = descendants.flatMap((element) => {
                             const css = unprefixSvg(element) === 'style' ? element.children.filter(Predicate.isString).join('') : '';
-                            return String.isNonEmpty(css) ? [[element, parse(css, { parseCustomProperty: true })] as const] : [];
+                            return css.length > 0 ? [[element, parse(css, { parseCustomProperty: true })] as const] : [];
                         });
                         const ctx: RewriteContext = {
                             symbol: symbolId,
@@ -98,7 +98,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                         const styles = new Map(sheets.map(([element, sheet]) => [element, rewriteCssAst(sheet, ctx)] as const));
                         const defs = rewriteChildren(hoistedChildren, ctx, styles);
                         return {
-                            bindings: [root, ...hoisted].flatMap(({ namespaces }) => Record.toEntries(bindingsOf(namespaces)).flatMap(([namespace, uri]) => (String.isNonEmpty(namespace) && uri === SVG_NS ? [] : [{ subject: name, attribute: String.isEmpty(namespace) ? 'xmlns' : `xmlns:${namespace}`, uri }]))),
+                            bindings: [root, ...hoisted].flatMap(({ namespaces }) => Record.toEntries(bindingsOf(namespaces)).flatMap(([namespace, uri]) => (namespace.length > 0 && uri === SVG_NS ? [] : [{ subject: name, attribute: namespace.length === 0 ? 'xmlns' : `xmlns:${namespace}`, uri }]))),
                             defs: Array.isReadonlyArrayNonEmpty(defs) && styles.values().some(([, scopesHoisted]) => scopesHoisted) ? [{ name: 'g', attributes: { id: ctx.hoistedGroup }, children: defs }] : defs,
                             symbol: {
                                 name: 'symbol',
@@ -139,15 +139,15 @@ const isKeyframeToken = (node: CssNode): node is Identifier | StringNode => node
 const readKeyframeName = (node: Identifier | StringNode): string => (node.type === 'Identifier' ? ident.decode(node.name) : node.value);
 const writeKeyframeName = (node: Identifier | StringNode, { prefix }: RewriteContext): CssNode => (node.type === 'Identifier' ? { ...node, name: `${prefix}${node.name}` } : { ...node, value: `${prefix}${node.value}` });
 const uniqueString = (candidateAt: (salt: string) => string, collides: Predicate.Predicate<string>, attempt = 0): string => Option.getOrElse(Option.liftPredicate(candidateAt(attempt === 0 ? '' : `_${attempt}`), Predicate.not(collides)), () => uniqueString(candidateAt, collides, attempt + 1));
-const tokensOf = (value: string): readonly string[] => value.split(/\s+/u).filter(String.isNonEmpty);
-const idOf = (element: Xml.Element) => Option.filter(Xml.attribute(element, '', 'id'), String.isNonEmpty);
+const tokensOf = (value: string): readonly string[] => value.match(/\S+/gu) ?? [];
+const idOf = (element: Xml.Element) => Option.filter(Xml.attribute(element, '', 'id'), (id) => id.length > 0);
 const unprefixSvg = ({ name, namespace, localName }: Xml.Element): string => (namespace === SVG_NS ? (localName ?? name) : name);
 const bindingsOf = (scope: Xml.Namespaces | undefined): Record.ReadonlyRecord<string, string> => UndefinedOr.match(scope, { onUndefined: () => ({}), onDefined: ({ declarations, parent }) => ({ ...bindingsOf(parent), ...declarations }) });
 const hasHoistedId = (nodes: readonly CssNode[], { hoistedIds }: RewriteContext): boolean => Array.takeWhile(nodes, (node) => node.type !== 'Combinator').some((node) => node.type === 'IdSelector' && hoistedIds.has(ident.decode(node.name)));
 
 const mapIdref = (value: string, { idMap }: RewriteContext): string => idMap.get(value) ?? value;
 const rewriteHref = (value: string, { idMap }: RewriteContext): string =>
-    Option.liftPredicate(value.trim(), String.startsWith('#')).pipe(
+    Option.liftPredicate(value.trim(), (href) => href.startsWith('#')).pipe(
         Option.flatMapNullishOr((href) => idMap.get(href.slice(1))),
         Option.match({ onNone: () => value, onSome: (mapped) => `#${mapped}` }),
     );
@@ -156,7 +156,7 @@ const rewriteTiming = (value: string, { idMap }: RewriteContext): string =>
         item.replace(/^(?<space>\s*)(?<id>(?!(?:\\[+-])?\\?\d)(?:\\.|[^\\\s.;()+-])+)(?=\.)/su, (prefix, space: string, id: string) =>
             UndefinedOr.match(idMap.get(id.replaceAll(/\\(?<character>.)/gsu, '$<character>')), {
                 onUndefined: () => prefix,
-                onDefined: (mapped) => space + mapped.replaceAll(/[\\.;()+-]/gu, '\\$&'),
+                onDefined: (mapped) => space + mapped.replaceAll(/[\\.;()+-]/gu, String.raw`\$&`),
             }),
         ),
     );

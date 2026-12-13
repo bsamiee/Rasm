@@ -215,9 +215,7 @@ public actor SoundEffectPlayer {
         return index
     }
 
-    private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value {
-        try InterfaceError.catching(as: { failure in .audioEngine(failure as NSError) }, body)
-    }
+    private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value { try InterfaceError.catching(as: { failure in .audioEngine(failure as NSError) }, body) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

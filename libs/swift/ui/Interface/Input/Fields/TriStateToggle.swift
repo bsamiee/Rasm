@@ -33,19 +33,13 @@ extension SelectionState {
 
     fileprivate static func bridgedSources(for state: Binding<Self>) -> [Binding<Bool>] {
         [
-            Binding(
-                get: { state.wrappedValue != .unselected },
-                set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected }),
-            Binding(
-                get: { state.wrappedValue == .selected },
-                set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected })
+            Binding(get: { state.wrappedValue != .unselected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected }),
+            Binding(get: { state.wrappedValue == .selected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected })
         ]
     }
 }
 
-extension ToggleStyle where Self == ControlToggleStyle {
-    public static func control(_ presentation: ControlTogglePresentation = .checkbox) -> ControlToggleStyle { ControlToggleStyle(presentation) }
-}
+extension ToggleStyle where Self == ControlToggleStyle { public static func control(_ presentation: ControlTogglePresentation = .checkbox) -> ControlToggleStyle { ControlToggleStyle(presentation) } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -108,8 +102,8 @@ private struct CardToggleBody: View {
         HStack(spacing: theme.spacing.sm) {
             Toggle(configuration).toggleStyle(.checkbox)
             Spacer(minLength: 0)
-        }.padding(theme.spacing.sm).surface(selection == .unselected ? .control() : .selection(strength: .selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity)
-            .motionAnimation(.micro, value: selection)
+        }.padding(theme.spacing.sm).surface(selection == .unselected ? .control() : .selection(strength: .selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(
+            .micro, value: selection)
     }
 }
 

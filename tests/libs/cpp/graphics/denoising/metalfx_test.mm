@@ -16,7 +16,7 @@
 
 #include "catch2/string_makers.hpp"
 #include "graphics/denoising/denoiser.h"
-#include "graphics/denoising/error.hpp"
+#include "graphics/denoising/errors.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,9 +46,9 @@ TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to 
 }
 
 TEST_CASE("Metal boundary clears a dirty error slot before invoking successful work", "[unit][metal][interop]") {
-    using rasm::denoising::borrowed;
-    using rasm::denoising::boundary;
-    using rasm::denoising::Failure;
+    using graphics::denoising::borrowed;
+    using graphics::denoising::boundary;
+    using graphics::denoising::Failure;
 
     rasm_metal_error previous{.message = "previous error"};
     rasm_metal_error* error = &previous;
@@ -61,9 +61,9 @@ TEST_CASE("Metal boundary clears a dirty error slot before invoking successful w
 }
 
 TEST_CASE("Metal pointer boundary contains Objective-C exceptions and returns no object", "[unit][metal][interop]") {
-    using rasm::denoising::borrowed;
-    using rasm::denoising::boundary;
-    using rasm::denoising::Failure;
+    using graphics::denoising::borrowed;
+    using graphics::denoising::boundary;
+    using graphics::denoising::Failure;
 
     @autoreleasepool {
         const auto [reason, message] = GENERATE(table<NSString*, std::string_view>({

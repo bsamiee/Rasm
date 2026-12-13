@@ -1,7 +1,7 @@
 internal import simd
 public import CoreGraphics
 internal import Interface
-internal import ShaderLayout
+internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -32,7 +32,7 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         }
     }
 
-    static let rippleCapacity = MemoryLayout.size(ofValue: RippleUniforms().waves) / MemoryLayout<ShaderLayout::RippleWave>.stride
+    static let rippleCapacity = MemoryLayout.size(ofValue: RippleUniforms().waves) / MemoryLayout<EffectsLayout::RippleWave>.stride
 
     public enum SortAxis: UInt32, CaseIterable, Sendable { case horizontal, vertical }
 
@@ -143,10 +143,10 @@ extension RippleUniforms {
             let elapsed = time - wave.start
             let attenuation = Float(exp(-elapsed * wave.damping))
             let crest = wave.crest ?? min(1, abs(wave.shape.x) * scale / 32)
-            return ShaderLayout::RippleWave(
+            return EffectsLayout::RippleWave(
                 originTimeCrest: SIMD4(wave.origin.x, wave.origin.y, Float(elapsed), crest * attenuation), ampFreqSpeedDecay: wave.shape * SIMD4(scale * attenuation, 1, 1, 1))
         }
-        count = UInt32(withUnsafeMutableBytes(of: &self.waves) { slots in unsafe slots.bindMemory(to: ShaderLayout::RippleWave.self).update(from: active).index })
+        count = UInt32(withUnsafeMutableBytes(of: &self.waves) { slots in unsafe slots.bindMemory(to: EffectsLayout::RippleWave.self).update(from: active).index })
         peakOffset = active.reduce(0) { total, wave in total + abs(wave.ampFreqSpeedDecay.x) }
     }
 }

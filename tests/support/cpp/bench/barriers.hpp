@@ -44,7 +44,8 @@ private:
     std::vector<Line> lines_;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+}
+
 
 template <typename Value>
     requires(!std::is_const_v<Value>)

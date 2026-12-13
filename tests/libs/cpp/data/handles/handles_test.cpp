@@ -32,8 +32,8 @@
 namespace {
 
 using Catch::Matchers::UnorderedRangeEquals;
-using rasm::data::Handle;
-using rasm::data::Pool;
+using data::handles::Handle;
+using data::handles::Pool;
 using rasm::test::expected_refusal;
 using rasm::test::expected_value;
 using rasm::test::Test_error;
@@ -73,17 +73,17 @@ auto listed(const Pool<std::string, Handle, Test_error>& pool) -> std::vector<En
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("the default pool issues a generational handle and reports typed lookup failures") {
-    rasm::data::Pool<int> pool{7U};
-    using rasm::data::Lookup_error;
+    data::handles::Pool<int> pool{7U};
+    using data::handles::Handles_error;
     const auto added = pool.add([](Handle) { return 17; });
     REQUIRE(added.has_value());
     const auto found = pool.find(*added);
     REQUIRE(found.has_value());
     CHECK(found->get() == 17);
-    CHECK_THAT(pool.find(Handle{.index = added->index, .generation = added->generation, .pool = 8U}), expected_refusal(Lookup_error::mismatched));
+    CHECK_THAT(pool.find(Handle{.index = added->index, .generation = added->generation, .pool = 8U}), expected_refusal(Handles_error::mismatched));
     CHECK_THAT(pool.take(*added), expected_value(17));
-    CHECK_THAT(pool.find(*added), expected_refusal(Lookup_error::missing));
-    CHECK_THAT(pool.add([](Handle) { return std::expected<int, Lookup_error>{std::unexpect, Lookup_error::out_of_range}; }), expected_refusal(Lookup_error::out_of_range));
+    CHECK_THAT(pool.find(*added), expected_refusal(Handles_error::missing));
+    CHECK_THAT(pool.add([](Handle) { return std::expected<int, Handles_error>{std::unexpect, Handles_error::out_of_range}; }), expected_refusal(Handles_error::out_of_range));
 }
 
 TEST_CASE("a foreign pool handle is mismatched before its other fields are considered") {

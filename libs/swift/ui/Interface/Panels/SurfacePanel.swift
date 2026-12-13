@@ -419,10 +419,11 @@ private struct SurfacePanelRootView<Content: View>: View {
             case (nil, true): rooted.clipShape(surfaceOutline)
             case (nil, false): rooted
             }
-        }.containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(
-            of: native, initial: true
-        ) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(\.windowState, windowObserver.state).environment(\.panelAvailableSize, availableSize)
-            .onGeometryChange(for: CGSize.self, of: \.size) { _ in onFittingSizeChange() }.onChange(of: direction) { _, _ in onFittingSizeChange() }.inheritedWindowScope(scope)
+        }.containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(of: native, initial: true) {
+            _, next in onChromeChange(next)
+        }.environment(\.renderActivity, sleepGate.activity).environment(\.windowState, windowObserver.state).environment(\.panelAvailableSize, availableSize).onGeometryChange(
+            for: CGSize.self, of: \.size
+        ) { _ in onFittingSizeChange() }.onChange(of: direction) { _, _ in onFittingSizeChange() }.inheritedWindowScope(scope)
     }
 
     @ViewBuilder private func panelContent(in direction: LayoutDirection) -> some View {
@@ -1012,7 +1013,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             case (let owner?, false):
                 owner.focusCheck = nil
                 switch (owner.panelWindow, NSApp.keyWindow) {
-                case let (window?, key) where !window.isKeyWindow && window.attachedSheet == nil && key.map({ $0.isKeyWindow && owner.containsWindow($0) }) != true:
+                case (let window?, let key) where !window.isKeyWindow && window.attachedSheet == nil && key.map({ $0.isKeyWindow && owner.containsWindow($0) }) != true:
                     owner.notchKeyboardPin.take()?.invalidate()
                     switch owner.profile.dismissal {
                     case let policy where policy.dismissOnResignKey: owner.requestInteractiveDismiss(.resignedKey)
@@ -1122,7 +1123,8 @@ private struct SurfacePanelRootView<Content: View>: View {
                     owner.contentBox.notchOffset = geometry.notchCenterX - envelope.midX
                     owner.setAvailableSize(geometry.screenFrame.size)
                     let notch = owner.contentBox.panelTheme.surface.notch
-                    var outline = NotchIslandShape(topCornerRadius: geometry.hasHardwareNotch ? notch.concaveTopCornerRadius : notch.convexTopCornerRadius, bottomCornerRadius: notch.bottomCornerRadius)
+                    var outline = NotchIslandShape(
+                        topCornerRadius: geometry.hasHardwareNotch ? notch.concaveTopCornerRadius : notch.convexTopCornerRadius, bottomCornerRadius: notch.bottomCornerRadius)
                     outline.viewport = CGRect(x: region.minX - envelope.minX, y: envelope.maxY - region.maxY, width: region.width, height: region.height)
                     owner.contentBox.notchOutline = interactive ? outline : nil
                     owner.applyFrame(envelope, to: window, display: visible)

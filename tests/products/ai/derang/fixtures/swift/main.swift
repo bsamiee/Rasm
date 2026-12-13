@@ -1,9 +1,5 @@
 import Foundation
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum Pacing: String { case paced = "--paced" }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func nextLine() -> String? {
@@ -25,9 +21,11 @@ func run() {
         print(value)
         fflush(stdout)
     }
-    let pacing = CommandLine.arguments.lazy.compactMap(Pacing.init(rawValue:)).first
-    _ = pacing.map { _ in report(Int(ProcessInfo.processInfo.processIdentifier)) }
-    (0...).lazy.prefix { _ in pacing == nil || nextLine() != nil }.forEach { value in report(value + names.count)  // @breakpoint
+    let paced = CommandLine.arguments.contains("--paced")
+    if paced { report(Int(ProcessInfo.processInfo.processIdentifier)) }
+    (0...).lazy.prefix { _ in !paced || nextLine() != nil }.forEach { value in
+        let following = value + names.count  // @breakpoint
+        report(following)
     }
 }
 

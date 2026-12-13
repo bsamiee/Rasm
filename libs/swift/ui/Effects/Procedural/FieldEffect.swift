@@ -2,7 +2,7 @@ internal import Interface
 public import CoreGraphics
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShaderLayout
+internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

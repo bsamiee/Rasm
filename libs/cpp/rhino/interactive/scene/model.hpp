@@ -258,8 +258,8 @@ struct State : std::enable_shared_from_this<State> {
         : viewport{std::move(viewport_state)}, lists{list_serial}, hosts{host_serial} {}
 
     std::shared_ptr<viewport::State> viewport;
-    data::Pool<std::shared_ptr<List>, rasm_rhino_handle, Refusal> lists;
-    data::Pool<std::shared_ptr<Host>, rasm_rhino_handle, Refusal> hosts;
+    data::handles::Pool<std::shared_ptr<List>, rasm_rhino_handle, Refusal> lists;
+    data::handles::Pool<std::shared_ptr<Host>, rasm_rhino_handle, Refusal> hosts;
     std::unique_ptr<CRhinoDisplayConduit> extents{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
 };

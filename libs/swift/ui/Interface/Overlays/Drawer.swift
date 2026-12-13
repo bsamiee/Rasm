@@ -352,37 +352,36 @@ public struct Drawer<Content: View>: View {
         let gripThickness = theme.panels.drawerGripThickness
         return Color.clear.overlay {
             Capsule().fill(theme.colors.secondary).frame(maxWidth: vertical ? gripLength : gripThickness, maxHeight: vertical ? gripThickness : gripLength).allowsHitTesting(false)
-        }.contentShape(.interaction, .rect)
-            .pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
-                Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
-            ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
-                let dismiss = (controls.canDismiss ? overlayContext : nil).map { context in
-                    Button {
-                        context.dismiss(reason: .gesture)
-                    } label: {
-                        Text("Dismiss", bundle: .module)
-                    }
-                }
-                let stops = controls.stops
-                switch (controls.canResize, controls.canDismiss) {
-                case (true, _):
-                    gripLabel.accessibilityValue(Text(Double(stops.limit > 0 ? stops.selected.extent / stops.limit : 0), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction
-                    { change in
-                        let constraint: (CGFloat) -> Bool =
-                            switch change {
-                            case .increment: { $0 > stops.selected.extent }
-                            case .decrement: { $0 < stops.selected.extent }
-                            @unknown default: { _ in false }
-                            }
-                        switch stops.nearest(to: stops.selected.extent, where: constraint) {
-                        case let target?: selection = target
-                        case nil: break
-                        }
-                    }.accessibilityActions { dismiss }
-                case (false, true): dismiss
-                case (false, false): EmptyView()
+        }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
+            Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
+        ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
+            let dismiss = (controls.canDismiss ? overlayContext : nil).map { context in
+                Button {
+                    context.dismiss(reason: .gesture)
+                } label: {
+                    Text("Dismiss", bundle: .module)
                 }
             }
+            let stops = controls.stops
+            switch (controls.canResize, controls.canDismiss) {
+            case (true, _):
+                gripLabel.accessibilityValue(Text(Double(stops.limit > 0 ? stops.selected.extent / stops.limit : 0), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction {
+                    change in
+                    let constraint: (CGFloat) -> Bool =
+                        switch change {
+                        case .increment: { $0 > stops.selected.extent }
+                        case .decrement: { $0 < stops.selected.extent }
+                        @unknown default: { _ in false }
+                        }
+                    switch stops.nearest(to: stops.selected.extent, where: constraint) {
+                    case let target?: selection = target
+                    case nil: break
+                    }
+                }.accessibilityActions { dismiss }
+            case (false, true): dismiss
+            case (false, false): EmptyView()
+            }
+        }
     }
 
     private func wheel(_ delivery: WheelDelivery, source: InputSource, controls: Controls) -> Bool {

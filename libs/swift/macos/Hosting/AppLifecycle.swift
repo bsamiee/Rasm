@@ -152,11 +152,9 @@ public import UnixSignals
         let registration = try HostingError.catching { try registering(declared) }
         let application = try HostingError.catching { try services() }
         let updater: [any Service] = (application.isEmpty ? nil : updates).map { [$0] } ?? []
+        let activeDiagnostics = application.isEmpty ? nil : installed
         let companions: [any Service] =
-            switch (application.isEmpty, installed) {
-            case (false, let active?): [MetricKitReports(to: logger), diagnostics(to: logger, watchdog: active.watchdog)] + updater
-            case (true, _), (false, nil): updater
-            }
+            activeDiagnostics.map { active in [MetricKitReports(to: logger), diagnostics(to: logger, watchdog: active.watchdog)] + updater } ?? updater
         let installation = ClosureService { try await register(registration, to: logger) }
         let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
         let terminate: [any Service] = application + [stop].compactMap(\.self)
@@ -196,7 +194,7 @@ public import UnixSignals
         notifyApproval?()
         let failures = result.compactMap { outcome in outcome[case: \.failure] }
         failures.forEach { logger.error("Launchd service registration failed", error: $0) }
-        return switch AggregateError(failures) {
+        switch AggregateError(failures) {
         case let aggregate?: throw HostingError(.aggregate(aggregate))
         case nil: ()
         }

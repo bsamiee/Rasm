@@ -3,36 +3,7 @@
 #include "graphics/shading/optics.h"
 #include "materials/surface_words.h"
 
-// --- [MODELS] ----------------------------------------------------------------------------
-
-struct Surface_material {
-    float4 color;
-    float height;
-    float2 grain;
-    float roughness;
-    float metalness;
-    float sheen;
-    float anisotropy_weight;
-};
-
-struct Surface_lighting {
-    float3 normal;
-    float3 tangent;
-    float3 base;
-    float3 view;
-    float roughness;
-    float metalness;
-    float anisotropy;
-    float coat;
-    float coat_roughness;
-    float sheen;
-    float film_thickness;
-    float film_index;
-    float substrate_index;
-    float film_weight;
-};
-
-// --- [CONSTANTS] -------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float film_bandwidths[] = {0.041F, 0.040F, 0.041F, 0.043F, 0.045F};
 constexpr constant float film_coherence[] = {
@@ -69,6 +40,35 @@ constexpr constant float film_coherence[] = {
     0.000040F,
     0.000020F,
     0.000000F,
+};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Surface_material {
+    float4 color;
+    float height;
+    float2 grain;
+    float roughness;
+    float metalness;
+    float sheen;
+    float anisotropy_weight;
+};
+
+struct Surface_lighting {
+    float3 normal;
+    float3 tangent;
+    float3 base;
+    float3 view;
+    float roughness;
+    float metalness;
+    float anisotropy;
+    float coat;
+    float coat_roughness;
+    float sheen;
+    float film_thickness;
+    float film_index;
+    float substrate_index;
+    float film_weight;
 };
 
 // --- [OPERATIONS] ------------------------------------------------------------------------

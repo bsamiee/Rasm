@@ -120,11 +120,12 @@ package actor DictionaryCache {
             }
         bundles[key] = (definition, reading)
         let outcome = await reading.value
-        bundles[key] =
-            switch (outcome, dynamic) {
-            case (.success, false): bundles[key]
-            case (.failure, _), (.success, true): bundles[key].flatMap { entry in entry.reading == reading ? nil : entry }
+        let keep: Bool =
+            switch outcome {
+            case .success: !dynamic
+            case .failure: false
             }
+        bundles[key] = keep ? bundles[key] : bundles[key].flatMap { entry in entry.reading == reading ? nil : entry }
         try ApplicationError.catching { try Task.checkCancellation() }
         return try outcome.get()
     }

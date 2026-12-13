@@ -27,8 +27,8 @@
 
 namespace {
 
-using rasm::data::Handle;
-using rasm::data::Pool;
+using data::handles::Handle;
+using data::handles::Pool;
 using rasm::test::Test_error;
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -143,7 +143,8 @@ extension Installation {
     package static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(ApplicationError) -> Listing {
         let file = FilePath(document)
         let subject = file?.string ?? document.absoluteString
-        _ = try ApplicationError.catching { try file.map { _ in try document.checkResourceIsReachable() } }
+        let checkReachable: (() throws(ApplicationError) -> Void)? = file != nil ? { () throws(ApplicationError) in _ = try ApplicationError.catching { try document.checkResourceIsReachable() } } : nil
+        try checkReachable?()
         let (listing, _) = await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
         let matched = listing.installations.filter { installation in installation.matches(predicate) }
         return switch matched.first {

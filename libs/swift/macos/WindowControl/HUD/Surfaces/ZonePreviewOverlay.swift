@@ -2,7 +2,7 @@ public import AppKit
 public import Interface
 internal import Effects
 public import Foundation
-internal import ShaderLayout
+internal import OverlayLayout
 public import SwiftUI
 public import Desktop
 public import Tagged

@@ -68,7 +68,7 @@ Sources of each tool and variable:
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell            |
 |  [10]   | `legacyPackages.windows-toolchain` | Nixpkgs SDK releases the Windows action installs                                                   |
 
-Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. Setup step `workloads` runs `dotnet workload restore` on macOS, and the first build restores each project from its lock.
+Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the workload set pinned in `flake.nix`. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`, dump and trace tools)
@@ -363,8 +363,8 @@ Cases that cost sessions time:
 - `HintPath` into `Rhino <major>.app` -> compile against SDK or reference packs and bind run-time types late
 - `RhinoApplication` read outside `RhinoHost.props` -> read it through the harness, which alone couples a build to the installed app
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
-- `dotnet workload restore` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
-- `NETSDK1147` on the Metal projects -> run `dotnet workload restore`, which installs the `macos` workload
+- `dev-setup workloads` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
+- `NETSDK1147` or `XCODE_27_0_PREVIEW` on the Metal projects -> run `dev-setup workloads`, which installs the pinned macOS workload
 - `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row with a range below that major
 - `AnalysisLevel` `preview-all` -> keep `latest-all`, as the SDK holds no `all` configuration for the preview level

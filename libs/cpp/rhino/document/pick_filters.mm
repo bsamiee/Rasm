@@ -135,7 +135,7 @@ class Pick_dispatcher final : public CRhinoPickFilter {
 public:
     Pick_dispatcher() { Register(); }
 
-    auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::Pool<std::shared_ptr<Defined_pick_filter>, rasm_rhino_handle, Refusal>& handles)
+    auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::handles::Pool<std::shared_ptr<Defined_pick_filter>, rasm_rhino_handle, Refusal>& handles)
         -> std::expected<rasm_rhino_handle, Refusal> {
         const std::unique_lock lock{gate_};
         auto next = std::make_shared<Rules>();

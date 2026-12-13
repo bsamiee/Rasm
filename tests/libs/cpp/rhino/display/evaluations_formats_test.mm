@@ -301,13 +301,13 @@ TEST_CASE("A changed list revision invalidates cached component expressions but 
     REQUIRE(prepared.has_value());
     auto list = make_list(std::move(*prepared));
     list.values = {{.current = 4.0, .initial = 2.0, .requested = 4.0}};
-    Evaluation& evaluation = prepare(list, empty_view(), since);
+    Evaluation& evaluation = viewless(list, since);
     const Reader reader{list, evaluation, 0U};
     REQUIRE_THAT(evaluate(reader, program), WithinAbs(12.0, 0.0));
     REQUIRE_THAT(evaluate(reader.at(Source::initial), program), WithinAbs(6.0, 0.0));
     REQUIRE_THAT(evaluate(reader, program), WithinAbs(12.0, 0.0));
     track(list, 0U, 7.0, 11.0);
-    refresh(list, evaluation, empty_view(), since);
+    REQUIRE(&viewless(list, since) == &evaluation);
     REQUIRE_THAT(evaluate(reader, program), WithinAbs(21.0, 0.0));
     REQUIRE_THAT(evaluate(reader.at(Source::initial), program), WithinAbs(6.0, 0.0));
 }

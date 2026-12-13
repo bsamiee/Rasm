@@ -28,7 +28,7 @@ constexpr std::size_t cold_batch_handles = std::size_t{1U} << 20U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto find_all(benchmark::State& state, const rasm::data::Pool<std::uint64_t>& pool, std::span<const rasm::data::Handle> handles, std::uint64_t expected_sum, std::string_view refusal) -> void {
+auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>& pool, std::span<const data::handles::Handle> handles, std::uint64_t expected_sum, std::string_view refusal) -> void {
     const std::uint64_t last = measure(state, [&pool, handles] mutable {
         make_unpredictable(handles);
         return sum_found(pool, handles);

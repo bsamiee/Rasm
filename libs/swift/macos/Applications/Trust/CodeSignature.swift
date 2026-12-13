@@ -223,7 +223,7 @@ extension CodeSignature {
     }
 
     private static func verify(_ report: (result: OSStatus, error: CFError?)?) throws(ApplicationError) {
-        return switch report?.result {
+        switch report?.result {
         case nil, errSecSuccess: ()
         case let status?: throw .init(security: status, error: report?.error)
         }

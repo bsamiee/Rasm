@@ -149,26 +149,29 @@ extension LogEntry.Source {
             orPredicateWithSubpredicates: (levels ?? defaultLevels).map { level in NSPredicate(format: "logType == %@", NSNumber(value: level.codes.logType.rawValue)) })
         let matching: [NSPredicate] =
             switch (levels, text) {
-            case (nil, nil):
-                try { () throws(HostingError) -> [NSPredicate] in
-                    let signature = try image.map { path throws(HostingError) in
-                        switch codeSignature {
-                        case let lookup?: try lookup(path)
-                        case nil: try HostingError.catching { try CodeSignature.of(path) }
-                        }
-                    }.flatMap(\.self)
-                    let sender = signature.map { signed in
-                        let root = signed.location.path(percentEncoded: false)
-                        return NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root + "/")
-                    }
-                    let subsystem = signature?.bundleIdentifier.map { identifier in
-                        NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
-                    }
-                    return [NSCompoundPredicate(orPredicateWithSubpredicates: [levelPredicate] + [sender, subsystem].compactMap(\.self))]
-                }()
+            case (nil, nil): try Self.defaultPredicates(image: image, levelPredicate: levelPredicate, codeSignature: codeSignature)
             case (_, _): [levels.map { _ in levelPredicate }, text.map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) }].compactMap(\.self)
             }
         return NSCompoundPredicate(andPredicateWithSubpredicates: scope + matching)
+    }
+
+    private static func defaultPredicates(
+        image: FilePath?, levelPredicate: NSPredicate, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)?
+    ) throws(HostingError) -> [NSPredicate] {
+        let signature = try image.map { path throws(HostingError) in
+            switch codeSignature {
+            case let lookup?: try lookup(path)
+            case nil: try HostingError.catching { try CodeSignature.of(path) }
+            }
+        }.flatMap(\.self)
+        let sender = signature.map { signed in
+            let root = signed.location.path(percentEncoded: false)
+            return NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root, root + "/")
+        }
+        let subsystem = signature?.bundleIdentifier.map { identifier in
+            NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), identifier + ".")
+        }
+        return [NSCompoundPredicate(orPredicateWithSubpredicates: [levelPredicate] + [sender, subsystem].compactMap(\.self))]
     }
 }
 

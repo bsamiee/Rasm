@@ -25,7 +25,7 @@ namespace {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Process {
-    inline static NSProcessInfo* info{};
+    inline static NSProcessInfo* __unsafe_unretained info{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,7 +33,7 @@ struct Process {
 auto power_source() -> std::string_view {
     const std::unique_ptr<const void, decltype([](CFTypeRef held) static noexcept { CFRelease(held); })> snapshot{IOPSCopyPowerSourcesInfo()};
     const CFStringRef providing = snapshot ? IOPSGetProvidingPowerSourceType(snapshot.get()) : nullptr;
-    return providing == nullptr                            ? "unknown"
+    return providing == nullptr                               ? "unknown"
            : CFEqual(providing, CFSTR(kIOPSACPowerValue))      ? "ac"
            : CFEqual(providing, CFSTR(kIOPSBatteryPowerValue)) ? "battery"
                                                               : "unknown";

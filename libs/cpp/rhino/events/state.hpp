@@ -38,7 +38,7 @@ public:
 private:
     ON_UUID product_;
     std::shared_ptr<std::atomic<bool>> open_;
-    data::Pool<std::shared_ptr<Subscription>, rasm_rhino_handle, Refusal> subscriptions_;
+    data::handles::Pool<std::shared_ptr<Subscription>, rasm_rhino_handle, Refusal> subscriptions_;
 
     struct Source final : Protected_region::Retire_node {
         Source(std::shared_ptr<Watcher> started, std::uint64_t covered);
