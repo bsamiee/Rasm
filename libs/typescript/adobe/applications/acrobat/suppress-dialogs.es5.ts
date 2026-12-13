@@ -4,10 +4,14 @@ type Host = Record<PropertyKey, unknown>;
 type Call = (this: unknown, ...args: readonly unknown[]) => unknown;
 type Answer = { readonly value: unknown } | { readonly refused: string } | undefined;
 type Row = (args: readonly unknown[], owner: Host) => Answer;
-interface Seen {
+interface Seen<A> {
     readonly from: unknown[];
-    readonly to: unknown[];
+    readonly to: A[];
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const FRAME_LINE = /:(\d+)(?::\d+)?$/;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,16 +45,20 @@ const composed =
     (...rows: readonly Row[]): Row =>
     (args, owner) =>
         rows.reduce<Answer>((found, row) => found ?? row(args, owner), undefined);
+const paired = <A>({ from, to }: Seen<A>, target: A, source: unknown): A => {
+    from.push(source);
+    to.push(target);
+    return target;
+};
 
 // --- [TABLES] --------------------------------------------------------------------------
 
 const DIALOG_ITEMS: Readonly<Record<string, true>> = { SaveAs: true, Open: true };
 const APPLICATION: Readonly<Record<string, Row>> = {
     alert: (args) => {
-        const checkbox = at(args, 5, 'oCheckbox');
-        if (isObject(checkbox)) {
+        [at(args, 5, 'oCheckbox')].filter(isObject).forEach((checkbox) => {
             Object.defineProperty(checkbox, 'bAfterValue', { value: checkbox['bInitialValue'] === true, writable: true, enumerable: true, configurable: true });
-        }
+        });
         return { value: [1, 2, 3, 2][Number(at(args, 2, 'nType') ?? 0)] ?? 1 };
     },
     response: always(null),
@@ -123,50 +131,38 @@ const OBJECTS: Readonly<Record<string, Row>> = {
 
 const suppressDialogs = (root: Host) => {
     const start = Number((new Error('suppressDialogs') as Error & { readonly lineNumber?: number }).lineNumber);
-    const reals: unknown[] = [];
-    const standIns: unknown[] = [];
+    const crossed: Seen<unknown> = { from: [], to: [] };
     const guarded = (run: () => unknown): unknown => {
         try {
             return run();
         } catch (error) {
             const stack = isObject(error) ? error['stack'] : undefined;
             const line = (typeof stack === 'string' ? stack.split('\n') : []).reduce<number | undefined>((found, frame) => {
-                const number = Number(/:(\d+)(?::\d+)?$/.exec(frame)?.[1]);
+                const number = Number(FRAME_LINE.exec(frame)?.[1]);
                 return found ?? (number < start ? number : undefined);
             }, undefined);
-            if (isObject(error) && line !== undefined && error['line'] === undefined) {
-                error['line'] = line;
-            }
-            throw error;
+            throw isObject(error) && line !== undefined && error['line'] === undefined ? Object.defineProperty(error, 'line', { value: line, writable: true, enumerable: true, configurable: true }) : error;
         }
     };
-    const paired = (real: unknown, standIn: unknown): unknown => {
-        reals.push(real);
-        standIns.push(standIn);
-        return standIn;
-    };
-    const toHost = (value: unknown, seen: Seen): unknown => {
-        const held = standIns.indexOf(value);
+    const toHost = (value: unknown, seen: Seen<Host>): unknown => {
+        const held = crossed.to.indexOf(value);
         const copied = seen.from.indexOf(value);
-        if (!isObject(value) || held !== -1 || copied !== -1) {
-            return held === -1 ? (copied === -1 ? value : seen.to[copied]) : reals[held];
-        }
-        if (typeof value === 'function') {
-            const body = value as Call;
-            const bridge = function (this: unknown, ...args: readonly unknown[]): unknown {
-                return toHost(body.apply(wrap(this), args.map(wrap)), { from: [], to: [] });
-            };
-            paired(bridge, body);
-            return bridge;
-        }
-        const plain = Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype;
-        const copy: Host = Array.isArray(value) ? ([] as unknown as Host) : {};
-        seen.from.push(value);
-        seen.to.push(plain ? copy : value);
-        Object.keys(plain ? value : {}).forEach((key) => {
-            copy[key] = toHost(value[key], seen);
-        });
-        return plain ? copy : value;
+        return held === -1 && copied === -1 && isObject(value)
+            ? typeof value === 'function'
+                ? toHost(
+                      paired(crossed, value, function bridge(this: unknown, ...args: readonly unknown[]): unknown {
+                          return toHost((value as Call).apply(wrap(this), args.map(wrap)), { from: [], to: [] });
+                      }),
+                      seen,
+                  )
+                : Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype
+                  ? Object.keys(value).reduce((made, key) => Object.defineProperty(made, key, { value: toHost(value[key], seen), writable: true, enumerable: true, configurable: true }), paired(seen, Array.isArray(value) ? ([] as unknown as Host) : {}, value))
+                  : value
+            : held === -1
+              ? copied === -1
+                  ? value
+                  : seen.to[copied]
+              : crossed.from[held];
     };
     const rowsOf = (owner: unknown) => (owner === root['app'] ? APPLICATION : OBJECTS);
     const callable = (real: Call, owner: Host | undefined, member: string): Call => {
@@ -177,7 +173,7 @@ const suppressDialogs = (root: Host) => {
             if (answered !== undefined && 'refused' in answered) {
                 throw { _tag: 'IllegalArgument', message: `${member} ${answered.refused}` };
             }
-            const seen: Seen = { from: [], to: [] };
+            const seen: Seen<Host> = { from: [], to: [] };
             const hosted = args.map((arg) => toHost(arg, seen));
             const constructed = this instanceof made;
             const receiver = owner ?? toHost(this, seen);
@@ -186,44 +182,42 @@ const suppressDialogs = (root: Host) => {
         return made;
     };
     const wrap = (value: unknown): unknown => {
-        const held = reals.indexOf(value);
-        if (!isObject(value) || held !== -1 || Array.isArray(value)) {
-            return held === -1 ? (Array.isArray(value) ? value.map(wrap) : value) : standIns[held];
-        }
-        if (typeof value === 'function') {
-            return paired(value, callable(value, undefined, ''));
-        }
-        const made: Host = {};
-        const define = (name: string) => {
-            if (!Object.prototype.hasOwnProperty.call(made, name)) {
-                Object.defineProperty(made, name, {
-                    enumerable: true,
-                    configurable: true,
-                    get: () => {
-                        const read = guarded(() => value[name]);
-                        return typeof read === 'function' ? callable(read as Call, value, name) : wrap(read);
-                    },
-                    set: (written: unknown) => {
-                        guarded(() => {
-                            value[name] = toHost(written, { from: [], to: [] });
-                        });
-                    },
-                });
-            }
-        };
-        paired(value, made);
-        chain(value).forEach((level) => Object.getOwnPropertyNames(level).forEach(define));
-        Object.keys(rowsOf(value))
-            .filter((name) => name in value)
-            .forEach(define);
-        return made;
+        const held = crossed.from.indexOf(value);
+        return held === -1 && isObject(value) && !Array.isArray(value)
+            ? typeof value === 'function'
+                ? paired(crossed, callable(value, undefined, ''), value)
+                : Object.keys(rowsOf(value))
+                      .filter((name) => name in value)
+                      .concat(...chain(value).map((level) => Object.getOwnPropertyNames(level)))
+                      .reduce<unknown>(
+                          (made, name) =>
+                              Object.defineProperty(made, name, {
+                                  enumerable: true,
+                                  configurable: true,
+                                  get: () => {
+                                      const read = guarded(() => value[name]);
+                                      return typeof read === 'function' ? callable(read as Call, value, name) : wrap(read);
+                                  },
+                                  set: (written: unknown) => {
+                                      guarded(() => {
+                                          value[name] = toHost(written, { from: [], to: [] });
+                                      });
+                                  },
+                              }),
+                          paired(crossed, {}, value),
+                      )
+            : held === -1
+              ? Array.isArray(value)
+                  ? value.map(wrap)
+                  : value
+              : crossed.to[held];
     };
     return {
         root: wrap(root),
         wrap,
         unwrap: (value: unknown): unknown => {
-            const held = standIns.indexOf(value);
-            return held === -1 ? value : reals[held];
+            const held = crossed.to.indexOf(value);
+            return held === -1 ? value : crossed.from[held];
         },
     };
 };
