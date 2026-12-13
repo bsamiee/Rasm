@@ -37,17 +37,13 @@ const isDirectTopicFile = (path: Path.Path, folder: string, target: string): boo
 const indexGuard = {
     syncDirty: Effect.gen(function* () {
         const [memories, engine] = yield* Effect.all([Memories, Engine]);
-        const folder = yield* memories.resolveRoot;
-        yield* Option.map(folder, (dir) =>
+        yield* Option.map(yield* memories.resolveRoot, (dir) =>
             Effect.flatMap(memories.detectDirty(dir), (dirty) =>
                 dirty
-                    ? Effect.gen(function* () {
-                          yield* memories.markTouched;
-                          const { report } = yield* memories.reindex(dir, { source: 'manual' });
-                          if (report !== '') {
-                              yield* engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() }));
-                          }
-                      })
+                    ? memories.markTouched.pipe(
+                          Effect.andThen(memories.reindex(dir, { source: 'manual' })),
+                          Effect.flatMap(({ report }) => Option.map(report, (text) => engine.deliver(Engine.Delivery.Note({ text, agent: Option.none() }))).pipe(Effect.transposeOption)),
+                      )
                     : Effect.void,
             ),
         ).pipe(Effect.transposeOption, Effect.asVoid);
@@ -78,7 +74,7 @@ const indexGuard = {
                                                 const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
                                                 yield* fs.remove(target);
                                                 const { report } = yield* memories.reindex(folder, { source: Option.getOrElse(role, () => 'manual' as const) });
-                                                return { result: report === '' ? `removed ${stem}.md` : `removed ${stem}.md\n${report}` };
+                                                return { result: [`removed ${stem}.md`, ...Option.toArray(report)].join('\n') };
                                             }),
                                         });
                                     })
@@ -117,7 +113,7 @@ const indexGuard = {
                             const content = yield* fs.readFileString(file.path).pipe(Effect.orElseSucceed(() => file.content));
                             const baseBlocks = answer.blocks.filter(({ name }) => name !== 'memoryIndex');
                             return {
-                                blocks: failed && report !== '' ? [...baseBlocks, { name: 'memoryIndex', text: report }] : baseBlocks,
+                                blocks: [...baseBlocks, ...Option.toArray(failed ? report : Option.none()).map((text) => ({ name: 'memoryIndex', text }))],
                                 instructionFiles: files.map((row) => (row === file ? { ...row, content } : row)),
                             };
                         }),
@@ -153,9 +149,9 @@ const indexGuard = {
                                     Match.when('relevant_memories', () =>
                                         Effect.gen(function* () {
                                             const stems = [...text.matchAll(RECALLED_FILE)].flatMap(({ groups }) => Option.toArray(Option.fromUndefinedOr(groups?.['stem'])));
-                                            if (e.agentId === undefined && Array.isReadonlyArrayNonEmpty(stems)) {
-                                                yield* Memories.pipe(Effect.flatMap((memories) => Effect.flatMap(memories.resolveRoot, (folder) => Option.map(folder, (dir) => memories.recordRecalls(dir, stems)).pipe(Effect.transposeOption, Effect.asVoid))));
-                                            }
+                                            yield* e.agentId === undefined && Array.isReadonlyArrayNonEmpty(stems)
+                                                ? Memories.pipe(Effect.flatMap((memories) => Effect.flatMap(memories.resolveRoot, (folder) => Option.map(folder, (dir) => memories.recordRecalls(dir, stems)).pipe(Effect.transposeOption, Effect.asVoid))))
+                                                : Effect.void;
                                             return answer;
                                         }),
                                     ),
@@ -213,25 +209,19 @@ const indexGuard = {
                             const answer = yield* isIndex ? Effect.succeed<ToolCallResult>({ deny: `${Memories.indexName}: generated from each memory file's description on every write, edit that description` }) : next(e);
                             const folder = Option.filter(under, (held) => isDirectTopicFile(path, held, target));
                             const succeeded = answer.deny === undefined && answer.isError !== true;
-                            const report = yield* Option.filter(folder, () => succeeded).pipe(
+                            const report = yield* (succeeded ? folder : Option.none<string>()).pipe(
                                 Option.map(
                                     Effect.fnUntraced(function* (held) {
                                         const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
-                                        const source = Option.getOrElse(role, () => 'manual' as const);
-                                        if (e.agentId === undefined) {
-                                            yield* memories.markTouched;
-                                        }
-                                        const indexed = yield* memories.reindex(held, { source });
-                                        if (e.agentId === undefined && source === 'manual') {
-                                            yield* engine.deliver(Engine.Delivery.Transcript({ text: `memory: updated ${path.basename(target, '.md')}` }));
-                                        }
+                                        const reindex = memories.reindex(held, { source: Option.getOrElse(role, () => 'manual' as const) });
+                                        const indexed = yield* e.agentId === undefined ? memories.markTouched.pipe(Effect.andThen(reindex), Effect.tap(engine.deliver(Engine.Delivery.Transcript({ text: `memory: updated ${path.basename(target, '.md')}` })))) : reindex;
                                         return indexed.report;
                                     }),
                                 ),
                                 Effect.transposeOption,
-                                Effect.map(Option.filter((text) => text !== '')),
+                                Effect.map(Option.flatten),
                             );
-                            return answer.deny === undefined && Option.isSome(report) ? { ...answer, context: [...(answer.context ?? []), report.value] } : answer;
+                            return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...Option.toArray(report)] } : answer;
                         }),
                     ),
                     Match.orElse(next),

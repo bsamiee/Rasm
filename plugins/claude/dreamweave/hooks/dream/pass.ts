@@ -88,7 +88,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                         ...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]),
                         ...indexed.pipe(
                             Option.filter(Struct.get('failed')),
-                            Option.map(({ report }) => `index failed: ${report}`),
+                            Option.map(({ report }) => ['index failed', ...Option.toArray(report)].join(': ')),
                             Option.toArray,
                         ),
                     ];
@@ -191,7 +191,7 @@ const dreamPass = {
                                 }),
                             ),
                             Match.when('where', () => Effect.succeed(dir)),
-                            Match.when('undo', () => Memories.use((m) => m.undoDream(dir)).pipe(Effect.map(Struct.get('report')))),
+                            Match.when('undo', () => Memories.use((m) => m.undoDream(dir)).pipe(Effect.map(({ report }) => Option.getOrElse(report, () => '')))),
                             Match.when('now', () => Effect.map(consolidate(dir), Struct.get('text'))),
                             Match.orElse(() => Effect.succeed('usage: /dream [now|undo|where|status]')),
                         ),

@@ -107,13 +107,11 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                         ...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]),
                         ...indexed.pipe(
                             Option.filter(Struct.get('failed')),
-                            Option.map(({ report }) => `index failed: ${report}`),
+                            Option.map(({ report }) => ['index failed', ...Option.toArray(report)].join(': ')),
                             Option.toArray,
                         ),
                     ];
-                    if (Array.isReadonlyArrayNonEmpty(notes)) {
-                        yield* engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${notes.join(' — ')}` }));
-                    }
+                    yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (held) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${held.join(' — ')}` })) });
                 }).pipe(Effect.scoped, (effect) => activity.track('updating memory', effect)),
             ).pipe(Effect.transposeOption, Effect.asVoid);
         }),
@@ -127,9 +125,8 @@ const memoryFork = {
         const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
         const [config, touched, busy, turns, interactive, { isBackgroundEnabled }] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount, engine.isInteractive, engine.agent.limits]);
         const isEligible = config.fork_enabled && isBackgroundEnabled && ownerPrompted && !touched && !busy && turns > 0;
-        if (isEligible && (interactive || config.fork_sync_headless)) {
-            yield* interactive ? engine.detach('memory capture', runCaptureFlow(folder)) : runCaptureFlow(folder);
-        }
+        const capture = interactive ? engine.detach('memory capture', runCaptureFlow(folder)) : runCaptureFlow(folder);
+        yield* isEligible && (interactive || config.fork_sync_headless) ? capture : Effect.void;
     }),
 };
 

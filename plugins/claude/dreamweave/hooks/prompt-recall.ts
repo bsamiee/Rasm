@@ -33,7 +33,7 @@ const promptRecall = {
                                   const [files, canCue] = yield* Effect.all([memories.listFiles(dir), memories.canCue]);
                                   const corpus = yield* index.refresh(dir, files);
                                   const hits = Array.take(RecallIndex.rank(corpus, query).filter(canCue), LIMITS.cues);
-                                  return Array.isReadonlyArrayNonEmpty(hits) ? Option.some({ dir, hits }) : Option.none();
+                                  return Option.liftPredicate(hits, Array.isReadonlyArrayNonEmpty).pipe(Option.map((cued) => ({ dir, hits: cued })));
                               }),
                           ).pipe(Effect.transposeOption, Effect.map(Option.flatten));
                           const answer = yield* Option.match(picked, {
@@ -47,12 +47,12 @@ const promptRecall = {
                                   return next({ ...e, context: [...(e.context ?? []), block] });
                               },
                           });
-                          if (answer.drop === undefined) {
-                              yield* Effect.all(
-                                  [memories.recordCues(Option.match(picked, { onNone: Array.empty, onSome: Struct.get('hits') })), Option.map(picked, ({ hits }) => Effect.logDebug('prompt recall cued').pipe(Effect.annotateLogs({ stems: hits.map(({ file }) => file.stem).join(',') }))).pipe(Effect.transposeOption)],
-                                  { discard: true },
-                              );
-                          }
+                          yield* answer.drop === undefined
+                              ? Effect.all(
+                                    [memories.recordCues(Option.match(picked, { onNone: Array.empty, onSome: Struct.get('hits') })), Option.map(picked, ({ hits }) => Effect.logDebug('prompt recall cued').pipe(Effect.annotateLogs({ stems: hits.map(({ file }) => file.stem).join(',') }))).pipe(Effect.transposeOption)],
+                                    { discard: true },
+                                )
+                              : Effect.void;
                           return answer;
                       }),
         },
@@ -72,9 +72,8 @@ const promptRecall = {
                                           Effect.fnUntraced(function* (held) {
                                               const parent = path.dirname(file_path);
                                               const matches = parent === held || (yield* memories.realPath(parent)) === held;
-                                              if (matches) {
-                                                  yield* tool === 'Read' ? memories.recordRecalls(held, [base.slice(0, -3)]) : memories.markLoadedFile(held, base);
-                                              }
+                                              const record = tool === 'Read' ? memories.recordRecalls(held, [base.slice(0, -3)]) : memories.markLoadedFile(held, base);
+                                              yield* matches ? record : Effect.void;
                                           }),
                                       ).pipe(Effect.transposeOption);
                                   })

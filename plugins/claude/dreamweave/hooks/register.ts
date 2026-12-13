@@ -53,22 +53,20 @@ function register(on: On, options?: PluginOptions) {
                 },
                 'turn.complete': Effect.fnUntraced(function* (e, next) {
                     const answer = yield* next(e);
-                    const mainAnswer = e.agentId === undefined && e.reason === 'answer';
-                    const mainEnded = e.agentId === undefined && e.reason !== 'answer';
-                    if (mainAnswer) {
+                    const answered = Effect.gen(function* () {
                         const memories = yield* Memories;
                         const ownerPrompted = yield* memories.consumeOwnerPrompted;
                         yield* indexGuard.syncDirty;
-                        const folder = yield* memories.resolveRoot;
-                        if (Option.isSome(folder)) {
-                            yield* dreamPass.recordSession(folder.value);
-                            const autoDream = yield* dreamPass.shouldAutoDream(folder.value);
-                            yield* autoDream ? dreamPass.runAutoDream(folder.value) : memoryFork.maybeRun(folder.value, ownerPrompted);
-                        }
-                    }
-                    if (mainEnded) {
-                        yield* Memories.use((memories) => memories.consumeOwnerPrompted);
-                    }
+                        yield* Option.map(
+                            yield* memories.resolveRoot,
+                            Effect.fnUntraced(function* (folder) {
+                                yield* dreamPass.recordSession(folder);
+                                yield* (yield* dreamPass.shouldAutoDream(folder)) ? dreamPass.runAutoDream(folder) : memoryFork.maybeRun(folder, ownerPrompted);
+                            }),
+                        ).pipe(Effect.transposeOption);
+                    });
+                    const ended = e.reason === 'answer' ? answered : Memories.use((memories) => memories.consumeOwnerPrompted);
+                    yield* e.agentId === undefined ? ended : Effect.void;
                     return answer;
                 }),
             },

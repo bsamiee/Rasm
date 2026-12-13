@@ -2,13 +2,13 @@ import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
-import { Array, Context, Duration, Effect, Equivalence, FileSystem, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Equivalence, FileSystem, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type AgentRole = 'fork' | 'dream';
-type IndexOutcome = { readonly failed: boolean; readonly report: string };
+type IndexOutcome = { readonly failed: boolean; readonly report: Option.Option<string> };
 type Fingerprint = { readonly size: number; readonly mtimeMs: number };
 type TopicFile = Fingerprint & { readonly name: string; readonly stem: string; readonly fullPath: string };
 type RecallCue = { readonly file: TopicFile; readonly score: number };
@@ -192,16 +192,14 @@ class Memories extends Context.Service<
                             (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
                             () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
                         ),
-                        Effect.map(({ stdout }): IndexOutcome => ({ failed: false, report: stdout.trim() })),
-                        Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed<IndexOutcome>({ failed: true, report: stdout.trim() === '' ? stderr.trim() : stdout.trim() })),
+                        Effect.map(({ stdout }): IndexOutcome => ({ failed: false, report: Option.liftPredicate(stdout.trim(), String.isNonEmpty) })),
+                        Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed<IndexOutcome>({ failed: true, report: Array.findFirst([stdout, stderr], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)) })),
                     );
                 }).pipe(
-                    Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as<IndexOutcome>({ failed: true, report: `index.py did not run: ${error.message}` }))),
+                    Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as<IndexOutcome>({ failed: true, report: Option.some(`index.py did not run: ${error.message}`) }))),
                     Semaphore.withPermit(lock),
                 );
-                if (!outcome.failed) {
-                    yield* listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
-                }
+                yield* outcome.failed ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
                 yield* engine.invalidate('prompt.context');
                 return outcome;
             });
@@ -239,9 +237,7 @@ class Memories extends Context.Service<
                 listSnapshot,
                 seedSnapshot: Effect.fnUntraced(function* (folder: string) {
                     const held = yield* Ref.get(snapshotRef);
-                    if (!Option.exists(held, (snap) => snap.folder === folder)) {
-                        yield* listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
-                    }
+                    yield* Option.exists(held, (snap) => snap.folder === folder) ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries }))));
                 }),
                 detectDirty: Effect.fnUntraced(function* (folder: string) {
                     const [current, held] = yield* Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]);
@@ -289,21 +285,21 @@ class Memories extends Context.Service<
                 recordRecalls: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
                     const wanted = new Set(stems);
                     const matched = (yield* listFiles(folder)).filter(({ stem }) => wanted.has(stem));
-                    if (Array.isReadonlyArrayNonEmpty(matched)) {
-                        yield* Effect.all(
-                            [
-                                Ref.update(surfacedRef, (held) => ({ ...held, loaded: matched.reduce((acc, { stem, size, mtimeMs }) => HashMap.set(acc, stem, { size, mtimeMs }), held.loaded) })),
-                                store
-                                    .update(`recall:${folder}`, RecallStats, (current) => {
-                                        const base = Option.getOrElse(current, () => RecallStats.make({ total: 0, counts: {} }));
-                                        const counts = matched.reduce<Record.ReadonlyRecord<string, number>>((acc, { stem }) => Record.set(acc, stem, (acc[stem] ?? 0) + 1), base.counts);
-                                        return Option.some(RecallStats.make({ total: base.total + 1, counts }));
-                                    })
-                                    .pipe(Effect.ignore({ log: 'Warn', message: 'memory recalls not counted' })),
-                            ],
-                            { discard: true },
-                        );
-                    }
+                    yield* Array.isReadonlyArrayNonEmpty(matched)
+                        ? Effect.all(
+                              [
+                                  Ref.update(surfacedRef, (held) => ({ ...held, loaded: matched.reduce((acc, { stem, size, mtimeMs }) => HashMap.set(acc, stem, { size, mtimeMs }), held.loaded) })),
+                                  store
+                                      .update(`recall:${folder}`, RecallStats, (current) => {
+                                          const base = Option.getOrElse(current, () => RecallStats.make({ total: 0, counts: {} }));
+                                          const counts = matched.reduce<Record.ReadonlyRecord<string, number>>((acc, { stem }) => Record.set(acc, stem, (acc[stem] ?? 0) + 1), base.counts);
+                                          return Option.some(RecallStats.make({ total: base.total + 1, counts }));
+                                      })
+                                      .pipe(Effect.ignore({ log: 'Warn', message: 'memory recalls not counted' })),
+                              ],
+                              { discard: true },
+                          )
+                        : Effect.void;
                 }),
                 recallStats: (folder) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
                 markLoadedFile: (folder, name) =>
