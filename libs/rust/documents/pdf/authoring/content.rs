@@ -76,7 +76,7 @@ pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect,
     }
     fn stroked<I>(surface: &mut Surface<'_>, elements: I, pen: &Pen, dash: Option<StrokeDash>)
     where I: IntoIterator<Item = PathEl> {
-        path(elements).map_or((), |outline| {
+        path(elements).zip(Some(dash)).into_iter().for_each(|(outline, dash)| {
             surface.set_fill(None);
             surface.set_stroke(Some(Stroke {
                 paint: paint(&pen.color),

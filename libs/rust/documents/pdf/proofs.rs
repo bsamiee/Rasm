@@ -3,7 +3,7 @@ use core::num::NonZero;
 
 use color::{AlphaColor, Srgb, palette};
 use derive_where::derive_where;
-use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::{InterpreterSettings, RenderContent};
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings, render_into};
 use hayro_svg::SvgRenderSettings;
@@ -27,14 +27,34 @@ pub enum Appearance {
     Press { intent: OutputIntent, rendering: RenderingIntent },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Drawn {
+    #[default]
+    PageAndAnnotations,
+    Page,
+    Annotations,
+}
+
+impl Drawn {
+    fn settings(self) -> InterpreterSettings {
+        InterpreterSettings {
+            render_content: match self {
+                Self::PageAndAnnotations => RenderContent::all(),
+                Self::Page => RenderContent::PAGE,
+                Self::Annotations => RenderContent::ANNOTATIONS,
+            },
+            ..InterpreterSettings::default()
+        }
+    }
+}
+
 #[derive(Clone)]
 #[derive_where(Debug)]
 pub struct Raster {
     pub resolution: Resolution,
     pub appearance: Option<Appearance> = None,
     pub tile: NonZero<u16> = NonZero::new(4096).unwrap(),
-    #[derive_where(skip(Debug))]
-    pub interpreter_settings: Option<InterpreterSettings> = None,
+    pub drawn: Drawn = Drawn::PageAndAnnotations,
     #[derive_where(skip(Debug))]
     pub render_settings: Option<RenderSettings> = None,
 }
@@ -67,7 +87,7 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
     let tile = raster.tile.get();
     let side = |origin: u32, extent: u32| (extent - origin).saturating_cast::<u16>().min(tile);
     let cache = RenderCache::new();
-    let interpreter_settings = raster.interpreter_settings.clone().unwrap_or_default();
+    let interpreter_settings = raster.drawn.settings();
     let render_settings = raster.render_settings.unwrap_or_default();
     let placement = Affine::scale(density) * frame;
     let mut context = RenderContext::new(side(0, columns), side(0, rows));
@@ -98,8 +118,8 @@ pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<Rgba
     Ok(image)
 }
 
-pub fn svg(document: &Document, index: usize, background: AlphaColor<Srgb>, interpreter_settings: &InterpreterSettings) -> Result<String, PdfError> {
-    page(document, index).map(|sheet| hayro_svg::convert(sheet, &hayro_svg::RenderCache::new(), interpreter_settings, &SvgRenderSettings { bg_color: background.to_rgba8().to_u8_array() }))
+pub fn svg(document: &Document, index: usize, background: AlphaColor<Srgb>, drawn: Drawn) -> Result<String, PdfError> {
+    page(document, index).map(|sheet| hayro_svg::convert(sheet, &hayro_svg::RenderCache::new(), &drawn.settings(), &SvgRenderSettings { bg_color: background.to_rgba8().to_u8_array() }))
 }
 
 pub fn compare(pages: [(&Document, usize); 2], raster: &Raster, algorithm: &Algorithm) -> Result<Similarity, PdfError> {

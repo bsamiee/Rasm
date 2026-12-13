@@ -1,4 +1,4 @@
-#![feature(const_array, const_closures, const_trait_impl, float_conversions, iter_array_chunks, iterator_try_collect, nonzero_strict_ops)]
+#![feature(const_trait_impl, float_conversions, iter_array_chunks, nonzero_strict_ops)]
 
 use core::range::Range;
 

@@ -244,7 +244,7 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
                         | DataType::Reference
                         | DataType::Blob => None,
                     })
-                    .try_collect::<Vec<_>>()?;
+                    .collect::<Option<Vec<_>>>()?;
                 let lengths = arrays.iter().filter_map(|restrictions| restrictions.min).max().unwrap_or_default()..=arrays.iter().filter_map(|restrictions| restrictions.max).min().unwrap_or(usize::MAX);
                 Some((Box::new(Descriptions::new(arrays.iter().map(|restrictions| &restrictions.value), &self.scope)), lengths))
             })
@@ -280,7 +280,7 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
                         | DataType::Reference
                         | DataType::Blob => None,
                     })
-                    .try_collect::<Vec<_>>()?
+                    .collect::<Option<Vec<_>>>()?
                     .into_iter()
                     .flatten()
                     .collect::<Vec<_>>();

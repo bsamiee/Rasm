@@ -159,7 +159,7 @@ pub fn raster(bytes: Arc<[u8]>, fit: Fit, unit: PositiveLength, opacity: Normali
 
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
-    let visible_for = |usage| EnumMap::from_fn(|channel| (channel == usage).then_some(Visibility::Visible).unwrap_or(Visibility::Hidden));
+    let visible_for = |usage| EnumMap::from_fn(|channel| if channel == usage { Visibility::Visible } else { Visibility::Hidden });
     let usage_names = Iterator::try_collect::<HashMap<_, _>>(&mut table
         .iter()
         .filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible))
@@ -192,9 +192,9 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             .filter_map(|(key, layer)| table.get_full(&key).map(|(index, name, states)| (index, name, states, layer)))
             .sorted_by_key(|&(index, ..)| index)
             .map(|(_, name, states, Layer { elements: model, annotations, references })| {
-                let drawing = Iterator::try_collect::<(Vec<_>, Vec<_>)>(&mut references
+                let drawing = references
                     .into_iter()
-                    .map(|Reference { view, marker, mentions }| {
+                    .map(|Reference { view, marker, mentions }| -> Result<_, DraftingError> {
                         let (texts, destination) = targets.get(&view).ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Viewport, name: Arc::clone(&view) })?;
                         Ok((
                             Annotation::Symbol(Instance {
@@ -203,7 +203,8 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                             }),
                             destination.clone(),
                         ))
-                    }))
+                    })
+                    .process_results(|linked| linked.unzip::<_, _, Vec<_>, Vec<_>>())
                     .map_err(NEVec::from)
                     .and_then(|(symbols, destinations)| draw(typesetter, style, placement, iter::chain(&annotations, &symbols)).map(|drawn| (drawn, destinations)));
                 within(&Subject::Named { lookup: Lookup::Layer, name: Arc::clone(name) }, drawing).map(|(Drawing { graphics, mask }, destinations)| {

@@ -52,12 +52,20 @@ pub fn sector(azimuth: Angle, count: NonZero<usize>) -> usize {
 }
 
 fn rows(subdivision: NonZero<u8>) -> (f64, usize, impl Fn(usize) -> (usize, NonZero<usize>) + Copy) {
-    const TREGENZA: [NonZero<usize>; 7] = [30, 30, 24, 24, 18, 12, 6].map(const |count| NonZero::new(count).unwrap());
+    const TREGENZA: [NonZero<usize>; 7] = [
+        NonZero::new(30).unwrap(),
+        NonZero::new(30).unwrap(),
+        NonZero::new(24).unwrap(),
+        NonZero::new(24).unwrap(),
+        NonZero::new(18).unwrap(),
+        NonZero::new(12).unwrap(),
+        NonZero::new(6).unwrap(),
+    ];
     let split = NonZero::<usize>::from(subdivision);
     let zenith_row = TREGENZA.len() * split.get();
     (FRAC_PI_2 / (zenith_row as f64 + 0.5), zenith_row, move |row: usize| {
         let (tier, step) = (row / split, row % split);
         let count = TREGENZA.get(tier).map_or(NonZero::<usize>::MIN, |count| count.strict_mul(split));
-        (TREGENZA.iter().take(tier).map(|count| count.get()).sum::<usize>() * split.get().pow(2) + step * count.get() + 1, count)
+        (TREGENZA.iter().take(tier).map(|patches| patches.get()).sum::<usize>() * split.get().pow(2) + step * count.get() + 1, count)
     })
 }

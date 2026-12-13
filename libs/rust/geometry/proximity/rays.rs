@@ -169,7 +169,7 @@ where
             origin(&input)
                 .map(|origin| origin + direction.into_inner() * start)
                 .filter(|origin| crate::representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite()))
-                .map(|origin| (start < end).then(|| answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input)).unwrap_or_default())
+                .map(|origin| if start < end { answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input) } else { Default::default() })
         })
         .collect::<Vec<_>>();
     crate::finite(answers.iter().map(Option::is_some))?;

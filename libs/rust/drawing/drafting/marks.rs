@@ -135,7 +135,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     )
                 }
                 Breakline::Wavy => {
-                    let count = (size >= accuracy).then(|| (length / size).round().max(1.0).to_int_saturating::<u32>()).unwrap_or(1);
+                    let count = if size >= accuracy { (length / size).round().max(1.0).to_int_saturating::<u32>() } else { 1 };
                     let span = length / f64::from(count);
                     iter::once(PathEl::MoveTo(Point::ORIGIN))
                         .chain((0..count).map(|index| {

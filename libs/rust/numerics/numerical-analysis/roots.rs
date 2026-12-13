@@ -197,7 +197,7 @@ pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f
 pub fn system<F>(equations: F, start: DVector<f64>, newton: Newton) -> Result<DVector<f64>, AnalysisError>
 where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
     fn magnitude(values: impl Iterator<Item = f64>) -> f64 { values.map(f64::abs).fold(0.0_f64, f64::maximum) }
-    let finite = |point: &DVector<f64>| refused_sites(point, |coordinate: &f64| coordinate.is_finite()).try_collect::<()>();
+    let finite = |point: &DVector<f64>| refused_sites(point, |coordinate: &f64| coordinate.is_finite()).collect::<Result<(), _>>();
     finite(&start)?;
     let dimensions = start.len();
     let tolerance = newton.tolerance.get();

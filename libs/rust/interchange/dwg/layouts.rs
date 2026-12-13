@@ -249,7 +249,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
         .into_iter()
         .map(|(unit, run)| linework::written(&mut document, "Model", run.map(|(layer, _)| layer).collect(), unit, authoring))
         .flatten_ok()
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     sheets
         .into_iter()
         .map(|(key, size, unit, layers, viewports)| {

@@ -30,7 +30,7 @@ pub enum Rule {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub width: Option<PositiveFinite> = None,
     pub anchor: Anchor = Anchor::Start,
@@ -90,7 +90,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let cursor = last.filter(|&(previous, _)| previous == row).map_or_default(|(_, end)| end);
                 let column = (cursor..count).find(|&index| free[index] <= row).unwrap_or(count);
                 let end = column.saturating_add(NonZero::<usize>::from(cell.columns).get());
-                let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min((row < header).then_some(header).unwrap_or(depth));
+                let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min(if row < header { header } else { depth });
                 *last = Some((row, end));
                 Some(match (columns.get(column), free.get_mut(column..end).filter(|spanned| spanned.iter().all(|&from| from <= row))) {
                     (Some(&lead), Some(spanned)) => {

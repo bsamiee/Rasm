@@ -223,7 +223,7 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
                     local,
                 )),
             })
-            .try_collect::<Vec<_>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let mut elements = edges.iter().flat_map(BezPath::iter).filter(|element| !matches!(element, PathEl::ClosePath));
         let first = elements.next();
         Ok(iter::chain(
@@ -236,7 +236,7 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
         .chain(first.map(|_| PathEl::ClosePath))
         .collect())
     };
-    let loops = hatch.paths.iter().map(contour).try_collect::<Vec<_>>().map_err(|reason| CadError::Refused { subject: subject.clone(), reason })?;
+    let loops = hatch.paths.iter().map(contour).collect::<Result<Vec<_>, _>>().map_err(|reason| CadError::Refused { subject: subject.clone(), reason })?;
     let (rule, deepest) = match hatch.style {
         HatchStyleType::Normal => (FillRule::EvenOdd, None),
         HatchStyleType::Outer => (FillRule::EvenOdd, Some(1)),
@@ -387,7 +387,7 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
                     Some(blended)
                 }
             })
-            .try_collect::<Vec<_>>()?;
+            .collect::<Option<Vec<_>>>()?;
         let split = span.checked_add(1)?;
         Some((blended, spread.iter().take(split).chain(iter::once(&value)).chain(spread.iter().skip(split)).copied().collect()))
     };
@@ -433,11 +433,11 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
                     let span = knots.partition_point(|knot| knot <= low).checked_sub(1)?;
                     points.get(span.checked_sub(degree)?..=span)
                 })
-                .try_collect::<Vec<_>>()?;
+                .collect::<Option<Vec<_>>>()?;
             let first_point = Some(cartesian(pieces.first()?.first()?)).filter(|point| point.is_finite())?;
             Some(
                 iter::once(PathEl::MoveTo(first_point))
-                    .chain(pieces.into_iter().map(|piece| subdivided(piece, rational, tolerance)).try_collect::<Vec<_>>()?.into_iter().flatten())
+                    .chain(pieces.into_iter().map(|piece| subdivided(piece, rational, tolerance)).collect::<Option<Vec<_>>>()?.into_iter().flatten())
                     .collect(),
             )
         }
@@ -483,7 +483,7 @@ fn lightweight(entity: &EntityType) -> Option<Cow<'_, LwPolyline>> {
 }
 
 fn spans(polyline: &LwPolyline) -> impl Iterator<Item = (&LwVertex, &LwVertex)> {
-    polyline.vertices.iter().circular_array_windows().map(|[from, to]| (from, to)).take(polyline.vertices.len().saturating_sub(usize::from(!polyline.is_closed)))
+    polyline.vertices.iter().circular_array_windows().map(<(&LwVertex, &LwVertex)>::from).take(polyline.vertices.len().saturating_sub(usize::from(!polyline.is_closed)))
 }
 
 fn chained(polyline: &LwPolyline, tolerance: f64) -> BezPath {

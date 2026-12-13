@@ -109,7 +109,7 @@ pub enum OptimizeError {
 }
 
 impl From<OptimizeError> for NEVec<OptimizeError> {
-    fn from(error: OptimizeError) -> Self { Self::new(error) }
+    fn from(value: OptimizeError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

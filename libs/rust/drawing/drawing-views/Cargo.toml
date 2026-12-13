@@ -20,6 +20,7 @@ bench   = false
 [dependencies]
 rayon                = { workspace = true, public = true }
 nonempty-collections = { workspace = true, public = true }
+stacksafe            = { workspace = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 typed_floats         = { workspace = true, public = true }

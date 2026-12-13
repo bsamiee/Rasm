@@ -585,9 +585,9 @@ fn entities(
                     };
                     let scale = frame.determinant().abs().sqrt();
                     let lengths = curves::signed(&linetype.dashes, offset).into_iter().map(|length| length * scale).collect::<Vec<_>>();
-                    match document.line_types.iter().find(|entry| entry.elements.iter().map(|dash| dash.length).eq(lengths.iter().copied())) {
-                        Some(entry) => Ok(entry.name.clone()),
-                        None => {
+                    let held = document.line_types.iter().find(|entry| entry.elements.iter().map(|dash| dash.length).eq(lengths.iter().copied())).map(|entry| entry.name.clone());
+                    held.map_or_else(
+                        || {
                             let name = lengths.iter().join(" ");
                             let entry = LineType {
                                 handle: document.allocate_handle(),
@@ -596,8 +596,9 @@ fn entities(
                                 ..LineType::new(name.clone())
                             };
                             document.line_types.add(entry).map(|()| name.clone()).map_err(|source| CadError::Drawing { operation: Operation::Table(name), source }.into())
-                        }
-                    }
+                        },
+                        Ok,
+                    )
                 })
                 .transpose()?;
             let weight = weighted(pen.width);

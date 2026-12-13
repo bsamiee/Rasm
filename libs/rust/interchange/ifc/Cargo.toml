@@ -32,6 +32,7 @@ bytes                = { workspace = true, optional = true }
 data-encoding        = { workspace = true }
 sha2                 = { workspace = true }
 serde                = { workspace = true, public = true, features = ["rc"] }
+serde_core           = { workspace = true, public = true }
 serde_json           = { workspace = true, public = true }
 serde_path_to_error  = { workspace = true, public = true }
 serde_with           = { workspace = true }

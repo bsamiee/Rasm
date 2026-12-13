@@ -60,7 +60,7 @@ pub struct Style {
     pub alternate: Option<notation::Linear> = None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrangement {
     Chain,
     Parallel { spacing: PositiveFinite },
@@ -73,7 +73,7 @@ pub enum Tolerancing<Q> {
     Limits([Q; 2]),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extension {
     Drawn,
     Fixed(PositiveFinite),
@@ -217,7 +217,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             (false, None) => (true, settings.terminator.head),
         };
         let tail = (size + overshoot) / length;
-        let reach = |held: Option<()>| held.map_or_default(|()| flipped.then_some(tail).unwrap_or_else(|| settings.overrun.map_or_default(|overrun| overrun.get() / length)));
+        let reach = |held: Option<()>| held.map_or_default(|()| if flipped { tail } else { settings.overrun.map_or_default(|overrun| overrun.get() / length) });
         let outer = curve.subsegment(0.0..end.map_or_default(|()| tail) + 1.0).end();
         let text = match (position, text_inside) {
             (Some(at), true | false) => placed(style, strip, at, along, Anchor::Middle)?,
@@ -422,7 +422,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         };
         let [near, far] = [start, end].map(foot);
         let [opening, closing] = [near, far].map(|point| point - center);
-        let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), parallel.then(|| opening.cross(closing).atan2(opening.dot(closing))).unwrap_or(sweep), 0.0);
+        let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), if parallel { opening.cross(closing).atan2(opening.dot(closing)) } else { sweep }, 0.0);
         let model_accuracy = accuracy / placement.determinant().abs().sqrt();
         let labels = lengths(Some("⌒"), tolerancing.as_ref(), *style.unit * arc.to_path(model_accuracy).perimeter(model_accuracy));
         let [first, rest] = dimension.extensions;

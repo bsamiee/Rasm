@@ -125,8 +125,8 @@ impl Definition {
                                     filled(basis * strokes::outline(&local, &pen, linetype.as_ref(), accuracy), FillRule::NonZero, pen.color, pen.opacity, tolerance).map_err(NEVec::from)
                                 }),
                         ),
-                        _ => pen(scale).map3(linetype(scale), Validated::from(Path::try_new(basis * &local).map_err(|error| DraftingError::from(LineworkError::from(error)))), |pen, linetype, path| Element::Stroke {
-                            path,
+                        _ => pen(scale).map3(linetype(scale), Validated::from(Path::try_new(basis * &local).map_err(|error| DraftingError::from(LineworkError::from(error)))), |pen, linetype, traced| Element::Stroke {
+                            path: traced,
                             pen,
                             linetype,
                         }),
@@ -193,7 +193,7 @@ impl Definition {
                                 })
                                 .all_equal();
                             let unstacked = rest.iter().any(|part| part.x() != chunk.x()) || pitches.as_ref().is_none_or(|steps| !steps.iter().all_equal() || steps.iter().any(|step| *step <= 0.0));
-                            let refusals = refused(&[(stroked, Feature::Stroke), (styled, Feature::Font), (vertical || rotated || shifted || pathed || spaced || decorated || mixed || unstacked, Feature::Layout)]);
+                            let declined = refused(&[(stroked, Feature::Stroke), (styled, Feature::Font), (vertical || rotated || shifted || pathed || spaced || decorated || mixed || unstacked, Feature::Layout)]);
                             let font = span.font();
                             let origin = Vec2::new(
                                 chunk.x().map_or_default(f64::from) + text.dx().first().copied().map_or_default(f64::from),
@@ -262,7 +262,7 @@ impl Definition {
                                     text::em(typesetter, &Text { content: Arc::clone(&content), family: family.clone(), size, placement: Placement::default(), weight, width: stretch, style: slant, .. })?;
                                 font_size(em / ratio).map(|capital| (weight, capital)).map_err(NEVec::from)
                             });
-                            refusals.map4(validated(sized), Validated::from(painted(fill.paint(), fill.opacity())), spacing, |(), (weight, size), (color, opacity), (line_height, fit)| {
+                            declined.map4(validated(sized), Validated::from(painted(fill.paint(), fill.opacity())), spacing, |(), (weight, size), (color, opacity), (line_height, fit)| {
                                 (
                                     Arc::from(text.id()),
                                     Slot {

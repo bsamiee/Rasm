@@ -1,4 +1,4 @@
-#![feature(error_reporter, iterator_try_collect, trait_alias, try_blocks_heterogeneous)]
+#![feature(error_reporter, trait_alias, try_blocks_heterogeneous)]
 
 use core::error::Error;
 use core::fmt;
@@ -18,7 +18,7 @@ use clap::parser::ValueSource;
 use clap::{Arg, ArgMatches, Args, Command, CommandFactory, FromArgMatches, Parser, ValueHint};
 use clap_complete::CompleteEnv;
 use enum_map::EnumMap;
-use futures::stream;
+use futures::stream::{self, BoxStream, StreamExt};
 use heck::ToShoutySnakeCase as _;
 use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
@@ -210,7 +210,7 @@ pub fn run<A, W, L, T, E>(
     runtime: impl FnOnce(&A) -> Builder,
     work: impl AsyncFnOnce(
         Invocation<A>,
-        stream::SelectAll<cfg_select! { unix => { SignalStream } windows => { stream::PollFn<Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>> } }>,
+        BoxStream<'static, ()>,
     ) -> Result<T, NEVec<E>>,
 ) -> ExitCode
 where
@@ -279,7 +279,7 @@ where
                 let runtime = runtime(&args).enable_all().build().map_err(|source| CommandError::Io { operation: CommandOperation::Runtime, source })?;
                 let entered = runtime.enter();
                 let signals = cfg_select! {
-                    unix => [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|kind| signal(kind).map(SignalStream::new)).into_iter().try_collect::<stream::SelectAll<_>>(),
+                    unix => [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|kind| signal(kind).map(SignalStream::new)).into_iter().collect::<Result<stream::SelectAll<_>, _>>(),
                     windows => try bikeshed io::Result<stream::SelectAll<stream::PollFn<Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>>>> {
                         let (mut interrupt, mut interrupt_break, mut close, mut logoff, mut shutdown) =
                             (windows::ctrl_c()?, windows::ctrl_break()?, windows::ctrl_close()?, windows::ctrl_logoff()?, windows::ctrl_shutdown()?);
@@ -293,6 +293,7 @@ where
                         receivers.into_iter().map(stream::poll_fn).collect()
                     },
                 }
+                .map(StreamExt::boxed)
                 .map_err(|source| CommandError::Io { operation: CommandOperation::Signal, source })?;
                 drop(entered);
                 let chosen = EnumMap::<Root, _>::from_array([output_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));

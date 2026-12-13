@@ -66,16 +66,16 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
                 .filter_map(|(prepared, keys)| keys.as_ref().map(|keys| (prepared, keys)))
                 .flat_map(|(prepared, keys)| iter::zip(keys, &prepared.sources).filter_map(|(&key, &source)| Some(((prepared.body, key?), source?))))
                 .collect::<HashMap<_, _>>();
-            let planar = seamed
-                .then(|| {
-                    Cow::Owned(Scene {
-                        bodies: iter::zip(&scene.bodies, keys)
-                            .map(|(prepared, keys)| keys.map_or_else(|| prepared.clone(), |sources| Prepared { body: prepared.body, mesh: Arc::clone(&prepared.mesh), sources, surface: prepared.surface }))
-                            .collect(),
-                        assembly: Arc::clone(&scene.assembly),
-                    })
+            let planar = if seamed {
+                Cow::Owned(Scene {
+                    bodies: iter::zip(&scene.bodies, keys)
+                        .map(|(prepared, keys)| keys.map_or_else(|| prepared.clone(), |sources| Prepared { body: prepared.body, mesh: Arc::clone(&prepared.mesh), sources, surface: prepared.surface }))
+                        .collect(),
+                    assembly: Arc::clone(&scene.assembly),
                 })
-                .unwrap_or(Cow::Borrowed(scene));
+            } else {
+                Cow::Borrowed(scene)
+            };
             let faced = |seen: &Frame, outline: &Lines| {
                 (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
                 visible(seen, &planar, outline, *tolerance)
@@ -84,7 +84,7 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
                 (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
                 outline(seen, &planar, *crease, *tolerance).map_err(NEVec::from).and_then(|outlined| faced(seen, &outlined))
             };
-            let (sunward, viewed) = join(|| outlined(&light), || seamed.then(|| outlined(frame)).unwrap_or_else(|| faced(frame, lines)));
+            let (sunward, viewed) = join(|| outlined(&light), || if seamed { outlined(frame) } else { faced(frame, lines) });
             let (lit, receivers) = sunward
                 .map_or_else(Validated::Fail, Validated::Good)
                 .map2(viewed.map_or_else(Validated::Fail, Validated::Good), |outcomes, receivers| {

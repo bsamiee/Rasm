@@ -118,7 +118,7 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
             let kept = iter::zip(held.into_iter().flatten(), listed.into_iter().flatten()).take_while(|((left, _), (right, _))| left == right).count();
             let moved = listed.into_iter().flatten().skip(kept).map(|(name, target)| (name.clone(), target.clone())).collect::<IndexMap<_, _>>();
             let cleared = moved.keys().filter(|name| held.is_some_and(|names| names.contains_key(*name))).map(|name| (name.clone(), None)).collect::<IndexMap<_, _>>();
-            let inherits = changed(held, listed).into_iter().filter(|(name, _)| !moved.contains_key(name)).chain(moved).collect::<IndexMap<_, _>>();
+            let inherits = changed(held, listed).into_iter().filter(|(name, _)| listed.and_then(|names| names.get_index_of(name)).is_none_or(|index| index < kept)).chain(moved).collect::<IndexMap<_, _>>();
             [Node { inherits: cleared, ..Node::new(path.clone()) }, Node { children, inherits, attributes, ..Node::new(path.clone()) }]
         })
         .filter(|node| !(node.children.is_empty() && node.inherits.is_empty() && node.attributes.is_empty()))
@@ -190,8 +190,8 @@ fn owned(Node { path, children, inherits, attributes }: Node<&serde_json::Value>
 }
 
 fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'held [Node<V>], restated: impl IntoIterator<Item = &'held str>) -> IndexMap<Box<str>, Schema> {
-    gen fn referenced(description: &ValueDescription) -> &str {
-        let mut pending = vec![description];
+    gen fn referenced(root: &ValueDescription) -> &str {
+        let mut pending = vec![root];
         while let Some(description) = pending.pop() {
             match &description.data_type {
                 DataType::Array { restrictions } => pending.push(&restrictions.value),

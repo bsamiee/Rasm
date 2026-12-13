@@ -111,7 +111,7 @@ pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)],
     configuration.as_hashmap_mut().entry(NAME.to_vec()).or_insert_with(|| text_string(application));
     configuration.as_hashmap_mut().entry(ORDER.to_vec()).or_insert_with(|| Object::Array(all.clone()));
     match usage {
-        [] => _ = configuration.remove(AS),
+        [] => drop(configuration.remove(AS)),
         usage => configuration.set(AS, usage),
     }
     properties.set(OCGS, all);

@@ -90,24 +90,22 @@ where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
                 .flatten()
             })
             .collect(),
-        labels: placed
-            .iter()
-            .any(|(navigation, _)| !navigation.labels.is_empty())
-            .then(|| {
-                numbering
-                    .map(|range| {
-                        let last = range.start_value;
-                        (range, last)
-                    })
-                    .coalesce(|(earlier, last), (later, end)| match earlier {
-                        earlier if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) =>
-                            Ok((earlier, end)),
-                        earlier => Err(((earlier, last), (later, end))),
-                    })
-                    .map(|(range, _)| range)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        labels: if placed.iter().any(|(navigation, _)| !navigation.labels.is_empty()) {
+            numbering
+                .map(|range| {
+                    let last = range.start_value;
+                    (range, last)
+                })
+                .coalesce(|(earlier, last), (later, end)| match earlier {
+                    earlier if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) =>
+                        Ok((earlier, end)),
+                    earlier => Err(((earlier, last), (later, end))),
+                })
+                .map(|(range, _)| range)
+                .collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -126,7 +124,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
     let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
     let place = |dictionary: &mut Dictionary, key: &[u8], value: Option<Object>| match value {
         Some(value) => dictionary.set(key, value),
-        None => _ = dictionary.remove(key),
+        None => drop(dictionary.remove(key)),
     };
     let pages = structure.page_iter().collect::<Vec<_>>();
     navigation

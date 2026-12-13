@@ -222,7 +222,7 @@ pub enum RegressionError {
 }
 
 impl From<RegressionError> for NEVec<RegressionError> {
-    fn from(error: RegressionError) -> Self { Self::new(error) }
+    fn from(value: RegressionError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -329,14 +329,13 @@ fn structure(document: &Document) -> Result<lopdf::Document, PdfError> {
 }
 
 fn plain(document: &Document) -> Result<Vec<u8>, PdfError> {
-    lopdf::Document::load_metadata_mem(document.data().as_ref())?
-        .encrypted
-        .then(|| {
-            let mut bytes = Vec::new();
-            structure(document)?.save_to(&mut bytes).map_err(lopdf::Error::from)?;
-            Ok::<_, PdfError>(bytes)
-        })
-        .unwrap_or_else(|| Ok(document.data().as_ref().to_vec()))
+    if lopdf::Document::load_metadata_mem(document.data().as_ref())?.encrypted {
+        let mut bytes = Vec::new();
+        structure(document)?.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+        Ok(bytes)
+    } else {
+        Ok(document.data().as_ref().to_vec())
+    }
 }
 
 fn engine(document: &Document) -> Result<PdfDocument, PdfError> { PdfDocument::from_bytes(plain(document)?).map_err(PdfError::from) }
@@ -478,4 +477,4 @@ pub use extraction::{Paths, extract, paths, recognize};
 pub use layers::{Group, groups, set};
 pub use measurement::{Measure, locate, measures};
 pub use navigation::{Navigation, label, read};
-pub use proofs::{Appearance, Raster, compare, render, svg};
+pub use proofs::{Appearance, Drawn, Raster, compare, render, svg};

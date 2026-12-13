@@ -230,10 +230,10 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     };
     let triples = |node: &Composed, bytes: &[u8]| -> Result<Vec<[f32; 3]>, IfcError> {
         let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: PointBase64::ID.into(), reason };
-        let (words, rest) = bytes.as_chunks::<4>();
-        rest.is_empty().ok_or_else(|| refused(Fault::Partial { count: bytes.len() }))?;
-        let (vectors, rest) = words.as_chunks::<3>();
-        rest.is_empty().ok_or_else(|| refused(Fault::Partial { count: words.len() }))?;
+        let (words, loose_bytes) = bytes.as_chunks::<4>();
+        loose_bytes.is_empty().ok_or_else(|| refused(Fault::Partial { count: bytes.len() }))?;
+        let (vectors, loose_words) = words.as_chunks::<3>();
+        loose_words.is_empty().ok_or_else(|| refused(Fault::Partial { count: words.len() }))?;
         vectors
             .iter()
             .map(|vector| vector.map(f32::from_le_bytes))

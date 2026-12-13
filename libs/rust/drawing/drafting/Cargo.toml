@@ -25,7 +25,7 @@ validated                  = { workspace = true }
 derive_more                = { workspace = true }
 enum-map                   = { workspace = true, public = true }
 indexmap                   = { workspace = true, public = true }
-itertools                  = { workspace = true }
+itertools                  = { workspace = true, public = true }
 nutype                     = { workspace = true }
 strict-num                 = { workspace = true, public = true }
 typed_floats               = { workspace = true, public = true }

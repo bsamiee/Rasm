@@ -52,7 +52,7 @@ pub enum Sign {
 pub struct Unit<Quantity> {
     one: Quantity,
     symbol: &'static str,
-    separator: &'static str = " ",
+    separator: &'static str,
 }
 
 macro_rules! unit {
@@ -61,7 +61,7 @@ macro_rules! unit {
             #[must_use]
             pub fn new<N>() -> Self
             where N: $module::Unit + Conversion<f64, T = f64> {
-                Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation(), .. }
+                Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation(), separator: " " }
             }
         }
     )+};
@@ -171,7 +171,7 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Displa
                 Inches::Decimal(digits) => digits.increment.into_inner(),
             };
             let shown = |magnitude: rust_decimal::Decimal, lead: Visibility| {
-                fmt::from_fn(move |formatter| match inches {
+                fmt::from_fn(move |rendered| match inches {
                     Inches::Fractional(denominator) => {
                         let (whole, parts) = (magnitude.trunc(), denominator.into_inner());
                         match (
@@ -181,12 +181,12 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Displa
                                 .map(|top| (top.get() >> top.trailing_zeros(), parts.get() >> top.trailing_zeros())),
                             lead,
                         ) {
-                            (Some((top, bottom)), Visibility::Hidden) if whole.is_zero() => write!(formatter, "{top}/{bottom}"),
-                            (Some((top, bottom)), Visibility::Visible | Visibility::Hidden) => write!(formatter, "{whole} {top}/{bottom}"),
-                            (None, Visibility::Visible | Visibility::Hidden) => write!(formatter, "{whole}"),
+                            (Some((top, bottom)), Visibility::Hidden) if whole.is_zero() => write!(rendered, "{top}/{bottom}"),
+                            (Some((top, bottom)), Visibility::Visible | Visibility::Hidden) => write!(rendered, "{whole} {top}/{bottom}"),
+                            (None, Visibility::Visible | Visibility::Hidden) => write!(rendered, "{whole}"),
                         }
                     }
-                    Inches::Decimal(digits) => write!(formatter, "{}", written(&digits, magnitude)),
+                    Inches::Decimal(digits) => write!(rendered, "{}", written(&digits, magnitude)),
                 })
             };
             match rounded(value, step).zip(rounded(Length::new::<foot>(1.0).get::<inch>(), rust_decimal::Decimal::ONE)) {

@@ -150,7 +150,7 @@ pub enum FormError {
 }
 
 impl From<FormError> for NEVec<FormError> {
-    fn from(error: FormError) -> Self { Self::new(error) }
+    fn from(value: FormError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

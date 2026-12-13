@@ -108,8 +108,8 @@ pub(super) fn features(frame: &Frame, prepared: &Prepared, crease: Deflection) -
             .filter_map(|(index, half)| {
                 let twin = half.twin.strict_cast::<usize>();
                 let ends @ [start, _] = (index < twin).then(|| span(half))?;
-                half_edges.get(twin).map_or_else(
-                    || Some(Feature { ends, kind: Some(EdgeKind::Boundary) }),
+                half_edges.get(twin).map_or(
+                    Some(Feature { ends, kind: Some(EdgeKind::Boundary) }),
                     |partner| {
                         let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
                         let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();

@@ -117,7 +117,7 @@ impl FromStr for IfcGuid {
     type Err = BcfError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.as_bytes().as_array::<{ IfcGuid::LENGTH }>() {
+        match s.as_bytes().as_array::<{ Self::LENGTH }>() {
             None => s.parse().map(Self).map_err(|source| BcfError::Uuid { text: s.into(), source }),
             Some(text) => {
                 let mut bytes = [0; 18];
@@ -360,7 +360,7 @@ pub enum BcfError {
 }
 
 impl From<BcfError> for NEVec<BcfError> {
-    fn from(error: BcfError) -> Self { Self::new(error) }
+    fn from(value: BcfError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

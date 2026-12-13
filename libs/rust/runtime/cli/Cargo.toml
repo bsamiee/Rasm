@@ -19,6 +19,7 @@ bench   = false
 
 [dependencies]
 futures              = { workspace = true, public = true }
+futures-core         = { workspace = true, public = true }
 tokio                = { workspace = true, public = true, features = ["rt", "signal"] }
 dirs                 = { workspace = true }
 annotate-snippets    = { workspace = true }
@@ -32,6 +33,7 @@ strum                = { workspace = true, public = true }
 itertools            = { workspace = true }
 heck                 = { workspace = true }
 serde                = { workspace = true, public = true }
+serde_core           = { workspace = true, public = true }
 serde_path_to_error  = { workspace = true, public = true }
 toml                 = { workspace = true, public = true }
 camino               = { workspace = true, public = true }

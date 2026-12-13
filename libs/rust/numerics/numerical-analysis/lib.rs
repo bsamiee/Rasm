@@ -1,4 +1,4 @@
-#![feature(const_convert, const_trait_impl, control_flow_into_value, default_field_values, deref_patterns, float_minimum_maximum, integer_casts, iterator_try_collect, mut_restriction)]
+#![feature(const_convert, const_trait_impl, control_flow_into_value, default_field_values, deref_patterns, float_minimum_maximum, integer_casts, mut_restriction)]
 
 use core::borrow::Borrow;
 use core::range::RangeInclusive;
@@ -174,7 +174,7 @@ pub enum AnalysisError {
 }
 
 impl From<AnalysisError> for NEVec<AnalysisError> {
-    fn from(error: AnalysisError) -> Self { Self::new(error) }
+    fn from(value: AnalysisError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

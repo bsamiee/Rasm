@@ -215,7 +215,7 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
     let verdicts = rays::occluded(&scene.assembly, far.par_iter().map(|&(_, cast)| cast))?;
     Ok(Lines {
         vertices,
-        pieces: iter::chain(near, iter::zip(far, verdicts).map(|((piece, _), occluded)| Piece { visibility: occluded.then_some(Visibility::Hidden).unwrap_or(Visibility::Visible), ..piece })).collect(),
+        pieces: iter::chain(near, iter::zip(far, verdicts).map(|((piece, _), occluded)| Piece { visibility: if occluded { Visibility::Hidden } else { Visibility::Visible }, ..piece })).collect(),
     })
 }
 

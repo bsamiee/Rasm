@@ -25,7 +25,7 @@ pub fn events(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Result
     let transits = iter::successors(Some(next(interval.start)), |previous| previous.as_ref().ok().copied().flatten().map(next))
         .map_while(Result::transpose)
         .map(|transit| transit.map(zoned).map_err(positioning(Operation::Search(interval))))
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let (rises, sets) = crossings.into_iter().partition_map(|(at, rising)| if rising { Either::Left(zoned(at)) } else { Either::Right(zoned(at)) });
     Ok(Events { start: zoned(interval.start), end: zoned(interval.end), state_at_start: if lit { HorizonState::Above } else { HorizonState::Below }, rises, transits, sets })
 }
@@ -61,7 +61,7 @@ where I: IntoIterator<Item = Range<Timestamp>> {
                     let (prepared, sampled) = position(sun, at(part, node.midpoint(1.0))?)?;
                     Ok((index, prepared, sampled, Time::new::<second>(part.end.duration_since(part.start).as_secs_f64() * weight / 2.0)))
                 })
-                .try_collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, _>>()
         },
     )
 }
@@ -88,6 +88,6 @@ fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f
     iter::successors(Some(step((interval.start, !lit))), |previous| previous.as_ref().ok().copied().flatten().map(step))
         .map_while(Result::transpose)
         .map(|crossing| crossing.map(|(at, rising)| (at, !rising)).map_err(searched))
-        .try_collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()
         .map(|crossings| (lit, crossings))
 }

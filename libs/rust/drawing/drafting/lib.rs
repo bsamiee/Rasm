@@ -320,7 +320,10 @@ fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
         PathSeg::Quad(_) | PathSeg::Cubic(_) => {
             let first = segment.to_cubic().deriv();
             let second = first.deriv();
-            let side = (parameter >= 1.0).then_some(-1.0).unwrap_or(1.0);
+            let side = match parameter {
+                1.0.. => -1.0,
+                _ => 1.0,
+            };
             [first.eval(parameter).to_vec2(), second.eval(parameter).to_vec2() * side, (second.p1 - second.p0)].into_iter().find(|direction| *direction != Vec2::ZERO)?
         }
     };

@@ -1,5 +1,5 @@
 #![feature(const_trait_impl, default_field_values, deref_patterns)]
-#![cfg_attr(feature = "drawing", feature(const_result_trait_fn, f128, float_conversions, float_mul_add_relaxed, iterator_try_collect))]
+#![cfg_attr(feature = "drawing", feature(const_result_trait_fn, f128, float_conversions, float_mul_add_relaxed))]
 
 #[cfg(feature = "drawing")]
 use core::num::TryFromIntError;
@@ -71,10 +71,10 @@ unit! {
     AstronomicalUnits => English astronomical_unit,
     LightYears => English light_year,
     Parsecs => English parsec,
-    UsSurveyFeet => English meter * (1200.0 / 3937.0),
-    UsSurveyInches => English meter * (100.0 / 3937.0),
-    UsSurveyYards => English meter * (3600.0 / 3937.0),
-    UsSurveyMiles => English meter * (6_336_000.0 / 3937.0),
+    UsSurveyFeet => English meter * 1200.0 / 3937.0,
+    UsSurveyInches => English meter * 100.0 / 3937.0,
+    UsSurveyYards => English meter * 3600.0 / 3937.0,
+    UsSurveyMiles => English meter * 6_336_000.0 / 3937.0,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -197,7 +197,7 @@ pub enum CadError {
 }
 
 impl From<CadError> for NEVec<CadError> {
-    fn from(error: CadError) -> Self { Self::new(error) }
+    fn from(value: CadError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

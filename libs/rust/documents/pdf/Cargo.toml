@@ -40,7 +40,9 @@ jiff                 = { workspace = true, public = true }
 xot                  = { workspace = true, public = true }
 secrecy              = { workspace = true, public = true }
 rand                 = { workspace = true, public = true }
+rand_core            = { workspace = true, public = true }
 reqwest              = { workspace = true, public = true }
+url                  = { workspace = true, public = true }
 bytemuck             = { workspace = true }
 uom                  = { workspace = true, public = true }
 color                = { workspace = true, public = true }

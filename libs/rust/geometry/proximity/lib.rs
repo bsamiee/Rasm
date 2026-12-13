@@ -103,7 +103,7 @@ pub enum ProximityError {
 }
 
 impl From<ProximityError> for NEVec<ProximityError> {
-    fn from(error: ProximityError) -> Self { Self::new(error) }
+    fn from(value: ProximityError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -166,7 +166,7 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
             decomposed.chain(stated.into_iter().flatten()).fold(placed, |mut graph, (from, to, relation)| {
                 match graph.edge_weight_mut(from, to) {
                     Some(relations) => _ = relations.insert(relation),
-                    None => _ = graph.add_edge(from, to, NESet::new(relation)),
+                    None => drop(graph.add_edge(from, to, NESet::new(relation))),
                 }
                 graph
             })

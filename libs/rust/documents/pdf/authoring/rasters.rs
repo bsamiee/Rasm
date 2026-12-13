@@ -108,12 +108,11 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             (DecodingResult::U16(wide), 16) => Ok((wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen)),
             _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
         }?;
-        let (color_channel, alpha_channel) = match pixel - painted {
-            0 => (bytes.into(), None),
-            _ => {
-                let [colors, alphas] = [(0, painted), (painted, pixel)].map(|(start, end)| bytes.chunks_exact(pixel).flat_map(|samples| &samples[start..end]).copied().collect::<Vec<u8>>());
-                (colors.into(), Some(alphas.into()))
-            }
+        let (color_channel, alpha_channel) = if pixel == painted {
+            (bytes.into(), None)
+        } else {
+            let [colors, alphas] = [(0, painted), (painted, pixel)].map(|(start, end)| bytes.chunks_exact(pixel).flat_map(|samples| &samples[start..end]).copied().collect::<Vec<u8>>());
+            (colors.into(), Some(alphas.into()))
         };
         Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
     };

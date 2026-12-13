@@ -460,7 +460,7 @@ pub enum IfcError {
 }
 
 impl From<IfcError> for NEVec<IfcError> {
-    fn from(error: IfcError) -> Self { Self::new(error) }
+    fn from(value: IfcError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -56,7 +56,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         Content::Label(label) if label.frame == Some(Frame::Underline) => (true, Cow::Owned(Content::Label(Label { frame: None, ..label.clone() }))),
         Content::Label(_) | Content::Symbol(_) | Content::Control(_) => (false, Cow::Borrowed(content)),
     };
-    let (at, baseline) = underlined.then(|| (Point::new(end.x, end.y - style.gap.get()), Baseline::Bottom)).unwrap_or((end, Baseline::Middle));
+    let (at, baseline) = if underlined { (Point::new(end.x, end.y - style.gap.get()), Baseline::Bottom) } else { (end, Baseline::Middle) };
     let drawn = drawn(typesetter, style, placement, &body, at, anchor, baseline)?;
     let extent = bounds(&drawn, Affine::IDENTITY);
     let [near, far] = match (drawn.masks.iter().all(|mask| mask.contours.is_empty()), anchor) {
@@ -65,7 +65,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         (false, Anchor::End) => [extent.x1, extent.x0],
     };
     let reach = end.x - near;
-    let landing = Line::new(elbow, underlined.then(|| Point::new(far + reach, end.y)).unwrap_or(end));
+    let landing = Line::new(elbow, if underlined { Point::new(far + reach, end.y) } else { end });
     let paths = iter::zip(legs.iter(), tips)
         .map(|(Leg { vertices, .. }, tip)| {
             let points = vertices.iter().map(|vertex| *placement * *vertex);

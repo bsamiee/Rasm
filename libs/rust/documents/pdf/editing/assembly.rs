@@ -144,18 +144,24 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                 other @ (Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_)) => Ok(other),
             }
         };
-        entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.cloned().map_or(Ok(()), |listed| {
-            let verdicts = listed
-                .into_iter()
-                .map(|element| {
-                    let verdict = match resolved(&assembly.structure, &element)? {
-                        Object::Dictionary(annotation) => link(annotation)?,
-                        Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
-                            Link::Dropped,
-                    };
-                    Ok::<_, lopdf::Error>((element, verdict))
-                })
-                .try_collect::<Vec<_>>()?;
+        let verdicts = entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?
+            .map(Object::as_array)
+            .transpose()?
+            .map(|listed| {
+                listed
+                    .iter()
+                    .map(|element| {
+                        let verdict = match resolved(&assembly.structure, element)? {
+                            Object::Dictionary(annotation) => link(annotation)?,
+                            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
+                                Link::Dropped,
+                        };
+                        Ok::<_, lopdf::Error>((element.clone(), verdict))
+                    })
+                    .try_collect::<Vec<_>>()
+            })
+            .transpose()?;
+        verdicts.map_or(Ok(()), |verdicts| {
             let retained = verdicts
                 .into_iter()
                 .filter_map(|(element, verdict)| match verdict {

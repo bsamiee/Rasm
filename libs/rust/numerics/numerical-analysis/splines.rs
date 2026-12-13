@@ -11,7 +11,6 @@ use nonempty_collections::{NESlice, NEVec};
 use rasm_stats::Bounds;
 use strict_num::NormalizedF64;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
 use crate::roots::{minimum, real};
@@ -303,7 +302,7 @@ pub fn crossings(spline: &Spline, level: f64, derivative: u8) -> Result<Vec<f64>
     let found = axis.breaks.array_windows().enumerate().map(|(piece, &[start, last])| {
         let shifted = (times..order)
             .map(|exponent| Some(spline.coefficients.get([(order - 1 - exponent) * pieces + piece])?.mul_add(falling(exponent, times), -level * f64::from(exponent == times))))
-            .try_collect::<Vec<_>>()
+            .collect::<Option<Vec<_>>>()
             .ok_or_else(|| AnalysisError::Shape { input: Input::Coefficients, expected: order * pieces, found: spline.coefficients.len() })?;
         match real(&shifted, RangeInclusive { start: 0.0, last: last - start }) {
             Ok(roots) => Ok(roots.into_iter().map(|root| root + start).collect::<Vec<_>>()),

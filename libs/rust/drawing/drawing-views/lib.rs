@@ -133,7 +133,8 @@ impl View {
             .map_err(|errors| errors.into_nonempty_iter().map(renumbered).collect::<NEVec<_>>())?;
         let scene = Scene { bodies, assembly: Arc::new(assembly) };
         (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
-        Ok(Self { lines: outline(&frame, &scene, crease, tolerance)?, frame, scene, crease, tolerance })
+        let lines = outline(&frame, &scene, crease, tolerance)?;
+        Ok(Self { frame, scene, lines, crease, tolerance })
     }
 }
 
@@ -174,7 +175,7 @@ pub enum ViewsError {
 }
 
 impl From<ViewsError> for NEVec<ViewsError> {
-    fn from(error: ViewsError) -> Self { Self::new(error) }
+    fn from(value: ViewsError) -> Self { Self::new(value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
