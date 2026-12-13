@@ -85,6 +85,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     // --- [NATIVE]
 
     (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), []), (.systemLibrary(name: "DarwinExportsABI", path: "libs/swift/macos/DarwinExportsABI"), nil),
+    (.systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"), nil),
     (
         .target(
             name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "finish", "optics", "present", "procedural"],
@@ -103,7 +104,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     (
         library(
             "Rendering", "libs/swift/graphics/Rendering",
-            ["Color", "Concurrency", "Containers", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "DequeModule", "OrderedCollections", "Tagged"],
+            ["Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "DequeModule", "OrderedCollections", "Tagged"],
             exclude: ["Metal"], plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "ImagingLayout", "OverlayLayout", "ShadingLayout", "VectorLayout", "Clocks", "Tagged"]
     ), (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
