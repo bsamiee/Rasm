@@ -86,14 +86,10 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
                           },
                           { concurrency, unordered: true },
                       ),
-                      Stream.mapAccum(
+                      Stream.scan(
                           () => start,
-                          ({ parts, uploaded }, { size, ...part }) => {
-                              const next = { parts: Chunk.append(parts, part), uploaded: ByteSize.sum(uploaded, ByteSize.bytes(size)) };
-                              return [next, [next]];
-                          },
+                          ({ parts, uploaded }, { size, ...part }) => ({ parts: Chunk.append(parts, part), uploaded: ByteSize.sum(uploaded, ByteSize.bytes(size)) }),
                       ),
-                      Stream.prepend([start]),
                       Stream.mapEffect(({ parts, uploaded }) =>
                           (Chunk.size(parts) === count
                               ? Effect.suspend(() =>

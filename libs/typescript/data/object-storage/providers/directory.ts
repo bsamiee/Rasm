@@ -84,7 +84,7 @@ const Directory = Provider.layers(
             }),
             put: Effect.fnUntraced(function* (key, stream, options) {
                 const target = yield* resolveKey(key, 'put');
-                yield* Effect.when(ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), describe(key, 'put').pipe(Effect.map((current) => Provider.preconditionFails(current, options))));
+                yield* describe(key, 'put').pipe(Effect.flatMap((current) => Provider.precondition(current, { ...options, operation: 'put', key })));
                 yield* store(target, options, (temporary) => Stream.run(stream, fs.sink(temporary))).pipe(Effect.catchTag('PlatformError', fail('put', key)));
                 return yield* describe(key, 'put').pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', key))));
             }),

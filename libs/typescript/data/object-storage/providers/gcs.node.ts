@@ -73,10 +73,7 @@ const Gcs = Provider.layers(
                 const current = yield* (options.ifMatch === undefined ? Effect.succeedNone : Effect.asSome(Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }))).pipe(
                     Effect.map(Option.map(([metadata]) => metadata)),
                     Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
-                    Effect.filterOrFail(
-                        (held) => !Provider.preconditionFails(held, options),
-                        () => ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(),
-                    ),
+                    Effect.tap((held) => Provider.precondition(held, { ...options, operation: 'put', key })),
                 );
                 yield* Stream.run(
                     stream,

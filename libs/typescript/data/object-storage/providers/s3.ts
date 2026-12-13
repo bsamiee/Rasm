@@ -103,22 +103,17 @@ const layers = Provider.layers(
             objects: s3Store({ client, bucket, reservedPrefix: '' }),
             ...SigV4.make(bucket, config),
             head,
-            get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
-                const result: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } } = yield* send(
-                    'get',
-                    new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }),
-                    key,
-                ).pipe(
+            get: (key, { range, ifMatch }) =>
+                send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }), key).pipe(
                     Effect.filterOrFail(
                         (sent) => sent.Body !== undefined || (sent.ContentLength ?? 0) <= 0,
                         () => ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)(),
                     ),
-                );
-                return {
-                    info: objectInfo(key, { ...result, ...(result.ContentRange !== undefined && { ChecksumSHA256: undefined }) }),
-                    stream: UndefinedOr.match(result.Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }) }),
-                };
-            }),
+                    Effect.map((result: Omit<GetObjectCommandOutput, 'Body'> & { readonly Body?: { readonly transformToWebStream: () => ReadableStream<Uint8Array> } }) => ({
+                        info: objectInfo(key, { ...result, ...(result.ContentRange !== undefined && { ChecksumSHA256: undefined }) }),
+                        stream: UndefinedOr.match(result.Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }) }),
+                    })),
+                ),
             put: Effect.fnUntraced(function* (key, stream, options) {
                 const context = yield* Effect.context<never>();
                 yield* Effect.tryPromise({
