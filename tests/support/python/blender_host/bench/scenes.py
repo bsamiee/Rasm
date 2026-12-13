@@ -213,7 +213,7 @@ def _interface_row(item: bpy.types.NodeTreeInterfaceItem, /) -> str:
 def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     """Computes an independent structural digest over a node tree's nodes, interface sockets, and links."""
     node_rows = (f"N:{node.bl_idname}:{node.name}\n" for node in sorted(tree.nodes, key=lambda item: (item.bl_idname, item.name)))
-    interface_rows = (_interface_row(item) for item in tree.interface.items_tree) if tree.interface is not None else ()
+    interface_rows = (_interface_row(item) for item in tree.interface.items_tree)
     link_tuples = sorted(
         (
             "" if link.from_node is None else link.from_node.name,
@@ -261,9 +261,7 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
     """Adds a compositor effect with a scene-linear RGBA EXR output."""
     tree = bpy.data.node_groups.new("EXR capture", "CompositorNodeTree")
     assert tree is not None
-    interface = tree.interface
-    assert interface is not None
-    for socket in (interface.new_socket(name="Image", in_out="INPUT"), interface.new_socket(name="Image", in_out="OUTPUT")):
+    for socket in (tree.interface.new_socket(name="Image", in_out="INPUT"), tree.interface.new_socket(name="Image", in_out="OUTPUT")):
         settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
     source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
     end = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
@@ -273,7 +271,6 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
         sink.directory = str(directory)
     sink.file_name = file_name
     fmt = sink.format
-    assert fmt is not None
     fmt.media_type = "IMAGE"
     fmt.file_format = "OPEN_EXR"
     fmt.color_depth = "32"

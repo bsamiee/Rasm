@@ -148,10 +148,8 @@ class PreviewSampler:
         result = result.copy()
         probe_tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
         assert probe_tree is not None
-        interface = probe_tree.interface
-        assert interface is not None
         for direction in ("INPUT", "OUTPUT"):
-            socket = interface.new_socket(name="Image", in_out=direction)
+            socket = probe_tree.interface.new_socket(name="Image", in_out=direction)
             settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
         src = probe_tree.nodes.new("NodeGroupInput")
         sep = probe_tree.nodes.new("CompositorNodeSeparateColor")
