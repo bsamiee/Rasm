@@ -79,18 +79,11 @@ async fn every_bound_address_serves_the_router() -> Result<(), Failure> {
     let server = serve(listeners, |_| Gate::default().router(), ended.cancelled(), async {}, stream::empty::<()>(), GRACE);
     let exercise = async {
         let _ended = ended.drop_guard_ref();
-        future::join_all(addresses.into_iter().map(async |address| {
-            assert_eq!(exchange(&client, address, "/probe").await?, (Version::HTTP_11, StatusCode::OK, Bytes::from_static(b"still serving")), "{address}");
-            Ok::<_, Failure>(())
-        }))
-        .await
-        .into_iter()
-        .collect::<Validated<(), Failure>>()
-        .ok()
-        .map_err(Failure::from)
+        future::join_all(addresses.iter().map(|&address| exchange(&client, address, "/probe"))).await.into_iter().collect::<Validated<Vec<_>, Failure>>().ok().map_err(Failure::from)
     };
-    let (outcome, verified) = time::timeout(GRACE, future::join(server, exercise)).await?;
-    verified.and(outcome.map_err(Failure::from))
+    let (outcome, answers) = time::timeout(GRACE, future::join(server, exercise)).await?;
+    assert_eq!(answers?, vec![(Version::HTTP_11, StatusCode::OK, Bytes::from_static(b"still serving")); addresses.len()], "probes of {addresses:?}");
+    Ok(outcome?)
 }
 
 #[rstest]

@@ -97,8 +97,11 @@ where P: TypedValueParser
     type Value = Result<Option<P::Value>, Refusal>;
 
     fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> {
-        let named = || arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long()));
-        Ok(value.is_empty().then_some(None).map_or_else(|| self.0.parse_ref(cmd, arg, value).map(Some).map_err(|error| Refusal { setting: named().map(Box::from), error: Arc::new(error) }), Ok))
+        Ok(if value.is_empty() {
+            Ok(None)
+        } else {
+            self.0.parse_ref(cmd, arg, value).map(Some).map_err(|error| Refusal { setting: arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long())).map(Box::from), error: Arc::new(error) })
+        })
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> { self.0.possible_values() }
@@ -217,9 +220,9 @@ impl Options {
                 Propagator::None => None,
             }
         });
-        let enabled = !stated(self.sdk_disabled, &mut refused).unwrap_or(false);
+        let enabled = stated(self.sdk_disabled, &mut refused) != Some(true);
         let exported = EnumMap::from_array([self.traces_exporter, self.metrics_exporter, self.logs_exporter].map(|exporter| stated(exporter, &mut refused) == Some(Exporter::Otlp) && enabled));
-        let (described, detected) = ([KeyValue::new(SERVICE_NAME, command.get_name().to_owned())], exported.values().any(|exported| *exported));
+        let (described, detected) = ([KeyValue::new(SERVICE_NAME, command.get_name().to_owned())], exported.values().any(|&signal| signal));
         let versioned = command.get_version().map(|version| KeyValue::new(SERVICE_VERSION, version.to_owned()));
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();
         let json = Json::new(|key| resource.get(key));
@@ -253,13 +256,11 @@ impl Options {
             let exporting = detected.then(|| DropGuard::new((providers, local.clone()), stopped as fn(_)));
             let previous = Arc::<dyn Fn(&PanicHookInfo<'_>) + Send + Sync>::from(panic::take_hook());
             let chained = Arc::clone(&previous);
-            let flushed = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.clone()));
+            let (exports, appender) = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.clone())).unzip();
             panic::set_hook(Box::new(move |info| {
                 crate::panicked(info);
-                flushed.iter().for_each(|(exported, appended)| {
-                    exported.iter().cloned().for_each(stopped);
-                    appended.iter().cloned().for_each(Appender::flushed);
-                });
+                exports.iter().flatten().cloned().for_each(stopped);
+                appender.iter().flatten().cloned().for_each(Appender::flushed);
                 chained(info);
             }));
             (file.map(|file| DropGuard::new(file, Appender::flushed as fn(_))), filter, parent, exporting, previous)

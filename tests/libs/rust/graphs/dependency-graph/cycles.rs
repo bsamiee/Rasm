@@ -1,8 +1,8 @@
 use core::cmp::Ordering;
-use core::iter;
+use core::{assert_matches, iter};
 use std::collections::BTreeSet;
 
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
@@ -45,17 +45,11 @@ fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: us
         _ => Err(Failure::Missing(Missing::CycleRefusal)),
     }?;
     assert_eq!(paths.len().get(), expected.len(), "one reported cycle per cyclic SCC");
-    let reported = paths
-        .into_iter()
-        .map(|cycle| match cycle {
-            Either::Left(vertices) => {
-                vertices.iter().circular_array_windows().for_each(|[source, target]| assert!(graph.contains_edge(*source, *target), "edge {source:?} -> {target:?} exists in graph"));
-                Ok(vertices.iter().map(|node| node.index()).collect::<BTreeSet<_>>())
-            }
-            Either::Right(_) => Err(Failure::Missing(Missing::CyclePath)),
-        })
-        .try_collect::<BTreeSet<_>>()?;
-    let expected = expected.into_iter().map(|members| members.into_iter().collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
+    let closed = paths.into_iter().map(|cycle| cycle.left().ok_or(Failure::Missing(Missing::CyclePath))).collect::<Result<Vec<_>, _>>()?;
+    let absent = closed.iter().flat_map(|cycle| cycle.iter().circular_array_windows()).filter(|&[source, target]| !graph.contains_edge(*source, *target)).collect::<Vec<_>>();
+    assert_matches!(absent.as_slice(), [], "every reported cycle closes along graph edges");
+    let reported = closed.iter().map(|cycle| cycle.iter().map(|node| node.index()).collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
+    let expected = expected.into_iter().map(BTreeSet::from_iter).collect::<BTreeSet<_>>();
     assert_eq!(reported, expected, "every distinct cyclic component is reported");
     Ok(())
 }

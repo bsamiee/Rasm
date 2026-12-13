@@ -6,11 +6,23 @@ use petgraph::Direction;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use proptest::property_test;
-use rasm_dependency_graph::{DependencyError, Outcome, Refusal, evaluation, propagate, reach};
+use rasm_dependency_graph::{DependencyError, Outcome, Propagation, Ready, Refusal, evaluation, propagate, reach};
 
 use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn settled<'id, N, E>(mut propagation: Propagation<'_, 'id, N, E>, mut ready: Vec<Ready<'id>>, outcomes: &[Outcome]) -> (Vec<usize>, BTreeSet<usize>, BTreeMap<usize, Outcome>) {
+    let ran = gen {
+        while let Some(next) = ready.pop() {
+            let node = next.node.index();
+            yield node;
+            ready.extend(propagation.finish(next, outcomes[node]));
+        }
+    }
+    .collect();
+    (ran, propagation.dirty().map(NodeIndex::index).collect(), propagation.outstanding().map(|(node, outcome)| (node.index(), outcome)).collect())
+}
 
 fn stronger(held: Outcome, input: Outcome) -> Outcome {
     match (held, input) {
@@ -55,20 +67,8 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
     let graph = StableDiGraph::<(), ()>::from_elements(iter::repeat_n(Element::Node { weight: () }, count).chain(linked.iter().map(|&(source, target)| Element::Edge { source, target, weight: () })));
     let network = evaluation(graph)?;
     let marked = Vec::from_iter(dirty.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| NodeIndex::new(node)));
-    let requested_vec: Option<Vec<NodeIndex>> = requested_mask.as_ref().map(|mask| mask.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| NodeIndex::new(node)).collect());
-    let (ran, deferred_dirty, outstanding_map) = propagate(&network, marked, requested_vec.as_deref(), |mut propagation, mut ready| {
-        let ran = gen {
-            while let Some(next) = ready.pop() {
-                let node = next.node.index();
-                yield node;
-                ready.extend(propagation.finish(next, outcomes[node]));
-            }
-        }
-        .collect::<Vec<_>>();
-        let deferred: BTreeSet<usize> = propagation.dirty().map(NodeIndex::index).collect();
-        let outstanding: BTreeMap<usize, Outcome> = propagation.outstanding().map(|(node, out)| (node.index(), out)).collect();
-        (ran, deferred, outstanding)
-    })?;
+    let requested = requested_mask.as_ref().map(|mask| Vec::from_iter(mask.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| NodeIndex::new(node))));
+    let (ran, deferred_dirty, outstanding_map) = propagate(&network, marked, requested.as_deref(), |propagation, ready| settled(propagation, ready, &outcomes))?;
 
     let downstream = (0..count).fold(Vec::new(), |downstream: Vec<bool>, node| {
         let reached = dirty[node] || linked.iter().any(|&(source, target)| target == node && downstream[source]);

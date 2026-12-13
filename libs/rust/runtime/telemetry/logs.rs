@@ -5,19 +5,20 @@ use std::error::Report;
 use std::process;
 use std::sync::{Arc, OnceLock};
 
+use jiff::Timestamp;
 use opentelemetry::logs::Severity;
-use opentelemetry::trace::{SpanId, TraceContextExt as _, TraceId};
+use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt as _, TraceId};
 use opentelemetry::{Context, Key};
 use opentelemetry_semantic_conventions::attribute::{CODE_FILE_PATH, CODE_LINE_NUMBER, EXCEPTION_STACKTRACE, PROCESS_PID, SERVICE_NAME, SERVICE_VERSION};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use serde_with::hex::Hex;
 use serde_with::{DisplayFromStr, serde_as, skip_serializing_none};
 use tracing::dispatcher::WeakDispatch;
 use tracing::field::{self, Field, Visit};
 use tracing::{Dispatch, Event, Level, Subscriber};
 use tracing_log::NormalizeEvent as _;
 use tracing_subscriber::fmt::format::Writer;
-use tracing_subscriber::fmt::time::{FormatTime as _, SystemTime};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
 use tracing_subscriber::Layer;
 use tracing_subscriber::registry::LookupSpan;
@@ -59,14 +60,14 @@ impl Visit for Fields {
         self.record_debug(field, &field::display(value));
     }
 
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) { self.held(field, fmt::from_fn(|formatter| value.fmt(formatter)).to_string().into()); }
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) { self.held(field, format!("{value:?}").into()); }
 }
 
 #[skip_serializing_none]
 #[serde_as]
 #[derive(Serialize)]
 struct Record<'event> {
-    timestamp: String,
+    timestamp: Timestamp,
     severity_text: &'static str,
     severity_number: u8,
     body: Option<Value>,
@@ -75,7 +76,8 @@ struct Record<'event> {
     trace_id: Option<TraceId>,
     #[serde_as(as = "Option<DisplayFromStr>")]
     span_id: Option<SpanId>,
-    trace_flags: Option<String>,
+    #[serde_as(as = "Option<Hex>")]
+    trace_flags: Option<[u8; 1]>,
     attributes: Option<Map<String, Value>>,
     resource: &'event Value,
 }
@@ -121,10 +123,9 @@ where
     N: for<'writer> FormatFields<'writer> + 'static,
 {
     fn format_event(&self, ctx: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
-        let (normalized, mut fields, mut timestamp) = (event.normalized_metadata(), Fields::default(), String::new());
+        let (normalized, mut fields) = (event.normalized_metadata(), Fields::default());
         let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
         event.record(&mut fields);
-        SystemTime.format_time(&mut Writer::new(&mut timestamp))?;
         let severity = match *metadata.level() {
             _ if metadata.name() == PANIC => Severity::Fatal,
             Level::TRACE => Severity::Trace,
@@ -142,14 +143,14 @@ where
         let span = context.span();
         let held = span.span_context().is_valid().then(|| span.span_context());
         let record = Record {
-            timestamp,
+            timestamp: Timestamp::now(),
             severity_text: severity.name(),
             severity_number: severity as u8,
             body: fields.body,
             scope: metadata.target(),
-            trace_id: held.map(|held| held.trace_id()),
-            span_id: held.map(|held| held.span_id()),
-            trace_flags: held.map(|held| format!("{:02x}", held.trace_flags())),
+            trace_id: held.map(SpanContext::trace_id),
+            span_id: held.map(SpanContext::span_id),
+            trace_flags: held.map(|held| [held.trace_flags().to_u8()]),
             attributes: Some(fields.attributes).filter(|attributes| !attributes.is_empty()),
             resource: &self.json.resource,
         };
