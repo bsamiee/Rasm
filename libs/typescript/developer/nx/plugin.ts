@@ -299,9 +299,7 @@ const resolveTargetName = (options: unknown, verb: string, tool?: string): strin
 };
 
 const stepExecutors = ({ options, configurations = {} }: TargetConfiguration): readonly string[] =>
-    [options, ...Record.values<string, unknown>(configurations)].flatMap((held) =>
-        Predicate.isObject(held) && Array.isArray(held['commands']) ? held['commands'].flatMap((entry: unknown) => (Predicate.hasProperty(entry, 'executor') && Predicate.isString(entry.executor) ? [entry.executor] : [])) : [],
-    );
+    [options, ...Record.values<string, unknown>(configurations)].flatMap((held) => (Predicate.isObject(held) && Array.isArray(held['commands']) ? held['commands'].flatMap((entry: unknown) => (Predicate.hasProperty(entry, 'executor') && Predicate.isString(entry.executor) ? [entry.executor] : [])) : []));
 
 const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
     const stated: unknown = target.options;
@@ -779,10 +777,7 @@ const createPlugin = <Options, Encoded>(
                                                             };
                                                         });
                                                         const aggregates = Record.collect(
-                                                            Array.groupBy(
-                                                                Array.getSomes(Record.toEntries(finalized).map(([name, target]) => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), target })))),
-                                                                Struct.get('verb'),
-                                                            ),
+                                                            Array.groupBy(Array.getSomes(Record.toEntries(finalized).map(([name, target]) => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), target })))), Struct.get('verb')),
                                                             (verb, members) =>
                                                                 [
                                                                     resolveTargetName(raw, verb),
